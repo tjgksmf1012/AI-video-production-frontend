@@ -36,6 +36,7 @@ tmp/
 *.srt
 *.vtt
 !frontend/public/samples/tts/*.mp3
+!frontend/public/samples/tts/*.wav
 
 # OS / IDE
 .DS_Store
