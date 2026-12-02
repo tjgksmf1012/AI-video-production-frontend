@@ -2,7 +2,8 @@ from app.models.enums import PipelineStep, RequestStatus
 
 # 허용되는 요청 상태 전이 매트릭스 (v1.2)
 ALLOWED_TRANSITIONS: dict[RequestStatus, set[RequestStatus]] = {
-    RequestStatus.DRAFT: {RequestStatus.QUEUED, RequestStatus.CANCELED},
+    RequestStatus.DRAFT: {RequestStatus.PROPOSAL_READY, RequestStatus.QUEUED, RequestStatus.CANCELED},
+    RequestStatus.PROPOSAL_READY: {RequestStatus.QUEUED, RequestStatus.DRAFT, RequestStatus.CANCELED},
     RequestStatus.QUEUED: {RequestStatus.GENERATING, RequestStatus.CANCELED},
     RequestStatus.GENERATING: {RequestStatus.REVIEW_PENDING, RequestStatus.FAILED},
     RequestStatus.FAILED: {RequestStatus.GENERATING},

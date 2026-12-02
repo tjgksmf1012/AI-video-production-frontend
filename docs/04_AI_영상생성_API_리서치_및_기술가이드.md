@@ -1,76 +1,63 @@
-# AI 영상생성 API 리서치 및 모노레포 기술 가이드 (v1.2 · 2026년 12월)
+# AI 영상생성 API 심층 리서치 및 파이프라인 아키텍처 (v2.0 · 2026년 12월)
 
-본 문서는 **영상 생성 AI(`fal.ai · Kling 3.0`), 한국어 TTS, LLM, 2026년 한국 AI 기본법 대응** 리서치 결과와 **FastAPI + Next.js 모노레포 구현 가이드**를 정리한 문서다.
-
----
-
-## 1. 영상 생성 AI 리서치: "클론(Clone)" vs "클링(Kling)"
-
-> **용어 확인**: 기획서에 명시된 모델은 **「클링(Kling AI)」(`fal.ai · Kling 3.0 Standard`)** 이다. 만약 구상했던 기술이 가상 아나운서/목소리 복제(클론)였다면 **HeyGen(아바타 클론)** 계열과 성격이 다르다.
-
-| 구분 | **Kling 3.0 Standard (via fal.ai)** — *MVP 채택* | **HeyGen (AI Avatar Clone API)** — *아바타 클론형* |
-| --- | --- | --- |
-| **핵심 용도** | 캠퍼스 풍경, 학생 생활, 실험실·학과 분위기 등 **시네마틱 B-roll 홍보 영상** 생성 | 가상 아나운서/홍보대사가 카메라를 보고 대본을 말하는 **프레젠터형 브리핑 영상** |
-| **API 가격 (2026.12)** | **\$0.084 / 초** (오디오 OFF 기준)<br>15초 \$1.26 / 20초 \$1.68 / 30초 \$2.52 | Avatar III ~\$0.017/초, Avatar 6 Turbo ~\$0.05/초, Pro ~\$0.07~\$0.10+/초 |
-| **결론** | **MVP 채택 유지 강력 권장** (3~6씬 + 한국어 TTS + FFmpeg 구조와 완벽 일치) | 2차 고도화 시 "입학처 홍보대사 아바타 브리핑" 옵션으로 검토 가능 |
-
-### 1.1 fal.ai · Kling 3.0 Standard 검증 결과
-- **엔드포인트**:
-  - Text-to-Video: `fal-ai/kling-video/v3/standard/text-to-video`
-  - Image-to-Video: `fal-ai/kling-video/v3/standard/image-to-video`
-- **가격**: `generate_audio: false` **초당 \$0.084** 확인 (오디오 ON은 \$0.126/초, 영어·중국어 중심이므로 한국어 TTS 별도 합성 + `audio: false`가 최적). 실패 실행은 미과금.
-- **지원 길이 / 비율**: **3~15초 정수 단위 가변 길이** (`3..15`초), `16:9` / `9:16` / `1:1` 모두 지원.
-- **일관성 강화 기능**: `multi_prompt`(최대 15초 멀티샷 스토리보딩) 및 `elements`(`@Element1` 레퍼런스 이미지 고정) 지원.
-- **동시성 & URL 만료**: 신규 계정 기본 동시성 **2건**(크레딧 충전 시 최대 40건 자동 확장, 초과 시 429 대신 `IN_QUEUE` 자동 대기). 결과 CDN URL은 **약 1시간 임시 만료** → 완료 즉시 자체 S3/MinIO로 이관 필수.
-
-### 1.2 대체 영상 생성 모델 비교 (2026.12 fal.ai 기준)
-| 모델 | 단가 (USD/초) | 30초 원가 | 평가 |
-| --- | --- | --- | --- |
-| **Kling 3.0 Standard (Audio OFF)** | **\$0.084** | **\$2.52** | **MVP 1순위 추천** (가성비·3~15초 가변길이·멀티샷 최상) |
-| **Wan 3.0 / 3.0 Prime** | \$0.10~\$0.14 | \$3.00~\$4.20 | 백업 대안 1순위 (Reference-to-Video 강점) |
-| **MiniMax Hailuo 03 / H3** | ~\$0.13 | ~\$3.90 | 시네마틱 2K 강점 |
-| **Kling O3 / 4.0 Standard** | \$0.11~\$0.16 | \$3.30~\$4.80 | 최신 세대이나 비용 30~90% 상승 |
-| **Google Veo 3.1 (Fast/Std)** | \$0.15~\$0.40 | \$4.50~\$12.00 | 최고 실사 품질이나 단가 2~5배 |
-| **ByteDance Seedance 2.0/2.5** | \$0.30~\$0.47 | \$9.00~\$14.10 | 고가 |
-| **OpenAI Sora / Sora 2** | *서비스 종료* | - | API 철수, 검토 제외 |
+본 문서는 **Kling 3.0 API의 실제 동작 방식**, **원하는 영상을 싸고 정확하게 뽑기 위한 “3가지 시안 스토리보드 우선(Storyboard-First) → Image-to-Video” 전략**, **PDF/DOCX/HWP/HWPX 문서 파싱**, **한국어 TTS**, **2026 AI 기본법 대응**을 정리한 기술 기준서다.
 
 ---
 
-## 2. 한국어 TTS · LLM · 원가 시뮬레이션
+## 1. Kling 3.0 API는 실제로 어떻게 동작하는가?
 
-### 2.1 한국어 TTS 비교 (12/4 PoC 비교 대상: Google Chirp 3 HD vs Naver Clova Voice)
-| 서비스 | 가격 (2026.12) | 한국어 품질 | 추천도 |
-| --- | --- | --- | --- |
-| **Google Cloud TTS (Chirp 3: HD)** | **월 100만자 무료**, 초과 \$30/100만자 | 최신 자연스러운 한국어(`ko-KR`) | **★★★★★ (가성비 1위)** |
-| **Naver Clova Voice** | 프리미엄 월 9만원(100만자), 초과 1천자당 100원 | **대학·학과명·존댓말 발음 최강** | **★★★★★ (발음 1위)** |
-| **OpenAI TTS (`tts-1-hd`)** | 종량 \$30/100만자 (`tts-1` \$15) | 무난하나 고유명사 억양 다소 열세 | ★★★☆☆ |
-| **ElevenLabs / Typecast** | 구독형 + 크레딧 | 감정/보이스 클로닝·캐릭터 특화 | ★★★☆☆ (2차 검토) |
+> **용어 재확인**: 기획서의 영상 생성 모델은 **「클링(Kling AI)」** — `fal.ai` 서버리스 API로 호출하는 **`Kling 3.0 Standard`** 다.
 
-### 2.2 30초 영상 1편 원가 시뮬레이션
-- LLM 대본+영문 비주얼 프롬프트 JSON: ~\$0.003
-- 한국어 TTS (200자): \$0.000 ~ \$0.02
-- Kling 3.0 Standard (30초, audio OFF): **\$2.52** (전체 원가의 99%)
-- FFmpeg 합성: \$0 (자체 CPU)
-- **합계**: 1회 약 **\$2.53** (15초 \$1.27 / 20초 \$1.69) → 반려·재시도 대비 **요청당 상한 \$10.00** 기본 적용 권장.
+### 1.1 실제 백엔드 호출 흐름 (비동기 Queue API)
+1. **제출 (`Submit`)**: Python 워커가 `fal_client.submit(...)`로 `https://queue.fal.run/{model_id}`에 작업 제출 → **즉시 `request_id` 반환** (`jobs.result`에 저장해 워커가 재시작돼도 이어서 조회 가능).
+2. **대기·렌더링 (`IN_QUEUE` → `IN_PROGRESS`)**: `fal.ai` GPU에서 30초~2분 렌더링. 신규 계정 기본 동시성 2건(크레딧 충전에 따라 최대 40건 확장, 초과분은 에러가 아니라 `IN_QUEUE` 자동 대기).
+3. **완료 & 즉시 이관 (`COMPLETED`)**: 결과 JSON에 `video.url` 반환. 이 URL은 **약 1시간 뒤 만료되는 임시 주소**이므로 워커가 즉시 다운로드해 자체 S3/MinIO로 업로드한 뒤 DB `generated_assets.storage_url`에 영구 경로 저장.
+
+### 1.2 Text-to-Video만 쓰면 원하는 영상이 안 나오는 이유 → Image-to-Video 해법
+- **Text-to-Video (`fal-ai/kling-video/v3/standard/text-to-video`)**: 프롬프트만 넣으면 매 컷마다 인물·건물·조명이 달라지고, 대학의 실제 캠퍼스 모습과 동떨어진 영상이 나오기 쉬움.
+- **Image-to-Video (`fal-ai/kling-video/v3/standard/image-to-video`) + `elements`**:
+  - 각 컷의 **시작 프레임 이미지(`image_url`)** 를 주면 Kling 3.0이 그 구도·색감·인물/건물을 유지한 채 자연스러운 카메라 무빙과 움직임을 생성!
+  - 또한 사용자가 올린 **충남도립대학교 실제 캠퍼스/실습실 사진**을 특정 컷의 `image_url`로 넣으면 **진짜 학교 사진이 살아 움직이는 홍보 영상**이 됨!
 
 ---
 
-## 3. 법적·약관 검토 (2026년 한국 AI 기본법 제31조)
-- `fal.ai` 유료 API로 생성한 Kling 영상은 상업적·홍보 프로젝트 사용 가능(단, 초상권/저작권 무단 이미지 입력 주의).
-- **2026년 1월 22일 시행 「AI 기본법」 제31조**에 따라 생성형 AI 영상 결과물의 표시 의무(워터마크/안내 문구)가 적용됨 → 대학 공식 홍보 신뢰도를 위해 FFmpeg 합성 시 `"본 영상은 AI 기술을 활용하여 제작되었습니다"` 표기를 기본 포함(S08 설정 토글).
+## 2. “3가지 서로 다른 샘플 생성 후 선택” — 비용 50배 절감 아키텍처
+
+사용자가 원하는 영상을 고르게 하려고 **30초 Kling 영상 자체를 3개** 만들면 1편 고르는 데 **\$7.56(약 1.1만 원) + 6~10분 대기**가 발생해 현실적이지 않다.
+
+대신 **2단계 스토리보드 우선(Storyboard-First) 파이프라인**을 채택한다:
+
+| 단계 | 사용 모델 (fal.ai) | 생성 내용 | 소요 시간 | 예상 비용 (USD) |
+| --- | --- | --- | --- | --- |
+| **1단계 · 3가지 시안 비교** | LLM + **FLUX.1 Schnell** (`$0.003/장`)<br>*(고화질 옵션: FLUX.1 Dev `$0.025/장`)* | **A/B/C 서로 다른 3개 콘셉트**<br>각 시안별 대본 + 3컷 16:9 키프레임 이미지 (총 9장) | **약 5~10초** | **\$0.03** (약 40원)<br>*(Dev 시 \$0.23)* |
+| **2단계 · 선택 시안 최종 렌더링** | 한국어 TTS + **Kling 3.0 Standard I2V** (`$0.084/초`, `audio: false`) + FFmpeg | 사용자가 고른 **1개 시안**의 키프레임/학교 사진을 15·20·30초 영상으로 변환·합성 | **약 1.5~3분** | 15초 **\$1.26**<br>20초 **\$1.68**<br>30초 **\$2.52** |
+
+### 이 구조가 압도적으로 좋은 3가지 이유
+1. **50배 비용 절감 + 20배 속도**: 영상 3개(\$7.56, 8분) 대신 키프레임 스토리보드 3종(\$0.03~\$0.23, 8초)을 보고 고른 뒤 최종 렌더링은 딱 1번만 실행!
+2. **수정 자유도**: 시안을 고른 뒤 Kling 렌더링 전에 **대본 한두 줄 수정**하거나 **2번 컷 이미지를 내가 올린 충남도립대 실제 실습실 사진으로 교체** 가능!
+3. **품질·일관성 상승**: 확정된 키프레임 이미지를 Kling 3.0 **`image-to-video`** 에 그대로 투입하므로 Text-to-Video 대비 결과물 만족도와 씬 일관성이 대폭 높아지고, 검수 반려율이 크게 줄어듦.
 
 ---
 
-## 4. 모노레포 개발 가이드 (FastAPI + Next.js 16)
+## 3. 참고 문서(PDF · DOCX · HWP · HWPX) 경량 파싱 & AI 기획 질문
 
-### 4.1 백엔드(`backend/`) 핵심 규칙
-- `backend/app/pipeline/base.py`의 `StepInput` / `StepOutput` 계약을 12/4 확정하면, **B(AI)** 는 `pytest`로 `step1~step5`를 큐 없이 단독 개발하고 **A(백엔드)** 는 `worker/runner.py`(`SKIP LOCKED`)에 바로 연결 가능.
-- FastAPI `CORSMiddleware`에 `http://localhost:3000` + `allow_credentials=True` 설정.
-- FFmpeg 최종 출력 시 `-movflags +faststart -c:v libx264 -pix_fmt yuv420p -c:a aac` 고정으로 브라우저 스트리밍·탐색 호환성 보장.
+대학 입학처에는 이미 모집요강·학과 안내문(PDF/HWP/DOCX)이 존재한다. 별도 벡터 DB 없이 경량 순수 Python 파서로 문서 텍스트를 추출해 LLM 프롬프트 컨텍스트로 주입한다.
 
-### 4.2 프론트엔드(`frontend/`) 핵심 규칙
-- **스택**: Next.js 16 (App Router, TypeScript), Tailwind CSS v4, shadcn/ui, TanStack Query v5, React Hook Form + Zod, MSW.
-- **OpenAPI 타입 동기화**: 백엔드 기동 후 `./scripts/sync-openapi.ps1` 실행 → `frontend/src/lib/api/schema.d.ts` 자동 갱신.
-- **Presigned PUT 업로드**: `POST /api/v1/uploads/presign`으로 받은 `uploadUrl`에 `PUT` 시 `Authorization` 헤더를 반드시 제거해야 S3/MinIO 서명이 깨지지 않음.
-- **S05 5초 폴링**: `QUEUED`/`GENERATING`일 때만 `refetchInterval: 5000`, `refetchIntervalInBackground: false`.
-- **S06 플레이어 자막 싱크**: `<video crossOrigin="anonymous">` + WebVTT `<track>` + `onTimeUpdate`로 우측 자막 타임라인 자동 하이라이트 및 클릭 시 seek.
+- **백엔드 경량 파서 스택 (`backend/pyproject.toml` 추가)**:
+  - **PDF**: `pymupdf` (`fitz`) — 고속 메모리 스트림 텍스트 추출
+  - **DOCX**: `python-docx` — 문단 및 표 텍스트 추출
+  - **HWP / HWPX**: `syhwp` — 한컴오피스 설치 없이 순수 Python으로 구형 `.hwp` 및 신형 `.hwpx` 텍스트·표 추출
+  - **TXT / MD**: UTF-8 / CP949 디코딩
+- **AI 기획 질문(`POST /requests/{id}/clarify`) 설계 원칙**:
+  - 문서에서 추출한 핵심 팩트(원서접수 날짜, 장학 혜택, 면접 비율 등)를 먼저 요약해 보여줌.
+  - 질문은 **최대 3개, 객관식 칩 + 직접입력** 형태로 제한하고 **언제든 건너뛰기 가능**하게 하여 피로도 방지.
+
+---
+
+## 4. 한국어 TTS · 대체 모델 · AI 기본법 요약 (2026.12 검증)
+
+- **한국어 TTS (12/4 PoC 비교 확정)**:
+  - **Google Cloud TTS (Chirp 3: HD)**: **월 100만자 무료**, 초과 \$30/100만자 (가성비 1위, 대학 수시 운영량 기준 사실상 무료)
+  - **Naver Clova Voice**: 월 9만원(100만자) (한국어 대학·학과 고유명사 발음 최강)
+- **대체 영상 모델 (백업 어댑터)**: Wan 3.0(\$0.10~\$0.14/초), Hailuo 03(~\$0.13/초), Google Veo 3.1(\$0.15~\$0.40/초). OpenAI Sora 2는 서비스 종료.
+- **2026년 1월 시행 「AI 기본법」 제31조**: 대학 공식 홍보 영상의 신뢰도와 법적 안전성을 위해 FFmpeg 합성 시 `"AI 생성 영상"` 워터마크/엔딩 고지 기본 삽입(S08 설정으로 제어).

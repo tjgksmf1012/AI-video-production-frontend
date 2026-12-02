@@ -1,20 +1,39 @@
-export default async function EditRequestPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-bold text-slate-900">
-        S03. 콘텐츠 요청 수정 / 재제출 (#{id})
-      </h1>
-      <p className="text-sm text-slate-500">
-        임시저장(DRAFT) 이어쓰기 또는 반려(REJECTED) 건 이전 반려사유 확인 후 수정·재제출 (C3 구현)
-      </p>
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-sm text-slate-500">
-        TODO(C3): GET /api/v1/requests/{id} 조회 후 S03 공용 폼 재사용
+"use client";
+
+import Link from "next/link";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+
+import { RequestStudio } from "@/components/requests/request-studio";
+import { useAppStore } from "@/lib/mock-store";
+
+function EditRequestContent() {
+  const params = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
+  const { requests } = useAppStore();
+
+  const req = requests.find((r) => String(r.id) === params.id);
+  const stepParam = Number(searchParams.get("step"));
+  const initialStep: 1 | 2 | 3 = stepParam === 3 ? 3 : stepParam === 2 ? 2 : 1;
+
+  if (!req) {
+    return (
+      <div className="mx-auto max-w-md py-20 text-center text-sm">
+        <div className="font-bold">요청을 찾을 수 없어요.</div>
+        <Link href="/requests" className="mt-3 inline-block text-xs font-semibold text-[#0F3D75] underline">
+          목록으로 돌아가기
+        </Link>
       </div>
-    </div>
+    );
+  }
+
+  return <RequestStudio existing={req} initialStep={initialStep} />;
+}
+
+export default function EditRequestPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-xs text-[#525866]">불러오는 중…</div>}>
+      <EditRequestContent />
+    </Suspense>
   );
 }

@@ -15,6 +15,7 @@ class UserStatus(StrEnum):
 
 class RequestStatus(StrEnum):
     DRAFT = "DRAFT"
+    PROPOSAL_READY = "PROPOSAL_READY"
     QUEUED = "QUEUED"
     GENERATING = "GENERATING"
     REVIEW_PENDING = "REVIEW_PENDING"

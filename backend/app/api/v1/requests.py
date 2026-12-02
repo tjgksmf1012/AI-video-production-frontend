@@ -1,12 +1,18 @@
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 
 from app.models.enums import RequestStatus
 from app.schemas.common import MessageResponse, PaginatedResponse
 from app.schemas.request import (
+    ClarifyResponse,
     ContentRequestCreate,
     ContentRequestItem,
+    DocumentExtractResponse,
+    ProposalItem,
+    ProposalPatchRequest,
+    ProposalsGenerateRequest,
+    ProposalsGenerateResponse,
     RegenerateRequest,
     RequestPreviewResponse,
     RequestProgressResponse,
@@ -28,11 +34,54 @@ def list_requests(
     status_filter: RequestStatus | None = Query(default=None, alias="status"),
     q: str | None = None,
     mine_only: bool = False,
+    sort: Literal["latest", "publish_date", "status", "cost"] = "latest",
     page: int = Query(default=1, ge=1),
-    size: int = Query(default=20, ge=1, le=100),
+    size: Literal[10, 20, 50] = 20,
 ) -> PaginatedResponse[ContentRequestItem]:
-    """S04 요청 목록 (9개 상태 필터, 검색, 페이지네이션)"""
+    """S04 요청 목록 (10개 상태 필터, 검색, 정렬, 10/20/50개씩 보기)"""
     raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="TODO: A2 구현")
+
+
+@router.post("/{request_id}/documents", response_model=DocumentExtractResponse)
+def upload_reference_document(
+    request_id: int, file: UploadFile = File(...)
+) -> DocumentExtractResponse:
+    """S03 학교 참고 문서(PDF/DOCX/HWP/HWPX/TXT) 업로드 및 텍스트·핵심팩트 추출"""
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="TODO: A2/B2 구현")
+
+
+@router.delete("/{request_id}/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_reference_document(request_id: int, document_id: int) -> None:
+    """S03 첨부 참고 문서 삭제"""
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="TODO: A2 구현")
+
+
+@router.post("/{request_id}/clarify", response_model=ClarifyResponse)
+def generate_clarify_questions(request_id: int) -> ClarifyResponse:
+    """S03 주제·참고문서 기반 AI 기획 보충 질문 (최대 3문항 객관식 칩)"""
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="TODO: B2 구현")
+
+
+@router.post("/{request_id}/proposals", response_model=ProposalsGenerateResponse)
+def generate_proposals(
+    request_id: int, payload: ProposalsGenerateRequest
+) -> ProposalsGenerateResponse:
+    """S03 3가지 콘셉트 시안(A/B/C 대본 + FLUX 키프레임 이미지) 생성 (~$0.03~$0.23)"""
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="TODO: B2 구현")
+
+
+@router.patch("/{request_id}/proposals/{proposal_id}", response_model=ProposalItem)
+def update_proposal(
+    request_id: int, proposal_id: int, payload: ProposalPatchRequest
+) -> ProposalItem:
+    """S03 시안 선택 전 대본 미세 수정 및 특정 컷에 사용자 학교 사진 매핑"""
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="TODO: A2 구현")
+
+
+@router.post("/{request_id}/proposals/{proposal_id}/select", response_model=MessageResponse)
+def select_proposal(request_id: int, proposal_id: int) -> MessageResponse:
+    """S03 최종 시안 확정 -> QUEUED 전환 및 Kling 3.0 I2V 5단계 렌더링 시작"""
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="TODO: A3 구현")
 
 
 @router.get("/{request_id}", response_model=ContentRequestItem)

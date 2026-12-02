@@ -23,8 +23,69 @@ class PresignUploadResponse(BaseModel):
 class RequestAssetInput(BaseModel):
     file_url: str
     asset_role: AssetRole = AssetRole.I2V_REF
+    display_order: int = 0
+    mapped_scene_no: int | None = None
     mime_type: str
     size_bytes: int
+
+
+class DocumentExtractResponse(BaseModel):
+    id: int
+    file_name: str
+    extracted_char_count: int
+    facts: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class ClarifyQuestion(BaseModel):
+    id: str
+    question: str
+    chips: list[str]
+    allow_custom: bool = True
+
+
+class ClarifyResponse(BaseModel):
+    extracted_summary: str
+    questions: list[ClarifyQuestion]
+
+
+class ClarifyAnswer(BaseModel):
+    question_id: str
+    selected: list[str] = Field(default_factory=list)
+    custom_text: str | None = None
+
+
+class ProposalScene(BaseModel):
+    scene_no: int
+    target_sec: int
+    narration_ko: str
+    visual_prompt_en: str
+    keyframe_url: str
+    override_asset_id: int | None = None
+
+
+class ProposalItem(BaseModel):
+    id: int
+    variant_code: Literal["A", "B", "C"]
+    concept_name: str
+    tone: str
+    scenes: list[ProposalScene]
+    is_selected: bool = False
+    cost_usd: Decimal = Decimal("0")
+
+
+class ProposalsGenerateRequest(BaseModel):
+    clarify_answers: list[ClarifyAnswer] = Field(default_factory=list)
+    high_quality_keyframes: bool = False
+
+
+class ProposalsGenerateResponse(BaseModel):
+    request_status: RequestStatus = RequestStatus.PROPOSAL_READY
+    proposals: list[ProposalItem]
+    generation_cost_usd: Decimal
+
+
+class ProposalPatchRequest(BaseModel):
+    scenes: list[ProposalScene]
 
 
 class ContentRequestCreate(BaseModel):
@@ -37,7 +98,7 @@ class ContentRequestCreate(BaseModel):
     subtitle_style: str = "clean_white"
     show_ai_watermark: bool = True
     desired_publish_date: date | None = None
-    assets: list[RequestAssetInput] = Field(default_factory=list, max_length=3)
+    assets: list[RequestAssetInput] = Field(default_factory=list, max_length=6)
     submit: bool = False
 
 

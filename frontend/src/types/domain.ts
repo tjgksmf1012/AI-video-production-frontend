@@ -3,6 +3,7 @@ export type UserStatus = "ACTIVE" | "INACTIVE" | "LOCKED";
 
 export type RequestStatus =
   | "DRAFT"
+  | "PROPOSAL_READY"
   | "QUEUED"
   | "GENERATING"
   | "REVIEW_PENDING"
@@ -13,8 +14,10 @@ export type RequestStatus =
   | "CANCELED";
 
 export type PipelineStep = "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE" | "COMPOSE";
+export type StepStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
 export type ScriptMode = "AI" | "MANUAL";
 export type VideoDurationSec = 15 | 20 | 30;
+export type SubtitleStyleCode = "clean_white" | "highlight_yellow" | "navy_bar";
 
 export type RejectReasonCode =
   | "SCRIPT_ERROR"
@@ -25,25 +28,32 @@ export type RejectReasonCode =
 
 export const REQUEST_STATUS_META: Record<
   RequestStatus,
-  { label: string; badgeClass: string }
+  { label: string; dotColor: string; pulse?: boolean }
 > = {
-  DRAFT: { label: "임시저장", badgeClass: "bg-slate-100 text-slate-700" },
-  QUEUED: { label: "대기", badgeClass: "bg-sky-100 text-sky-800" },
-  GENERATING: { label: "생성중", badgeClass: "bg-indigo-100 text-indigo-800" },
-  REVIEW_PENDING: { label: "검수대기", badgeClass: "bg-amber-100 text-amber-800" },
-  REJECTED: { label: "반려", badgeClass: "bg-rose-100 text-rose-800" },
-  FAILED: { label: "생성실패", badgeClass: "bg-red-100 text-red-800" },
-  PUBLISH_PENDING: { label: "배포대기", badgeClass: "bg-teal-100 text-teal-800" },
-  PUBLISHED: { label: "배포완료", badgeClass: "bg-emerald-100 text-emerald-800" },
-  CANCELED: { label: "취소됨", badgeClass: "bg-zinc-100 text-zinc-600" },
+  DRAFT: { label: "임시저장", dotColor: "#6B7280" },
+  PROPOSAL_READY: { label: "시안 선택", dotColor: "#0F3D75" },
+  QUEUED: { label: "대기", dotColor: "#0284C7" },
+  GENERATING: { label: "만드는 중", dotColor: "#0F3D75", pulse: true },
+  REVIEW_PENDING: { label: "검수 대기", dotColor: "#B45309" },
+  REJECTED: { label: "수정 요청", dotColor: "#C81E1E" },
+  FAILED: { label: "생성 실패", dotColor: "#C81E1E" },
+  PUBLISH_PENDING: { label: "배포 대기", dotColor: "#0D9488" },
+  PUBLISHED: { label: "배포 완료", dotColor: "#157347" },
+  CANCELED: { label: "취소", dotColor: "#9CA3AF" },
 };
 
-export const PIPELINE_STEPS: { key: PipelineStep; label: string; description: string }[] = [
-  { key: "SCRIPT", label: "1. 대본·씬 생성", description: "LLM 대본 및 영문 비주얼 프롬프트" },
-  { key: "TTS", label: "2. 한국어 음성 합성", description: "씬별 TTS 합성 및 길이 측정" },
-  { key: "CLIPS", label: "3. AI 영상 클립", description: "fal.ai Kling 3.0 Standard 생성" },
-  { key: "SUBTITLE", label: "4. 자막 동기화", description: "음성 길이 기반 SRT/WebVTT 생성" },
-  { key: "COMPOSE", label: "5. 최종 합성", description: "FFmpeg 16:9 MP4 · AI 표기 삽입" },
+export const ROLE_LABEL: Record<UserRole, string> = {
+  REQUESTER: "요청자",
+  REVIEWER: "검수자",
+  ADMIN: "관리자",
+};
+
+export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }[] = [
+  { key: "SCRIPT", label: "1. 대본 작성", short: "대본" },
+  { key: "TTS", label: "2. 음성 합성", short: "음성" },
+  { key: "CLIPS", label: "3. 영상 클립", short: "클립" },
+  { key: "SUBTITLE", label: "4. 자막 정렬", short: "자막" },
+  { key: "COMPOSE", label: "5. 최종 합성", short: "합성" },
 ];
 
 export const SCRIPT_CHAR_LIMITS: Record<
@@ -55,6 +65,43 @@ export const SCRIPT_CHAR_LIMITS: Record<
   30: { recommendedMin: 135, recommendedMax: 175, hardMax: 200 },
 };
 
+export const TTS_VOICES = [
+  { code: "ko_female_bright", name: "서연 · 밝은 톤", freq: 523.25 },
+  { code: "ko_male_trust", name: "민준 · 차분한 톤", freq: 329.63 },
+  { code: "ko_female_anchor", name: "지우 · 아나운서 톤", freq: 440.0 },
+] as const;
+
+export const SUBTITLE_STYLES: { code: SubtitleStyleCode; label: string }[] = [
+  { code: "clean_white", label: "화이트" },
+  { code: "highlight_yellow", label: "옐로" },
+  { code: "navy_bar", label: "충남 블루" },
+];
+
+export const REJECT_REASONS: { code: RejectReasonCode; label: string }[] = [
+  { code: "SCRIPT_ERROR", label: "대본·정보 오류" },
+  { code: "VOICE_UNNATURAL", label: "음성·발음 어색" },
+  { code: "SUBTITLE_SYNC", label: "자막 오타·싱크" },
+  { code: "VIDEO_QUALITY", label: "영상 품질 미흡" },
+  { code: "OTHER", label: "기타" },
+];
+
+export const CNSU_DEPARTMENTS = [
+  "입학홍보처",
+  "컴퓨터공학과",
+  "자치행정학과",
+  "경찰행정학과",
+  "소방안전관리학과",
+  "건설안전방재학과",
+  "환경에너지학과",
+  "전기전자공학과",
+  "건축인테리어학과",
+  "토지행정학과",
+  "호텔조리제빵학과",
+  "뷰티코디네이션학과",
+  "작업치료학과",
+  "스마트농생명학과",
+] as const;
+
 export interface UserSummary {
   id: number;
   name: string;
@@ -62,4 +109,149 @@ export interface UserSummary {
   email: string;
   role: UserRole;
   status: UserStatus;
+  failedLoginCount: number;
+  lastLoginAt: string;
+}
+
+export interface RequestPhoto {
+  id: string;
+  name: string;
+  color: string;
+  dataUrl?: string;
+  role: "I2V_REF" | "ENDING_CARD";
+}
+
+export interface RequestDocument {
+  id: string;
+  name: string;
+  sizeLabel: string;
+  facts: string[];
+}
+
+export interface ProposalScene {
+  sceneNo: number;
+  label: string;
+  bg: string;
+  narrationKo: string;
+  photoId: string | null;
+}
+
+export interface ProposalVariant {
+  id: string;
+  code: "A" | "B" | "C";
+  name: string;
+  tone: string;
+  scenes: ProposalScene[];
+}
+
+export interface SubtitleCue {
+  index: number;
+  startSec: number;
+  endSec: number;
+  sceneLabel: string;
+  text: string;
+}
+
+export interface ReviewEntry {
+  id: string;
+  version: number;
+  reviewerName: string;
+  decision: "APPROVED" | "REJECTED" | "PARTIAL_REGEN";
+  reasonCode?: RejectReasonCode;
+  comment: string;
+  createdAt: string;
+}
+
+export interface StepState {
+  step: PipelineStep;
+  status: StepStatus;
+  attempts: number;
+  costUsd: number;
+  durationSec?: number;
+  log: string;
+  previewText?: string;
+  error?: string;
+}
+
+export interface ContentRequestItem {
+  id: number;
+  title: string;
+  dept: string;
+  requesterName: string;
+  requesterId: number;
+  purpose: string;
+  durationSec: VideoDurationSec;
+  scriptMode: ScriptMode;
+  scriptText: string;
+  ttsVoice: string;
+  subtitleStyle: SubtitleStyleCode;
+  showAiWatermark: boolean;
+  desiredPublishDate: string;
+  status: RequestStatus;
+  currentVersion: number;
+  totalCostUsd: number;
+  thumbColor: string;
+  createdAt: string;
+  updatedAt: string;
+  documents: RequestDocument[];
+  photos: RequestPhoto[];
+  proposals: ProposalVariant[];
+  selectedProposalId: string | null;
+  steps: StepState[];
+  cuesV1: SubtitleCue[];
+  cuesV2: SubtitleCue[];
+  reviews: ReviewEntry[];
+}
+
+export interface AdmissionSchedule {
+  id: number;
+  name: string;
+  baseDate: string;
+}
+
+export interface AutoTrigger {
+  id: number;
+  name: string;
+  scheduleId: number;
+  offsetDays: number;
+  durationSec: VideoDurationSec;
+  ttsVoice: string;
+  active: boolean;
+  lastTriggeredAt: string | null;
+}
+
+export interface PublicationRecord {
+  id: number;
+  requestId: number;
+  requestTitle: string;
+  dept: string;
+  channel: "HOMEPAGE" | "YOUTUBE" | "INSTAGRAM";
+  mode: "IMMEDIATE" | "SCHEDULED";
+  scheduledAt: string | null;
+  publishedAt: string | null;
+  status: "SCHEDULED" | "PUBLISHED" | "FAILED" | "CANCELED";
+  externalUrl: string | null;
+}
+
+export interface NotificationItem {
+  id: number;
+  message: string;
+  targetUrl: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface SystemPolicy {
+  costLimitUsd: number;
+  monthlyBudgetUsd: number;
+  aiWatermarkEnabled: boolean;
+  aiWatermarkText: string;
+}
+
+export interface AuditLogItem {
+  id: number;
+  actor: string;
+  action: string;
+  target: string;
+  createdAt: string;
 }

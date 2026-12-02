@@ -1,5 +1,5 @@
 from app.models.base import Base
-from app.models.content_request import ContentRequest, RequestAsset
+from app.models.content_request import ContentRequest, RequestAsset, RequestDocument, RequestProposal
 from app.models.job import GeneratedAsset, Job
 from app.models.publication import Publication
 from app.models.review import Review
@@ -12,6 +12,8 @@ __all__ = [
     "User",
     "ContentRequest",
     "RequestAsset",
+    "RequestDocument",
+    "RequestProposal",
     "Job",
     "GeneratedAsset",
     "Review",
