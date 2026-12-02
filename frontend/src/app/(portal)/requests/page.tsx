@@ -59,7 +59,9 @@ function RequestsPageInner() {
   const [trigVoice, setTrigVoice] = useState<string>("ko_female_bright");
 
   const updateParams = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(searchParams.toString());
+    const base =
+      typeof window !== "undefined" ? window.location.search : searchParams.toString();
+    const next = new URLSearchParams(base);
     for (const [k, v] of Object.entries(patch)) {
       if (!v || v === "ALL" || (k === "page" && v === "1") || (k === "tab" && v === "list")) {
         next.delete(k);
@@ -68,7 +70,12 @@ function RequestsPageInner() {
       }
     }
     const qs = next.toString();
-    router.replace(qs ? `/requests?${qs}` : "/requests", { scroll: false });
+    const nextUrl = qs ? `/requests?${qs}` : "/requests";
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", nextUrl);
+    } else {
+      router.replace(nextUrl, { scroll: false });
+    }
   };
 
   const filtered = useMemo(() => {

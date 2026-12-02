@@ -91,7 +91,9 @@ export function buildDefaultProposals(title: string, purpose: string): ProposalV
           sceneNo: 1,
           label: "캠퍼스 전경",
           bg: "#1B365D",
-          narrationKo: `충청남도가 설립한 공립대학, 충남도립대학교 ${title} 안내입니다.`,
+          narrationKo: `충청남도가 설립한 공립대학, 충남도립대학교 ${
+            title.trim().endsWith("안내") ? `${title.trim()}입니다.` : `${title.trim()} 안내입니다.`
+          }`,
           photoId: null,
         },
         {

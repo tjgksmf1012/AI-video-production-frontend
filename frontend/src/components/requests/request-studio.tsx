@@ -395,7 +395,7 @@ export function RequestStudio({
                   <button
                     type="button"
                     onClick={() => setStep(item.n)}
-                    className={`cursor-pointer rounded-md px-2.5 py-1 font-semibold transition ${
+                    className={`cursor-pointer rounded-md px-2.5 py-1 font-semibold ${
                       step === item.n
                         ? "bg-[#0F3D75] text-white"
                         : "text-[#525866] hover:bg-[#F0EFEA]"
