@@ -52,14 +52,14 @@ export default function AdminSettingsPage() {
 
   if (currentUser?.role !== "ADMIN") {
     return (
-      <div className="surface-panel mx-auto max-w-md space-y-3 p-10 text-center">
-        <div className="text-base font-bold">관리자 전용 화면이에요</div>
-        <p className="text-xs text-[#525866]">
+      <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
+        <div className="text-lg font-bold">관리자 전용 화면이에요</div>
+        <p className="text-sm text-[#525965]">
           우측 상단 프로필 메뉴에서 관리자 역할로 전환하거나 홈으로 이동해 주세요.
         </p>
         <Link
           href="/"
-          className="inline-block rounded-md bg-[#0F3D75] px-4 py-2 text-xs font-semibold text-white"
+          className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white"
         >
           홈으로
         </Link>
@@ -88,12 +88,12 @@ export default function AdminSettingsPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Header & Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-3">
-        <div className="flex items-center gap-5">
-          <h1 className="text-lg font-bold tracking-tight">시스템 설정</h1>
-          <div className="flex items-center gap-4 text-xs font-semibold">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
+        <div className="flex items-center gap-6">
+          <h1 className="text-2xl font-bold tracking-tight text-[#111418]">시스템 설정</h1>
+          <div className="flex items-center gap-5 text-sm font-semibold">
             {(
               [
                 { id: "users", label: `사용자 (${users.length})` },
@@ -108,7 +108,7 @@ export default function AdminSettingsPage() {
                 className={`cursor-pointer pb-1 ${
                   tab === t.id
                     ? "border-b-2 border-[#0F3D75] text-[#0F3D75]"
-                    : "text-[#525866] hover:text-[#111315]"
+                    : "text-[#525965] hover:text-[#111418]"
                 }`}
               >
                 {t.label}
@@ -121,9 +121,9 @@ export default function AdminSettingsPage() {
           <button
             type="button"
             onClick={() => setUserModal(true)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#0F3D75] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
+            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-4 w-4" />
             사용자 추가
           </button>
         )}
@@ -132,30 +132,30 @@ export default function AdminSettingsPage() {
       {/* TAB 1: USERS (Unlock + Password Reset!) */}
       {tab === "users" && (
         <div className="surface-panel overflow-x-auto">
-          <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[740px] border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b hairline bg-[#FAFAF8] text-[#525866]">
-                <th className="p-3 font-semibold">이름 · 부서</th>
-                <th className="p-3 font-semibold">이메일</th>
-                <th className="p-3 font-semibold">역할</th>
-                <th className="p-3 font-semibold">상태</th>
-                <th className="p-3 font-semibold">최근 로그인</th>
-                <th className="p-3 text-right font-semibold">관리</th>
+              <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
+                <th className="px-4 py-3.5 font-semibold">이름 · 부서</th>
+                <th className="px-4 py-3.5 font-semibold">이메일</th>
+                <th className="px-4 py-3.5 font-semibold">역할</th>
+                <th className="px-4 py-3.5 font-semibold">상태</th>
+                <th className="px-4 py-3.5 font-semibold">최근 로그인</th>
+                <th className="px-4 py-3.5 text-right font-semibold">관리</th>
               </tr>
             </thead>
             <tbody className="divide-y hairline">
               {users.map((u) => (
-                <tr key={u.id} className="hover:bg-[#F7F7F5]">
-                  <td className="p-3">
-                    <div className="font-semibold text-[#111315]">{u.name}</div>
-                    <div className="text-[11px] text-[#525866]">{u.dept}</div>
+                <tr key={u.id} className="hover:bg-[#FAF9F7]">
+                  <td className="px-4 py-3.5">
+                    <div className="font-semibold text-[#111418]">{u.name}</div>
+                    <div className="text-xs text-[#525965]">{u.dept}</div>
                   </td>
-                  <td className="p-3 text-[#525866]">{u.email}</td>
-                  <td className="p-3 font-semibold">{ROLE_LABEL[u.role]}</td>
-                  <td className="p-3">
+                  <td className="px-4 py-3.5 text-[13px] text-[#525965]">{u.email}</td>
+                  <td className="px-4 py-3.5 text-[13px] font-semibold">{ROLE_LABEL[u.role]}</td>
+                  <td className="px-4 py-3.5 text-[13px]">
                     <span className="inline-flex items-center gap-1.5 font-semibold">
                       <span
-                        className="h-1.5 w-1.5 rounded-full"
+                        className="h-2 w-2 rounded-full"
                         style={{
                           backgroundColor:
                             u.status === "ACTIVE"
@@ -172,32 +172,32 @@ export default function AdminSettingsPage() {
                           : "비활성"}
                     </span>
                   </td>
-                  <td className="tnum p-3 text-[#525866]">{u.lastLoginAt}</td>
-                  <td className="p-3 text-right">
-                    <div className="inline-flex items-center gap-2">
+                  <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">{u.lastLoginAt}</td>
+                  <td className="px-4 py-3.5 text-right text-[13px]">
+                    <div className="inline-flex items-center gap-2.5">
                       {u.status === "LOCKED" && (
                         <button
                           type="button"
                           onClick={() => unlockUser(u.id)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#0F3D75] px-2 py-1 font-semibold text-white"
+                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-2.5 font-semibold text-white"
                         >
-                          <LockOpen className="h-3 w-3" />
+                          <LockOpen className="h-3.5 w-3.5" />
                           잠금 해제
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => resetUserPassword(u.id)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded border hairline-strong bg-white px-2 py-1 font-semibold hover:bg-[#F0EFEA]"
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 font-semibold hover:bg-[#ECEBE5]"
                       >
-                        <KeyRound className="h-3 w-3" />
+                        <KeyRound className="h-3.5 w-3.5" />
                         초기화
                       </button>
                       {u.id !== currentUser.id && u.status !== "LOCKED" && (
                         <button
                           type="button"
                           onClick={() => toggleUserActive(u.id)}
-                          className="cursor-pointer text-[#525866] hover:text-[#C81E1E]"
+                          className="cursor-pointer font-medium text-[#525965] hover:text-[#C81E1E]"
                         >
                           {u.status === "ACTIVE" ? "비활성" : "활성"}
                         </button>
@@ -213,49 +213,49 @@ export default function AdminSettingsPage() {
 
       {/* TAB 2: ADMISSION SCHEDULES */}
       {tab === "schedules" && (
-        <div className="space-y-4">
-          <form onSubmit={handleCreateSchedule} className="surface-panel flex flex-wrap gap-2 p-4 text-xs">
+        <div className="space-y-5">
+          <form onSubmit={handleCreateSchedule} className="surface-panel flex flex-wrap gap-3 p-5 text-sm">
             <input
               required
               value={scName}
               onChange={(e) => setScName(e.target.value)}
               placeholder="일정명 (예: 2027 정시 추가모집)"
-              className="min-w-[220px] flex-1 rounded-md border hairline-strong px-3 py-2 outline-none focus:border-[#0F3D75]"
+              className="h-10 min-w-[240px] flex-1 rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
             />
             <input
               required
               type="date"
               value={scDate}
               onChange={(e) => setScDate(e.target.value)}
-              className="tnum rounded-md border hairline-strong px-3 py-2 outline-none"
+              className="tnum h-10 rounded-lg border hairline-strong px-3.5 outline-none"
             />
             <button
               type="submit"
-              className="cursor-pointer rounded-md bg-[#0F3D75] px-4 py-2 font-semibold text-white hover:bg-[#0A2E5C]"
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
             >
               등록
             </button>
           </form>
 
           <div className="surface-panel overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b hairline bg-[#FAFAF8] text-[#525866]">
-                  <th className="p-3 font-semibold">일정명</th>
-                  <th className="p-3 font-semibold">기준일자</th>
-                  <th className="p-3 font-semibold">연결 규칙</th>
-                  <th className="p-3 text-right font-semibold">삭제</th>
+                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
+                  <th className="px-4 py-3.5 font-semibold">일정명</th>
+                  <th className="px-4 py-3.5 font-semibold">기준일자</th>
+                  <th className="px-4 py-3.5 font-semibold">연결 규칙</th>
+                  <th className="px-4 py-3.5 text-right font-semibold">삭제</th>
                 </tr>
               </thead>
               <tbody className="divide-y hairline">
                 {schedules.map((sc) => {
                   const linked = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
                   return (
-                    <tr key={sc.id} className="hover:bg-[#F7F7F5]">
-                      <td className="p-3 font-semibold text-[#111315]">{sc.name}</td>
-                      <td className="tnum p-3 text-[#525866]">{sc.baseDate}</td>
-                      <td className="tnum p-3 text-[#525866]">{linked}건 활성</td>
-                      <td className="p-3 text-right">
+                    <tr key={sc.id} className="hover:bg-[#FAF9F7]">
+                      <td className="px-4 py-3.5 font-semibold text-[#111418]">{sc.name}</td>
+                      <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">{sc.baseDate}</td>
+                      <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">{linked}건 활성</td>
+                      <td className="px-4 py-3.5 text-right text-[13px]">
                         <button
                           type="button"
                           onClick={() => deleteSchedule(sc.id)}
@@ -275,17 +275,17 @@ export default function AdminSettingsPage() {
 
       {/* TAB 3: POLICY, COST GUARDRAIL, PERMISSIONS & AUDIT LOGS */}
       {tab === "policy" && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-6">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="space-y-5 lg:col-span-6">
             {/* Monthly Cost Bar */}
-            <div className="surface-panel space-y-2.5 p-5 text-xs">
+            <div className="surface-panel space-y-3 p-6 text-sm">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-bold">이번 달 AI 비용</span>
-                <span className="tnum font-bold text-[#0F3D75]">
+                <span className="text-base font-bold text-[#111418]">이번 달 AI 비용</span>
+                <span className="tnum text-base font-bold text-[#0F3D75]">
                   ${totalSpent.toFixed(2)} / ${policy.monthlyBudgetUsd}
                 </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[#ECEBE6]">
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#ECEBE5]">
                 <div
                   className="h-full rounded-full bg-[#0F3D75]"
                   style={{ width: `${budgetPct}%` }}
@@ -304,13 +304,13 @@ export default function AdminSettingsPage() {
                   aiWatermarkText: wmText,
                 });
               }}
-              className="surface-panel space-y-4 p-5 text-xs"
+              className="surface-panel space-y-5 p-6 text-sm"
             >
-              <div className="text-sm font-bold">비용 · AI 표기 정책</div>
+              <div className="text-base font-bold text-[#111418]">비용 · AI 표기 정책</div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 flex items-center gap-1 font-semibold text-[#525866]">
+                  <label className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-[#525965]">
                     <span>요청당 상한 ($)</span>
                     <InfoTip text="재생성·재시도 포함 1건당 누적 비용이 이 금액을 넘으면 추가 실행을 차단합니다." />
                   </label>
@@ -321,11 +321,11 @@ export default function AdminSettingsPage() {
                     max={50}
                     value={costLimit}
                     onChange={(e) => setCostLimit(Number(e.target.value))}
-                    className="tnum w-full rounded-md border hairline-strong px-3 py-2 outline-none"
+                    className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-semibold text-[#525866]">월 예산 ($)</label>
+                  <label className="mb-1.5 block text-[13px] font-semibold text-[#525965]">월 예산 ($)</label>
                   <input
                     type="number"
                     step="10"
@@ -333,56 +333,57 @@ export default function AdminSettingsPage() {
                     max={2000}
                     value={monthlyBudget}
                     onChange={(e) => setMonthlyBudget(Number(e.target.value))}
-                    className="tnum w-full rounded-md border hairline-strong px-3 py-2 outline-none"
+                    className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
                   />
                 </div>
               </div>
 
-              <div className="space-y-2 border-t hairline pt-3">
+              <div className="space-y-3 border-t hairline pt-4">
                 <label className="flex cursor-pointer items-center justify-between font-semibold">
                   <span>AI 기본법 표기 기본 적용</span>
                   <input
                     type="checkbox"
                     checked={wmEnabled}
                     onChange={(e) => setWmEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-[#0F3D75]"
                   />
                 </label>
                 <input
                   value={wmText}
                   onChange={(e) => setWmText(e.target.value)}
-                  className="w-full rounded-md border hairline-strong px-3 py-2 outline-none"
+                  className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
                 />
               </div>
 
               <button
                 type="submit"
-                className="cursor-pointer rounded-md bg-[#0F3D75] px-4 py-2 font-semibold text-white hover:bg-[#0A2E5C]"
+                className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
               >
                 정책 저장
               </button>
             </form>
           </div>
 
-          <div className="space-y-4 lg:col-span-6">
+          <div className="space-y-5 lg:col-span-6">
             {/* Permission Matrix */}
-            <div className="surface-panel p-5 text-xs">
-              <div className="mb-3 text-sm font-bold">역할별 권한</div>
+            <div className="surface-panel p-6 text-sm">
+              <div className="mb-4 text-base font-bold text-[#111418]">역할별 권한</div>
               <table className="w-full border-collapse text-left">
                 <thead>
-                  <tr className="border-b hairline text-[#525866]">
-                    <th className="py-2 font-semibold">기능</th>
-                    <th className="py-2 text-center font-semibold">요청자</th>
-                    <th className="py-2 text-center font-semibold">검수자</th>
-                    <th className="py-2 text-center font-semibold">관리자</th>
+                  <tr className="border-b hairline text-[13px] text-[#525965]">
+                    <th className="py-2.5 font-semibold">기능</th>
+                    <th className="py-2.5 text-center font-semibold">요청자</th>
+                    <th className="py-2.5 text-center font-semibold">검수자</th>
+                    <th className="py-2.5 text-center font-semibold">관리자</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y hairline">
+                <tbody className="divide-y hairline text-[13px]">
                   {PERMISSION_ROWS.map((row) => (
                     <tr key={row.feature}>
-                      <td className="py-2">{row.feature}</td>
-                      <td className="py-2 text-center">{row.REQUESTER ? "●" : "—"}</td>
-                      <td className="py-2 text-center">{row.REVIEWER ? "●" : "—"}</td>
-                      <td className="py-2 text-center text-[#0F3D75]">{row.ADMIN ? "●" : "—"}</td>
+                      <td className="py-2.5 font-medium text-[#111418]">{row.feature}</td>
+                      <td className="py-2.5 text-center">{row.REQUESTER ? "●" : "—"}</td>
+                      <td className="py-2.5 text-center">{row.REVIEWER ? "●" : "—"}</td>
+                      <td className="py-2.5 text-center text-[#0F3D75]">{row.ADMIN ? "●" : "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -390,16 +391,16 @@ export default function AdminSettingsPage() {
             </div>
 
             {/* Audit Logs */}
-            <div className="surface-panel p-5 text-xs">
-              <div className="mb-3 text-sm font-bold">변경 이력</div>
-              <div className="divide-y hairline">
+            <div className="surface-panel p-6 text-sm">
+              <div className="mb-4 text-base font-bold text-[#111418]">변경 이력</div>
+              <div className="divide-y hairline text-[13px]">
                 {audits.slice(0, 6).map((a) => (
-                  <div key={a.id} className="flex items-center justify-between py-2">
+                  <div key={a.id} className="flex items-center justify-between py-2.5">
                     <div>
-                      <span className="font-semibold">{a.action}</span>
-                      <span className="ml-1.5 text-[#525866]">· {a.target}</span>
+                      <span className="font-semibold text-[#111418]">{a.action}</span>
+                      <span className="ml-1.5 text-[#525965]">· {a.target}</span>
                     </div>
-                    <span className="tnum text-[11px] text-[#525866]">
+                    <span className="tnum text-xs text-[#525965]">
                       {a.actor} · {a.createdAt}
                     </span>
                   </div>
@@ -419,20 +420,20 @@ export default function AdminSettingsPage() {
           <form
             onSubmit={handleCreateUser}
             onClick={(e) => e.stopPropagation()}
-            className="surface-panel w-full max-w-sm space-y-3.5 p-6 text-xs shadow-2xl"
+            className="surface-panel w-full max-w-md space-y-4 p-6 text-sm shadow-2xl"
           >
-            <h3 className="text-base font-bold">사용자 추가</h3>
+            <h3 className="text-lg font-bold">사용자 추가</h3>
             <input
               required
               value={uName}
               onChange={(e) => setUName(e.target.value)}
               placeholder="이름"
-              className="w-full rounded-md border hairline-strong px-3 py-2 outline-none"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
             />
             <select
               value={uDept}
               onChange={(e) => setUDept(e.target.value)}
-              className="w-full rounded-md border hairline-strong px-3 py-2 outline-none"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none"
             >
               {CNSU_DEPARTMENTS.map((d) => (
                 <option key={d} value={d}>
@@ -446,12 +447,12 @@ export default function AdminSettingsPage() {
               value={uEmail}
               onChange={(e) => setUEmail(e.target.value)}
               placeholder="이메일 (name@cnsu.ac.kr)"
-              className="w-full rounded-md border hairline-strong px-3 py-2 outline-none"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
             />
             <select
               value={uRole}
               onChange={(e) => setURole(e.target.value as UserRole)}
-              className="w-full rounded-md border hairline-strong px-3 py-2 outline-none"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none"
             >
               <option value="REQUESTER">요청자</option>
               <option value="REVIEWER">검수자</option>
@@ -461,13 +462,13 @@ export default function AdminSettingsPage() {
               <button
                 type="button"
                 onClick={() => setUserModal(false)}
-                className="cursor-pointer rounded-md border hairline-strong px-3 py-1.5 font-semibold"
+                className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
               >
                 취소
               </button>
               <button
                 type="submit"
-                className="cursor-pointer rounded-md bg-[#0F3D75] px-4 py-1.5 font-semibold text-white"
+                className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white"
               >
                 추가
               </button>

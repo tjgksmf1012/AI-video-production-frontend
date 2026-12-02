@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { InfoTip } from "@/components/ui/info-tip";
+import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import { buildDefaultProposals, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview } from "@/lib/utils/audio-preview";
 import {
@@ -369,20 +370,20 @@ export function RequestStudio({
   const lastRejection = existing?.reviews.find((r) => r.decision === "REJECTED");
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5]">
+    <div className="min-h-screen bg-[#F3F3EF]">
       {/* Focus Mode Header */}
-      <header className="sticky top-0 z-30 border-b hairline bg-white">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="flex items-center gap-4">
+      <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-6 lg:px-10">
+          <div className="flex items-center gap-5">
             <Link
               href="/requests"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#525866] hover:text-[#111315]"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#525965] hover:text-[#111418]"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft className="h-4 w-4" />
               <span>나가기</span>
             </Link>
             <span className="text-slate-300">|</span>
-            <div className="flex items-center gap-1 text-xs">
+            <div className="flex items-center gap-1.5 text-[13px]">
               {(
                 [
                   { n: 1, label: "1. 입력" },
@@ -390,15 +391,15 @@ export function RequestStudio({
                   { n: 3, label: "3. 시안 선택" },
                 ] as const
               ).map((item, i) => (
-                <div key={item.n} className="flex items-center gap-1">
+                <div key={item.n} className="flex items-center gap-1.5">
                   {i > 0 && <span className="text-slate-300">›</span>}
                   <button
                     type="button"
                     onClick={() => setStep(item.n)}
-                    className={`cursor-pointer rounded-md px-2.5 py-1 font-semibold ${
+                    className={`cursor-pointer rounded-lg px-3 py-1.5 font-semibold ${
                       step === item.n
                         ? "bg-[#0F3D75] text-white"
-                        : "text-[#525866] hover:bg-[#F0EFEA]"
+                        : "text-[#525965] hover:bg-[#ECEBE5]"
                     }`}
                   >
                     {item.label}
@@ -408,11 +409,11 @@ export function RequestStudio({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex items-center gap-2.5 text-[13px]">
             <button
               type="button"
               onClick={handleSaveDraft}
-              className="cursor-pointer rounded-md border hairline-strong bg-white px-3 py-1.5 font-semibold hover:bg-[#F0EFEA]"
+              className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-4 font-semibold hover:bg-[#ECEBE5]"
             >
               임시저장
             </button>
@@ -421,7 +422,7 @@ export function RequestStudio({
                 type="button"
                 disabled={submitting}
                 onClick={handleFinalSubmit}
-                className="cursor-pointer rounded-md bg-[#0F3D75] px-4 py-1.5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50"
+                className="h-9 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50"
               >
                 {submitting ? "요청 중…" : `영상 만들기 ($${estVideoCost.toFixed(2)})`}
               </button>
@@ -430,27 +431,27 @@ export function RequestStudio({
         </div>
       </header>
 
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      <div className="mx-auto max-w-[1440px] px-6 py-8 lg:px-10">
         {/* Rejection Feedback Banner (only on REJECTED edit) */}
         {existing?.status === "REJECTED" && lastRejection && (
-          <div className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-[#991B1B]">
+          <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-5 py-3.5 text-sm text-[#991B1B]">
             <span className="font-bold">수정 요청 사유:</span> {lastRejection.comment}
           </div>
         )}
 
         {/* STEP 1: ULTRA-CLEAN INPUT */}
         {step === 1 && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-7 lg:grid-cols-12">
             {/* Left Main Document Canvas */}
-            <div className="surface-panel space-y-6 p-6 lg:col-span-8">
+            <div className="surface-panel space-y-7 p-7 lg:col-span-8">
               {/* Quick CNSU Department Presets */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {CNSU_PRESETS.map((p, i) => (
                   <button
                     key={p.label}
                     type="button"
                     onClick={() => applyPreset(i)}
-                    className="cursor-pointer rounded-md border hairline-strong bg-[#F7F7F5] px-2.5 py-1 text-xs font-semibold text-[#111315] transition hover:border-[#0F3D75] hover:text-[#0F3D75]"
+                    className="cursor-pointer rounded-lg border hairline-strong bg-[#FAF9F7] px-3 py-1.5 text-[13px] font-semibold text-[#111418] transition hover:border-[#0F3D75] hover:bg-white hover:text-[#0F3D75]"
                   >
                     {p.label}
                   </button>
@@ -458,8 +459,8 @@ export function RequestStudio({
               </div>
 
               {/* Title + Dept + Purpose */}
-              <div className="space-y-3">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="space-y-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <input
                     value={title}
                     onChange={(e) => {
@@ -467,7 +468,7 @@ export function RequestStudio({
                       markDirty();
                     }}
                     placeholder="영상 제목"
-                    className="flex-1 border-b hairline-strong pb-1.5 text-xl font-bold tracking-tight text-[#111315] outline-none focus:border-[#0F3D75]"
+                    className="flex-1 border-b hairline-strong pb-2 text-2xl font-bold tracking-tight text-[#111418] outline-none focus:border-[#0F3D75]"
                   />
                   <select
                     value={dept}
@@ -476,7 +477,7 @@ export function RequestStudio({
                       markDirty();
                     }}
                     aria-label="학과·부서"
-                    className="rounded-md border hairline-strong bg-[#F7F7F5] px-2.5 py-1.5 text-xs font-semibold outline-none"
+                    className="h-10 rounded-lg border hairline-strong bg-[#FAF9F7] px-3 text-sm font-semibold outline-none focus:border-[#0F3D75]"
                   >
                     {CNSU_DEPARTMENTS.map((d) => (
                       <option key={d} value={d}>
@@ -494,21 +495,21 @@ export function RequestStudio({
                     markDirty();
                   }}
                   placeholder="어떤 내용을 담고 싶은지 한두 줄로 적어주세요"
-                  className="w-full resize-none rounded-lg border hairline bg-[#F7F7F5] p-3.5 text-sm outline-none focus:border-[#0F3D75] focus:bg-white"
+                  className="w-full resize-none rounded-lg border hairline bg-[#FAF9F7] p-4 text-[15px] leading-relaxed outline-none focus:border-[#0F3D75] focus:bg-white"
                 />
               </div>
 
               {/* Script Mode Toggle (Compact!) */}
-              <div className="space-y-2.5 border-t hairline pt-5">
+              <div className="space-y-3 border-t hairline pt-6">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold">대본</span>
-                    <div className="inline-flex rounded-md bg-[#F0EFEA] p-0.5 text-xs">
+                  <div className="flex items-center gap-3">
+                    <span className="text-[15px] font-bold text-[#111418]">대본</span>
+                    <div className="inline-flex rounded-lg bg-[#ECEBE5] p-1 text-[13px]">
                       <button
                         type="button"
                         onClick={() => setScriptMode("AI")}
-                        className={`cursor-pointer rounded px-2.5 py-0.5 font-semibold ${
-                          scriptMode === "AI" ? "bg-white text-[#111315]" : "text-[#525866]"
+                        className={`cursor-pointer rounded-md px-3 py-1 font-semibold ${
+                          scriptMode === "AI" ? "bg-white text-[#111418] shadow-xs" : "text-[#525965]"
                         }`}
                       >
                         AI 작성
@@ -516,8 +517,8 @@ export function RequestStudio({
                       <button
                         type="button"
                         onClick={() => setScriptMode("MANUAL")}
-                        className={`cursor-pointer rounded px-2.5 py-0.5 font-semibold ${
-                          scriptMode === "MANUAL" ? "bg-white text-[#111315]" : "text-[#525866]"
+                        className={`cursor-pointer rounded-md px-3 py-1 font-semibold ${
+                          scriptMode === "MANUAL" ? "bg-white text-[#111418] shadow-xs" : "text-[#525965]"
                         }`}
                       >
                         직접 입력
@@ -526,7 +527,7 @@ export function RequestStudio({
                   </div>
                   {scriptMode === "MANUAL" && (
                     <span
-                      className={`tnum text-xs font-semibold ${
+                      className={`tnum text-[13px] font-semibold ${
                         charLen > limits.hardMax
                           ? "text-[#C81E1E]"
                           : charLen >= limits.recommendedMin
@@ -540,7 +541,7 @@ export function RequestStudio({
                 </div>
 
                 {scriptMode === "MANUAL" && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <textarea
                       rows={3}
                       value={scriptText}
@@ -549,9 +550,9 @@ export function RequestStudio({
                         markDirty();
                       }}
                       placeholder={`${durationSec}초 기준 권장 ${limits.recommendedMin}~${limits.recommendedMax}자`}
-                      className="w-full resize-none rounded-lg border hairline bg-[#F7F7F5] p-3.5 text-sm outline-none focus:border-[#0F3D75] focus:bg-white"
+                      className="w-full resize-none rounded-lg border hairline bg-[#FAF9F7] p-4 text-[15px] leading-relaxed outline-none focus:border-[#0F3D75] focus:bg-white"
                     />
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#ECEBE6]">
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#ECEBE5]">
                       <div
                         className="h-full rounded-full transition-all"
                         style={{
@@ -570,22 +571,22 @@ export function RequestStudio({
               </div>
 
               {/* Decluttered Attachments: 참고 문서 (i) & 사진 (i) */}
-              <div className="grid grid-cols-1 gap-6 border-t hairline pt-5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-7 border-t hairline pt-6 sm:grid-cols-2">
                 {/* Reference Documents */}
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
-                      <FileText className="h-3.5 w-3.5 text-[#525866]" />
-                      <span className="text-sm font-bold">참고 문서</span>
-                      <span className="tnum text-xs text-[#525866]">{documents.length}/3</span>
+                      <FileText className="h-4 w-4 text-[#525965]" />
+                      <span className="text-[15px] font-bold text-[#111418]">참고 문서</span>
+                      <span className="tnum text-[13px] text-[#525965]">{documents.length}/3</span>
                       <InfoTip text="모집요강·학과 안내서를 올리면 날짜·장학금·전형비율을 자동 추출해 대본에 반영합니다. (PDF·DOCX·HWP·HWPX·TXT, 15MB 이하)" />
                     </div>
                     <button
                       type="button"
                       onClick={() => docInputRef.current?.click()}
-                      className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#0F3D75] hover:underline"
+                      className="inline-flex cursor-pointer items-center gap-1 text-[13px] font-semibold text-[#0F3D75] hover:underline"
                     >
-                      <Upload className="h-3 w-3" />
+                      <Upload className="h-3.5 w-3.5" />
                       <span>추가</span>
                     </button>
                     <input
@@ -600,15 +601,15 @@ export function RequestStudio({
                     />
                   </div>
 
-                  <div className="space-y-1.5 text-xs">
+                  <div className="space-y-2 text-[13px]">
                     {documents.map((d) => (
                       <div
                         key={d.id}
-                        className="flex items-center justify-between gap-2 rounded-md border hairline bg-[#F7F7F5] px-3 py-2"
+                        className="flex items-center justify-between gap-2 rounded-lg border hairline bg-[#FAF9F7] px-3.5 py-2.5"
                       >
                         <div className="min-w-0">
-                          <div className="truncate font-semibold">{d.name}</div>
-                          <div className="text-[11px] text-[#157347]">
+                          <div className="truncate font-semibold text-[#111418]">{d.name}</div>
+                          <div className="text-xs text-[#157347]">
                             핵심 정보 {d.facts.length}건 추출
                           </div>
                         </div>
@@ -618,9 +619,9 @@ export function RequestStudio({
                             setDocuments((prev) => prev.filter((item) => item.id !== d.id))
                           }
                           aria-label="문서 삭제"
-                          className="cursor-pointer text-[#525866] hover:text-[#C81E1E]"
+                          className="cursor-pointer p-1 text-[#525965] hover:text-[#C81E1E]"
                         >
-                          <X className="h-3.5 w-3.5" />
+                          <X className="h-4 w-4" />
                         </button>
                       </div>
                     ))}
@@ -628,7 +629,7 @@ export function RequestStudio({
                       <button
                         type="button"
                         onClick={() => docInputRef.current?.click()}
-                        className="w-full cursor-pointer rounded-md border border-dashed hairline-strong py-4 text-xs text-[#525866] hover:bg-[#F7F7F5]"
+                        className="w-full cursor-pointer rounded-lg border border-dashed hairline-strong py-5 text-[13px] font-medium text-[#525965] hover:bg-[#FAF9F7]"
                       >
                         + 문서 올리기
                       </button>
@@ -637,19 +638,19 @@ export function RequestStudio({
                 </div>
 
                 {/* School Photos (up to 6 + reorder + lightbox) */}
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
-                      <ImageIcon className="h-3.5 w-3.5 text-[#525866]" />
-                      <span className="text-sm font-bold">사진</span>
-                      <span className="tnum text-xs text-[#525866]">{photos.length}/6</span>
+                      <ImageIcon className="h-4 w-4 text-[#525965]" />
+                      <span className="text-[15px] font-bold text-[#111418]">사진</span>
+                      <span className="tnum text-[13px] text-[#525965]">{photos.length}/6</span>
                       <InfoTip text="실제 캠퍼스·실습실·로고 사진을 최대 6장 올릴 수 있어요. 3단계 시안 선택에서 원하는 장면에 직접 배치할 수 있습니다. (JPG·PNG·WebP, 10MB 이하)" />
                     </div>
-                    <div className="flex items-center gap-2 text-xs">
+                    <div className="flex items-center gap-2.5 text-[13px]">
                       <button
                         type="button"
                         onClick={addSamplePhoto}
-                        className="cursor-pointer font-medium text-[#525866] hover:text-[#111315]"
+                        className="cursor-pointer font-medium text-[#525965] hover:text-[#111418]"
                       >
                         샘플
                       </button>
@@ -658,7 +659,7 @@ export function RequestStudio({
                         onClick={() => photoInputRef.current?.click()}
                         className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#0F3D75] hover:underline"
                       >
-                        <Upload className="h-3 w-3" />
+                        <Upload className="h-3.5 w-3.5" />
                         <span>추가</span>
                       </button>
                     </div>
@@ -675,23 +676,25 @@ export function RequestStudio({
                     />
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-2.5">
                     {photos.map((p, idx) => (
                       <div
                         key={p.id}
                         onClick={() => setLightboxPhoto(p)}
-                        className="group relative aspect-video cursor-pointer overflow-hidden rounded-md border hairline"
+                        className="group relative aspect-video cursor-pointer overflow-hidden rounded-lg border hairline"
                         style={{ backgroundColor: p.color }}
                       >
-                        {p.dataUrl && (
+                        {p.dataUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={p.dataUrl}
                             alt={p.name}
                             className="h-full w-full object-cover"
                           />
+                        ) : (
+                          <VideoThumbnail seed={idx + 1} baseColor={p.color} durationSec={durationSec} compact />
                         )}
-                        <div className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1.5 py-0.5 text-[10px] text-white">
+                        <div className="absolute inset-x-0 bottom-0 truncate bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
                           {idx + 1}. {p.name}
                         </div>
                         <div
@@ -703,9 +706,9 @@ export function RequestStudio({
                               type="button"
                               onClick={() => movePhoto(idx, -1)}
                               aria-label="앞으로"
-                              className="flex h-4 w-4 cursor-pointer items-center justify-center rounded bg-black/65 text-white"
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-black/70 text-white"
                             >
-                              <ChevronLeft className="h-3 w-3" />
+                              <ChevronLeft className="h-3.5 w-3.5" />
                             </button>
                           )}
                           {idx < photos.length - 1 && (
@@ -713,9 +716,9 @@ export function RequestStudio({
                               type="button"
                               onClick={() => movePhoto(idx, 1)}
                               aria-label="뒤로"
-                              className="flex h-4 w-4 cursor-pointer items-center justify-center rounded bg-black/65 text-white"
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-black/70 text-white"
                             >
-                              <ChevronRight className="h-3 w-3" />
+                              <ChevronRight className="h-3.5 w-3.5" />
                             </button>
                           )}
                           <button
@@ -724,9 +727,9 @@ export function RequestStudio({
                               setPhotos((prev) => prev.filter((item) => item.id !== p.id))
                             }
                             aria-label="삭제"
-                            className="flex h-4 w-4 cursor-pointer items-center justify-center rounded bg-black/65 text-white"
+                            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-black/70 text-white"
                           >
-                            <X className="h-3 w-3" />
+                            <X className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
@@ -735,7 +738,7 @@ export function RequestStudio({
                       <button
                         type="button"
                         onClick={() => photoInputRef.current?.click()}
-                        className="flex aspect-video cursor-pointer items-center justify-center rounded-md border border-dashed hairline-strong text-xs text-[#525866] hover:bg-[#F7F7F5]"
+                        className="flex aspect-video cursor-pointer items-center justify-center rounded-lg border border-dashed hairline-strong text-base text-[#525965] hover:bg-[#FAF9F7]"
                       >
                         +
                       </button>
@@ -745,24 +748,24 @@ export function RequestStudio({
               </div>
 
               {fileError && (
-                <div className="rounded-md bg-red-50 px-3 py-2 text-xs font-medium text-[#C81E1E]">
+                <div className="rounded-lg bg-red-50 px-4 py-2.5 text-[13px] font-medium text-[#C81E1E]">
                   {fileError}
                 </div>
               )}
 
               {/* Bottom Flow Buttons */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t hairline pt-5 text-sm">
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="cursor-pointer rounded-md border hairline-strong px-4 py-2 font-semibold hover:bg-[#F0EFEA]"
+                  className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#ECEBE5]"
                 >
                   AI 질문으로 구체화 (선택)
                 </button>
                 <button
                   type="button"
                   onClick={goGenerateProposals}
-                  className="cursor-pointer rounded-md bg-[#0F3D75] px-5 py-2.5 font-semibold text-white hover:bg-[#0A2E5C]"
+                  className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C]"
                 >
                   3가지 시안 만들기 →
                 </button>
@@ -770,27 +773,34 @@ export function RequestStudio({
             </div>
 
             {/* Right Slim Preview & Options */}
-            <div className="space-y-4 lg:col-span-4">
+            <div className="space-y-5 lg:col-span-4">
               {/* Live 16:9 Frame Preview */}
-              <div className="flex aspect-video flex-col justify-between rounded-lg bg-[#0D1117] p-3.5 text-white">
-                <div className="tnum flex items-center justify-between text-[11px] text-white/75">
-                  <span>{durationSec}초 · 16:9</span>
+              <div
+                className="relative flex aspect-video flex-col justify-between overflow-hidden rounded-xl p-4 text-white shadow-md"
+                style={{
+                  background: "linear-gradient(135deg, #163052 0%, #0B111A 100%)",
+                }}
+              >
+                <div className="tnum relative z-10 flex items-center justify-between text-xs text-white/80">
+                  <span className="rounded bg-black/40 px-2 py-0.5">{durationSec}초 · 16:9</span>
                   {showAiWatermark && (
-                    <span className="rounded bg-white/15 px-1.5 py-0.5">AI 생성 영상</span>
+                    <span className="rounded bg-white/15 px-2 py-0.5 font-medium">AI 생성 영상</span>
                   )}
                 </div>
-                <div className="text-center text-xs text-white/40">{dept}</div>
-                <div className="flex justify-center">
+                <div className="relative z-10 text-center text-[13px] font-medium text-white/55">
+                  충남도립대학교 · {dept}
+                </div>
+                <div className="relative z-10 flex justify-center">
                   <span
-                    className="max-w-[92%] truncate rounded px-2.5 py-1 text-xs font-bold"
+                    className="max-w-[94%] truncate rounded-md px-3 py-1.5 text-[13px] font-bold shadow-sm"
                     style={{
                       backgroundColor:
                         subtitleStyle === "highlight_yellow"
                           ? "#FACC15"
                           : subtitleStyle === "navy_bar"
                             ? "#0F3D75"
-                            : "rgba(0,0,0,0.6)",
-                      color: subtitleStyle === "highlight_yellow" ? "#111315" : "#FFFFFF",
+                            : "rgba(0,0,0,0.7)",
+                      color: subtitleStyle === "highlight_yellow" ? "#111418" : "#FFFFFF",
                     }}
                   >
                     {scriptText || title}
@@ -799,10 +809,10 @@ export function RequestStudio({
               </div>
 
               {/* Ultra-Compact Properties */}
-              <div className="surface-panel divide-y hairline p-4 text-xs">
-                <div className="flex items-center justify-between pb-3">
-                  <span className="font-semibold text-[#525866]">길이</span>
-                  <div className="inline-flex gap-1">
+              <div className="surface-panel divide-y hairline p-5 text-sm">
+                <div className="flex items-center justify-between pb-3.5">
+                  <span className="font-semibold text-[#525965]">길이</span>
+                  <div className="inline-flex gap-1.5">
                     {([15, 20, 30] as VideoDurationSec[]).map((d) => (
                       <button
                         key={d}
@@ -811,10 +821,10 @@ export function RequestStudio({
                           setDurationSec(d);
                           markDirty();
                         }}
-                        className={`tnum cursor-pointer rounded border px-2.5 py-1 font-semibold ${
+                        className={`tnum cursor-pointer rounded-lg border px-3 py-1.5 text-[13px] font-semibold ${
                           durationSec === d
                             ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                            : "hairline-strong bg-white text-[#111315]"
+                            : "hairline-strong bg-white text-[#111418] hover:bg-[#FAF9F7]"
                         }`}
                       >
                         {d}초
@@ -823,16 +833,16 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between py-3">
-                  <span className="font-semibold text-[#525866]">목소리</span>
-                  <div className="flex items-center gap-1.5">
+                <div className="flex items-center justify-between py-3.5">
+                  <span className="font-semibold text-[#525965]">목소리</span>
+                  <div className="flex items-center gap-2">
                     <select
                       value={ttsVoice}
                       onChange={(e) => {
                         setTtsVoice(e.target.value);
                         markDirty();
                       }}
-                      className="rounded border hairline-strong bg-white px-2 py-1 text-xs font-semibold outline-none"
+                      className="h-9 rounded-lg border hairline-strong bg-white px-2.5 text-[13px] font-semibold outline-none"
                     >
                       {TTS_VOICES.map((v) => (
                         <option key={v.code} value={v.code}>
@@ -847,16 +857,16 @@ export function RequestStudio({
                         const v = TTS_VOICES.find((x) => x.code === ttsVoice) ?? TTS_VOICES[0];
                         playVoicePreview(v.freq, v.name);
                       }}
-                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border hairline-strong hover:bg-[#F0EFEA]"
+                      className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border hairline-strong hover:bg-[#ECEBE5]"
                     >
-                      <Play className="h-3 w-3 text-[#0F3D75]" />
+                      <Play className="h-3.5 w-3.5 text-[#0F3D75]" />
                     </button>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between py-3">
-                  <span className="font-semibold text-[#525866]">자막</span>
-                  <div className="inline-flex gap-1">
+                <div className="flex items-center justify-between py-3.5">
+                  <span className="font-semibold text-[#525965]">자막</span>
+                  <div className="inline-flex gap-1.5">
                     {SUBTITLE_STYLES.map((st) => (
                       <button
                         key={st.code}
@@ -865,10 +875,10 @@ export function RequestStudio({
                           setSubtitleStyle(st.code);
                           markDirty();
                         }}
-                        className={`cursor-pointer rounded border px-2 py-1 font-semibold ${
+                        className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-[13px] font-semibold ${
                           subtitleStyle === st.code
-                            ? "border-[#111315] bg-[#111315] text-white"
-                            : "hairline-strong bg-white text-[#111315]"
+                            ? "border-[#111418] bg-[#111418] text-white"
+                            : "hairline-strong bg-white text-[#111418] hover:bg-[#FAF9F7]"
                         }`}
                       >
                         {st.label}
@@ -877,8 +887,8 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between py-3">
-                  <span className="font-semibold text-[#525866]">희망 배포일</span>
+                <div className="flex items-center justify-between py-3.5">
+                  <span className="font-semibold text-[#525965]">희망 배포일</span>
                   <input
                     type="date"
                     value={desiredPublishDate}
@@ -886,13 +896,13 @@ export function RequestStudio({
                       setDesiredPublishDate(e.target.value);
                       markDirty();
                     }}
-                    className="tnum rounded border hairline-strong px-2 py-1 text-xs outline-none"
+                    className="tnum h-9 rounded-lg border hairline-strong px-2.5 text-[13px] outline-none"
                   />
                 </div>
 
-                <div className="flex items-center justify-between py-3">
+                <div className="flex items-center justify-between py-3.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-[#525866]">AI 표기</span>
+                    <span className="font-semibold text-[#525965]">AI 표기</span>
                     <InfoTip
                       align="right"
                       text="AI 기본법 제31조에 따라 영상 우측 상단에 AI 생성 안내 문구를 표시합니다."
@@ -905,18 +915,19 @@ export function RequestStudio({
                       setShowAiWatermark(e.target.checked);
                       markDirty();
                     }}
+                    className="h-4 w-4 accent-[#0F3D75]"
                   />
                 </div>
 
-                <div className="flex items-center justify-between pt-3">
+                <div className="flex items-center justify-between pt-3.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-[#525866]">예상 비용</span>
+                    <span className="font-semibold text-[#525965]">예상 비용</span>
                     <InfoTip
                       align="right"
                       text="3가지 시안 비교는 키프레임 이미지(FLUX)로 약 $0.03만 들고, 최종 고른 1개만 Kling 3.0 영상으로 생성합니다."
                     />
                   </div>
-                  <span className="tnum text-sm font-bold text-[#0F3D75]">
+                  <span className="tnum text-base font-bold text-[#0F3D75]">
                     ${(estVideoCost + 0.03).toFixed(2)}
                   </span>
                 </div>
@@ -927,25 +938,25 @@ export function RequestStudio({
 
         {/* STEP 2: OPTIONAL 3-CHIP AI CLARIFICATION */}
         {step === 2 && (
-          <div className="mx-auto max-w-2xl space-y-5">
+          <div className="mx-auto max-w-3xl space-y-6">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold">AI 보충 질문 (선택)</h2>
+              <h2 className="text-xl font-bold tracking-tight">AI 보충 질문 (선택)</h2>
               <button
                 type="button"
                 onClick={goGenerateProposals}
-                className="cursor-pointer text-xs font-semibold text-[#525866] hover:underline"
+                className="cursor-pointer text-sm font-semibold text-[#525965] hover:text-[#111418] hover:underline"
               >
                 건너뛰기 →
               </button>
             </div>
 
             {allDocFacts.length > 0 && (
-              <div className="surface-panel space-y-2.5 p-4 text-xs">
+              <div className="surface-panel space-y-3 p-5 text-sm">
                 <div className="flex items-center gap-1.5 font-bold text-[#0F3D75]">
                   <span>문서 추출 정보</span>
                   <InfoTip text="첨부한 문서에서 찾은 핵심 정보입니다. 영상에 넣을 항목만 체크하세요." />
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {allDocFacts.map((fact) => {
                     const checked = selectedFacts.includes(fact);
                     return (
@@ -957,10 +968,10 @@ export function RequestStudio({
                             checked ? prev.filter((x) => x !== fact) : [...prev, fact],
                           )
                         }
-                        className={`cursor-pointer rounded-md border px-2.5 py-1 font-medium ${
+                        className={`cursor-pointer rounded-lg border px-3 py-1.5 text-[13px] font-semibold ${
                           checked
                             ? "border-[#0F3D75] bg-[#0F3D75]/10 text-[#0F3D75]"
-                            : "hairline-strong bg-[#F7F7F5] text-[#525866]"
+                            : "hairline-strong bg-[#FAF9F7] text-[#525965]"
                         }`}
                       >
                         {checked ? "✓ " : ""}
@@ -972,13 +983,13 @@ export function RequestStudio({
               </div>
             )}
 
-            <div className="space-y-3">
+            <div className="space-y-4">
               {CLARIFY_QUESTIONS.map((q) => {
                 const picked = qaSelected[q.id] ?? [];
                 return (
-                  <div key={q.id} className="surface-panel space-y-2.5 p-4">
-                    <div className="text-sm font-bold">{q.question}</div>
-                    <div className="flex flex-wrap gap-1.5 text-xs">
+                  <div key={q.id} className="surface-panel space-y-3 p-5">
+                    <div className="text-[15px] font-bold text-[#111418]">{q.question}</div>
+                    <div className="flex flex-wrap gap-2 text-[13px]">
                       {q.chips.map((chip) => {
                         const on = picked.includes(chip);
                         return (
@@ -991,10 +1002,10 @@ export function RequestStudio({
                                 [q.id]: on ? picked.filter((x) => x !== chip) : [...picked, chip],
                               }))
                             }
-                            className={`cursor-pointer rounded-md border px-3 py-1.5 font-semibold transition ${
+                            className={`cursor-pointer rounded-lg border px-3.5 py-2 font-semibold transition ${
                               on
                                 ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                                : "hairline-strong bg-white text-[#111315] hover:bg-[#F0EFEA]"
+                                : "hairline-strong bg-white text-[#111418] hover:bg-[#ECEBE5]"
                             }`}
                           >
                             {chip}
@@ -1007,18 +1018,18 @@ export function RequestStudio({
               })}
             </div>
 
-            <div className="flex justify-between pt-2 text-xs">
+            <div className="flex justify-between pt-2 text-sm">
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="cursor-pointer rounded-md border hairline-strong bg-white px-4 py-2 font-semibold"
+                className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#ECEBE5]"
               >
                 ← 이전
               </button>
               <button
                 type="button"
                 onClick={goGenerateProposals}
-                className="cursor-pointer rounded-md bg-[#0F3D75] px-5 py-2.5 font-semibold text-white hover:bg-[#0A2E5C]"
+                className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C]"
               >
                 3가지 시안 만들기 →
               </button>
@@ -1028,109 +1039,125 @@ export function RequestStudio({
 
         {/* STEP 3: 3-PROPOSAL STORYBOARD SELECTION + PHOTO SWAP */}
         {step === 3 && activeProposal && (
-          <div className="space-y-5">
+          <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <h2 className="text-lg font-bold">시안 선택</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-xl font-bold tracking-tight">시안 선택</h2>
                 <InfoTip text="3개 시안을 이미지로 먼저 확인($0.03)한 뒤 고른 1개만 Kling 3.0 영상으로 생성합니다. 아래에서 장면별 대본 수정 및 학교 사진 교체도 가능합니다." />
               </div>
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="cursor-pointer text-xs font-semibold text-[#525866] hover:underline"
+                className="cursor-pointer text-sm font-semibold text-[#525965] hover:text-[#111418] hover:underline"
               >
                 ← 입력 수정
               </button>
             </div>
 
             {/* 3 Variant Cards */}
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-              {proposals.map((pr) => {
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+              {proposals.map((pr, pIdx) => {
                 const selected = pr.id === selectedPropId;
                 return (
                   <div
                     key={pr.id}
                     onClick={() => setSelectedPropId(pr.id)}
-                    className={`surface-panel cursor-pointer space-y-3 p-4 transition ${
-                      selected ? "border-[#0F3D75] ring-1 ring-[#0F3D75]" : "hover:border-[#0F3D75]/40"
+                    className={`surface-panel cursor-pointer space-y-3.5 p-5 transition ${
+                      selected
+                        ? "border-[#0F3D75] ring-2 ring-[#0F3D75]/20"
+                        : "hover:border-[#0F3D75]/40"
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <div>
-                        <span className="text-xs font-bold text-[#0F3D75]">{pr.code}안</span>
-                        <span className="ml-1.5 text-sm font-bold">{pr.name}</span>
+                        <span className="text-[13px] font-bold text-[#0F3D75]">{pr.code}안</span>
+                        <span className="ml-2 text-base font-bold text-[#111418]">{pr.name}</span>
                       </div>
                       <span
-                        className={`flex h-4 w-4 items-center justify-center rounded-full border-2 ${
+                        className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${
                           selected ? "border-[#0F3D75]" : "border-slate-300"
                         }`}
                       >
-                        {selected && <span className="h-2 w-2 rounded-full bg-[#0F3D75]" />}
+                        {selected && <span className="h-2.5 w-2.5 rounded-full bg-[#0F3D75]" />}
                       </span>
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <div className="grid grid-cols-3 gap-2">
                       {pr.scenes.map((sc) => {
                         const mapped = photos.find((p) => p.id === sc.photoId);
                         return (
                           <div
                             key={sc.sceneNo}
-                            className="relative flex aspect-video items-end overflow-hidden rounded p-1.5 text-[10px] font-medium text-white"
-                            style={{ backgroundColor: mapped ? mapped.color : sc.bg }}
+                            className="relative aspect-video overflow-hidden rounded-md"
                           >
-                            {mapped?.dataUrl && (
+                            {mapped?.dataUrl ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
                                 src={mapped.dataUrl}
                                 alt={mapped.name}
-                                className="absolute inset-0 h-full w-full object-cover"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <VideoThumbnail
+                                seed={pIdx * 3 + sc.sceneNo}
+                                baseColor={mapped ? mapped.color : sc.bg}
+                                durationSec={durationSec}
+                                compact
                               />
                             )}
-                            <span className="relative z-10 truncate bg-black/45 px-1 rounded">
+                            <span className="absolute bottom-1 left-1 z-10 max-w-[90%] truncate rounded bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white">
                               {mapped ? mapped.name : `컷 ${sc.sceneNo}`}
                             </span>
                           </div>
                         );
                       })}
                     </div>
-                    <p className="line-clamp-2 text-xs text-[#525866]">{pr.scenes[0].narrationKo}</p>
+                    <p className="line-clamp-2 text-[13px] leading-relaxed text-[#525965]">
+                      {pr.scenes[0].narrationKo}
+                    </p>
                   </div>
                 );
               })}
             </div>
 
             {/* Selected Variant Scene Customization */}
-            <div className="surface-panel space-y-4 p-5">
+            <div className="surface-panel space-y-5 p-6">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-bold">
+                <span className="text-base font-bold text-[#111418]">
                   {activeProposal.code}안 장면 편집 · 사진 연결
                 </span>
-                <span className="tnum text-xs text-[#525866]">
-                  최종 렌더링 예상 ${estVideoCost.toFixed(2)}
+                <span className="tnum text-[13px] font-semibold text-[#525965]">
+                  최종 렌더링 예상 <strong className="text-[#0F3D75]">${estVideoCost.toFixed(2)}</strong>
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
                 {activeProposal.scenes.map((sc, sIdx) => {
                   const mapped = photos.find((p) => p.id === sc.photoId);
                   return (
                     <div
                       key={sc.sceneNo}
-                      className="space-y-2.5 rounded-lg border hairline bg-[#F7F7F5] p-3 text-xs"
+                      className="space-y-3 rounded-xl border hairline bg-[#FAF9F7] p-4 text-sm"
                     >
-                      <div
-                        className="relative flex aspect-video flex-col justify-between overflow-hidden rounded p-2.5 text-white"
-                        style={{ backgroundColor: mapped ? mapped.color : sc.bg }}
-                      >
-                        {mapped?.dataUrl && (
+                      <div className="relative aspect-video overflow-hidden rounded-lg">
+                        {mapped?.dataUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={mapped.dataUrl}
                             alt={mapped.name}
-                            className="absolute inset-0 h-full w-full object-cover"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <VideoThumbnail
+                            seed={sc.sceneNo + 10}
+                            baseColor={mapped ? mapped.color : sc.bg}
+                            durationSec={Math.round(durationSec / 3)}
+                            compact
                           />
                         )}
-                        <span className="relative z-10 text-[11px] opacity-85">장면 {sc.sceneNo}</span>
-                        <span className="relative z-10 w-fit rounded bg-black/50 px-1.5 py-0.5 text-[11px] font-semibold">
+                        <span className="absolute top-2.5 left-2.5 z-10 rounded bg-black/50 px-2 py-0.5 text-xs font-semibold text-white">
+                          장면 {sc.sceneNo}
+                        </span>
+                        <span className="absolute bottom-2.5 left-2.5 z-10 rounded bg-black/60 px-2 py-0.5 text-xs font-semibold text-white">
                           {mapped ? `사진: ${mapped.name}` : sc.label}
                         </span>
                       </div>
@@ -1153,7 +1180,7 @@ export function RequestStudio({
                             ),
                           );
                         }}
-                        className="w-full resize-none rounded border hairline bg-white p-2 text-xs outline-none focus:border-[#0F3D75]"
+                        className="w-full resize-none rounded-lg border hairline bg-white p-2.5 text-[13px] leading-relaxed outline-none focus:border-[#0F3D75]"
                       />
 
                       <select
@@ -1173,7 +1200,7 @@ export function RequestStudio({
                             ),
                           );
                         }}
-                        className="w-full rounded border hairline-strong bg-white px-2 py-1.5 text-xs font-medium outline-none"
+                        className="h-9 w-full rounded-lg border hairline-strong bg-white px-2.5 text-[13px] font-medium outline-none"
                       >
                         <option value="">AI 키프레임 사용</option>
                         {photos.map((ph) => (
@@ -1198,21 +1225,21 @@ export function RequestStudio({
           onClick={() => setLightboxPhoto(null)}
         >
           <div
-            className="surface-panel w-full max-w-md space-y-3 p-4 shadow-2xl"
+            className="surface-panel w-full max-w-lg space-y-3 p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between text-xs font-bold">
+            <div className="flex items-center justify-between text-sm font-bold">
               <span>{lightboxPhoto.name}</span>
               <button
                 type="button"
                 onClick={() => setLightboxPhoto(null)}
-                className="cursor-pointer rounded px-2 py-1 hover:bg-[#F0EFEA]"
+                className="cursor-pointer rounded-md px-2.5 py-1 text-[13px] hover:bg-[#ECEBE5]"
               >
                 닫기
               </button>
             </div>
             <div
-              className="flex aspect-video items-center justify-center overflow-hidden rounded-md text-sm font-bold text-white"
+              className="flex aspect-video items-center justify-center overflow-hidden rounded-lg text-base font-bold text-white"
               style={{ backgroundColor: lightboxPhoto.color }}
             >
               {lightboxPhoto.dataUrl ? (

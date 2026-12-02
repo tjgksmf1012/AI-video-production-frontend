@@ -7,10 +7,6 @@ interface InfoTipProps {
   align?: "left" | "right";
 }
 
-/**
- * NN/g 준수 (i) 안내 팝오버:
- * 데스크톱 호버 + 모바일/태블릿 클릭·키보드 포커스 모두 지원
- */
 export function InfoTip({ text, align = "left" }: InfoTipProps) {
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -50,14 +46,14 @@ export function InfoTip({ text, align = "left" }: InfoTipProps) {
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        className="inline-flex h-[17px] w-[17px] cursor-pointer items-center justify-center rounded-full border border-slate-900/25 text-[11px] font-bold leading-none text-[#525866] transition hover:border-[#0F3D75] hover:bg-[#0F3D75]/5 hover:text-[#0F3D75] focus:outline-none focus:ring-2 focus:ring-[#0F3D75]/30"
+        className="inline-flex h-[18px] w-[18px] cursor-pointer items-center justify-center rounded-full border border-slate-900/25 text-[11px] font-bold leading-none text-[#525965] transition hover:border-[#0F3D75] hover:bg-[#0F3D75]/5 hover:text-[#0F3D75] focus:outline-none focus:ring-2 focus:ring-[#0F3D75]/30"
       >
         i
       </button>
       {visible && (
         <span
           role="tooltip"
-          className={`absolute top-[calc(100%+6px)] z-50 w-60 rounded-lg bg-[#181B20] px-3 py-2.5 text-xs font-normal leading-relaxed text-slate-100 shadow-lg ${
+          className={`absolute top-[calc(100%+8px)] z-50 w-64 rounded-lg bg-[#181B20] px-3.5 py-2.5 text-[13px] font-normal leading-relaxed text-slate-100 shadow-xl ${
             align === "right" ? "right-0" : "left-0"
           }`}
         >

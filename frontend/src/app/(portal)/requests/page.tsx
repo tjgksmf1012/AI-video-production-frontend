@@ -8,6 +8,7 @@ import { Suspense, useMemo, useState, type FormEvent } from "react";
 import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
+import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import { useAppStore } from "@/lib/mock-store";
 import {
   REQUEST_STATUS_META,
@@ -124,19 +125,19 @@ function RequestsPageInner() {
   const selectedSchedule = schedules.find((s) => s.id === trigScheduleId);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Header & Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-3">
-        <div className="flex items-center gap-5">
-          <h1 className="text-lg font-bold tracking-tight">제작 현황</h1>
-          <div className="flex items-center gap-3 text-xs font-semibold">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
+        <div className="flex items-center gap-6">
+          <h1 className="text-2xl font-bold tracking-tight">제작 현황</h1>
+          <div className="flex items-center gap-4 text-sm font-semibold">
             <button
               type="button"
               onClick={() => updateParams({ tab: "list" })}
               className={`cursor-pointer pb-1 ${
                 activeTab === "list"
                   ? "border-b-2 border-[#0F3D75] text-[#0F3D75]"
-                  : "text-[#525866] hover:text-[#111315]"
+                  : "text-[#525965] hover:text-[#111418]"
               }`}
             >
               요청 목록 ({filtered.length})
@@ -148,7 +149,7 @@ function RequestsPageInner() {
                 className={`cursor-pointer pb-1 ${
                   activeTab === "triggers"
                     ? "border-b-2 border-[#0F3D75] text-[#0F3D75]"
-                    : "text-[#525866] hover:text-[#111315]"
+                    : "text-[#525965] hover:text-[#111418]"
                 }`}
               >
                 자동 생성 규칙 ({triggers.length})
@@ -157,23 +158,13 @@ function RequestsPageInner() {
           </div>
         </div>
 
-        {activeTab === "list" ? (
-          currentUser?.role !== "REVIEWER" && (
-            <Link
-              href="/requests/new"
-              className="inline-flex items-center gap-1 rounded-md bg-[#0F3D75] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              새 영상
-            </Link>
-          )
-        ) : (
+        {activeTab === "triggers" && (
           <button
             type="button"
             onClick={() => setTriggerModalOpen(true)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#0F3D75] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-4 w-4" />
             규칙 추가
           </button>
         )}
@@ -181,21 +172,21 @@ function RequestsPageInner() {
 
       {/* TAB 1: REQUESTS LIST */}
       {activeTab === "list" && (
-        <div className="space-y-3.5">
+        <div className="space-y-4">
           {/* Toolbar: Search + Filter + Sort + 10/20/50 */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2.5">
               <input
                 value={query}
                 onChange={(e) => updateParams({ q: e.target.value, page: "1" })}
                 placeholder="제목 · 학과 · 요청자 검색"
-                className="w-48 rounded-md border hairline-strong bg-white px-3 py-1.5 outline-none focus:border-[#0F3D75]"
+                className="h-10 w-60 rounded-lg border hairline-strong bg-white px-3.5 text-sm outline-none focus:border-[#0F3D75]"
               />
               <select
                 value={statusFilter}
                 onChange={(e) => updateParams({ status: e.target.value, page: "1" })}
                 aria-label="상태 필터"
-                className="rounded-md border hairline-strong bg-white px-2.5 py-1.5 outline-none"
+                className="h-10 rounded-lg border hairline-strong bg-white px-3 text-sm outline-none"
               >
                 <option value="ALL">전체 상태</option>
                 {ALL_STATUSES.map((st) => (
@@ -208,7 +199,7 @@ function RequestsPageInner() {
                 value={sortBy}
                 onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
                 aria-label="정렬"
-                className="rounded-md border hairline-strong bg-white px-2.5 py-1.5 outline-none"
+                className="h-10 rounded-lg border hairline-strong bg-white px-3 text-sm outline-none"
               >
                 <option value="latest">최신순</option>
                 <option value="date">배포 예정일순</option>
@@ -216,8 +207,8 @@ function RequestsPageInner() {
               </select>
             </div>
 
-            <div className="flex items-center gap-2.5">
-              <span className="tnum text-[#525866]">
+            <div className="flex items-center gap-3">
+              <span className="tnum text-[13px] text-[#525965]">
                 {filtered.length > 0
                   ? `전체 ${filtered.length}건 중 ${start + 1}–${Math.min(start + pageSize, filtered.length)}`
                   : "0건"}
@@ -226,7 +217,7 @@ function RequestsPageInner() {
                 value={pageSize}
                 onChange={(e) => updateParams({ size: e.target.value, page: "1" })}
                 aria-label="보기 개수"
-                className="rounded-md border hairline-strong bg-white px-2.5 py-1.5 font-semibold outline-none"
+                className="h-10 rounded-lg border hairline-strong bg-white px-3 text-sm font-semibold outline-none"
               >
                 <option value={10}>10개씩 보기</option>
                 <option value={20}>20개씩 보기</option>
@@ -237,14 +228,14 @@ function RequestsPageInner() {
 
           {/* Active Filter Chips */}
           {hasFilters && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
               {statusFilter !== "ALL" && (
-                <span className="rounded-md border hairline-strong bg-white px-2.5 py-1 font-medium">
+                <span className="rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
                   상태: {REQUEST_STATUS_META[statusFilter].label}
                 </span>
               )}
               {query.trim() && (
-                <span className="rounded-md border hairline-strong bg-white px-2.5 py-1 font-medium">
+                <span className="rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
                   검색: {query}
                 </span>
               )}
@@ -260,24 +251,24 @@ function RequestsPageInner() {
 
           {/* Bulk Action Bar */}
           {selectedIds.size > 0 && (
-            <div className="flex items-center justify-between rounded-lg bg-[#0F3D75] px-4 py-2.5 text-xs text-white">
+            <div className="flex items-center justify-between rounded-xl bg-[#0F3D75] px-5 py-3 text-sm text-white shadow-sm">
               <span className="tnum font-semibold">{selectedIds.size}건 선택됨</span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     deleteRequestsBulk(Array.from(selectedIds));
                     setSelectedIds(new Set());
                   }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded bg-white/15 px-3 py-1 font-semibold hover:bg-white/25"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3.5 py-1.5 text-[13px] font-semibold hover:bg-white/25"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-4 w-4" />
                   선택 삭제
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedIds(new Set())}
-                  className="cursor-pointer px-2 py-1 opacity-80 hover:opacity-100"
+                  className="cursor-pointer px-2.5 py-1.5 text-[13px] opacity-85 hover:opacity-100"
                 >
                   해제
                 </button>
@@ -287,10 +278,10 @@ function RequestsPageInner() {
 
           {/* Data Table */}
           <div className="surface-panel overflow-x-auto">
-            <table className="w-full min-w-[700px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[780px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b hairline bg-[#FAFAF8] text-[#525866]">
-                  <th className="w-9 p-3">
+                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
+                  <th className="w-11 px-4 py-3.5">
                     <input
                       type="checkbox"
                       checked={pageItems.length > 0 && pageItems.every((r) => selectedIds.has(r.id))}
@@ -301,28 +292,29 @@ function RequestsPageInner() {
                           setSelectedIds(new Set());
                         }
                       }}
+                      className="h-4 w-4 accent-[#0F3D75]"
                     />
                   </th>
-                  <th className="p-3 font-semibold">제목</th>
-                  <th className="p-3 font-semibold">학과 · 요청자</th>
-                  <th className="p-3 font-semibold">길이</th>
-                  <th className="p-3 font-semibold">상태</th>
-                  <th className="p-3 text-right font-semibold">비용</th>
-                  <th className="p-3 text-right font-semibold">희망 배포일</th>
-                  <th className="p-3 text-right font-semibold">작업</th>
+                  <th className="px-4 py-3.5 font-semibold">제목</th>
+                  <th className="px-4 py-3.5 font-semibold">학과 · 요청자</th>
+                  <th className="px-4 py-3.5 font-semibold">길이</th>
+                  <th className="px-4 py-3.5 font-semibold">상태</th>
+                  <th className="px-4 py-3.5 text-right font-semibold">비용</th>
+                  <th className="px-4 py-3.5 text-right font-semibold">희망 배포일</th>
+                  <th className="px-4 py-3.5 text-right font-semibold">작업</th>
                 </tr>
               </thead>
               <tbody className="divide-y hairline">
                 {pageItems.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="p-10 text-center text-[#525866]">
+                    <td colSpan={8} className="p-12 text-center text-sm text-[#525965]">
                       조건에 맞는 요청이 없어요.
                     </td>
                   </tr>
                 ) : (
                   pageItems.map((r) => (
-                    <tr key={r.id} className="hover:bg-[#F7F7F5]">
-                      <td className="p-3">
+                    <tr key={r.id} className="transition hover:bg-[#FAF9F7]">
+                      <td className="px-4 py-3.5">
                         <input
                           type="checkbox"
                           checked={selectedIds.has(r.id)}
@@ -334,29 +326,42 @@ function RequestsPageInner() {
                               return next;
                             });
                           }}
+                          className="h-4 w-4 accent-[#0F3D75]"
                         />
                       </td>
-                      <td className="p-3">
+                      <td className="px-4 py-3.5">
                         <Link
                           href={getSmartRequestRoute(r)}
-                          className="font-semibold text-[#111315] hover:text-[#0F3D75] hover:underline"
+                          className="group inline-flex items-center gap-3 font-semibold text-[#111418] hover:text-[#0F3D75]"
                         >
-                          {r.title}
+                          <div className="w-16 shrink-0 overflow-hidden rounded">
+                            <VideoThumbnail
+                              seed={r.id}
+                              baseColor={r.thumbColor}
+                              durationSec={r.durationSec}
+                              compact
+                            />
+                          </div>
+                          <span className="group-hover:underline">{r.title}</span>
                         </Link>
                       </td>
-                      <td className="p-3 text-[#525866]">
+                      <td className="px-4 py-3.5 text-[13px] text-[#525965]">
                         {r.dept} · {r.requesterName}
                       </td>
-                      <td className="tnum p-3 text-[#525866]">
+                      <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">
                         {r.durationSec}초 · v{r.currentVersion}
                       </td>
-                      <td className="p-3">
+                      <td className="px-4 py-3.5">
                         <StatusBadge status={r.status} />
                       </td>
-                      <td className="tnum p-3 text-right">${r.totalCostUsd.toFixed(2)}</td>
-                      <td className="tnum p-3 text-right text-[#525866]">{r.desiredPublishDate}</td>
-                      <td className="p-3 text-right">
-                        <div className="inline-flex items-center gap-2">
+                      <td className="tnum px-4 py-3.5 text-right font-medium">
+                        ${r.totalCostUsd.toFixed(2)}
+                      </td>
+                      <td className="tnum px-4 py-3.5 text-right text-[13px] text-[#525965]">
+                        {r.desiredPublishDate}
+                      </td>
+                      <td className="px-4 py-3.5 text-right text-[13px]">
+                        <div className="inline-flex items-center gap-3">
                           <Link
                             href={getSmartRequestRoute(r)}
                             className="font-semibold text-[#0F3D75] hover:underline"
@@ -373,7 +378,7 @@ function RequestsPageInner() {
                             <button
                               type="button"
                               onClick={() => cancelRequest(r.id)}
-                              className="cursor-pointer text-[#C81E1E] hover:underline"
+                              className="cursor-pointer font-semibold text-[#C81E1E] hover:underline"
                             >
                               취소
                             </button>
@@ -389,12 +394,12 @@ function RequestsPageInner() {
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="tnum flex items-center justify-center gap-1 pt-1 text-xs">
+            <div className="tnum flex items-center justify-center gap-1.5 pt-2 text-[13px]">
               <button
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => updateParams({ page: String(safePage - 1) })}
-                className="cursor-pointer rounded border hairline-strong bg-white px-2.5 py-1 disabled:opacity-40"
+                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#FAF9F7] disabled:opacity-40"
               >
                 이전
               </button>
@@ -403,10 +408,10 @@ function RequestsPageInner() {
                   key={p}
                   type="button"
                   onClick={() => updateParams({ page: String(p) })}
-                  className={`cursor-pointer rounded border px-2.5 py-1 font-semibold ${
+                  className={`h-9 min-w-9 cursor-pointer rounded-lg border px-3 font-semibold ${
                     p === safePage
                       ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                      : "hairline-strong bg-white text-[#111315]"
+                      : "hairline-strong bg-white text-[#111418] hover:bg-[#FAF9F7]"
                   }`}
                 >
                   {p}
@@ -416,7 +421,7 @@ function RequestsPageInner() {
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => updateParams({ page: String(safePage + 1) })}
-                className="cursor-pointer rounded border hairline-strong bg-white px-2.5 py-1 disabled:opacity-40"
+                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#FAF9F7] disabled:opacity-40"
               >
                 다음
               </button>
@@ -427,22 +432,22 @@ function RequestsPageInner() {
 
       {/* TAB 2: AUTO TRIGGERS (ADMIN ONLY) */}
       {activeTab === "triggers" && currentUser?.role === "ADMIN" && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-1.5 text-xs text-[#525866]">
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 text-sm text-[#525965]">
             <span>입시 일정 기준 D-n일에 요청을 자동 생성합니다.</span>
             <InfoTip text="입시 일정은 설정 → 입시 일정 탭에서 관리합니다. 활성화된 규칙만 실행됩니다." />
           </div>
 
           <div className="surface-panel overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[680px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b hairline bg-[#FAFAF8] text-[#525866]">
-                  <th className="p-3 font-semibold">규칙명</th>
-                  <th className="p-3 font-semibold">기준 일정</th>
-                  <th className="p-3 font-semibold">실행 예정일</th>
-                  <th className="p-3 font-semibold">길이</th>
-                  <th className="p-3 font-semibold">활성</th>
-                  <th className="p-3 text-right font-semibold">관리</th>
+                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
+                  <th className="px-4 py-3.5 font-semibold">규칙명</th>
+                  <th className="px-4 py-3.5 font-semibold">기준 일정</th>
+                  <th className="px-4 py-3.5 font-semibold">실행 예정일</th>
+                  <th className="px-4 py-3.5 font-semibold">길이</th>
+                  <th className="px-4 py-3.5 font-semibold">활성</th>
+                  <th className="px-4 py-3.5 text-right font-semibold">관리</th>
                 </tr>
               </thead>
               <tbody className="divide-y hairline">
@@ -450,31 +455,33 @@ function RequestsPageInner() {
                   const sc = schedules.find((s) => s.id === t.scheduleId);
                   const runDate = sc ? subtractDays(sc.baseDate, t.offsetDays) : "-";
                   return (
-                    <tr key={t.id} className="hover:bg-[#F7F7F5]">
-                      <td className="p-3 font-semibold text-[#111315]">{t.name}</td>
-                      <td className="tnum p-3 text-[#525866]">
+                    <tr key={t.id} className="hover:bg-[#FAF9F7]">
+                      <td className="px-4 py-3.5 font-semibold text-[#111418]">{t.name}</td>
+                      <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">
                         {sc?.name ?? "-"} (D-{t.offsetDays})
                       </td>
-                      <td className="tnum p-3 font-semibold text-[#0F3D75]">{runDate}</td>
-                      <td className="tnum p-3 text-[#525866]">{t.durationSec}초</td>
-                      <td className="p-3">
+                      <td className="tnum px-4 py-3.5 font-semibold text-[#0F3D75]">{runDate}</td>
+                      <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">
+                        {t.durationSec}초
+                      </td>
+                      <td className="px-4 py-3.5">
                         <button
                           type="button"
                           onClick={() => toggleTrigger(t.id)}
-                          className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          className={`cursor-pointer rounded-full px-3 py-1 text-xs font-bold ${
                             t.active
                               ? "bg-[#157347]/12 text-[#157347]"
-                              : "bg-slate-200 text-[#525866]"
+                              : "bg-slate-200 text-[#525965]"
                           }`}
                         >
                           {t.active ? "ON" : "OFF"}
                         </button>
                       </td>
-                      <td className="p-3 text-right">
+                      <td className="px-4 py-3.5 text-right text-[13px]">
                         <button
                           type="button"
                           onClick={() => deleteTrigger(t.id)}
-                          className="cursor-pointer text-[#C81E1E] hover:underline"
+                          className="cursor-pointer font-semibold text-[#C81E1E] hover:underline"
                         >
                           삭제
                         </button>
@@ -497,29 +504,31 @@ function RequestsPageInner() {
           <form
             onSubmit={handleAddTrigger}
             onClick={(e) => e.stopPropagation()}
-            className="surface-panel w-full max-w-md space-y-4 p-6 text-xs shadow-2xl"
+            className="surface-panel w-full max-w-md space-y-5 p-6 text-sm shadow-2xl"
           >
-            <h3 className="text-base font-bold">자동 생성 규칙 추가</h3>
+            <h3 className="text-lg font-bold">자동 생성 규칙 추가</h3>
 
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div>
-                <label className="mb-1 block font-semibold text-[#525866]">규칙명</label>
+                <label className="mb-1.5 block text-[13px] font-semibold text-[#525965]">규칙명</label>
                 <input
                   required
                   value={trigName}
                   onChange={(e) => setTrigName(e.target.value)}
                   placeholder="예: 정시 D-7 모집 안내"
-                  className="w-full rounded-md border hairline-strong px-3 py-2 outline-none focus:border-[#0F3D75]"
+                  className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-2">
-                  <label className="mb-1 block font-semibold text-[#525866]">기준 입시일정</label>
+                  <label className="mb-1.5 block text-[13px] font-semibold text-[#525965]">
+                    기준 입시일정
+                  </label>
                   <select
                     value={trigScheduleId}
                     onChange={(e) => setTrigScheduleId(Number(e.target.value))}
-                    className="w-full rounded-md border hairline-strong px-2.5 py-2 outline-none"
+                    className="h-10 w-full rounded-lg border hairline-strong px-3 outline-none"
                   >
                     {schedules.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -529,20 +538,20 @@ function RequestsPageInner() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block font-semibold text-[#525866]">D-일수</label>
+                  <label className="mb-1.5 block text-[13px] font-semibold text-[#525965]">D-일수</label>
                   <input
                     type="number"
                     min={0}
                     max={90}
                     value={trigOffset}
                     onChange={(e) => setTrigOffset(Number(e.target.value))}
-                    className="tnum w-full rounded-md border hairline-strong px-2.5 py-2 outline-none"
+                    className="tnum h-10 w-full rounded-lg border hairline-strong px-3 outline-none"
                   />
                 </div>
               </div>
 
               {selectedSchedule && (
-                <div className="tnum rounded-md bg-[#F0EFEA] px-3 py-2 text-[#111315]">
+                <div className="tnum rounded-lg bg-[#ECEBE5] px-3.5 py-2.5 text-[13px] text-[#111418]">
                   자동 실행 예정일:{" "}
                   <strong className="text-[#0F3D75]">
                     {subtractDays(selectedSchedule.baseDate, trigOffset)}
@@ -550,13 +559,13 @@ function RequestsPageInner() {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block font-semibold text-[#525866]">길이</label>
+                  <label className="mb-1.5 block text-[13px] font-semibold text-[#525965]">길이</label>
                   <select
                     value={trigDur}
                     onChange={(e) => setTrigDur(Number(e.target.value) as VideoDurationSec)}
-                    className="w-full rounded-md border hairline-strong px-2.5 py-2"
+                    className="h-10 w-full rounded-lg border hairline-strong px-3"
                   >
                     <option value={15}>15초</option>
                     <option value={20}>20초</option>
@@ -564,11 +573,11 @@ function RequestsPageInner() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block font-semibold text-[#525866]">목소리</label>
+                  <label className="mb-1.5 block text-[13px] font-semibold text-[#525965]">목소리</label>
                   <select
                     value={trigVoice}
                     onChange={(e) => setTrigVoice(e.target.value)}
-                    className="w-full rounded-md border hairline-strong px-2.5 py-2"
+                    className="h-10 w-full rounded-lg border hairline-strong px-3"
                   >
                     {TTS_VOICES.map((v) => (
                       <option key={v.code} value={v.code}>
@@ -584,13 +593,13 @@ function RequestsPageInner() {
               <button
                 type="button"
                 onClick={() => setTriggerModalOpen(false)}
-                className="cursor-pointer rounded-md border hairline-strong px-3 py-1.5 font-semibold"
+                className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#FAF9F7]"
               >
                 취소
               </button>
               <button
                 type="submit"
-                className="cursor-pointer rounded-md bg-[#0F3D75] px-4 py-1.5 font-semibold text-white"
+                className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
               >
                 저장
               </button>
@@ -604,7 +613,7 @@ function RequestsPageInner() {
 
 export default function RequestsAndTriggersPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-xs text-[#525866]">불러오는 중…</div>}>
+    <Suspense fallback={<div className="p-8 text-sm text-[#525965]">불러오는 중…</div>}>
       <RequestsPageInner />
     </Suspense>
   );

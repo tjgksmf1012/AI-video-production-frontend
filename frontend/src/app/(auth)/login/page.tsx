@@ -44,85 +44,86 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="grid min-h-screen grid-cols-1 bg-[#F7F7F5] lg:grid-cols-12">
+    <div className="grid min-h-screen grid-cols-1 bg-[#F3F3EF] lg:grid-cols-12">
       {/* Left Brand Panel — Minimal & Calm */}
-      <div className="hidden flex-col justify-between bg-[#0F3D75] p-12 text-white lg:col-span-5 lg:flex">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-white text-sm font-bold text-[#0F3D75]">
+      <div className="hidden flex-col justify-between bg-[#0F3D75] p-14 text-white lg:col-span-5 lg:flex">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-base font-bold text-[#0F3D75]">
             충
           </span>
-          <span className="text-sm font-bold tracking-tight">충남도립대학교</span>
+          <span className="text-base font-bold tracking-tight">충남도립대학교</span>
         </div>
 
-        <div className="space-y-4">
-          <h1 className="text-3xl leading-snug font-bold tracking-tight">
+        <div className="space-y-5">
+          <h1 className="text-4xl leading-snug font-bold tracking-tight">
             입시 홍보영상
             <br />
             자동 제작 포털
           </h1>
-          <p className="max-w-xs text-sm leading-relaxed text-white/75">
+          <p className="max-w-sm text-base leading-relaxed text-white/80">
             요청부터 시안 선택, 검수, 홈페이지 게시까지 한 곳에서 간편하게 관리합니다.
           </p>
         </div>
 
-        <div className="text-xs text-white/60">충남도립대학교 입학홍보처 · 16:9 · 15~30초</div>
+        <div className="text-sm text-white/65">충남도립대학교 입학홍보처 · 16:9 · 15~30초</div>
       </div>
 
       {/* Right Login Card */}
-      <div className="flex items-center justify-center p-6 lg:col-span-7">
-        <div className="surface-panel w-full max-w-sm p-7">
+      <div className="flex items-center justify-center p-8 lg:col-span-7">
+        <div className="surface-panel w-full max-w-md p-9">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold tracking-tight text-[#111315]">로그인</h2>
+            <h2 className="text-2xl font-bold tracking-tight text-[#111418]">로그인</h2>
             <InfoTip
               align="right"
               text="교내 계정으로 로그인합니다. 비밀번호 5회 연속 실패 시 보안상 자동 잠금되며 관리자가 해제할 수 있습니다."
             />
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          <form onSubmit={handleSubmit} className="mt-7 space-y-5">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#525866]">이메일</label>
+              <label className="mb-1.5 block text-[13px] font-semibold text-[#525965]">이메일</label>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@cnsu.ac.kr"
-                className="w-full rounded-md border hairline-strong bg-white px-3 py-2 text-sm outline-none focus:border-[#0F3D75]"
+                className="h-11 w-full rounded-lg border hairline-strong bg-white px-3.5 text-[15px] outline-none focus:border-[#0F3D75]"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#525866]">비밀번호</label>
+              <label className="mb-1.5 block text-[13px] font-semibold text-[#525965]">비밀번호</label>
               <input
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-md border hairline-strong bg-white px-3 py-2 text-sm outline-none focus:border-[#0F3D75]"
+                className="h-11 w-full rounded-lg border hairline-strong bg-white px-3.5 text-[15px] outline-none focus:border-[#0F3D75]"
               />
             </div>
 
             {error && (
-              <div className="rounded-md bg-red-50 px-3 py-2 text-xs font-medium text-[#C81E1E]">
+              <div className="rounded-lg bg-red-50 px-4 py-2.5 text-[13px] font-medium text-[#C81E1E]">
                 {error}
               </div>
             )}
 
-            <div className="flex items-center justify-between text-xs">
-              <label className="flex cursor-pointer items-center gap-1.5 text-[#525866]">
+            <div className="flex items-center justify-between text-[13px]">
+              <label className="flex cursor-pointer items-center gap-2 text-[#525965]">
                 <input
                   type="checkbox"
                   checked={remember}
                   onChange={(e) => setRemember(e.target.checked)}
+                  className="h-4 w-4 accent-[#0F3D75]"
                 />
                 <span>로그인 유지</span>
               </label>
               <button
                 type="button"
                 onClick={() => setResetOpen(true)}
-                className="cursor-pointer font-medium text-[#525866] hover:text-[#0F3D75] hover:underline"
+                className="cursor-pointer font-medium text-[#525965] hover:text-[#0F3D75] hover:underline"
               >
                 비밀번호 찾기
               </button>
@@ -130,40 +131,40 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              className="w-full cursor-pointer rounded-md bg-[#0F3D75] py-2.5 text-sm font-semibold text-white transition hover:bg-[#0A2E5C]"
+              className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-[15px] font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C]"
             >
               로그인
             </button>
           </form>
 
           {/* Demo Role Shortcuts */}
-          <div className="mt-6 border-t hairline pt-4">
-            <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-[#525866]">
+          <div className="mt-7 border-t hairline pt-5">
+            <div className="mb-2.5 flex items-center justify-between text-xs font-semibold text-[#525965]">
               <span>테스트 바로 로그인</span>
               <InfoTip
                 align="right"
                 text="개발·시연용 빠른 로그인입니다. 비밀번호에 fail을 입력하면 5회 잠금을 테스트할 수 있습니다."
               />
             </div>
-            <div className="grid grid-cols-3 gap-1.5 text-xs">
+            <div className="grid grid-cols-3 gap-2 text-[13px]">
               <button
                 type="button"
                 onClick={() => handleQuick("REQUESTER")}
-                className="cursor-pointer rounded-md border hairline-strong py-1.5 font-semibold hover:bg-[#F0EFEA]"
+                className="h-9 cursor-pointer rounded-lg border hairline-strong font-semibold hover:bg-[#ECEBE5]"
               >
                 요청자
               </button>
               <button
                 type="button"
                 onClick={() => handleQuick("REVIEWER")}
-                className="cursor-pointer rounded-md border hairline-strong py-1.5 font-semibold hover:bg-[#F0EFEA]"
+                className="h-9 cursor-pointer rounded-lg border hairline-strong font-semibold hover:bg-[#ECEBE5]"
               >
                 검수자
               </button>
               <button
                 type="button"
                 onClick={() => handleQuick("ADMIN")}
-                className="cursor-pointer rounded-md border hairline-strong py-1.5 font-semibold hover:bg-[#F0EFEA]"
+                className="h-9 cursor-pointer rounded-lg border hairline-strong font-semibold hover:bg-[#ECEBE5]"
               >
                 관리자
               </button>
@@ -181,28 +182,28 @@ export default function LoginPage() {
           <form
             onSubmit={handleReset}
             onClick={(e) => e.stopPropagation()}
-            className="surface-panel w-full max-w-sm space-y-4 p-6 shadow-xl"
+            className="surface-panel w-full max-w-md space-y-4 p-6 shadow-xl"
           >
-            <h3 className="text-base font-bold">비밀번호 초기화 요청</h3>
+            <h3 className="text-lg font-bold">비밀번호 초기화 요청</h3>
             <input
               type="email"
               required
               value={resetEmail}
               onChange={(e) => setResetEmail(e.target.value)}
               placeholder="가입 이메일 입력"
-              className="w-full rounded-md border hairline-strong px-3 py-2 text-sm outline-none focus:border-[#0F3D75]"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 text-sm outline-none focus:border-[#0F3D75]"
             />
-            <div className="flex justify-end gap-2 text-xs">
+            <div className="flex justify-end gap-2 text-sm">
               <button
                 type="button"
                 onClick={() => setResetOpen(false)}
-                className="cursor-pointer rounded-md border hairline-strong px-3 py-1.5 font-semibold"
+                className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
               >
                 취소
               </button>
               <button
                 type="submit"
-                className="cursor-pointer rounded-md bg-[#0F3D75] px-4 py-1.5 font-semibold text-white"
+                className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white"
               >
                 요청하기
               </button>

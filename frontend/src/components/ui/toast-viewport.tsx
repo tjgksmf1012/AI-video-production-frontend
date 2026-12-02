@@ -10,7 +10,7 @@ export function ToastViewport() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-[#181B20] px-4 py-2.5 text-xs text-white shadow-xl"
+      className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3.5 rounded-xl bg-[#181B20] px-5 py-3 text-sm text-white shadow-2xl"
     >
       <span>{toast.message}</span>
       {toast.onUndo && (

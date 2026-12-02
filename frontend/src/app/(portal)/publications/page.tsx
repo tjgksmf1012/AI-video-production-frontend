@@ -80,49 +80,49 @@ export default function PublicationsPage() {
   const canManage = currentUser?.role === "ADMIN";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <h1 className="text-lg font-bold tracking-tight">배포 관리</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-2xl font-bold tracking-tight text-[#111418]">배포 관리</h1>
           <InfoTip text="검수 승인된 영상을 홈페이지 게시용 URL로 발행하거나 MP4 파일로 내려받습니다. YouTube·Instagram 자동 업로드는 2차 연동 예정입니다." />
         </div>
         <button
           type="button"
           onClick={handleCsvExport}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border hairline-strong bg-white px-3 py-1.5 text-xs font-semibold hover:bg-[#F0EFEA]"
+          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold hover:bg-[#ECEBE5]"
         >
-          <Download className="h-3.5 w-3.5" />
+          <Download className="h-4 w-4" />
           이력 CSV
         </button>
       </div>
 
       {/* Pending Publications + Execution Panel */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="surface-panel p-5 lg:col-span-7">
-          <div className="mb-3 flex items-center justify-between text-xs">
-            <span className="font-bold text-[#111315]">배포 대기 ({pendingList.length})</span>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="surface-panel p-6 lg:col-span-7">
+          <div className="mb-4 flex items-center justify-between text-base">
+            <span className="font-bold text-[#111418]">배포 대기 ({pendingList.length})</span>
           </div>
           {pendingList.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[#525866]">
+            <div className="py-10 text-center text-sm text-[#525965]">
               승인되어 배포 대기 중인 영상이 없어요.
             </div>
           ) : (
-            <div className="divide-y hairline text-xs">
+            <div className="divide-y hairline text-sm">
               {pendingList.map((r) => {
                 const selected = r.id === activeTargetId;
                 return (
                   <div
                     key={r.id}
                     onClick={() => setSelectedReqId(r.id)}
-                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-md px-3 py-3 transition ${
-                      selected ? "bg-[#F0EFEA]" : "hover:bg-[#F7F7F5]"
+                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3.5 py-3.5 transition ${
+                      selected ? "bg-[#0F3D75]/[0.06]" : "hover:bg-[#FAF9F7]"
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <input type="radio" checked={selected} readOnly />
+                    <div className="flex items-center gap-3.5">
+                      <input type="radio" checked={selected} readOnly className="h-4 w-4 accent-[#0F3D75]" />
                       <div>
-                        <div className="font-semibold text-[#111315]">{r.title}</div>
-                        <div className="tnum text-[#525866]">
+                        <div className="font-semibold text-[#111418]">{r.title}</div>
+                        <div className="tnum mt-0.5 text-[13px] text-[#525965]">
                           {r.dept} · {r.durationSec}초 · v{r.currentVersion}
                         </div>
                       </div>
@@ -133,9 +133,9 @@ export default function PublicationsPage() {
                         e.stopPropagation();
                         showToast(`‘${r.title}.mp4’ 다운로드를 시작했어요.`);
                       }}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded border hairline-strong bg-white px-2.5 py-1 font-semibold hover:bg-[#F0EFEA]"
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-[13px] font-semibold hover:bg-[#ECEBE5]"
                     >
-                      <Download className="h-3 w-3" />
+                      <Download className="h-3.5 w-3.5" />
                       MP4
                     </button>
                   </div>
@@ -146,31 +146,31 @@ export default function PublicationsPage() {
         </div>
 
         {/* Publish Action Box */}
-        <div className="surface-panel space-y-4 p-5 text-xs lg:col-span-5">
-          <div className="font-bold text-[#111315]">배포 설정</div>
+        <div className="surface-panel space-y-5 p-6 text-sm lg:col-span-5">
+          <div className="text-base font-bold text-[#111418]">배포 설정</div>
 
-          <div className="space-y-1.5">
-            <div className="font-semibold text-[#525866]">채널</div>
-            <label className="flex items-center gap-2 rounded-md border hairline-strong bg-[#F7F7F5] px-3 py-2 font-semibold">
-              <input type="checkbox" checked readOnly />
+          <div className="space-y-2">
+            <div className="text-[13px] font-semibold text-[#525965]">채널</div>
+            <label className="flex items-center gap-2.5 rounded-lg border hairline-strong bg-[#FAF9F7] px-3.5 py-2.5 font-semibold">
+              <input type="checkbox" checked readOnly className="h-4 w-4 accent-[#0F3D75]" />
               <span>대학 홈페이지 (URL 발행)</span>
             </label>
-            <div className="flex items-center justify-between rounded-md border hairline px-3 py-2 text-[#9CA3AF]">
+            <div className="flex items-center justify-between rounded-lg border hairline px-3.5 py-2.5 text-[#9CA3AF]">
               <span>YouTube · Instagram</span>
-              <span className="text-[11px]">2차 예정</span>
+              <span className="text-xs">2차 예정</span>
             </div>
           </div>
 
-          <div className="space-y-2">
-            <div className="font-semibold text-[#525866]">일정</div>
-            <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-2.5">
+            <div className="text-[13px] font-semibold text-[#525965]">일정</div>
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => setMode("IMMEDIATE")}
-                className={`cursor-pointer rounded-md border py-2 font-semibold ${
+                className={`h-10 cursor-pointer rounded-lg border font-semibold ${
                   mode === "IMMEDIATE"
                     ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                    : "hairline-strong bg-white"
+                    : "hairline-strong bg-white hover:bg-[#FAF9F7]"
                 }`}
               >
                 즉시 배포
@@ -178,10 +178,10 @@ export default function PublicationsPage() {
               <button
                 type="button"
                 onClick={() => setMode("SCHEDULED")}
-                className={`cursor-pointer rounded-md border py-2 font-semibold ${
+                className={`h-10 cursor-pointer rounded-lg border font-semibold ${
                   mode === "SCHEDULED"
                     ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                    : "hairline-strong bg-white"
+                    : "hairline-strong bg-white hover:bg-[#FAF9F7]"
                 }`}
               >
                 예약 배포
@@ -192,7 +192,7 @@ export default function PublicationsPage() {
                 type="datetime-local"
                 value={scheduledAt}
                 onChange={(e) => setScheduledAt(e.target.value)}
-                className="tnum w-full rounded-md border hairline-strong px-3 py-2 outline-none"
+                className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none"
               />
             )}
           </div>
@@ -208,7 +208,7 @@ export default function PublicationsPage() {
                 mode === "SCHEDULED" ? scheduledAt.replace("T", " ") : null,
               );
             }}
-            className="w-full cursor-pointer rounded-md bg-[#0F3D75] py-2.5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {canManage
               ? mode === "IMMEDIATE"
@@ -220,10 +220,10 @@ export default function PublicationsPage() {
       </div>
 
       {/* Publication History (10 / 20 / 50 + Copy URL + Cancel) */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-bold">배포 이력</span>
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <div className="flex items-center gap-3">
+            <span className="text-lg font-bold tracking-tight text-[#111418]">배포 이력</span>
             <input
               value={query}
               onChange={(e) => {
@@ -231,11 +231,11 @@ export default function PublicationsPage() {
                 setPage(1);
               }}
               placeholder="콘텐츠·학과 검색"
-              className="rounded-md border hairline-strong bg-white px-3 py-1.5 outline-none focus:border-[#0F3D75]"
+              className="h-10 w-56 rounded-lg border hairline-strong bg-white px-3.5 text-sm outline-none focus:border-[#0F3D75]"
             />
           </div>
-          <div className="flex items-center gap-2.5">
-            <span className="tnum text-[#525866]">
+          <div className="flex items-center gap-3">
+            <span className="tnum text-[13px] text-[#525965]">
               전체 {filteredPubs.length}건 중 {filteredPubs.length ? start + 1 : 0}–
               {Math.min(start + pageSize, filteredPubs.length)}
             </span>
@@ -245,7 +245,7 @@ export default function PublicationsPage() {
                 setPageSize(Number(e.target.value) as 10 | 20 | 50);
                 setPage(1);
               }}
-              className="rounded-md border hairline-strong bg-white px-2.5 py-1.5 font-semibold outline-none"
+              className="h-10 rounded-lg border hairline-strong bg-white px-3 text-sm font-semibold outline-none"
             >
               <option value={10}>10개씩 보기</option>
               <option value={20}>20개씩 보기</option>
@@ -255,49 +255,51 @@ export default function PublicationsPage() {
         </div>
 
         <div className="surface-panel overflow-x-auto">
-          <table className="w-full min-w-[660px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[720px] border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b hairline bg-[#FAFAF8] text-[#525866]">
-                <th className="p-3 font-semibold">콘텐츠명</th>
-                <th className="p-3 font-semibold">채널</th>
-                <th className="p-3 font-semibold">일시</th>
-                <th className="p-3 font-semibold">상태</th>
-                <th className="p-3 text-right font-semibold">링크 · 작업</th>
+              <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
+                <th className="px-4 py-3.5 font-semibold">콘텐츠명</th>
+                <th className="px-4 py-3.5 font-semibold">채널</th>
+                <th className="px-4 py-3.5 font-semibold">일시</th>
+                <th className="px-4 py-3.5 font-semibold">상태</th>
+                <th className="px-4 py-3.5 text-right font-semibold">링크 · 작업</th>
               </tr>
             </thead>
             <tbody className="divide-y hairline">
               {pagePubs.map((p) => {
                 const st = PUB_STATUS_META[p.status];
                 return (
-                  <tr key={p.id} className="hover:bg-[#F7F7F5]">
-                    <td className="p-3">
-                      <div className="font-semibold text-[#111315]">{p.requestTitle}</div>
-                      <div className="text-[11px] text-[#525866]">{p.dept}</div>
+                  <tr key={p.id} className="hover:bg-[#FAF9F7]">
+                    <td className="px-4 py-3.5">
+                      <div className="font-semibold text-[#111418]">{p.requestTitle}</div>
+                      <div className="text-xs text-[#525965]">{p.dept}</div>
                     </td>
-                    <td className="p-3 text-[#525866]">홈페이지</td>
-                    <td className="tnum p-3 text-[#525866]">{p.publishedAt ?? p.scheduledAt ?? "-"}</td>
-                    <td className="p-3">
+                    <td className="px-4 py-3.5 text-[13px] text-[#525965]">홈페이지</td>
+                    <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">
+                      {p.publishedAt ?? p.scheduledAt ?? "-"}
+                    </td>
+                    <td className="px-4 py-3.5 text-[13px]">
                       <span className="inline-flex items-center gap-1.5 font-semibold">
-                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: st.dot }} />
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: st.dot }} />
                         {st.label}
                       </span>
                     </td>
-                    <td className="p-3 text-right">
-                      <div className="inline-flex items-center gap-2">
+                    <td className="px-4 py-3.5 text-right text-[13px]">
+                      <div className="inline-flex items-center gap-2.5">
                         {p.externalUrl && (
                           <button
                             type="button"
                             onClick={() => copyUrl(p.id, p.externalUrl!)}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded border hairline-strong bg-white px-2 py-1 font-semibold hover:bg-[#F0EFEA]"
+                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 font-semibold hover:bg-[#ECEBE5]"
                           >
                             {copiedId === p.id ? (
                               <>
-                                <Check className="h-3 w-3 text-[#157347]" />
+                                <Check className="h-3.5 w-3.5 text-[#157347]" />
                                 <span className="text-[#157347]">복사됨</span>
                               </>
                             ) : (
                               <>
-                                <Copy className="h-3 w-3" />
+                                <Copy className="h-3.5 w-3.5" />
                                 <span>URL</span>
                               </>
                             )}
@@ -322,16 +324,16 @@ export default function PublicationsPage() {
         </div>
 
         {totalPages > 1 && (
-          <div className="tnum flex justify-center gap-1 text-xs">
+          <div className="tnum flex justify-center gap-1.5 text-[13px]">
             {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => setPage(p)}
-                className={`cursor-pointer rounded border px-2.5 py-1 font-semibold ${
+                className={`h-9 min-w-9 cursor-pointer rounded-lg border px-3 font-semibold ${
                   p === safePage
                     ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                    : "hairline-strong bg-white"
+                    : "hairline-strong bg-white hover:bg-[#FAF9F7]"
                 }`}
               >
                 {p}
