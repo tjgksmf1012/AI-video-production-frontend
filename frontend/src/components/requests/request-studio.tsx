@@ -1,15 +1,31 @@
 "use client";
 
-import { ArrowLeft, ChevronLeft, ChevronRight, FileText, Image as ImageIcon, Play, Upload, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  FolderOpen,
+  Image as ImageIcon,
+  Play,
+  Square,
+  Upload,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
+import { Modal } from "@/components/ui/modal";
+import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import { buildDefaultProposals, useAppStore } from "@/lib/mock-store";
-import { playVoicePreview } from "@/lib/utils/audio-preview";
+import { buildSmartProposals, canEditRequest, useAppStore } from "@/lib/mock-store";
+import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
+import { formatKrwApprox, formatUsd, getTodayKstStr } from "@/lib/utils/date";
 import {
+  CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
   SCRIPT_CHAR_LIMITS,
   SUBTITLE_STYLES,
@@ -82,6 +98,15 @@ const CLARIFY_QUESTIONS = [
 
 const PHOTO_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#4A3F35"];
 
+function defaultPublishDate(): string {
+  const today = getTodayKstStr();
+  const [y, m, d] = today.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + 7));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(
+    dt.getUTCDate(),
+  ).padStart(2, "0")}`;
+}
+
 export function RequestStudio({
   existing,
   initialStep = 1,
@@ -92,67 +117,56 @@ export function RequestStudio({
   const router = useRouter();
   const { createOrUpdateRequest, currentUser, policy, showToast } = useAppStore();
 
-  const [step, setStep] = useState<1 | 2 | 3>(initialStep);
+  const [step, setStep] = useState<1 | 2 | 3>(existing ? initialStep : 1);
   const [dirty, setDirty] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [activePresetIdx, setActivePresetIdx] = useState<number | null>(null);
+  const [pendingPresetIdx, setPendingPresetIdx] = useState<number | null>(null);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [photoLibraryOpen, setPhotoLibraryOpen] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [playingVoice, setPlayingVoice] = useState(false);
+  const [proposalsGenerated, setProposalsGenerated] = useState(Boolean(existing?.proposals?.length));
+  const [proposalsStale, setProposalsStale] = useState(false);
 
-  // Step 1 form state
-  const [title, setTitle] = useState(existing?.title ?? "2027 수시 1차 전액장학금 안내");
+  // Step 1 form state — 신규 요청은 빈 폼으로 시작해 기존 영상과 혼동 방지
+  const [title, setTitle] = useState(existing?.title ?? "");
   const [dept, setDept] = useState(existing?.dept ?? currentUser?.dept ?? "입학홍보처");
-  const [purpose, setPurpose] = useState(
-    existing?.purpose ?? "수시 1차 원서접수 일정과 전액장학금·기숙사 혜택 안내",
-  );
+  const [purpose, setPurpose] = useState(existing?.purpose ?? "");
   const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 20);
   const [scriptMode, setScriptMode] = useState<ScriptMode>(existing?.scriptMode ?? "AI");
-  const [scriptText, setScriptText] = useState(
-    existing?.scriptText ??
-      "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교! 2027 수시 1차 원서접수가 9월 8일부터 시작됩니다.",
-  );
+  const [scriptText, setScriptText] = useState(existing?.scriptText ?? "");
   const [ttsVoice, setTtsVoice] = useState(existing?.ttsVoice ?? "ko_female_bright");
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleCode>(
     existing?.subtitleStyle ?? "clean_white",
   );
   const [showAiWatermark, setShowAiWatermark] = useState(
-    existing?.showAiWatermark ?? policy.aiWatermarkEnabled,
+    policy.enforceAiWatermark ? true : (existing?.showAiWatermark ?? policy.aiWatermarkEnabled),
   );
   const [desiredPublishDate, setDesiredPublishDate] = useState(
-    existing?.desiredPublishDate ?? "2026-12-18",
+    existing?.desiredPublishDate ?? defaultPublishDate(),
   );
 
-  const [documents, setDocuments] = useState<RequestDocument[]>(
-    existing?.documents ?? [
-      {
-        id: "doc-init",
-        name: "2027_수시모집요강.pdf",
-        sizeLabel: "2.4MB",
-        facts: ["수시 1차 9월 8일 시작", "전국 최초 전액장학금", "신축 기숙사 완비"],
-      },
-    ],
-  );
-  const [photos, setPhotos] = useState<RequestPhoto[]>(
-    existing?.photos ?? [
-      { id: "ph-1", name: "캠퍼스_가을.jpg", color: "#1B365D", role: "I2V_REF" },
-      { id: "ph-2", name: "AI_실습실.jpg", color: "#1E4337", role: "I2V_REF" },
-    ],
-  );
+  const [documents, setDocuments] = useState<RequestDocument[]>(existing?.documents ?? []);
+  const [photos, setPhotos] = useState<RequestPhoto[]>(existing?.photos ?? []);
   const [fileError, setFileError] = useState<string | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<RequestPhoto | null>(null);
 
   // Step 2 clarify state
-  const [selectedFacts, setSelectedFacts] = useState<string[]>([
-    "수시 1차 9월 8일 시작",
-    "전국 최초 전액장학금",
-  ]);
+  const [selectedFacts, setSelectedFacts] = useState<string[]>(() =>
+    existing?.documents?.flatMap((d) => d.facts.slice(0, 2)) ?? [],
+  );
   const [qaSelected, setQaSelected] = useState<Record<string, string[]>>({
     q1: ["등록금 0원 (전액장학금)"],
     q2: ["신뢰감 있는 공식 안내"],
+    q3: ["입학처 홈페이지 확인"],
   });
 
   // Step 3 proposals state
-  const [proposals, setProposals] = useState<ProposalVariant[]>(
+  const [proposals, setProposals] = useState<ProposalVariant[]>(() =>
     existing?.proposals?.length
       ? existing.proposals
-      : buildDefaultProposals(title, purpose),
+      : buildSmartProposals({ title: existing?.title ?? "", dept, purpose: existing?.purpose ?? "" }),
   );
   const [selectedPropId, setSelectedPropId] = useState<string>(
     existing?.selectedProposalId ?? "prop-a",
@@ -161,28 +175,73 @@ export function RequestStudio({
   const docInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
-  // Unsaved changes browser leave guard
+  // 브라우저 탭 닫기 이탈 방지 + 언마운트 시 음성 정지
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (!dirty || submitting) return;
       e.preventDefault();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      stopVoicePreview();
+    };
   }, [dirty, submitting]);
+
+  // RBAC 권한 가드: 검수자 또는 편집 권한 없는 요청 차단
+  const hasAccess =
+    currentUser &&
+    currentUser.role !== "REVIEWER" &&
+    (!existing || canEditRequest(existing, currentUser));
+
+  if (!hasAccess) {
+    return (
+      <div className="min-h-screen bg-[#F3F3EF] px-6 py-20">
+        <div className="surface-panel mx-auto max-w-md space-y-4 p-10 text-center">
+          <h1 className="text-lg font-bold text-[#111418]">접근 권한이 없습니다</h1>
+          <p className="text-sm text-[#525965]">
+            {currentUser?.role === "REVIEWER"
+              ? "검수자 계정은 영상을 생성하거나 수정할 수 없습니다."
+              : "이 요청을 수정할 권한이 없거나 이미 제작·배포가 진행된 상태입니다."}
+          </p>
+          <Link
+            href="/requests"
+            className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+          >
+            제작 현황으로 이동
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const markDirty = () => {
     if (!dirty) setDirty(true);
+    if (proposalsGenerated) setProposalsStale(true);
+    if (validationError) setValidationError(null);
   };
 
-  const applyPreset = (idx: number) => {
+  const applyPresetImmediately = (idx: number) => {
     const p = CNSU_PRESETS[idx];
     setTitle(p.title);
     setDept(p.dept);
     setPurpose(p.purpose);
     setDurationSec(p.dur);
     setScriptText(p.script);
-    markDirty();
+    setActivePresetIdx(idx);
+    setDirty(true);
+    if (proposalsGenerated) setProposalsStale(true);
+    setValidationError(null);
+    showToast(`‘${p.label}’ 템플릿을 불러왔어요.`);
+  };
+
+  const requestPreset = (idx: number) => {
+    const hasTyped = Boolean(title.trim() || purpose.trim() || scriptText.trim());
+    if (hasTyped && activePresetIdx !== idx) {
+      setPendingPresetIdx(idx);
+      return;
+    }
+    applyPresetImmediately(idx);
   };
 
   const handleDocFiles = (files: FileList | null) => {
@@ -204,15 +263,20 @@ export function RequestStudio({
         setFileError("문서는 파일당 15MB 이하만 가능해요.");
         continue;
       }
+      const extracted = [
+        `${f.name.replace(/\.[^.]+$/, "")} 주요 일정 반영`,
+        "전액장학금 · 공립대 등록금 혜택",
+      ];
       next.push({
         id: `doc-${Date.now()}-${Math.random()}`,
         name: f.name,
         sizeLabel: `${Math.max(0.1, f.size / (1024 * 1024)).toFixed(1)}MB`,
-        facts: ["문서 일정·혜택 자동 추출 완료"],
+        facts: extracted,
       });
     }
     if (next.length) {
       setDocuments((prev) => [...prev, ...next]);
+      setSelectedFacts((prev) => Array.from(new Set([...prev, ...next.flatMap((d) => d.facts)])));
       markDirty();
       showToast(`참고 문서 ${next.length}건에서 핵심 정보를 추출했어요.`);
     }
@@ -256,20 +320,26 @@ export function RequestStudio({
     }
   };
 
-  const addSamplePhoto = () => {
-    if (photos.length >= 6) return;
-    const names = ["신축_기숙사.jpg", "도서관_전경.jpg", "학과_로고.png", "실습_장비.jpg"];
-    const name = names[photos.length % names.length];
+  const addFromLibrary = (item: (typeof CAMPUS_PHOTO_LIBRARY)[number]) => {
+    if (photos.length >= 6) {
+      showToast("사진은 최대 6장까지 등록할 수 있어요.");
+      return;
+    }
+    if (photos.some((p) => p.name === item.name)) {
+      showToast("이미 추가된 학교 사진이에요.");
+      return;
+    }
     setPhotos((prev) => [
       ...prev,
       {
-        id: `ph-${Date.now()}`,
-        name,
-        color: PHOTO_COLORS[prev.length % PHOTO_COLORS.length],
+        id: `ph-${Date.now()}-${item.id}`,
+        name: item.name,
+        color: item.color,
         role: "I2V_REF",
       },
     ]);
     markDirty();
+    showToast(`‘${item.name}’을(를) 추가했어요.`);
   };
 
   const movePhoto = (idx: number, dir: -1 | 1) => {
@@ -284,24 +354,78 @@ export function RequestStudio({
     markDirty();
   };
 
-  const goGenerateProposals = () => {
+  const limits = SCRIPT_CHAR_LIMITS[durationSec];
+  const charLen = scriptText.trim().length;
+  const estSec = +(charLen / 5.2).toFixed(1);
+  const estProposalCost = 0.03;
+  const estVideoCost = +(durationSec * 0.084).toFixed(2);
+  const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
+  const activeProposal = proposals.find((p) => p.id === selectedPropId) ?? proposals[0];
+  const allDocFacts = Array.from(new Set(documents.flatMap((d) => d.facts)));
+  const lastRejection = existing?.reviews.find((r) => r.decision === "REJECTED");
+
+  const validateStep1 = (): boolean => {
     if (!title.trim()) {
-      showToast("제목을 입력해 주세요.");
-      return;
+      setValidationError("영상 제목을 입력해 주세요.");
+      setStep(1);
+      return false;
     }
-    const generated = buildDefaultProposals(title.trim(), purpose.trim());
-    setProposals(generated);
-    setSelectedPropId(generated[0].id);
-    setStep(3);
-    showToast("3가지 시안을 만들었어요. (~$0.03)");
+    if (scriptMode === "MANUAL") {
+      if (!scriptText.trim()) {
+        setValidationError("직접 입력 모드에서는 대본을 입력해 주세요.");
+        setStep(1);
+        return false;
+      }
+      if (charLen > limits.hardMax) {
+        setValidationError(`${durationSec}초 영상 기준 최대 ${limits.hardMax}자까지 입력할 수 있어요.`);
+        setStep(1);
+        return false;
+      }
+    }
+    setValidationError(null);
+    return true;
   };
 
-  const handleSaveDraft = () => {
-    if (!title.trim()) {
-      showToast("임시저장하려면 제목을 입력해 주세요.");
+  const goGenerateProposals = () => {
+    if (!validateStep1()) return;
+    const generated = buildSmartProposals({
+      title: title.trim(),
+      dept,
+      purpose: purpose.trim(),
+      durationSec,
+      scriptMode,
+      scriptText,
+      selectedFacts,
+      qaSelected,
+    });
+    setProposals(generated);
+    setSelectedPropId(generated[0].id);
+    setProposalsGenerated(true);
+    setProposalsStale(false);
+    setStep(3);
+    showToast(`입력 내용을 반영해 3가지 시안을 만들었어요. (${formatUsd(estProposalCost)})`);
+  };
+
+  const goToStep = (target: 1 | 2 | 3) => {
+    if (target === 1) {
+      setStep(1);
       return;
     }
-    createOrUpdateRequest({
+    if (!validateStep1()) return;
+    if (target === 3 && (!proposalsGenerated || proposalsStale)) {
+      goGenerateProposals();
+      return;
+    }
+    setStep(target);
+  };
+
+  const handleSaveDraft = (redirectTo = "/requests") => {
+    if (!title.trim()) {
+      setValidationError("임시저장하려면 영상 제목을 입력해 주세요.");
+      setStep(1);
+      return;
+    }
+    const res = createOrUpdateRequest({
       id: existing?.id,
       title: title.trim(),
       dept,
@@ -311,7 +435,7 @@ export function RequestStudio({
       scriptText,
       ttsVoice,
       subtitleStyle,
-      showAiWatermark,
+      showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
       desiredPublishDate,
       documents,
       photos,
@@ -319,27 +443,21 @@ export function RequestStudio({
       selectedProposalId: step === 3 ? selectedPropId : null,
       status: step === 3 ? "PROPOSAL_READY" : "DRAFT",
     });
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
     setDirty(false);
-    showToast(step === 3 ? "시안 상태로 저장했어요." : "임시저장했어요.");
-    router.push("/requests");
+    showToast(step === 3 ? "시안 선택 상태로 저장했어요." : "임시저장했어요.");
+    router.push(redirectTo);
   };
 
   const handleFinalSubmit = () => {
     if (submitting) return;
-    if (!title.trim()) {
-      showToast("제목을 입력해 주세요.");
-      return;
-    }
-    const limits = SCRIPT_CHAR_LIMITS[durationSec];
-    if (scriptMode === "MANUAL" && scriptText.trim().length > limits.hardMax) {
-      showToast(`${durationSec}초 영상 최대 ${limits.hardMax}자를 초과했어요.`);
-      setStep(1);
-      return;
-    }
+    if (!validateStep1()) return;
 
     setSubmitting(true);
-    setDirty(false);
-    const created = createOrUpdateRequest({
+    const res = createOrUpdateRequest({
       id: existing?.id,
       title: title.trim(),
       dept,
@@ -349,7 +467,7 @@ export function RequestStudio({
       scriptText,
       ttsVoice,
       subtitleStyle,
-      showAiWatermark,
+      showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
       desiredPublishDate,
       documents,
       photos,
@@ -357,33 +475,62 @@ export function RequestStudio({
       selectedProposalId: selectedPropId,
       status: "GENERATING",
     });
+    if (!res.ok) {
+      setSubmitting(false);
+      showToast(res.error);
+      return;
+    }
+    setDirty(false);
     showToast("영상 제작을 시작했어요.");
-    router.push(`/requests/${created.id}/progress`);
+    router.push(`/requests/${res.item.id}/progress`);
   };
 
-  const limits = SCRIPT_CHAR_LIMITS[durationSec];
-  const charLen = scriptText.trim().length;
-  const estSec = +(charLen / 5.2).toFixed(1);
-  const estVideoCost = +(durationSec * 0.084).toFixed(2);
-  const activeProposal = proposals.find((p) => p.id === selectedPropId) ?? proposals[0];
-  const allDocFacts = Array.from(new Set(documents.flatMap((d) => d.facts)));
-  const lastRejection = existing?.reviews.find((r) => r.decision === "REJECTED");
+  const handleLeave = () => {
+    if (dirty && !submitting) {
+      setLeaveConfirmOpen(true);
+      return;
+    }
+    router.push("/requests");
+  };
+
+  const handleVoiceToggle = () => {
+    if (playingVoice) {
+      stopVoicePreview();
+      setPlayingVoice(false);
+      return;
+    }
+    const v = TTS_VOICES.find((x) => x.code === ttsVoice) ?? TTS_VOICES[0];
+    playVoicePreview(v.code, v.name, {
+      onStart: () => setPlayingVoice(true),
+      onEnd: () => setPlayingVoice(false),
+    });
+  };
+
+  const stepShortLabel = step === 1 ? "1/3 입력" : step === 2 ? "2/3 AI 질문" : "3/3 시안 선택";
 
   return (
-    <div className="min-h-screen bg-[#F3F3EF]">
-      {/* Focus Mode Header */}
+    <div className="min-h-screen bg-[#F3F3EF] pb-24 md:pb-16">
+      {/* Responsive Focus Mode Header (Zero Wrapping on Mobile & Desktop) */}
       <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-6 lg:px-10">
-          <div className="flex items-center gap-5">
-            <Link
-              href="/requests"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#525965] hover:text-[#111418]"
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-2 px-4 sm:px-6 lg:px-10">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-5">
+            <button
+              type="button"
+              onClick={handleLeave}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-semibold text-[#525965] hover:bg-[#ECEBE5] hover:text-[#111418]"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4 shrink-0" />
               <span>나가기</span>
-            </Link>
+            </button>
             <span className="text-slate-300">|</span>
-            <div className="flex items-center gap-1.5 text-[13px]">
+
+            {/* Mobile compact step pill */}
+            <span className="tnum shrink-0 whitespace-nowrap rounded-md bg-[#0F3D75]/10 px-2.5 py-1 text-xs font-bold text-[#0F3D75] md:hidden">
+              {stepShortLabel}
+            </span>
+
+            {/* Desktop 3-step stepper */}
+            <div className="hidden items-center gap-1.5 text-[13px] md:flex">
               {(
                 [
                   { n: 1, label: "1. 입력" },
@@ -391,12 +538,12 @@ export function RequestStudio({
                   { n: 3, label: "3. 시안 선택" },
                 ] as const
               ).map((item, i) => (
-                <div key={item.n} className="flex items-center gap-1.5">
+                <div key={item.n} className="flex shrink-0 items-center gap-1.5">
                   {i > 0 && <span className="text-slate-300">›</span>}
                   <button
                     type="button"
-                    onClick={() => setStep(item.n)}
-                    className={`cursor-pointer rounded-lg px-3 py-1.5 font-semibold ${
+                    onClick={() => goToStep(item.n)}
+                    className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 font-semibold ${
                       step === item.n
                         ? "bg-[#0F3D75] text-white"
                         : "text-[#525965] hover:bg-[#ECEBE5]"
@@ -409,11 +556,11 @@ export function RequestStudio({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 text-[13px]">
+          <div className="flex shrink-0 items-center gap-2 text-[13px]">
             <button
               type="button"
-              onClick={handleSaveDraft}
-              className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-4 font-semibold hover:bg-[#ECEBE5]"
+              onClick={() => handleSaveDraft()}
+              className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 font-semibold hover:bg-[#ECEBE5] sm:px-4"
             >
               임시저장
             </button>
@@ -422,92 +569,143 @@ export function RequestStudio({
                 type="button"
                 disabled={submitting}
                 onClick={handleFinalSubmit}
-                className="h-9 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50"
+                className="hidden h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50 md:inline-flex md:items-center"
               >
-                {submitting ? "요청 중…" : `영상 만들기 ($${estVideoCost.toFixed(2)})`}
+                {submitting ? "요청 중…" : `영상 만들기 (${formatUsd(estVideoCost)})`}
               </button>
             )}
           </div>
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1440px] px-6 py-8 lg:px-10">
-        {/* Rejection Feedback Banner (only on REJECTED edit) */}
+      <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
+        {/* Rejection Feedback Banner */}
         {existing?.status === "REJECTED" && lastRejection && (
           <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-5 py-3.5 text-sm text-[#991B1B]">
             <span className="font-bold">수정 요청 사유:</span> {lastRejection.comment}
           </div>
         )}
 
-        {/* STEP 1: ULTRA-CLEAN INPUT */}
+        {/* Inline Validation Alert */}
+        {validationError && (
+          <div
+            role="alert"
+            className="mb-5 rounded-xl border border-red-200 bg-red-50 px-5 py-3 text-sm font-medium text-[#C81E1E]"
+          >
+            {validationError}
+          </div>
+        )}
+
+        {/* STEP 1: INPUT */}
         {step === 1 && (
           <div className="grid grid-cols-1 gap-7 lg:grid-cols-12">
             {/* Left Main Document Canvas */}
-            <div className="surface-panel space-y-7 p-7 lg:col-span-8">
-              {/* Quick CNSU Department Presets */}
-              <div className="flex flex-wrap items-center gap-2">
-                {CNSU_PRESETS.map((p, i) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => applyPreset(i)}
-                    className="cursor-pointer rounded-lg border hairline-strong bg-[#FAF9F7] px-3 py-1.5 text-[13px] font-semibold text-[#111418] transition hover:border-[#0F3D75] hover:bg-white hover:text-[#0F3D75]"
-                  >
-                    {p.label}
-                  </button>
-                ))}
+            <div className="surface-panel space-y-7 p-5 sm:p-7 lg:col-span-8">
+              {/* Quick CNSU Department Templates */}
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-[#525965]">
+                  자주 쓰는 템플릿으로 채우기 (선택)
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {CNSU_PRESETS.map((p, i) => {
+                    const isActive = activePresetIdx === i;
+                    return (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => requestPreset(i)}
+                        className={`cursor-pointer rounded-lg border px-3 py-1.5 text-[13px] font-semibold transition ${
+                          isActive
+                            ? "border-[#0F3D75] bg-[#0F3D75]/10 text-[#0F3D75]"
+                            : "hairline-strong bg-[#FAF9F7] text-[#111418] hover:border-[#0F3D75] hover:bg-white hover:text-[#0F3D75]"
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Title + Dept + Purpose */}
               <div className="space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                  <input
-                    value={title}
-                    onChange={(e) => {
-                      setTitle(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="영상 제목"
-                    className="flex-1 border-b hairline-strong pb-2 text-2xl font-bold tracking-tight text-[#111418] outline-none focus:border-[#0F3D75]"
-                  />
-                  <select
-                    value={dept}
-                    onChange={(e) => {
-                      setDept(e.target.value);
-                      markDirty();
-                    }}
-                    aria-label="학과·부서"
-                    className="h-10 rounded-lg border hairline-strong bg-[#FAF9F7] px-3 text-sm font-semibold outline-none focus:border-[#0F3D75]"
-                  >
-                    {CNSU_DEPARTMENTS.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <div className="flex-1">
+                    <label
+                      htmlFor="studio-title"
+                      className="mb-1 block text-xs font-semibold text-[#525965]"
+                    >
+                      영상 제목 <span className="text-[#C81E1E]">*</span>
+                    </label>
+                    <input
+                      id="studio-title"
+                      value={title}
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        markDirty();
+                      }}
+                      placeholder="예: 2027 수시 1차 전액장학금 안내"
+                      className="w-full border-b hairline-strong pb-2 text-xl font-bold tracking-tight text-[#111418] outline-none placeholder:font-medium placeholder:text-[#9CA3AF] focus:border-[#0F3D75] sm:text-2xl"
+                    />
+                  </div>
+                  <div className="sm:w-44">
+                    <label
+                      htmlFor="studio-dept"
+                      className="mb-1 block text-xs font-semibold text-[#525965]"
+                    >
+                      학과 · 부서
+                    </label>
+                    <Select
+                      id="studio-dept"
+                      value={dept}
+                      onChange={(e) => {
+                        setDept(e.target.value);
+                        markDirty();
+                      }}
+                      wrapperClassName="w-full"
+                    >
+                      {CNSU_DEPARTMENTS.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
                 </div>
 
-                <textarea
-                  rows={2}
-                  value={purpose}
-                  onChange={(e) => {
-                    setPurpose(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="어떤 내용을 담고 싶은지 한두 줄로 적어주세요"
-                  className="w-full resize-none rounded-lg border hairline bg-[#FAF9F7] p-4 text-[15px] leading-relaxed outline-none focus:border-[#0F3D75] focus:bg-white"
-                />
+                <div>
+                  <label
+                    htmlFor="studio-purpose"
+                    className="mb-1.5 block text-xs font-semibold text-[#525965]"
+                  >
+                    전달할 핵심 내용
+                  </label>
+                  <textarea
+                    id="studio-purpose"
+                    rows={2}
+                    value={purpose}
+                    onChange={(e) => {
+                      setPurpose(e.target.value);
+                      markDirty();
+                    }}
+                    placeholder="수험생에게 꼭 알리고 싶은 일정·장학금·전형 강점을 한두 줄로 적어주세요"
+                    className="w-full resize-none rounded-lg border hairline bg-[#FAF9F7] p-4 text-[15px] leading-relaxed outline-none focus:border-[#0F3D75] focus:bg-white"
+                  />
+                </div>
               </div>
 
-              {/* Script Mode Toggle (Compact!) */}
+              {/* Script Mode Toggle */}
               <div className="space-y-3 border-t hairline pt-6">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
                     <span className="text-[15px] font-bold text-[#111418]">대본</span>
                     <div className="inline-flex rounded-lg bg-[#ECEBE5] p-1 text-[13px]">
                       <button
                         type="button"
-                        onClick={() => setScriptMode("AI")}
+                        onClick={() => {
+                          setScriptMode("AI");
+                          markDirty();
+                        }}
                         className={`cursor-pointer rounded-md px-3 py-1 font-semibold ${
                           scriptMode === "AI" ? "bg-white text-[#111418] shadow-xs" : "text-[#525965]"
                         }`}
@@ -516,9 +714,14 @@ export function RequestStudio({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setScriptMode("MANUAL")}
+                        onClick={() => {
+                          setScriptMode("MANUAL");
+                          markDirty();
+                        }}
                         className={`cursor-pointer rounded-md px-3 py-1 font-semibold ${
-                          scriptMode === "MANUAL" ? "bg-white text-[#111418] shadow-xs" : "text-[#525965]"
+                          scriptMode === "MANUAL"
+                            ? "bg-white text-[#111418] shadow-xs"
+                            : "text-[#525965]"
                         }`}
                       >
                         직접 입력
@@ -542,14 +745,18 @@ export function RequestStudio({
 
                 {scriptMode === "MANUAL" && (
                   <div className="space-y-2">
+                    <label htmlFor="studio-script" className="sr-only">
+                      직접 대본 입력
+                    </label>
                     <textarea
+                      id="studio-script"
                       rows={3}
                       value={scriptText}
                       onChange={(e) => {
                         setScriptText(e.target.value);
                         markDirty();
                       }}
-                      placeholder={`${durationSec}초 기준 권장 ${limits.recommendedMin}~${limits.recommendedMax}자`}
+                      placeholder={`${durationSec}초 기준 권장 ${limits.recommendedMin}~${limits.recommendedMax}자 · 입력한 대본이 3단계 시안에 바로 반영됩니다`}
                       className="w-full resize-none rounded-lg border hairline bg-[#FAF9F7] p-4 text-[15px] leading-relaxed outline-none focus:border-[#0F3D75] focus:bg-white"
                     />
                     <div className="h-2 w-full overflow-hidden rounded-full bg-[#ECEBE5]">
@@ -570,7 +777,7 @@ export function RequestStudio({
                 )}
               </div>
 
-              {/* Decluttered Attachments: 참고 문서 (i) & 사진 (i) */}
+              {/* Reference Docs & Campus Photos */}
               <div className="grid grid-cols-1 gap-7 border-t hairline pt-6 sm:grid-cols-2">
                 {/* Reference Documents */}
                 <div className="space-y-3">
@@ -615,10 +822,11 @@ export function RequestStudio({
                         </div>
                         <button
                           type="button"
-                          onClick={() =>
-                            setDocuments((prev) => prev.filter((item) => item.id !== d.id))
-                          }
-                          aria-label="문서 삭제"
+                          onClick={() => {
+                            setDocuments((prev) => prev.filter((item) => item.id !== d.id));
+                            markDirty();
+                          }}
+                          aria-label={`${d.name} 삭제`}
                           className="cursor-pointer p-1 text-[#525965] hover:text-[#C81E1E]"
                         >
                           <X className="h-4 w-4" />
@@ -631,28 +839,29 @@ export function RequestStudio({
                         onClick={() => docInputRef.current?.click()}
                         className="w-full cursor-pointer rounded-lg border border-dashed hairline-strong py-5 text-[13px] font-medium text-[#525965] hover:bg-[#FAF9F7]"
                       >
-                        + 문서 올리기
+                        + 모집요강·안내서 올리기
                       </button>
                     )}
                   </div>
                 </div>
 
-                {/* School Photos (up to 6 + reorder + lightbox) */}
+                {/* School Photos */}
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <ImageIcon className="h-4 w-4 text-[#525965]" />
                       <span className="text-[15px] font-bold text-[#111418]">사진</span>
                       <span className="tnum text-[13px] text-[#525965]">{photos.length}/6</span>
                       <InfoTip text="실제 캠퍼스·실습실·로고 사진을 최대 6장 올릴 수 있어요. 3단계 시안 선택에서 원하는 장면에 직접 배치할 수 있습니다. (JPG·PNG·WebP, 10MB 이하)" />
                     </div>
-                    <div className="flex items-center gap-2.5 text-[13px]">
+                    <div className="flex items-center gap-2 text-[13px]">
                       <button
                         type="button"
-                        onClick={addSamplePhoto}
-                        className="cursor-pointer font-medium text-[#525965] hover:text-[#111418]"
+                        onClick={() => setPhotoLibraryOpen(true)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-white px-2 py-1 text-xs font-semibold text-[#111418] hover:bg-[#ECEBE5]"
                       >
-                        샘플
+                        <FolderOpen className="h-3.5 w-3.5 text-[#0F3D75]" />
+                        <span>공용 사진함</span>
                       </button>
                       <button
                         type="button"
@@ -676,37 +885,46 @@ export function RequestStudio({
                     />
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                     {photos.map((p, idx) => (
                       <div
                         key={p.id}
-                        onClick={() => setLightboxPhoto(p)}
-                        className="group relative aspect-video cursor-pointer overflow-hidden rounded-lg border hairline"
+                        className="group relative aspect-video overflow-hidden rounded-lg border hairline"
                         style={{ backgroundColor: p.color }}
                       >
-                        {p.dataUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={p.dataUrl}
-                            alt={p.name}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <VideoThumbnail seed={idx + 1} baseColor={p.color} durationSec={durationSec} compact />
-                        )}
-                        <div className="absolute inset-x-0 bottom-0 truncate bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
-                          {idx + 1}. {p.name}
-                        </div>
-                        <div
-                          className="absolute top-1 right-1 flex gap-0.5 opacity-0 transition group-hover:opacity-100"
-                          onClick={(e) => e.stopPropagation()}
+                        <button
+                          type="button"
+                          onClick={() => setLightboxPhoto(p)}
+                          aria-label={`${p.name} 크게 보기`}
+                          className="block h-full w-full cursor-pointer text-left"
                         >
+                          {p.dataUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={p.dataUrl}
+                              alt={p.name}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <VideoThumbnail
+                              seed={idx + 1}
+                              baseColor={p.color}
+                              durationSec={durationSec}
+                              compact
+                            />
+                          )}
+                          <span className="absolute inset-x-0 bottom-0 truncate bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white">
+                            {idx + 1}. {p.name}
+                          </span>
+                        </button>
+                        {/* 터치(모바일) 상시 표시 + 데스크톱 호버/키보드 포커스 노출 */}
+                        <div className="absolute top-1 right-1 flex gap-0.5 opacity-100 transition sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
                           {idx > 0 && (
                             <button
                               type="button"
                               onClick={() => movePhoto(idx, -1)}
-                              aria-label="앞으로"
-                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-black/70 text-white"
+                              aria-label={`${p.name} 앞으로 이동`}
+                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-black/75 text-white hover:bg-[#0F3D75]"
                             >
                               <ChevronLeft className="h-3.5 w-3.5" />
                             </button>
@@ -715,19 +933,20 @@ export function RequestStudio({
                             <button
                               type="button"
                               onClick={() => movePhoto(idx, 1)}
-                              aria-label="뒤로"
-                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-black/70 text-white"
+                              aria-label={`${p.name} 뒤로 이동`}
+                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-black/75 text-white hover:bg-[#0F3D75]"
                             >
                               <ChevronRight className="h-3.5 w-3.5" />
                             </button>
                           )}
                           <button
                             type="button"
-                            onClick={() =>
-                              setPhotos((prev) => prev.filter((item) => item.id !== p.id))
-                            }
-                            aria-label="삭제"
-                            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-black/70 text-white"
+                            onClick={() => {
+                              setPhotos((prev) => prev.filter((item) => item.id !== p.id));
+                              markDirty();
+                            }}
+                            aria-label={`${p.name} 삭제`}
+                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded bg-black/75 text-white hover:bg-[#C81E1E]"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -738,6 +957,7 @@ export function RequestStudio({
                       <button
                         type="button"
                         onClick={() => photoInputRef.current?.click()}
+                        aria-label="사진 파일 올리기"
                         className="flex aspect-video cursor-pointer items-center justify-center rounded-lg border border-dashed hairline-strong text-base text-[#525965] hover:bg-[#FAF9F7]"
                       >
                         +
@@ -757,7 +977,7 @@ export function RequestStudio({
               <div className="flex flex-wrap items-center justify-between gap-3 border-t hairline pt-5 text-sm">
                 <button
                   type="button"
-                  onClick={() => setStep(2)}
+                  onClick={() => goToStep(2)}
                   className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#ECEBE5]"
                 >
                   AI 질문으로 구체화 (선택)
@@ -783,11 +1003,11 @@ export function RequestStudio({
               >
                 <div className="tnum relative z-10 flex items-center justify-between text-xs text-white/80">
                   <span className="rounded bg-black/40 px-2 py-0.5">{durationSec}초 · 16:9</span>
-                  {showAiWatermark && (
+                  {(policy.enforceAiWatermark || showAiWatermark) && (
                     <span className="rounded bg-white/15 px-2 py-0.5 font-medium">AI 생성 영상</span>
                   )}
                 </div>
-                <div className="relative z-10 text-center text-[13px] font-medium text-white/55">
+                <div className="relative z-10 text-center text-[13px] font-medium text-white/60">
                   충남도립대학교 · {dept}
                 </div>
                 <div className="relative z-10 flex justify-center">
@@ -803,13 +1023,13 @@ export function RequestStudio({
                       color: subtitleStyle === "highlight_yellow" ? "#111418" : "#FFFFFF",
                     }}
                   >
-                    {scriptText || title}
+                    {scriptText || title || "영상 자막 미리보기"}
                   </span>
                 </div>
               </div>
 
-              {/* Ultra-Compact Properties */}
-              <div className="surface-panel divide-y hairline p-5 text-sm">
+              {/* Clean Properties Panel with light hairline dividers */}
+              <div className="surface-panel divide-y divide-hairline p-5 text-sm">
                 <div className="flex items-center justify-between pb-3.5">
                   <span className="font-semibold text-[#525965]">길이</span>
                   <div className="inline-flex gap-1.5">
@@ -833,33 +1053,40 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between py-3.5">
-                  <span className="font-semibold text-[#525965]">목소리</span>
+                <div className="flex items-center justify-between gap-3 py-3.5">
+                  <label htmlFor="studio-voice" className="shrink-0 font-semibold text-[#525965]">
+                    목소리
+                  </label>
                   <div className="flex items-center gap-2">
-                    <select
+                    <Select
+                      id="studio-voice"
+                      compact
                       value={ttsVoice}
                       onChange={(e) => {
+                        stopVoicePreview();
+                        setPlayingVoice(false);
                         setTtsVoice(e.target.value);
                         markDirty();
                       }}
-                      className="h-9 rounded-lg border hairline-strong bg-white px-2.5 text-[13px] font-semibold outline-none"
                     >
                       {TTS_VOICES.map((v) => (
                         <option key={v.code} value={v.code}>
                           {v.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                     <button
                       type="button"
-                      title="미리듣기"
-                      onClick={() => {
-                        const v = TTS_VOICES.find((x) => x.code === ttsVoice) ?? TTS_VOICES[0];
-                        playVoicePreview(v.freq, v.name);
-                      }}
-                      className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border hairline-strong hover:bg-[#ECEBE5]"
+                      aria-label={playingVoice ? "미리듣기 정지" : "목소리 미리듣기"}
+                      title={playingVoice ? "정지" : "미리듣기"}
+                      onClick={handleVoiceToggle}
+                      className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition ${
+                        playingVoice
+                          ? "border-[#0F3D75] bg-[#0F3D75] text-white"
+                          : "hairline-strong bg-white text-[#0F3D75] hover:bg-[#ECEBE5]"
+                      }`}
                     >
-                      <Play className="h-3.5 w-3.5 text-[#0F3D75]" />
+                      {playingVoice ? <Square className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5" />}
                     </button>
                   </div>
                 </div>
@@ -888,48 +1115,70 @@ export function RequestStudio({
                 </div>
 
                 <div className="flex items-center justify-between py-3.5">
-                  <span className="font-semibold text-[#525965]">희망 배포일</span>
+                  <label htmlFor="studio-publish-date" className="font-semibold text-[#525965]">
+                    희망 배포일
+                  </label>
                   <input
+                    id="studio-publish-date"
                     type="date"
                     value={desiredPublishDate}
                     onChange={(e) => {
                       setDesiredPublishDate(e.target.value);
                       markDirty();
                     }}
-                    className="tnum h-9 rounded-lg border hairline-strong px-2.5 text-[13px] outline-none"
+                    className="tnum h-9 rounded-lg border hairline-strong px-2.5 text-[13px] outline-none focus:border-[#0F3D75]"
                   />
                 </div>
 
                 <div className="flex items-center justify-between py-3.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-[#525965]">AI 표기</span>
+                    <label htmlFor="studio-ai-watermark" className="font-semibold text-[#525965]">
+                      AI 표기
+                    </label>
                     <InfoTip
                       align="right"
                       text="AI 기본법 제31조에 따라 영상 우측 상단에 AI 생성 안내 문구를 표시합니다."
                     />
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={showAiWatermark}
-                    onChange={(e) => {
-                      setShowAiWatermark(e.target.checked);
-                      markDirty();
-                    }}
-                    className="h-4 w-4 accent-[#0F3D75]"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between pt-3.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-[#525965]">예상 비용</span>
-                    <InfoTip
-                      align="right"
-                      text="3가지 시안 비교는 키프레임 이미지(FLUX)로 약 $0.03만 들고, 최종 고른 1개만 Kling 3.0 영상으로 생성합니다."
+                  <div className="flex items-center gap-2">
+                    {policy.enforceAiWatermark && (
+                      <span className="rounded bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                        필수 정책
+                      </span>
+                    )}
+                    <input
+                      id="studio-ai-watermark"
+                      type="checkbox"
+                      checked={policy.enforceAiWatermark ? true : showAiWatermark}
+                      disabled={policy.enforceAiWatermark}
+                      onChange={(e) => {
+                        setShowAiWatermark(e.target.checked);
+                        markDirty();
+                      }}
+                      className="h-4 w-4 accent-[#0F3D75] disabled:cursor-not-allowed"
                     />
                   </div>
-                  <span className="tnum text-base font-bold text-[#0F3D75]">
-                    ${(estVideoCost + 0.03).toFixed(2)}
-                  </span>
+                </div>
+
+                <div className="space-y-1.5 pt-3.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-[#525965]">총 예상 비용</span>
+                      <InfoTip
+                        align="right"
+                        text="3가지 시안 비교는 키프레임 이미지로 $0.03만 들고, 최종 고른 1개만 영상으로 생성합니다."
+                      />
+                    </div>
+                    <span className="tnum text-base font-bold text-[#0F3D75]">
+                      {formatUsd(estTotalCost)}
+                    </span>
+                  </div>
+                  <div className="tnum flex justify-between text-xs text-[#525965]">
+                    <span>
+                      시안 {formatUsd(estProposalCost)} + 영상 {formatUsd(estVideoCost)}
+                    </span>
+                    <span>{formatKrwApprox(estTotalCost)}</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -952,9 +1201,14 @@ export function RequestStudio({
 
             {allDocFacts.length > 0 && (
               <div className="surface-panel space-y-3 p-5 text-sm">
-                <div className="flex items-center gap-1.5 font-bold text-[#0F3D75]">
-                  <span>문서 추출 정보</span>
-                  <InfoTip text="첨부한 문서에서 찾은 핵심 정보입니다. 영상에 넣을 항목만 체크하세요." />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold text-[#0F3D75]">
+                    <span>문서 추출 정보</span>
+                    <InfoTip text="첨부한 문서에서 찾은 핵심 정보입니다. 영상에 넣을 항목만 체크하세요." />
+                  </div>
+                  <span className="text-xs text-[#525965]">
+                    AI 추천 항목 자동 선택됨 · 필요에 따라 선택/해제하세요
+                  </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {allDocFacts.map((fact) => {
@@ -963,11 +1217,12 @@ export function RequestStudio({
                       <button
                         key={fact}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
                           setSelectedFacts((prev) =>
                             checked ? prev.filter((x) => x !== fact) : [...prev, fact],
-                          )
-                        }
+                          );
+                          markDirty();
+                        }}
                         className={`cursor-pointer rounded-lg border px-3 py-1.5 text-[13px] font-semibold ${
                           checked
                             ? "border-[#0F3D75] bg-[#0F3D75]/10 text-[#0F3D75]"
@@ -996,12 +1251,13 @@ export function RequestStudio({
                           <button
                             key={chip}
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
                               setQaSelected((prev) => ({
                                 ...prev,
                                 [q.id]: on ? picked.filter((x) => x !== chip) : [...picked, chip],
-                              }))
-                            }
+                              }));
+                              markDirty();
+                            }}
                             className={`cursor-pointer rounded-lg border px-3.5 py-2 font-semibold transition ${
                               on
                                 ? "border-[#0F3D75] bg-[#0F3D75] text-white"
@@ -1043,7 +1299,7 @@ export function RequestStudio({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="text-xl font-bold tracking-tight">시안 선택</h2>
-                <InfoTip text="3개 시안을 이미지로 먼저 확인($0.03)한 뒤 고른 1개만 Kling 3.0 영상으로 생성합니다. 아래에서 장면별 대본 수정 및 학교 사진 교체도 가능합니다." />
+                <InfoTip text="3개 시안을 이미지로 먼저 확인($0.03)한 뒤 고른 1개만 최종 영상으로 생성합니다. 아래에서 장면별 대본 수정 및 학교 사진 교체도 가능합니다." />
               </div>
               <button
                 type="button"
@@ -1053,6 +1309,19 @@ export function RequestStudio({
                 ← 입력 수정
               </button>
             </div>
+
+            {proposalsStale && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900">
+                <span>1·2단계 입력 내용이 변경되었습니다. 새 입력으로 시안을 다시 생성할 수 있습니다.</span>
+                <button
+                  type="button"
+                  onClick={goGenerateProposals}
+                  className="h-9 cursor-pointer rounded-lg bg-[#0F3D75] px-4 text-xs font-semibold text-white"
+                >
+                  시안 새로 만들기
+                </button>
+              </div>
+            )}
 
             {/* 3 Variant Cards */}
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -1074,7 +1343,7 @@ export function RequestStudio({
                         <span className="ml-2 text-base font-bold text-[#111418]">{pr.name}</span>
                       </div>
                       <span
-                        className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
                           selected ? "border-[#0F3D75]" : "border-slate-300"
                         }`}
                       >
@@ -1120,13 +1389,15 @@ export function RequestStudio({
             </div>
 
             {/* Selected Variant Scene Customization */}
-            <div className="surface-panel space-y-5 p-6">
-              <div className="flex items-center justify-between">
+            <div className="surface-panel space-y-5 p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-base font-bold text-[#111418]">
                   {activeProposal.code}안 장면 편집 · 사진 연결
                 </span>
                 <span className="tnum text-[13px] font-semibold text-[#525965]">
-                  최종 렌더링 예상 <strong className="text-[#0F3D75]">${estVideoCost.toFixed(2)}</strong>
+                  최종 영상 렌더링{" "}
+                  <strong className="text-[#0F3D75]">{formatUsd(estVideoCost)}</strong> (
+                  {formatKrwApprox(estVideoCost)})
                 </span>
               </div>
 
@@ -1162,100 +1433,255 @@ export function RequestStudio({
                         </span>
                       </div>
 
-                      <textarea
-                        rows={2}
-                        value={sc.narrationKo}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setProposals((prev) =>
-                            prev.map((p) =>
-                              p.id !== activeProposal.id
-                                ? p
-                                : {
-                                    ...p,
-                                    scenes: p.scenes.map((item, i) =>
-                                      i === sIdx ? { ...item, narrationKo: val } : item,
-                                    ),
-                                  },
-                            ),
-                          );
-                        }}
-                        className="w-full resize-none rounded-lg border hairline bg-white p-2.5 text-[13px] leading-relaxed outline-none focus:border-[#0F3D75]"
-                      />
+                      <div>
+                        <label
+                          htmlFor={`scene-narration-${sc.sceneNo}`}
+                          className="mb-1 block text-xs font-semibold text-[#525965]"
+                        >
+                          장면 {sc.sceneNo} 대본
+                        </label>
+                        <textarea
+                          id={`scene-narration-${sc.sceneNo}`}
+                          rows={2}
+                          value={sc.narrationKo}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setProposals((prev) =>
+                              prev.map((p) =>
+                                p.id !== activeProposal.id
+                                  ? p
+                                  : {
+                                      ...p,
+                                      scenes: p.scenes.map((item, i) =>
+                                        i === sIdx ? { ...item, narrationKo: val } : item,
+                                      ),
+                                    },
+                              ),
+                            );
+                            if (!dirty) setDirty(true);
+                          }}
+                          className="w-full resize-none rounded-lg border hairline bg-white p-2.5 text-[13px] leading-relaxed outline-none focus:border-[#0F3D75]"
+                        />
+                      </div>
 
-                      <select
-                        value={sc.photoId ?? ""}
-                        onChange={(e) => {
-                          const pid = e.target.value || null;
-                          setProposals((prev) =>
-                            prev.map((p) =>
-                              p.id !== activeProposal.id
-                                ? p
-                                : {
-                                    ...p,
-                                    scenes: p.scenes.map((item, i) =>
-                                      i === sIdx ? { ...item, photoId: pid } : item,
-                                    ),
-                                  },
-                            ),
-                          );
-                        }}
-                        className="h-9 w-full rounded-lg border hairline-strong bg-white px-2.5 text-[13px] font-medium outline-none"
-                      >
-                        <option value="">AI 키프레임 사용</option>
-                        {photos.map((ph) => (
-                          <option key={ph.id} value={ph.id}>
-                            학교 사진: {ph.name}
-                          </option>
-                        ))}
-                      </select>
+                      <div>
+                        <label
+                          htmlFor={`scene-photo-${sc.sceneNo}`}
+                          className="mb-1 block text-xs font-semibold text-[#525965]"
+                        >
+                          장면 {sc.sceneNo} 화면 소스
+                        </label>
+                        <Select
+                          id={`scene-photo-${sc.sceneNo}`}
+                          compact
+                          wrapperClassName="w-full"
+                          value={sc.photoId ?? ""}
+                          onChange={(e) => {
+                            const pid = e.target.value || null;
+                            setProposals((prev) =>
+                              prev.map((p) =>
+                                p.id !== activeProposal.id
+                                  ? p
+                                  : {
+                                      ...p,
+                                      scenes: p.scenes.map((item, i) =>
+                                        i === sIdx ? { ...item, photoId: pid } : item,
+                                      ),
+                                    },
+                              ),
+                            );
+                            if (!dirty) setDirty(true);
+                          }}
+                        >
+                          <option value="">AI 키프레임 사용</option>
+                          {photos.map((ph) => (
+                            <option key={ph.id} value={ph.id}>
+                              학교 사진: {ph.name}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Step 3 Bottom Primary CTA Row */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t hairline pt-5 text-sm">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#ECEBE5]"
+                >
+                  ← 이전 (AI 질문)
+                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="tnum text-[13px] text-[#525965]">
+                    {activeProposal.code}안 · 최종 {formatUsd(estVideoCost)} ({formatKrwApprox(estVideoCost)})
+                  </span>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleFinalSubmit}
+                    className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:opacity-50"
+                  >
+                    {submitting ? "요청 중…" : `영상 만들기 (${formatUsd(estVideoCost)})`}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* Photo Lightbox */}
-      {lightboxPhoto && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => setLightboxPhoto(null)}
-        >
-          <div
-            className="surface-panel w-full max-w-lg space-y-3 p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+      {/* Mobile Sticky Bottom Action Bar */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t hairline bg-white/95 px-4 py-3 shadow-lg backdrop-blur-sm md:hidden">
+        {step === 1 && (
+          <button
+            type="button"
+            onClick={goGenerateProposals}
+            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white"
           >
-            <div className="flex items-center justify-between text-sm font-bold">
-              <span>{lightboxPhoto.name}</span>
-              <button
-                type="button"
-                onClick={() => setLightboxPhoto(null)}
-                className="cursor-pointer rounded-md px-2.5 py-1 text-[13px] hover:bg-[#ECEBE5]"
-              >
-                닫기
-              </button>
-            </div>
-            <div
-              className="flex aspect-video items-center justify-center overflow-hidden rounded-lg text-base font-bold text-white"
-              style={{ backgroundColor: lightboxPhoto.color }}
+            3가지 시안 만들기 →
+          </button>
+        )}
+        {step === 2 && (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white text-sm font-semibold"
             >
-              {lightboxPhoto.dataUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={lightboxPhoto.dataUrl}
-                  alt={lightboxPhoto.name}
-                  className="h-full w-full object-contain"
-                />
-              ) : (
-                <span>{lightboxPhoto.name}</span>
-              )}
-            </div>
+              ← 이전
+            </button>
+            <button
+              type="button"
+              onClick={goGenerateProposals}
+              className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white"
+            >
+              3가지 시안 만들기
+            </button>
           </div>
+        )}
+        {step === 3 && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={handleFinalSubmit}
+            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {submitting ? "요청 중…" : `영상 만들기 (${formatUsd(estVideoCost)})`}
+          </button>
+        )}
+      </div>
+
+      {/* Campus Public Photo Library Modal */}
+      <Modal
+        open={photoLibraryOpen}
+        onClose={() => setPhotoLibraryOpen(false)}
+        title="충남도립대 공용 사진함"
+        description="원하는 학교 공식 사진을 선택하면 영상 장면에 바로 배치할 수 있습니다."
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {CAMPUS_PHOTO_LIBRARY.map((item, idx) => {
+            const added = photos.some((p) => p.name === item.name);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={added}
+                onClick={() => addFromLibrary(item)}
+                className="group overflow-hidden rounded-lg border hairline text-left transition hover:border-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <VideoThumbnail
+                  seed={idx + 20}
+                  baseColor={item.color}
+                  durationSec={20}
+                  compact
+                />
+                <div className="p-2.5">
+                  <div className="truncate text-[13px] font-semibold text-[#111418]">
+                    {item.name}
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between text-xs text-[#525965]">
+                    <span>{item.category}</span>
+                    <span className="font-semibold text-[#0F3D75]">
+                      {added ? "추가됨" : "+ 선택"}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </Modal>
+
+      {/* Photo Lightbox Modal */}
+      <Modal
+        open={Boolean(lightboxPhoto)}
+        onClose={() => setLightboxPhoto(null)}
+        title={lightboxPhoto?.name ?? "사진 미리보기"}
+        maxWidthClass="max-w-lg"
+      >
+        {lightboxPhoto && (
+          <div
+            className="flex aspect-video items-center justify-center overflow-hidden rounded-lg text-base font-bold text-white"
+            style={{ backgroundColor: lightboxPhoto.color }}
+          >
+            {lightboxPhoto.dataUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={lightboxPhoto.dataUrl}
+                alt={lightboxPhoto.name}
+                className="h-full w-full object-contain"
+              />
+            ) : (
+              <VideoThumbnail
+                seed={7}
+                baseColor={lightboxPhoto.color}
+                durationSec={durationSec}
+                labelOverlay={lightboxPhoto.name}
+              />
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Unsaved Leave Confirm Dialog */}
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        onClose={() => setLeaveConfirmOpen(false)}
+        title="작성 중인 내용이 저장되지 않았습니다"
+        message="지금 나가면 수정한 제목·대본·첨부 내용이 사라집니다. 임시저장 후 이동하시겠습니까?"
+        confirmLabel="임시저장 후 나가기"
+        secondaryLabel="저장 안 하고 나가기"
+        cancelLabel="계속 작성"
+        onConfirm={() => {
+          setLeaveConfirmOpen(false);
+          handleSaveDraft("/requests");
+        }}
+        onSecondary={() => {
+          setLeaveConfirmOpen(false);
+          setDirty(false);
+          router.push("/requests");
+        }}
+      />
+
+      {/* Preset Overwrite Confirm Dialog */}
+      <ConfirmDialog
+        open={pendingPresetIdx !== null}
+        onClose={() => setPendingPresetIdx(null)}
+        title="템플릿으로 덮어쓸까요?"
+        message="현재 입력 중인 제목·내용·대본이 선택한 템플릿 내용으로 바뀝니다."
+        confirmLabel="템플릿 적용"
+        onConfirm={() => {
+          if (pendingPresetIdx !== null) {
+            applyPresetImmediately(pendingPresetIdx);
+          }
+          setPendingPresetIdx(null);
+        }}
+      />
     </div>
   );
 }

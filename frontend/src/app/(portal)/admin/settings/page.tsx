@@ -1,23 +1,37 @@
 "use client";
 
-import { KeyRound, LockOpen, Plus } from "lucide-react";
+import { Check, Copy, Download, KeyRound, LockOpen, Pencil, Plus } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useMemo, useState, type FormEvent } from "react";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
+import { Modal } from "@/components/ui/modal";
+import { Select } from "@/components/ui/select";
 import { useAppStore } from "@/lib/mock-store";
-import { CNSU_DEPARTMENTS, ROLE_LABEL, type UserRole } from "@/types/domain";
+import { downloadCsv } from "@/lib/utils/csv";
+import { formatKrwApprox, formatUsd } from "@/lib/utils/date";
+import {
+  CNSU_DEPARTMENTS,
+  ROLE_LABEL,
+  type AdmissionSchedule,
+  type UserRole,
+  type UserSummary,
+} from "@/types/domain";
 
 const PERMISSION_ROWS = [
-  { feature: "영상 제작 요청 · 임시저장 (S03)", REQUESTER: true, REVIEWER: false, ADMIN: true },
-  { feature: "자동 생성 규칙 관리 (S04)", REQUESTER: false, REVIEWER: false, ADMIN: true },
-  { feature: "실패 단계 수동 재시도 (S05)", REQUESTER: false, REVIEWER: false, ADMIN: true },
-  { feature: "검수 승인 · 수정요청 · 부분재생성 (S06)", REQUESTER: false, REVIEWER: true, ADMIN: true },
-  { feature: "배포 실행 · 예약 · 취소 (S07)", REQUESTER: false, REVIEWER: false, ADMIN: true },
-  { feature: "사용자 · 일정 · 비용 정책 (S08)", REQUESTER: false, REVIEWER: false, ADMIN: true },
+  { feature: "영상 제작 요청 · 임시저장", REQUESTER: true, REVIEWER: false, ADMIN: true },
+  { feature: "자동 생성 규칙 관리", REQUESTER: false, REVIEWER: false, ADMIN: true },
+  { feature: "실패 단계 수동 재시도", REQUESTER: false, REVIEWER: false, ADMIN: true },
+  { feature: "검수 승인 · 수정요청 · 부분재생성", REQUESTER: false, REVIEWER: true, ADMIN: true },
+  { feature: "배포 실행 · 예약 · 취소", REQUESTER: false, REVIEWER: false, ADMIN: true },
+  { feature: "사용자 · 일정 · 비용 정책 관리", REQUESTER: false, REVIEWER: false, ADMIN: true },
 ];
 
-export default function AdminSettingsPage() {
+function AdminSettingsInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const {
     currentUser,
     users,
@@ -27,56 +41,139 @@ export default function AdminSettingsPage() {
     policy,
     audits,
     addUser,
+    updateUser,
     unlockUser,
     resetUserPassword,
     toggleUserActive,
     addSchedule,
+    updateSchedule,
     deleteSchedule,
     updatePolicy,
+    showToast,
   } = useAppStore();
 
-  const [tab, setTab] = useState<"users" | "schedules" | "policy">("users");
-  const [userModal, setUserModal] = useState(false);
+  const tabParam = searchParams.get("tab");
+  const tab: "users" | "schedules" | "policy" =
+    tabParam === "schedules" || tabParam === "policy" ? tabParam : "users";
+
+  const setTab = (next: "users" | "schedules" | "policy") => {
+    const nextUrl = next === "users" ? "/admin/settings" : `/admin/settings?tab=${next}`;
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", nextUrl);
+    } else {
+      router.replace(nextUrl, { scroll: false });
+    }
+  };
+
+  // User Add/Edit & Security Confirm Modals
+  const [userModalOpen, setUserModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<UserSummary | null>(null);
   const [uName, setUName] = useState("");
   const [uDept, setUDept] = useState<string>(CNSU_DEPARTMENTS[0]);
   const [uEmail, setUEmail] = useState("");
   const [uRole, setURole] = useState<UserRole>("REQUESTER");
+  const [userError, setUserError] = useState<string | null>(null);
 
+  const [pendingResetUser, setPendingResetUser] = useState<UserSummary | null>(null);
+  const [issuedTempPassword, setIssuedTempPassword] = useState<{
+    tempPassword: string;
+    name: string;
+    email: string;
+  } | null>(null);
+  const [tempPwCopied, setTempPwCopied] = useState(false);
+  const [pendingToggleUser, setPendingToggleUser] = useState<UserSummary | null>(null);
+
+  // Schedule Add/Edit/Delete states
   const [scName, setScName] = useState("");
   const [scDate, setScDate] = useState("");
+  const [editingSchedule, setEditingSchedule] = useState<AdmissionSchedule | null>(null);
+  const [editScName, setEditScName] = useState("");
+  const [editScDate, setEditScDate] = useState("");
+  const [pendingDeleteSchedule, setPendingDeleteSchedule] = useState<AdmissionSchedule | null>(null);
 
+  // Policy states
   const [costLimit, setCostLimit] = useState(policy.costLimitUsd);
   const [monthlyBudget, setMonthlyBudget] = useState(policy.monthlyBudgetUsd);
   const [wmEnabled, setWmEnabled] = useState(policy.aiWatermarkEnabled);
+  const [wmEnforced, setWmEnforced] = useState(policy.enforceAiWatermark);
   const [wmText, setWmText] = useState(policy.aiWatermarkText);
+
+  // Audit Log search & pagination
+  const [auditQuery, setAuditQuery] = useState("");
+  const [auditPage, setAuditPage] = useState(1);
+  const auditPageSize = 10;
+
+  const filteredAudits = useMemo(() => {
+    const q = auditQuery.trim().toLowerCase();
+    if (!q) return audits;
+    return audits.filter((a) => `${a.actor} ${a.action} ${a.target}`.toLowerCase().includes(q));
+  }, [audits, auditQuery]);
+
+  const auditTotalPages = Math.max(1, Math.ceil(filteredAudits.length / auditPageSize));
+  const safeAuditPage = Math.min(auditPage, auditTotalPages);
+  const visibleAudits = filteredAudits.slice(
+    (safeAuditPage - 1) * auditPageSize,
+    safeAuditPage * auditPageSize,
+  );
 
   if (currentUser?.role !== "ADMIN") {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
-        <div className="text-lg font-bold">관리자 전용 화면이에요</div>
+        <div className="text-lg font-bold">관리자 전용 화면입니다</div>
         <p className="text-sm text-[#525965]">
-          우측 상단 프로필 메뉴에서 관리자 역할로 전환하거나 홈으로 이동해 주세요.
+          시스템 설정은 입학홍보처 관리자 계정에서만 접근할 수 있습니다. 권한이 필요한 경우 관리자에게 문의해 주세요.
         </p>
         <Link
           href="/"
           className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white"
         >
-          홈으로
+          홈으로 이동
         </Link>
       </div>
     );
   }
 
   const totalSpent = requests.reduce((sum, r) => sum + r.totalCostUsd, 0);
-  const budgetPct = Math.min(100, Math.round((totalSpent / Math.max(1, policy.monthlyBudgetUsd)) * 100));
+  const budgetPct = Math.min(
+    100,
+    Math.round((totalSpent / Math.max(1, policy.monthlyBudgetUsd)) * 100),
+  );
 
-  const handleCreateUser = (e: FormEvent) => {
-    e.preventDefault();
-    if (!uName.trim() || !uEmail.trim()) return;
-    addUser({ name: uName.trim(), dept: uDept, email: uEmail.trim(), role: uRole });
+  const openAddUserModal = () => {
+    setEditingUser(null);
     setUName("");
+    setUDept(CNSU_DEPARTMENTS[0]);
     setUEmail("");
-    setUserModal(false);
+    setURole("REQUESTER");
+    setUserError(null);
+    setUserModalOpen(true);
+  };
+
+  const openEditUserModal = (u: UserSummary) => {
+    setEditingUser(u);
+    setUName(u.name);
+    setUDept(u.dept);
+    setUEmail(u.email);
+    setURole(u.role);
+    setUserError(null);
+    setUserModalOpen(true);
+  };
+
+  const handleSaveUser = (e: FormEvent) => {
+    e.preventDefault();
+    if (!uName.trim()) return;
+    if (editingUser) {
+      updateUser(editingUser.id, { name: uName.trim(), dept: uDept, role: uRole });
+      setUserModalOpen(false);
+      return;
+    }
+    if (!uEmail.trim()) return;
+    const res = addUser({ name: uName.trim(), dept: uDept, email: uEmail.trim(), role: uRole });
+    if (!res.ok) {
+      setUserError(res.error ?? "사용자를 추가할 수 없습니다.");
+      return;
+    }
+    setUserModalOpen(false);
   };
 
   const handleCreateSchedule = (e: FormEvent) => {
@@ -87,11 +184,29 @@ export default function AdminSettingsPage() {
     setScDate("");
   };
 
+  const handleSaveEditSchedule = (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingSchedule || !editScName.trim() || !editScDate) return;
+    updateSchedule(editingSchedule.id, editScName.trim(), editScDate);
+    setEditingSchedule(null);
+  };
+
+  const handleExportAuditCsv = () => {
+    downloadCsv(
+      "cnsu_audit_logs.csv",
+      ["일시", "작업자", "작업 내용", "대상"],
+      filteredAudits.map((a) => [a.createdAt, a.actor, a.action, a.target]),
+    );
+    showToast("변경 이력 CSV를 다운로드했어요.");
+  };
+
+  const sortedSchedules = [...schedules].sort((a, b) => a.baseDate.localeCompare(b.baseDate));
+
   return (
     <div className="space-y-6">
       {/* Header & Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center gap-5 sm:gap-6">
           <h1 className="text-2xl font-bold tracking-tight text-[#111418]">시스템 설정</h1>
           <div className="flex items-center gap-5 text-sm font-semibold">
             {(
@@ -105,7 +220,7 @@ export default function AdminSettingsPage() {
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`cursor-pointer pb-1 ${
+                className={`cursor-pointer whitespace-nowrap pb-1 ${
                   tab === t.id
                     ? "border-b-2 border-[#0F3D75] text-[#0F3D75]"
                     : "text-[#525965] hover:text-[#111418]"
@@ -120,8 +235,8 @@ export default function AdminSettingsPage() {
         {tab === "users" && (
           <button
             type="button"
-            onClick={() => setUserModal(true)}
-            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+            onClick={openAddUserModal}
+            className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
           >
             <Plus className="h-4 w-4" />
             사용자 추가
@@ -129,140 +244,268 @@ export default function AdminSettingsPage() {
         )}
       </div>
 
-      {/* TAB 1: USERS (Unlock + Password Reset!) */}
+      {/* TAB 1: USERS */}
       {tab === "users" && (
-        <div className="surface-panel overflow-x-auto">
-          <table className="w-full min-w-[740px] border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
-                <th className="px-4 py-3.5 font-semibold">이름 · 부서</th>
-                <th className="px-4 py-3.5 font-semibold">이메일</th>
-                <th className="px-4 py-3.5 font-semibold">역할</th>
-                <th className="px-4 py-3.5 font-semibold">상태</th>
-                <th className="px-4 py-3.5 font-semibold">최근 로그인</th>
-                <th className="px-4 py-3.5 text-right font-semibold">관리</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y hairline">
-              {users.map((u) => (
-                <tr key={u.id} className="hover:bg-[#FAF9F7]">
-                  <td className="px-4 py-3.5">
-                    <div className="font-semibold text-[#111418]">{u.name}</div>
-                    <div className="text-xs text-[#525965]">{u.dept}</div>
-                  </td>
-                  <td className="px-4 py-3.5 text-[13px] text-[#525965]">{u.email}</td>
-                  <td className="px-4 py-3.5 text-[13px] font-semibold">{ROLE_LABEL[u.role]}</td>
-                  <td className="px-4 py-3.5 text-[13px]">
-                    <span className="inline-flex items-center gap-1.5 font-semibold">
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{
-                          backgroundColor:
-                            u.status === "ACTIVE"
-                              ? "#157347"
-                              : u.status === "LOCKED"
-                                ? "#C81E1E"
-                                : "#9CA3AF",
-                        }}
-                      />
-                      {u.status === "ACTIVE"
-                        ? "활성"
-                        : u.status === "LOCKED"
-                          ? "잠금됨 (5회)"
-                          : "비활성"}
-                    </span>
-                  </td>
-                  <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">{u.lastLoginAt}</td>
-                  <td className="px-4 py-3.5 text-right text-[13px]">
-                    <div className="inline-flex items-center gap-2.5">
-                      {u.status === "LOCKED" && (
-                        <button
-                          type="button"
-                          onClick={() => unlockUser(u.id)}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-2.5 font-semibold text-white"
-                        >
-                          <LockOpen className="h-3.5 w-3.5" />
-                          잠금 해제
-                        </button>
-                      )}
+        <>
+          {/* Mobile Cards */}
+          <div className="space-y-3 md:hidden">
+            {users.map((u) => (
+              <div key={u.id} className="surface-panel space-y-3 p-4 text-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-[#111418]">
+                      {u.name} <span className="text-xs font-medium text-[#525965]">· {u.dept}</span>
+                    </div>
+                    <div className="text-xs text-[#525965]">{u.email}</div>
+                  </div>
+                  <span className="rounded bg-[#ECEBE5] px-2 py-0.5 text-xs font-semibold text-[#0F3D75]">
+                    {ROLE_LABEL[u.role]}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{
+                        backgroundColor:
+                          u.status === "ACTIVE"
+                            ? "#157347"
+                            : u.status === "LOCKED"
+                              ? "#C81E1E"
+                              : "#9CA3AF",
+                      }}
+                    />
+                    {u.status === "ACTIVE" ? "활성" : u.status === "LOCKED" ? "잠금됨 (5회)" : "비활성"}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditUserModal(u)}
+                      className="rounded-md border hairline-strong px-2.5 py-1 font-semibold"
+                    >
+                      수정
+                    </button>
+                    {u.status === "LOCKED" && (
                       <button
                         type="button"
-                        onClick={() => resetUserPassword(u.id)}
-                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 font-semibold hover:bg-[#ECEBE5]"
+                        onClick={() => unlockUser(u.id)}
+                        className="rounded-md bg-[#0F3D75] px-2.5 py-1 font-semibold text-white"
                       >
-                        <KeyRound className="h-3.5 w-3.5" />
-                        초기화
+                        잠금 해제
                       </button>
-                      {u.id !== currentUser.id && u.status !== "LOCKED" && (
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setPendingResetUser(u)}
+                      className="rounded-md border hairline-strong px-2.5 py-1 font-semibold"
+                    >
+                      비밀번호 초기화
+                    </button>
+                    {u.id !== currentUser.id && u.status !== "LOCKED" && (
+                      <button
+                        type="button"
+                        onClick={() => setPendingToggleUser(u)}
+                        className="rounded-md border hairline-strong px-2.5 py-1 font-semibold text-[#C81E1E]"
+                      >
+                        {u.status === "ACTIVE" ? "비활성화" : "활성화"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="surface-panel hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
+                  <th className="px-4 py-3.5 font-semibold">이름 · 부서</th>
+                  <th className="px-4 py-3.5 font-semibold">이메일</th>
+                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">역할</th>
+                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">상태</th>
+                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">최근 로그인</th>
+                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">관리</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-hairline">
+                {users.map((u) => (
+                  <tr key={u.id} className="hover:bg-[#FAF9F7]">
+                    <td className="px-4 py-3.5">
+                      <div className="font-semibold text-[#111418]">{u.name}</div>
+                      <div className="text-xs text-[#525965]">{u.dept}</div>
+                    </td>
+                    <td className="px-4 py-3.5 text-[13px] text-[#525965]">{u.email}</td>
+                    <td className="whitespace-nowrap px-4 py-3.5 text-[13px] font-semibold">
+                      {ROLE_LABEL[u.role]}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3.5 text-[13px]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{
+                            backgroundColor:
+                              u.status === "ACTIVE"
+                                ? "#157347"
+                                : u.status === "LOCKED"
+                                  ? "#C81E1E"
+                                  : "#9CA3AF",
+                          }}
+                        />
+                        {u.status === "ACTIVE"
+                          ? "활성"
+                          : u.status === "LOCKED"
+                            ? "잠금됨 (5회)"
+                            : "비활성"}
+                      </span>
+                    </td>
+                    <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#525965]">
+                      {u.lastLoginAt}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3.5 text-right text-[13px]">
+                      <div className="inline-flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => toggleUserActive(u.id)}
-                          className="cursor-pointer font-medium text-[#525965] hover:text-[#C81E1E]"
+                          onClick={() => openEditUserModal(u)}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-semibold text-[#111418] hover:bg-[#ECEBE5]"
                         >
-                          {u.status === "ACTIVE" ? "비활성" : "활성"}
+                          <Pencil className="h-3.5 w-3.5" />
+                          수정
                         </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                        {u.status === "LOCKED" && (
+                          <button
+                            type="button"
+                            onClick={() => unlockUser(u.id)}
+                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-2.5 font-semibold text-white hover:bg-[#0A2E5C]"
+                          >
+                            <LockOpen className="h-3.5 w-3.5" />
+                            잠금 해제
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setPendingResetUser(u)}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 font-semibold text-[#111418] hover:bg-[#ECEBE5]"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          비밀번호 초기화
+                        </button>
+                        {u.id !== currentUser.id && u.status !== "LOCKED" && (
+                          <button
+                            type="button"
+                            onClick={() => setPendingToggleUser(u)}
+                            className={`inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 font-semibold transition ${
+                              u.status === "ACTIVE"
+                                ? "border-red-200 bg-white text-[#C81E1E] hover:bg-red-50"
+                                : "border-[#157347]/30 bg-white text-[#157347] hover:bg-emerald-50"
+                            }`}
+                          >
+                            {u.status === "ACTIVE" ? "계정 비활성화" : "계정 활성화"}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       {/* TAB 2: ADMISSION SCHEDULES */}
       {tab === "schedules" && (
         <div className="space-y-5">
-          <form onSubmit={handleCreateSchedule} className="surface-panel flex flex-wrap gap-3 p-5 text-sm">
-            <input
-              required
-              value={scName}
-              onChange={(e) => setScName(e.target.value)}
-              placeholder="일정명 (예: 2027 정시 추가모집)"
-              className="h-10 min-w-[240px] flex-1 rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
-            />
-            <input
-              required
-              type="date"
-              value={scDate}
-              onChange={(e) => setScDate(e.target.value)}
-              className="tnum h-10 rounded-lg border hairline-strong px-3.5 outline-none"
-            />
+          <form
+            onSubmit={handleCreateSchedule}
+            className="surface-panel flex flex-wrap items-end gap-3 p-5 text-sm"
+          >
+            <div className="min-w-[220px] flex-1">
+              <label
+                htmlFor="new-sc-name"
+                className="mb-1 block text-xs font-semibold text-[#525965]"
+              >
+                일정명
+              </label>
+              <input
+                id="new-sc-name"
+                required
+                value={scName}
+                onChange={(e) => setScName(e.target.value)}
+                placeholder="예: 2027 정시 추가모집"
+                className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="new-sc-date"
+                className="mb-1 block text-xs font-semibold text-[#525965]"
+              >
+                기준일자
+              </label>
+              <input
+                id="new-sc-date"
+                required
+                type="date"
+                value={scDate}
+                onChange={(e) => setScDate(e.target.value)}
+                className="tnum h-10 rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+              />
+            </div>
             <button
               type="submit"
               className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
             >
-              등록
+              일정 등록
             </button>
           </form>
 
           <div className="surface-panel overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full min-w-[560px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
                   <th className="px-4 py-3.5 font-semibold">일정명</th>
-                  <th className="px-4 py-3.5 font-semibold">기준일자</th>
-                  <th className="px-4 py-3.5 font-semibold">연결 규칙</th>
-                  <th className="px-4 py-3.5 text-right font-semibold">삭제</th>
+                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">기준일자</th>
+                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">연결 규칙</th>
+                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">관리</th>
                 </tr>
               </thead>
-              <tbody className="divide-y hairline">
-                {schedules.map((sc) => {
-                  const linked = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
+              <tbody className="divide-y divide-hairline">
+                {sortedSchedules.map((sc) => {
+                  const linkedActive = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
+                  const linkedTotal = triggers.filter((t) => t.scheduleId === sc.id).length;
                   return (
                     <tr key={sc.id} className="hover:bg-[#FAF9F7]">
                       <td className="px-4 py-3.5 font-semibold text-[#111418]">{sc.name}</td>
-                      <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">{sc.baseDate}</td>
-                      <td className="tnum px-4 py-3.5 text-[13px] text-[#525965]">{linked}건 활성</td>
-                      <td className="px-4 py-3.5 text-right text-[13px]">
-                        <button
-                          type="button"
-                          onClick={() => deleteSchedule(sc.id)}
-                          className="cursor-pointer font-semibold text-[#C81E1E] hover:underline"
-                        >
-                          삭제
-                        </button>
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#525965]">
+                        {sc.baseDate}
+                      </td>
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#525965]">
+                        활성 {linkedActive}건 (전체 {linkedTotal}건)
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-[13px]">
+                        <div className="inline-flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSchedule(sc);
+                              setEditScName(sc.name);
+                              setEditScDate(sc.baseDate);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#0F3D75] hover:underline"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            수정
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteSchedule(sc)}
+                            className="cursor-pointer font-semibold text-[#C81E1E] hover:underline"
+                          >
+                            삭제
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -273,16 +516,19 @@ export default function AdminSettingsPage() {
         </div>
       )}
 
-      {/* TAB 3: POLICY, COST GUARDRAIL, PERMISSIONS & AUDIT LOGS */}
+      {/* TAB 3: POLICY, COST GUARDRAIL, PERMISSIONS & FULL AUDIT LOGS */}
       {tab === "policy" && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="space-y-5 lg:col-span-6">
             {/* Monthly Cost Bar */}
             <div className="surface-panel space-y-3 p-6 text-sm">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-base font-bold text-[#111418]">이번 달 AI 비용</span>
                 <span className="tnum text-base font-bold text-[#0F3D75]">
-                  ${totalSpent.toFixed(2)} / ${policy.monthlyBudgetUsd}
+                  {formatUsd(totalSpent)} / {formatUsd(policy.monthlyBudgetUsd)}{" "}
+                  <span className="text-xs font-medium text-[#525965]">
+                    ({budgetPct}% · {formatKrwApprox(totalSpent)})
+                  </span>
                 </span>
               </div>
               <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#ECEBE5]">
@@ -300,21 +546,26 @@ export default function AdminSettingsPage() {
                 updatePolicy({
                   costLimitUsd: costLimit,
                   monthlyBudgetUsd: monthlyBudget,
-                  aiWatermarkEnabled: wmEnabled,
+                  aiWatermarkEnabled: wmEnforced ? true : wmEnabled,
+                  enforceAiWatermark: wmEnforced,
                   aiWatermarkText: wmText,
                 });
               }}
               className="surface-panel space-y-5 p-6 text-sm"
             >
-              <div className="text-base font-bold text-[#111418]">비용 · AI 표기 정책</div>
+              <div className="text-base font-bold text-[#111418]">비용 · AI 기본법 표기 정책</div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-[#525965]">
+                  <label
+                    htmlFor="policy-cost-limit"
+                    className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-[#525965]"
+                  >
                     <span>요청당 상한 ($)</span>
                     <InfoTip text="재생성·재시도 포함 1건당 누적 비용이 이 금액을 넘으면 추가 실행을 차단합니다." />
                   </label>
                   <input
+                    id="policy-cost-limit"
                     type="number"
                     step="0.5"
                     min={2}
@@ -325,8 +576,14 @@ export default function AdminSettingsPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[13px] font-semibold text-[#525965]">월 예산 ($)</label>
+                  <label
+                    htmlFor="policy-monthly-budget"
+                    className="mb-1.5 block text-[13px] font-semibold text-[#525965]"
+                  >
+                    월 예산 ($)
+                  </label>
                   <input
+                    id="policy-monthly-budget"
                     type="number"
                     step="10"
                     min={20}
@@ -339,20 +596,53 @@ export default function AdminSettingsPage() {
               </div>
 
               <div className="space-y-3 border-t hairline pt-4">
-                <label className="flex cursor-pointer items-center justify-between font-semibold">
+                <label
+                  htmlFor="policy-wm-enabled"
+                  className="flex cursor-pointer items-center justify-between font-semibold"
+                >
                   <span>AI 기본법 표기 기본 적용</span>
                   <input
+                    id="policy-wm-enabled"
                     type="checkbox"
-                    checked={wmEnabled}
+                    checked={wmEnforced ? true : wmEnabled}
+                    disabled={wmEnforced}
                     onChange={(e) => setWmEnabled(e.target.checked)}
                     className="h-4 w-4 accent-[#0F3D75]"
                   />
                 </label>
-                <input
-                  value={wmText}
-                  onChange={(e) => setWmText(e.target.value)}
-                  className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
-                />
+                <label
+                  htmlFor="policy-wm-enforce"
+                  className="flex cursor-pointer items-center justify-between font-semibold"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span>요청자 임의 해제 금지 (필수 고정)</span>
+                    <InfoTip text="공공기관 AI 기본법 제31조 준수를 위해 제작 화면에서 AI 생성 표기를 해제하지 못하도록 잠급니다." />
+                  </span>
+                  <input
+                    id="policy-wm-enforce"
+                    type="checkbox"
+                    checked={wmEnforced}
+                    onChange={(e) => {
+                      setWmEnforced(e.target.checked);
+                      if (e.target.checked) setWmEnabled(true);
+                    }}
+                    className="h-4 w-4 accent-[#0F3D75]"
+                  />
+                </label>
+                <div>
+                  <label
+                    htmlFor="policy-wm-text"
+                    className="mb-1 block text-xs font-semibold text-[#525965]"
+                  >
+                    표기 문구
+                  </label>
+                  <input
+                    id="policy-wm-text"
+                    value={wmText}
+                    onChange={(e) => setWmText(e.target.value)}
+                    className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+                  />
+                </div>
               </div>
 
               <button
@@ -365,7 +655,7 @@ export default function AdminSettingsPage() {
           </div>
 
           <div className="space-y-5 lg:col-span-6">
-            {/* Permission Matrix */}
+            {/* Permission Matrix (Clean User-Facing Feature Names) */}
             <div className="surface-panel p-6 text-sm">
               <div className="mb-4 text-base font-bold text-[#111418]">역할별 권한</div>
               <table className="w-full border-collapse text-left">
@@ -377,7 +667,7 @@ export default function AdminSettingsPage() {
                     <th className="py-2.5 text-center font-semibold">관리자</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y hairline text-[13px]">
+                <tbody className="divide-y divide-hairline text-[13px]">
                   {PERMISSION_ROWS.map((row) => (
                     <tr key={row.feature}>
                       <td className="py-2.5 font-medium text-[#111418]">{row.feature}</td>
@@ -390,92 +680,356 @@ export default function AdminSettingsPage() {
               </table>
             </div>
 
-            {/* Audit Logs */}
-            <div className="surface-panel p-6 text-sm">
-              <div className="mb-4 text-base font-bold text-[#111418]">변경 이력</div>
-              <div className="divide-y hairline text-[13px]">
-                {audits.slice(0, 6).map((a) => (
-                  <div key={a.id} className="flex items-center justify-between py-2.5">
-                    <div>
-                      <span className="font-semibold text-[#111418]">{a.action}</span>
-                      <span className="ml-1.5 text-[#525965]">· {a.target}</span>
-                    </div>
-                    <span className="tnum text-xs text-[#525965]">
-                      {a.actor} · {a.createdAt}
-                    </span>
-                  </div>
-                ))}
+            {/* Full Audit Log Explorer (Search + Pagination + CSV) */}
+            <div className="surface-panel space-y-4 p-6 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-base font-bold text-[#111418]">
+                  변경 이력 ({filteredAudits.length})
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportAuditCsv}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold hover:bg-[#ECEBE5]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  이력 CSV
+                </button>
               </div>
+
+              <div>
+                <label htmlFor="audit-search" className="sr-only">
+                  변경 이력 검색
+                </label>
+                <input
+                  id="audit-search"
+                  value={auditQuery}
+                  onChange={(e) => {
+                    setAuditQuery(e.target.value);
+                    setAuditPage(1);
+                  }}
+                  placeholder="작업자·작업 내용·대상 검색"
+                  className="h-9 w-full rounded-lg border hairline-strong px-3 text-[13px] outline-none focus:border-[#0F3D75]"
+                />
+              </div>
+
+              <div className="divide-y divide-hairline text-[13px]">
+                {visibleAudits.length === 0 ? (
+                  <div className="py-6 text-center text-[#525965]">일치하는 변경 이력이 없습니다.</div>
+                ) : (
+                  visibleAudits.map((a) => (
+                    <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                      <div>
+                        <span className="font-semibold text-[#111418]">{a.action}</span>
+                        <span className="ml-1.5 text-[#525965]">· {a.target}</span>
+                      </div>
+                      <span className="tnum text-xs text-[#525965]">
+                        {a.actor} · {a.createdAt}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {auditTotalPages > 1 && (
+                <div className="tnum flex items-center justify-center gap-1.5 pt-1 text-xs">
+                  <button
+                    type="button"
+                    disabled={safeAuditPage <= 1}
+                    onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                    className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
+                  >
+                    이전
+                  </button>
+                  <span className="px-2 text-[#525965]">
+                    {safeAuditPage} / {auditTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeAuditPage >= auditTotalPages}
+                    onClick={() => setAuditPage((p) => Math.min(auditTotalPages, p + 1))}
+                    className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
+                  >
+                    다음
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Add User Modal */}
-      {userModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setUserModal(false)}
-        >
-          <form
-            onSubmit={handleCreateUser}
-            onClick={(e) => e.stopPropagation()}
-            className="surface-panel w-full max-w-md space-y-4 p-6 text-sm shadow-2xl"
-          >
-            <h3 className="text-lg font-bold">사용자 추가</h3>
+      {/* Add / Edit User Modal */}
+      <Modal
+        open={userModalOpen}
+        onClose={() => setUserModalOpen(false)}
+        title={editingUser ? "사용자 정보 수정" : "사용자 추가"}
+      >
+        <form onSubmit={handleSaveUser} className="space-y-4 text-sm">
+          <div>
+            <label htmlFor="u-name" className="mb-1.5 block text-[13px] font-semibold text-[#525965]">
+              이름
+            </label>
             <input
+              id="u-name"
               required
               value={uName}
               onChange={(e) => setUName(e.target.value)}
               placeholder="이름"
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
             />
-            <select
+          </div>
+          <div>
+            <label htmlFor="u-dept" className="mb-1.5 block text-[13px] font-semibold text-[#525965]">
+              소속 학과 · 부서
+            </label>
+            <Select
+              id="u-dept"
+              wrapperClassName="w-full"
               value={uDept}
               onChange={(e) => setUDept(e.target.value)}
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none"
             >
               {CNSU_DEPARTMENTS.map((d) => (
                 <option key={d} value={d}>
                   {d}
                 </option>
               ))}
-            </select>
+            </Select>
+          </div>
+          <div>
+            <label htmlFor="u-email" className="mb-1.5 block text-[13px] font-semibold text-[#525965]">
+              교내 이메일
+            </label>
             <input
+              id="u-email"
               required
               type="email"
+              disabled={Boolean(editingUser)}
               value={uEmail}
-              onChange={(e) => setUEmail(e.target.value)}
-              placeholder="이메일 (name@cnsu.ac.kr)"
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+              onChange={(e) => {
+                setUEmail(e.target.value);
+                setUserError(null);
+              }}
+              placeholder="name@cnsu.ac.kr"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75] disabled:bg-[#FAF9F7] disabled:text-[#525965]"
             />
-            <select
+          </div>
+          <div>
+            <label htmlFor="u-role" className="mb-1.5 block text-[13px] font-semibold text-[#525965]">
+              역할
+            </label>
+            <Select
+              id="u-role"
+              wrapperClassName="w-full"
               value={uRole}
               onChange={(e) => setURole(e.target.value as UserRole)}
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none"
             >
               <option value="REQUESTER">요청자</option>
               <option value="REVIEWER">검수자</option>
               <option value="ADMIN">관리자</option>
-            </select>
-            <div className="flex justify-end gap-2 pt-2">
+            </Select>
+          </div>
+          {userError && (
+            <div className="rounded-lg bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]">
+              {userError}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setUserModalOpen(false)}
+              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
+            >
+              취소
+            </button>
+            <button
+              type="submit"
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
+            >
+              {editingUser ? "저장" : "추가"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Schedule Modal */}
+      <Modal
+        open={Boolean(editingSchedule)}
+        onClose={() => setEditingSchedule(null)}
+        title="입시 일정 수정"
+      >
+        <form onSubmit={handleSaveEditSchedule} className="space-y-4 text-sm">
+          <div>
+            <label htmlFor="edit-sc-name" className="mb-1.5 block text-[13px] font-semibold text-[#525965]">
+              일정명
+            </label>
+            <input
+              id="edit-sc-name"
+              required
+              value={editScName}
+              onChange={(e) => setEditScName(e.target.value)}
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-sc-date" className="mb-1.5 block text-[13px] font-semibold text-[#525965]">
+              기준일자
+            </label>
+            <input
+              id="edit-sc-date"
+              required
+              type="date"
+              value={editScDate}
+              onChange={(e) => setEditScDate(e.target.value)}
+              className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingSchedule(null)}
+              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
+            >
+              취소
+            </button>
+            <button
+              type="submit"
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white"
+            >
+              저장
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Confirm Password Reset */}
+      <ConfirmDialog
+        open={Boolean(pendingResetUser)}
+        onClose={() => setPendingResetUser(null)}
+        title="임시 비밀번호를 발급할까요?"
+        message={`${pendingResetUser?.name ?? ""} (${pendingResetUser?.email ?? ""}) 계정의 기존 비밀번호를 무효화하고 1회용 임시 비밀번호를 새로 발급합니다.`}
+        confirmLabel="임시 비밀번호 발급"
+        danger
+        onConfirm={() => {
+          if (pendingResetUser) {
+            const res = resetUserPassword(pendingResetUser.id);
+            if (res) {
+              setTempPwCopied(false);
+              setIssuedTempPassword(res);
+            }
+          }
+          setPendingResetUser(null);
+        }}
+      />
+
+      {/* One-Time Temp Password Display Modal */}
+      <Modal
+        open={Boolean(issuedTempPassword)}
+        onClose={() => setIssuedTempPassword(null)}
+        title="임시 비밀번호 발급 완료"
+        description="보안상 이 창을 닫으면 임시 비밀번호를 다시 확인할 수 없습니다."
+      >
+        {issuedTempPassword && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg border hairline bg-[#FAF9F7] p-4">
+              <div className="text-xs text-[#525965]">
+                대상 계정: {issuedTempPassword.name} ({issuedTempPassword.email})
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <code className="tnum rounded bg-white px-3 py-1.5 text-base font-bold tracking-wider text-[#0F3D75] ring-1 ring-slate-200">
+                  {issuedTempPassword.tempPassword}
+                </code>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(issuedTempPassword.tempPassword);
+                    } catch {
+                      // ignore
+                    }
+                    setTempPwCopied(true);
+                    showToast("임시 비밀번호를 복사했어요.");
+                  }}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold hover:bg-[#ECEBE5]"
+                >
+                  {tempPwCopied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#157347]" />
+                      <span className="text-[#157347]">복사됨</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>복사</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+            <p className="text-xs text-[#525965]">
+              발급된 임시 비밀번호는 교내 이메일({issuedTempPassword.email})로도 자동 발송되며,
+              사용자는 첫 로그인 후 비밀번호를 변경해야 합니다.
+            </p>
+            <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => setUserModal(false)}
-                className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
-              >
-                취소
-              </button>
-              <button
-                type="submit"
+                onClick={() => setIssuedTempPassword(null)}
                 className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white"
               >
-                추가
+                확인
               </button>
             </div>
-          </form>
-        </div>
-      )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Confirm User Active Toggle */}
+      <ConfirmDialog
+        open={Boolean(pendingToggleUser)}
+        onClose={() => setPendingToggleUser(null)}
+        title={
+          pendingToggleUser?.status === "ACTIVE" ? "계정을 비활성화할까요?" : "계정을 다시 활성화할까요?"
+        }
+        message={
+          pendingToggleUser?.status === "ACTIVE"
+            ? `${pendingToggleUser.name} (${pendingToggleUser.email}) 계정은 즉시 로그인이 차단됩니다.`
+            : `${pendingToggleUser?.name ?? ""} 계정의 포털 접속 권한을 다시 허용합니다.`
+        }
+        confirmLabel={pendingToggleUser?.status === "ACTIVE" ? "계정 비활성화" : "계정 활성화"}
+        danger={pendingToggleUser?.status === "ACTIVE"}
+        onConfirm={() => {
+          if (pendingToggleUser) toggleUserActive(pendingToggleUser.id);
+          setPendingToggleUser(null);
+        }}
+      />
+
+      {/* Confirm Schedule Delete */}
+      <ConfirmDialog
+        open={Boolean(pendingDeleteSchedule)}
+        onClose={() => setPendingDeleteSchedule(null)}
+        title="입시 일정을 삭제할까요?"
+        message={`‘${pendingDeleteSchedule?.name ?? ""}’ (${pendingDeleteSchedule?.baseDate ?? ""}) 일정을 삭제합니다. 연결된 자동 생성 규칙이 있으면 삭제가 차단됩니다.`}
+        confirmLabel="일정 삭제"
+        danger
+        onConfirm={() => {
+          if (pendingDeleteSchedule) deleteSchedule(pendingDeleteSchedule.id);
+          setPendingDeleteSchedule(null);
+        }}
+      />
     </div>
+  );
+}
+
+export default function AdminSettingsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-4">
+          <div className="h-10 w-56 animate-pulse rounded-lg bg-white/80" />
+          <div className="h-80 animate-pulse rounded-xl bg-white/80" />
+        </div>
+      }
+    >
+      <AdminSettingsInner />
+    </Suspense>
   );
 }

@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif;
+  --font-sans: var(--font-pretendard), "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif;
   --color-canvas: #f3f3ef;
   --color-surface: #ffffff;
   --color-subtle: #ecebe5;
@@ -13,6 +13,8 @@
   --color-warning: #b45309;
   --color-danger: #c81e1e;
   --color-cinema: #0d1117;
+  --color-hairline: rgba(15, 23, 42, 0.09);
+  --color-hairline-strong: rgba(15, 23, 42, 0.16);
 }
 
 :root {
@@ -32,12 +34,10 @@ body {
   font-size: 15px;
   line-height: 1.55;
   letter-spacing: -0.01em;
+  word-break: keep-all;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-}
-
-select {
-  line-height: normal;
 }
 
 .tnum {
@@ -50,6 +50,13 @@ select {
 
 .hairline-strong {
   border-color: var(--hairline-strong);
+}
+
+/* Tailwind v4 divide-y / divide-x 자식 구분선 색상 정규화 (검정 #111418 방지) */
+.divide-hairline > :not(:last-child),
+.divide-y.hairline > :not(:last-child),
+.divide-x.hairline > :not(:last-child) {
+  border-color: var(--hairline);
 }
 
 .surface-panel {

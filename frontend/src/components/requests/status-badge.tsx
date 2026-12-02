@@ -9,7 +9,7 @@ export function StatusBadge({
 }) {
   const meta = REQUEST_STATUS_META[status];
   return (
-    <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#111418]">
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold text-[#111418]">
       <span
         className={`h-2 w-2 shrink-0 rounded-full ${meta.pulse ? "dot-pulse" : ""}`}
         style={{ backgroundColor: meta.dotColor }}

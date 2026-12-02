@@ -20,7 +20,10 @@ function EditRequestContent() {
     return (
       <div className="mx-auto max-w-md py-20 text-center text-sm">
         <div className="font-bold">요청을 찾을 수 없어요.</div>
-        <Link href="/requests" className="mt-3 inline-block text-xs font-semibold text-[#0F3D75] underline">
+        <Link
+          href="/requests"
+          className="mt-3 inline-block text-sm font-semibold text-[#0F3D75] underline"
+        >
           목록으로 돌아가기
         </Link>
       </div>
@@ -32,7 +35,14 @@ function EditRequestContent() {
 
 export default function EditRequestPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-xs text-[#525866]">불러오는 중…</div>}>
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-[1440px] space-y-4 px-6 py-8">
+          <div className="h-12 animate-pulse rounded-xl bg-white/80" />
+          <div className="h-80 animate-pulse rounded-xl bg-white/80" />
+        </div>
+      }
+    >
       <EditRequestContent />
     </Suspense>
   );

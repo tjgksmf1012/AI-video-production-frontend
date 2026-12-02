@@ -1,9 +1,19 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 
+import { formatKstNow, getNowKstDateTimeLocal } from "@/lib/utils/date";
 import {
   CNSU_DEPARTMENTS,
+  PIPELINE_STEPS,
   type AdmissionSchedule,
   type AuditLogItem,
   type AutoTrigger,
@@ -16,6 +26,7 @@ import {
   type RequestDocument,
   type RequestPhoto,
   type RequestStatus,
+  type ScriptMode,
   type StepState,
   type SubtitleCue,
   type SubtitleStyleCode,
@@ -23,6 +34,7 @@ import {
   type UserRole,
   type UserSummary,
   type VideoDurationSec,
+  type VideoVersion,
 } from "@/types/domain";
 
 export interface ToastMessage {
@@ -32,26 +44,40 @@ export interface ToastMessage {
   onUndo?: () => void;
 }
 
+const STORAGE_STATE_KEY = "cnsu_portal_state_v2";
+const STORAGE_AUTH_LOCAL = "cnsu_auth_user_local_v2";
+const STORAGE_AUTH_SESSION = "cnsu_auth_user_session_v2";
+
 const THUMB_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#1F4252"];
 
-function makeSteps(activeIdx: number, failedAt?: number): StepState[] {
+const STEP_KO_NAME: Record<PipelineStep, string> = {
+  SCRIPT: "대본 작성",
+  TTS: "음성 합성",
+  CLIPS: "영상 클립",
+  SUBTITLE: "자막 정렬",
+  COMPOSE: "최종 합성",
+};
+
+function makeSteps(activeIdx: number, durationSec: VideoDurationSec = 20, failedAt?: number): StepState[] {
   const keys: PipelineStep[] = ["SCRIPT", "TTS", "CLIPS", "SUBTITLE", "COMPOSE"];
+  const clipCost = +(durationSec * 0.084).toFixed(2);
   const previews: Record<PipelineStep, string> = {
-    SCRIPT: "4개 장면 대본 및 영문 화면 프롬프트 생성 완료",
-    TTS: "서연(밝은 톤) 한국어 나레이션 합성 완료 · 19.4초",
-    CLIPS: "Kling 3.0 Image-to-Video 클립 생성 및 스토리지 이관 완료",
-    SUBTITLE: "음성 길이 기반 SRT · WebVTT 자동 정렬 완료 (±0.15초)",
+    SCRIPT: `${durationSec}초 기준 장면별 대본 및 화면 구성안 생성 완료`,
+    TTS: `한국어 안내 음성 합성 완료 · 약 ${(durationSec - 0.6).toFixed(1)}초`,
+    CLIPS: "AI 영상 클립 생성 및 대학 스토리지 이관 완료",
+    SUBTITLE: "음성 길이 기반 자막 자동 정렬 완료 (±0.15초)",
     COMPOSE: "16:9 1080p MP4 · 자막 · AI 표기 워터마크 최종 합성 완료",
   };
   return keys.map((step, i) => {
+    const ko = STEP_KO_NAME[step];
     if (failedAt === i) {
       return {
         step,
         status: "FAILED",
         attempts: 2,
-        costUsd: step === "CLIPS" ? 0.84 : 0,
-        log: `${step} 단계 1회 자동 재시도 후 타임아웃 발생`,
-        error: "외부 API 응답 지연(Timeout). 관리자 재시도가 필요합니다.",
+        costUsd: step === "CLIPS" ? +(clipCost * 0.5).toFixed(2) : 0,
+        log: `${ko} 단계 1회 자동 재시도 후 응답 시간 초과`,
+        error: "외부 영상 엔진 응답이 지연되었습니다. 관리자 재시도가 필요합니다.",
       };
     }
     if (i < activeIdx) {
@@ -59,9 +85,9 @@ function makeSteps(activeIdx: number, failedAt?: number): StepState[] {
         step,
         status: "DONE",
         attempts: 1,
-        costUsd: step === "CLIPS" ? 1.68 : step === "SCRIPT" ? 0.003 : 0,
+        costUsd: step === "CLIPS" ? clipCost : step === "SCRIPT" ? 0.003 : 0,
         durationSec: step === "CLIPS" ? 48 : 4,
-        log: `${step} 완료`,
+        log: `${ko} 완료`,
         previewText: previews[step],
       };
     }
@@ -71,43 +97,103 @@ function makeSteps(activeIdx: number, failedAt?: number): StepState[] {
         status: "RUNNING",
         attempts: 1,
         costUsd: 0,
-        log: `${step} 실행 중…`,
-        previewText: step === "CLIPS" ? "씬 2/4 렌더링 진행 중 · 약 35초 남음" : undefined,
+        log: `${ko} 진행 중…`,
+        previewText: step === "CLIPS" ? "장면 렌더링 진행 중 · 약 35초 남음" : undefined,
       };
     }
     return { step, status: "PENDING", attempts: 0, costUsd: 0, log: "대기 중" };
   });
 }
 
-export function buildDefaultProposals(title: string, purpose: string): ProposalVariant[] {
+function splitManualScript(scriptText: string, count: number): string[] {
+  const clean = scriptText.trim();
+  if (!clean) return [];
+  const sentences = clean
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (sentences.length >= count) {
+    const res: string[] = [];
+    const per = Math.ceil(sentences.length / count);
+    for (let i = 0; i < count; i++) {
+      const slice = sentences.slice(i * per, (i + 1) * per).join(" ").trim();
+      if (slice) res.push(slice);
+    }
+    return res;
+  }
+  const chunkLen = Math.ceil(clean.length / count);
+  return Array.from({ length: count }, (_, i) => clean.slice(i * chunkLen, (i + 1) * chunkLen).trim()).filter(
+    Boolean,
+  );
+}
+
+/**
+ * 1단계 입력(제목·학과·목적·직접 대본) + 2단계 추출 정보·AI 질문 답변을
+ * 실제 3단계 3가지 시안에 반영해 생성합니다.
+ */
+export function buildSmartProposals(params: {
+  title: string;
+  dept?: string;
+  purpose: string;
+  durationSec?: VideoDurationSec;
+  scriptMode?: ScriptMode;
+  scriptText?: string;
+  selectedFacts?: string[];
+  qaSelected?: Record<string, string[]>;
+}): ProposalVariant[] {
+  const safeTitle = params.title.trim() || "입시 홍보영상";
+  const dept = params.dept?.trim() || "충남도립대학교";
+  const purpose = params.purpose.trim();
+  const facts = params.selectedFacts?.filter(Boolean) ?? [];
+  const q1 = params.qaSelected?.q1 ?? [];
+  const q2 = params.qaSelected?.q2 ?? [];
+  const q3 = params.qaSelected?.q3 ?? [];
+
+  const highlight = q1[0] || facts[0] || "전국 최초 전액장학금과 실무 중심 교육";
+  const factLine = facts.length > 0 ? facts.slice(0, 2).join(" · ") : purpose || `${dept} 핵심 입학 혜택`;
+  const ctaLine =
+    q3[0] === "입시설명회 신청"
+      ? "지금 충남도립대학교 입시설명회를 신청하고 캠퍼스를 직접 만나보세요."
+      : q3[0] === "수시 원서접수 일정 강조"
+        ? "2027학년도 수시 원서접수 일정을 놓치지 말고 지금 지원하세요."
+        : "2027학년도 신입생 모집, 충남도립대학교 입학처 홈페이지에서 확인하세요.";
+
+  const titleEnding = safeTitle.endsWith("안내") ? `${safeTitle}입니다.` : `${safeTitle} 안내입니다.`;
+
+  // 직접 입력 대본이 있으면 A안 3장면에 실제 분할 반영
+  const manualParts =
+    params.scriptMode === "MANUAL" && params.scriptText?.trim()
+      ? splitManualScript(params.scriptText, 3)
+      : [];
+
+  const toneTag = q2[0] ? ` (${q2[0]})` : "";
+
   return [
     {
       id: "prop-a",
       code: "A",
-      name: "공식 · 신뢰형",
-      tone: "명확하고 차분한 입시 안내",
+      name: manualParts.length > 0 ? "입력 대본 반영 · 공식형" : "공식 · 신뢰형",
+      tone: `명확하고 차분한 입시 안내${toneTag}`,
       scenes: [
         {
           sceneNo: 1,
-          label: "캠퍼스 전경",
+          label: `${dept} 캠퍼스 오프닝`,
           bg: "#1B365D",
-          narrationKo: `충청남도가 설립한 공립대학, 충남도립대학교 ${
-            title.trim().endsWith("안내") ? `${title.trim()}입니다.` : `${title.trim()} 안내입니다.`
-          }`,
+          narrationKo: manualParts[0] || `충청남도가 설립한 공립대학, ${dept} ${titleEnding}`,
           photoId: null,
         },
         {
           sceneNo: 2,
-          label: "장학 · 실습 현장",
+          label: "핵심 혜택 · 문서 정보",
           bg: "#264653",
-          narrationKo: purpose.slice(0, 42) || "전국 최초 전액장학금과 실무 중심 교육을 지원합니다.",
+          narrationKo: manualParts[1] || `${highlight}! ${factLine.slice(0, 48)}`,
           photoId: null,
         },
         {
           sceneNo: 3,
-          label: "원서접수 엔딩",
+          label: "지원 안내 엔딩",
           bg: "#0F3D75",
-          narrationKo: "2027학년도 신입생 모집, 지금 입학처에서 확인하세요.",
+          narrationKo: manualParts[2] || ctaLine,
           photoId: null,
         },
       ],
@@ -120,23 +206,23 @@ export function buildDefaultProposals(title: string, purpose: string): ProposalV
       scenes: [
         {
           sceneNo: 1,
-          label: "등록금 0원 타이포",
+          label: "핵심 키워드 타이포",
           bg: "#14532D",
-          narrationKo: "등록금 걱정 없는 공립대학, 충남도립대학교를 아시나요?",
+          narrationKo: `${highlight}, 충남도립대학교 ${dept}에서 시작하세요!`,
           photoId: null,
         },
         {
           sceneNo: 2,
           label: "실습 · 취업 성과",
           bg: "#1E3A5F",
-          narrationKo: "현장 중심 실습과 공직 진출 지원으로 취업까지 한 번에!",
+          narrationKo: manualParts[1] || `${factLine.slice(0, 44)} — 현장 실무와 취업까지 한 번에!`,
           photoId: null,
         },
         {
           sceneNo: 3,
-          label: "지원 마감 안내",
+          label: "마감 · 행동 유도",
           bg: "#0F3D75",
-          narrationKo: `${title}, 지금 바로 도전해 보세요.`,
+          narrationKo: `${safeTitle} — ${ctaLine}`,
           photoId: null,
         },
       ],
@@ -149,23 +235,23 @@ export function buildDefaultProposals(title: string, purpose: string): ProposalV
       scenes: [
         {
           sceneNo: 1,
-          label: "칠갑산 등교길",
+          label: "칠갑산 캠퍼스 일상",
           bg: "#4A3F35",
-          narrationKo: "계절이 아름다운 칠갑산 자락, 나의 스무 살이 열리는 곳.",
+          narrationKo: `계절이 아름다운 칠갑산 캠퍼스, ${dept}에서 열리는 나의 스무 살.`,
           photoId: null,
         },
         {
           sceneNo: 2,
-          label: "학생 캠퍼스 일상",
+          label: "학생 성장 스토리",
           bg: "#374151",
-          narrationKo: "전액장학금과 신축 기숙사 속에서 꿈에만 집중하는 하루.",
+          narrationKo: `${highlight} 속에서 ${purpose ? purpose.slice(0, 36) : "꿈에만 집중하는 하루"}.`,
           photoId: null,
         },
         {
           sceneNo: 3,
           label: "충남도립대 시그니처",
           bg: "#0F3D75",
-          narrationKo: "당신의 빛나는 내일, 충남도립대학교에서 함께해요.",
+          narrationKo: ctaLine,
           photoId: null,
         },
       ],
@@ -173,39 +259,62 @@ export function buildDefaultProposals(title: string, purpose: string): ProposalV
   ];
 }
 
-function defaultCues(title: string, withV1Typo = false): SubtitleCue[] {
-  return [
-    {
-      index: 0,
-      startSec: 0,
-      endSec: 5,
-      sceneLabel: "장면 1 · 캠퍼스 전경",
-      text: "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교!",
-    },
-    {
-      index: 1,
-      startSec: 5,
-      endSec: 10,
-      sceneLabel: "장면 2 · 실습 · 캠퍼스",
-      text: "현장 중심 실무 교육으로 취업과 공직 진출까지 한 번에.",
-    },
-    {
-      index: 2,
-      startSec: 10,
-      endSec: 15,
-      sceneLabel: "장면 3 · 핵심 안내",
-      text: withV1Typo
-        ? `${title} — 9월 9일부터 원서접수가 시작됩니다.`
-        : `${title} — 9월 8일부터 원서접수가 시작됩니다.`,
-    },
-    {
-      index: 3,
-      startSec: 15,
-      endSec: 20,
-      sceneLabel: "장면 4 · 로고 엔딩",
-      text: "등록금 걱정 없이 당신의 빛나는 내일을 시작하세요.",
-    },
+export function buildDefaultProposals(title: string, purpose: string): ProposalVariant[] {
+  return buildSmartProposals({ title, purpose });
+}
+
+/**
+ * 영상 길이(15/20/30초)와 학과·제목·목적·대본에 정확히 동기화된 자막 타임라인 생성
+ */
+export function buildCuesForRequest(opts: {
+  title: string;
+  dept: string;
+  purpose: string;
+  durationSec: VideoDurationSec;
+  scriptText?: string;
+  withV1Typo?: boolean;
+}): SubtitleCue[] {
+  const { title, dept, purpose, durationSec, scriptText, withV1Typo } = opts;
+  const count = durationSec === 15 ? 3 : durationSec === 20 ? 4 : 5;
+  const stepSec = durationSec / count;
+
+  const manualParts = scriptText?.trim() ? splitManualScript(scriptText, count) : [];
+
+  const sceneLabels = [
+    `장면 1 · ${dept} 오프닝`,
+    "장면 2 · 핵심 강점",
+    "장면 3 · 교육·실습 현장",
+    "장면 4 · 모집 일정 안내",
+    "장면 5 · 충남도립대 엔딩",
   ];
+
+  const fallbackTexts = [
+    `${dept}과 함께하는 미래! ${title}`,
+    purpose.slice(0, 46) || "전국 최초 전액장학금과 실무 중심 교육으로 꿈을 키웁니다.",
+    withV1Typo
+      ? `${title} — 9월 9일부터 원서접수가 시작됩니다.`
+      : `${title} — 9월 8일부터 원서접수가 시작됩니다.`,
+    "쾌적한 신축 기숙사와 체계적인 취업·공직 지원 프로그램을 만나보세요.",
+    "등록금 걱정 없이 충남도립대학교에서 빛나는 내일을 시작하세요.",
+  ];
+
+  return Array.from({ length: count }, (_, idx) => {
+    const startSec = Math.round(idx * stepSec);
+    const endSec = Math.round((idx + 1) * stepSec);
+    let text = manualParts[idx] || fallbackTexts[idx] || fallbackTexts[fallbackTexts.length - 1];
+    if (withV1Typo && idx === Math.min(2, count - 1)) {
+      text = text.includes("9월 8일")
+        ? text.replace("9월 8일", "9월 9일")
+        : `${title} — 9월 9일부터 원서접수가 시작됩니다.`;
+    }
+    return {
+      index: idx,
+      startSec,
+      endSec,
+      sceneLabel: sceneLabels[idx] ?? `장면 ${idx + 1}`,
+      text,
+    };
+  });
 }
 
 const INITIAL_USERS: UserSummary[] = [
@@ -250,6 +359,13 @@ const INITIAL_USERS: UserSummary[] = [
     lastLoginAt: "2026-12-01 11:05",
   },
 ];
+
+const INITIAL_PASSWORDS: Record<string, string> = {
+  "admin@cnsu.ac.kr": "cnsu2027!",
+  "requester@cnsu.ac.kr": "cnsu2027!",
+  "reviewer@cnsu.ac.kr": "cnsu2027!",
+  "daeun@cnsu.ac.kr": "cnsu2027!",
+};
 
 const INITIAL_SCHEDULES: AdmissionSchedule[] = [
   { id: 1, name: "2027 수시 1차 원서접수", baseDate: "2026-12-10" },
@@ -313,7 +429,7 @@ function createInitialRequests(): ContentRequestItem[] {
       durationSec: 20,
       scriptMode: "AI",
       scriptText:
-        "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교! 2027 수시 1차 원서접수가 9월 8일 시작됩니다.",
+        "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교! 현장 중심 실무 교육으로 취업과 공직 진출까지 한 번에. 2027 수시 1차 원서접수가 9월 8일부터 시작됩니다. 등록금 걱정 없이 당신의 빛나는 내일을 시작하세요.",
       ttsVoice: "ko_female_bright",
       subtitleStyle: "clean_white",
       showAiWatermark: true,
@@ -336,11 +452,44 @@ function createInitialRequests(): ContentRequestItem[] {
         { id: "p-1", name: "캠퍼스_가을.jpg", color: "#1B365D", role: "I2V_REF" },
         { id: "p-2", name: "신축_기숙사.jpg", color: "#2B3A4A", role: "ENDING_CARD" },
       ],
-      proposals: buildDefaultProposals("2027 수시 1차 전액장학금 안내", "전액장학금과 기숙사 혜택"),
+      proposals: buildSmartProposals({
+        title: "2027 수시 1차 전액장학금 안내",
+        dept: "입학홍보처",
+        purpose: "전액장학금과 기숙사 혜택",
+      }),
       selectedProposalId: "prop-a",
-      steps: makeSteps(5),
-      cuesV1: defaultCues("2027 수시 1차 전액장학금 안내", true),
-      cuesV2: defaultCues("2027 수시 1차 전액장학금 안내", false),
+      steps: makeSteps(5, 20),
+      versions: [
+        {
+          version: 1,
+          createdAt: "2026-12-02 14:35",
+          videoUrl: null,
+          cues: buildCuesForRequest({
+            title: "2027 수시 1차 전액장학금 안내",
+            dept: "입학홍보처",
+            purpose: "수시 1차 원서접수 일정과 전액장학금·기숙사 혜택 안내",
+            durationSec: 20,
+            scriptText:
+              "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교! 현장 중심 실무 교육으로 취업과 공직 진출까지 한 번에. 2027 수시 1차 원서접수가 9월 9일부터 시작됩니다. 등록금 걱정 없이 당신의 빛나는 내일을 시작하세요.",
+            withV1Typo: true,
+          }),
+          note: "최초 생성본",
+        },
+        {
+          version: 2,
+          createdAt: "2026-12-02 16:05",
+          videoUrl: null,
+          cues: buildCuesForRequest({
+            title: "2027 수시 1차 전액장학금 안내",
+            dept: "입학홍보처",
+            purpose: "수시 1차 원서접수 일정과 전액장학금·기숙사 혜택 안내",
+            durationSec: 20,
+            scriptText:
+              "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교! 현장 중심 실무 교육으로 취업과 공직 진출까지 한 번에. 2027 수시 1차 원서접수가 9월 8일부터 시작됩니다. 등록금 걱정 없이 당신의 빛나는 내일을 시작하세요.",
+          }),
+          note: "3번 자막 날짜 오타 수정 (9월 9일 → 9월 8일)",
+        },
+      ],
       reviews: [
         {
           id: "rev-1",
@@ -363,7 +512,7 @@ function createInitialRequests(): ContentRequestItem[] {
       durationSec: 20,
       scriptMode: "AI",
       scriptText:
-        "충청남도가 운영하는 공립대학의 힘! 자치행정학과에서 공직의 꿈을 이루세요.",
+        "충청남도가 설립한 공립대학의 힘! 자치행정학과는 체계적인 공무원 시험 지원과 장학 혜택을 제공합니다. 선배들의 생생한 공직 합격 로드맵을 확인하세요. 자치행정학과에서 공직의 꿈을 이루세요.",
       ttsVoice: "ko_male_trust",
       subtitleStyle: "navy_bar",
       showAiWatermark: true,
@@ -376,11 +525,28 @@ function createInitialRequests(): ContentRequestItem[] {
       updatedAt: "2026-12-03 00:05",
       documents: [],
       photos: [{ id: "p-3", name: "자치행정_강의실.jpg", color: "#1E4337", role: "I2V_REF" }],
-      proposals: buildDefaultProposals("자치행정학과 공직진출 합격 수기", "공직 진출 프로그램"),
+      proposals: buildSmartProposals({
+        title: "자치행정학과 공직진출 합격 수기",
+        dept: "자치행정학과",
+        purpose: "공직 진출 프로그램",
+      }),
       selectedProposalId: "prop-b",
-      steps: makeSteps(2),
-      cuesV1: defaultCues("자치행정학과 공직진출 합격 수기"),
-      cuesV2: defaultCues("자치행정학과 공직진출 합격 수기"),
+      steps: makeSteps(2, 20),
+      versions: [
+        {
+          version: 1,
+          createdAt: "2026-12-03 00:05",
+          videoUrl: null,
+          cues: buildCuesForRequest({
+            title: "자치행정학과 공직진출 합격 수기",
+            dept: "자치행정학과",
+            purpose: "공무원·공기업 진로 희망 수험생 대상 공립대 공직 지원 프로그램 홍보",
+            durationSec: 20,
+            scriptText:
+              "충청남도가 설립한 공립대학의 힘! 자치행정학과는 체계적인 공무원 시험 지원과 장학 혜택을 제공합니다. 선배들의 생생한 공직 합격 로드맵을 확인하세요. 자치행정학과에서 공직의 꿈을 이루세요.",
+          }),
+        },
+      ],
       reviews: [],
     },
     {
@@ -393,7 +559,7 @@ function createInitialRequests(): ContentRequestItem[] {
       durationSec: 15,
       scriptMode: "MANUAL",
       scriptText:
-        "실무 중심 코딩과 AI 프로젝트! 충남도립대학교 컴퓨터공학과에서 현장형 개발자로 성장하세요.",
+        "실무 중심 코딩과 AI 프로젝트! 최신 GPU 실습실에서 현장형 개발자로 성장합니다. 충남도립대학교 컴퓨터공학과에서 지금 도전하세요.",
       ttsVoice: "ko_female_bright",
       subtitleStyle: "highlight_yellow",
       showAiWatermark: true,
@@ -406,11 +572,31 @@ function createInitialRequests(): ContentRequestItem[] {
       updatedAt: "2026-12-02 10:30",
       documents: [],
       photos: [{ id: "p-4", name: "AI_실습실.jpg", color: "#3A2D42", role: "I2V_REF" }],
-      proposals: buildDefaultProposals("컴퓨터공학과 AI 실습실 투어", "실습실과 면접 전형"),
+      proposals: buildSmartProposals({
+        title: "컴퓨터공학과 AI 실습실 투어",
+        dept: "컴퓨터공학과",
+        purpose: "실습실과 면접 40% 전형",
+        scriptMode: "MANUAL",
+        scriptText:
+          "실무 중심 코딩과 AI 프로젝트! 최신 GPU 실습실에서 현장형 개발자로 성장합니다. 충남도립대학교 컴퓨터공학과에서 지금 도전하세요.",
+      }),
       selectedProposalId: "prop-a",
-      steps: makeSteps(5),
-      cuesV1: defaultCues("컴퓨터공학과 AI 실습실 투어"),
-      cuesV2: defaultCues("컴퓨터공학과 AI 실습실 투어"),
+      steps: makeSteps(5, 15),
+      versions: [
+        {
+          version: 1,
+          createdAt: "2026-12-01 15:12",
+          videoUrl: null,
+          cues: buildCuesForRequest({
+            title: "컴퓨터공학과 AI 실습실 투어",
+            dept: "컴퓨터공학과",
+            purpose: "학생부 60% + 면접 40% 전형 및 실무 프로젝트 홍보",
+            durationSec: 15,
+            scriptText:
+              "실무 중심 코딩과 AI 프로젝트! 최신 GPU 실습실에서 현장형 개발자로 성장합니다. 충남도립대학교 컴퓨터공학과에서 지금 도전하세요.",
+          }),
+        },
+      ],
       reviews: [
         {
           id: "rev-2",
@@ -432,24 +618,42 @@ function createInitialRequests(): ContentRequestItem[] {
       purpose: "실습 환경과 면접 80% 전형 안내",
       durationSec: 30,
       scriptMode: "AI",
-      scriptText: "열정으로 평가받는 기회, 충남도립대 호텔조리제빵학과!",
+      scriptText:
+        "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과는 면접 80%로 여러분의 잠재력을 봅니다. 최신 베이커리·조리 실습실에서 매일 실전 감각을 키웁니다. 전액장학금과 신축 기숙사까지 든든하게 지원합니다. 칠갑산 캠퍼스에서 셰프의 꿈을 시작하세요.",
       ttsVoice: "ko_female_anchor",
       subtitleStyle: "clean_white",
       showAiWatermark: true,
       desiredPublishDate: "2026-12-14",
       status: "FAILED",
       currentVersion: 1,
-      totalCostUsd: 0.84,
+      totalCostUsd: 1.26,
       thumbColor: "#4A3F35",
       createdAt: "2026-12-02 09:00",
       updatedAt: "2026-12-02 09:45",
       documents: [],
       photos: [],
-      proposals: buildDefaultProposals("호텔조리제빵학과 면접 80% 안내", "면접 80% 전형"),
+      proposals: buildSmartProposals({
+        title: "호텔조리제빵학과 면접 80% 안내",
+        dept: "호텔조리제빵학과",
+        purpose: "면접 80% 전형",
+      }),
       selectedProposalId: "prop-c",
-      steps: makeSteps(2, 2),
-      cuesV1: defaultCues("호텔조리제빵학과 면접 80% 안내"),
-      cuesV2: defaultCues("호텔조리제빵학과 면접 80% 안내"),
+      steps: makeSteps(2, 30, 2),
+      versions: [
+        {
+          version: 1,
+          createdAt: "2026-12-02 09:45",
+          videoUrl: null,
+          cues: buildCuesForRequest({
+            title: "호텔조리제빵학과 면접 80% 안내",
+            dept: "호텔조리제빵학과",
+            purpose: "실습 환경과 면접 80% 전형 안내",
+            durationSec: 30,
+            scriptText:
+              "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과는 면접 80%로 여러분의 잠재력을 봅니다. 최신 베이커리·조리 실습실에서 매일 실전 감각을 키웁니다. 전액장학금과 신축 기숙사까지 든든하게 지원합니다. 칠갑산 캠퍼스에서 셰프의 꿈을 시작하세요.",
+          }),
+        },
+      ],
       reviews: [],
     },
     {
@@ -461,7 +665,8 @@ function createInitialRequests(): ContentRequestItem[] {
       purpose: "경찰·공직 특화 교육과정 홍보",
       durationSec: 20,
       scriptMode: "AI",
-      scriptText: "경찰의 꿈을 현실로, 충남도립대학교 경찰행정학과!",
+      scriptText:
+        "경찰의 꿈을 현실로, 충남도립대학교 경찰행정학과! 실무 중심 형사법·체력 특강으로 합격을 앞당깁니다. 공립대 전액장학금 혜택과 함께 준비하세요. 2027 신입생 모집, 지금 확인하세요.",
       ttsVoice: "ko_male_trust",
       subtitleStyle: "navy_bar",
       showAiWatermark: true,
@@ -474,11 +679,26 @@ function createInitialRequests(): ContentRequestItem[] {
       updatedAt: "2026-12-02 20:02",
       documents: [],
       photos: [{ id: "p-5", name: "경찰행정_모의법정.jpg", color: "#1E3A5F", role: "I2V_REF" }],
-      proposals: buildDefaultProposals("경찰행정학과 합격 로드맵", "경찰 공직 특화"),
+      proposals: buildSmartProposals({
+        title: "경찰행정학과 합격 로드맵",
+        dept: "경찰행정학과",
+        purpose: "경찰 공직 특화",
+      }),
       selectedProposalId: null,
-      steps: makeSteps(0),
-      cuesV1: defaultCues("경찰행정학과 합격 로드맵"),
-      cuesV2: defaultCues("경찰행정학과 합격 로드맵"),
+      steps: makeSteps(0, 20),
+      versions: [
+        {
+          version: 1,
+          createdAt: "2026-12-02 20:02",
+          videoUrl: null,
+          cues: buildCuesForRequest({
+            title: "경찰행정학과 합격 로드맵",
+            dept: "경찰행정학과",
+            purpose: "경찰·공직 특화 교육과정 홍보",
+            durationSec: 20,
+          }),
+        },
+      ],
       reviews: [],
     },
     {
@@ -490,7 +710,8 @@ function createInitialRequests(): ContentRequestItem[] {
       purpose: "타지역 수험생 대상 신축 기숙사 및 통학 지원 안내",
       durationSec: 20,
       scriptMode: "AI",
-      scriptText: "쾌적한 신축 기숙사와 장학 혜택이 함께하는 충남도립대학교!",
+      scriptText:
+        "쾌적한 신축 기숙사와 장학 혜택이 함께하는 충남도립대학교! 타지역 학생도 걱정 없는 최신 생활관과 통학버스를 지원합니다. 공부와 휴식이 조화로운 칠갑산 캠퍼스. 지금 입학처에서 자세히 확인하세요.",
       ttsVoice: "ko_female_bright",
       subtitleStyle: "clean_white",
       showAiWatermark: true,
@@ -503,11 +724,28 @@ function createInitialRequests(): ContentRequestItem[] {
       updatedAt: "2026-12-02 13:15",
       documents: [],
       photos: [],
-      proposals: buildDefaultProposals("칠갑산 캠퍼스·신축 기숙사 소개", "기숙사 안내"),
+      proposals: buildSmartProposals({
+        title: "칠갑산 캠퍼스·신축 기숙사 소개",
+        dept: "입학홍보처",
+        purpose: "기숙사 안내",
+      }),
       selectedProposalId: "prop-c",
-      steps: makeSteps(5),
-      cuesV1: defaultCues("칠갑산 캠퍼스·신축 기숙사 소개"),
-      cuesV2: defaultCues("칠갑산 캠퍼스·신축 기숙사 소개"),
+      steps: makeSteps(5, 20),
+      versions: [
+        {
+          version: 1,
+          createdAt: "2026-12-02 13:15",
+          videoUrl: null,
+          cues: buildCuesForRequest({
+            title: "칠갑산 캠퍼스·신축 기숙사 소개",
+            dept: "입학홍보처",
+            purpose: "타지역 수험생 대상 신축 기숙사 및 통학 지원 안내",
+            durationSec: 20,
+            scriptText:
+              "쾌적한 신축 기숙사와 장학 혜택이 함께하는 충남도립대학교! 타지역 학생도 걱정 없는 최신 생활관과 통학버스를 지원합니다. 공부와 휴식이 조화로운 칠갑산 캠퍼스. 지금 입학처에서 자세히 확인하세요.",
+          }),
+        },
+      ],
       reviews: [
         {
           id: "rev-3",
@@ -521,7 +759,6 @@ function createInitialRequests(): ContentRequestItem[] {
     },
   ];
 
-  // Fill up to 24 realistic items for 10/20/50 pagination demo
   const statuses: RequestStatus[] = [
     "PUBLISHED",
     "REVIEW_PENDING",
@@ -539,18 +776,27 @@ function createInitialRequests(): ContentRequestItem[] {
     const dept = CNSU_DEPARTMENTS[(i + 2) % CNSU_DEPARTMENTS.length];
     const status = statuses[i % statuses.length];
     const durationSec: VideoDurationSec = ([15, 20, 30] as const)[i % 3];
-    const title = `2027 ${dept} ${topics[i % topics.length]}`;
+    const topic = topics[i % topics.length];
+    const title = `2027 ${dept} ${topic}`;
+    const purpose = `${dept} 수험생 대상 ${topic} 및 진로·장학 혜택 홍보`;
     const doneSteps = status === "QUEUED" || status === "DRAFT" ? 0 : 5;
+    const scriptText =
+      durationSec === 15
+        ? `충남도립대학교 ${dept} ${topic}! 현장 중심 실무 교육과 전액장학금 혜택을 만나보세요. 2027 신입생 모집, 지금 입학처에서 확인하세요.`
+        : durationSec === 20
+          ? `충남도립대학교 ${dept}에서 미래를 준비하세요! ${purpose}. 선배들과 함께하는 실무 프로젝트와 취업 지원까지. 2027학년도 신입생 모집에 지금 도전하세요.`
+          : `충청남도가 설립한 공립대학, 충남도립대학교 ${dept}! ${purpose}. 최신 전공 실습실과 현장 연계 교육으로 실력을 키웁니다. 전액장학금과 신축 기숙사로 학업에만 집중할 수 있습니다. 2027 신입생 모집, 입학처 홈페이지에서 확인하세요.`;
+
     return {
       id,
       title,
       dept,
       requesterName: i % 2 === 0 ? "박서윤" : "김진욱",
       requesterId: i % 2 === 0 ? 2 : 1,
-      purpose: `${dept} 수험생 대상 핵심 강점 홍보`,
+      purpose,
       durationSec,
       scriptMode: "AI",
-      scriptText: `${title} — 충남도립대학교에서 미래를 준비하세요.`,
+      scriptText,
       ttsVoice: i % 2 === 0 ? "ko_female_bright" : "ko_male_trust",
       subtitleStyle: "clean_white",
       showAiWatermark: true,
@@ -563,11 +809,17 @@ function createInitialRequests(): ContentRequestItem[] {
       updatedAt: `2026-12-01 10:${String(10 + i).padStart(2, "0")}`,
       documents: [],
       photos: [],
-      proposals: buildDefaultProposals(title, `${dept} 홍보`),
+      proposals: buildSmartProposals({ title, dept, purpose, durationSec }),
       selectedProposalId: status === "DRAFT" ? null : "prop-a",
-      steps: makeSteps(doneSteps),
-      cuesV1: defaultCues(title),
-      cuesV2: defaultCues(title),
+      steps: makeSteps(doneSteps, durationSec),
+      versions: [
+        {
+          version: 1,
+          createdAt: `2026-12-01 10:${String(10 + i).padStart(2, "0")}`,
+          videoUrl: null,
+          cues: buildCuesForRequest({ title, dept, purpose, durationSec, scriptText }),
+        },
+      ],
       reviews: [],
     };
   });
@@ -575,39 +827,43 @@ function createInitialRequests(): ContentRequestItem[] {
   return [...featured, ...extras];
 }
 
-const INITIAL_PUBLICATIONS: PublicationRecord[] = Array.from({ length: 12 }, (_, i) => ({
-  id: 300 - i,
-  requestId: 118 - i,
-  requestTitle: `2027 ${CNSU_DEPARTMENTS[(i + 1) % CNSU_DEPARTMENTS.length]} 홍보영상`,
-  dept: CNSU_DEPARTMENTS[(i + 1) % CNSU_DEPARTMENTS.length],
-  channel: "HOMEPAGE",
-  mode: i < 2 ? "SCHEDULED" : "IMMEDIATE",
-  scheduledAt: i < 2 ? `2026-12-${12 + i} 09:00` : null,
-  publishedAt: i < 2 ? null : `2026-12-0${Math.max(1, 3 - (i % 3))} 15:20`,
-  status: i < 2 ? "SCHEDULED" : i === 8 ? "CANCELED" : "PUBLISHED",
-  externalUrl: i === 8 ? null : `https://ipsi.cnsu.ac.kr/shorts/v/${300 - i}`,
-}));
+const INITIAL_PUBLICATIONS: PublicationRecord[] = Array.from({ length: 12 }, (_, i) => {
+  const reqId = 118 - i;
+  const dept = CNSU_DEPARTMENTS[(i + 2) % CNSU_DEPARTMENTS.length];
+  return {
+    id: 300 - i,
+    requestId: reqId,
+    requestTitle: `2027 ${dept} 홍보영상`,
+    dept,
+    channel: "HOMEPAGE",
+    mode: i < 2 ? "SCHEDULED" : "IMMEDIATE",
+    scheduledAt: i < 2 ? `2026-12-${12 + i} 09:00` : null,
+    publishedAt: i < 2 ? null : `2026-12-0${Math.max(1, 3 - (i % 3))} 15:20`,
+    status: i < 2 ? "SCHEDULED" : i === 8 ? "CANCELED" : "PUBLISHED",
+    externalUrl: i === 8 ? null : `https://ipsi.cnsu.ac.kr/shorts/v/${300 - i}`,
+  };
+});
 
 const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
     id: 1,
     message: "‘2027 수시 1차 전액장학금 안내’ 검수가 대기 중이에요.",
     targetUrl: "/requests/124/review",
-    createdAt: "10분 전",
+    createdAt: "2026-12-02 16:05",
     read: false,
   },
   {
     id: 2,
-    message: "‘호텔조리제빵학과 면접 80% 안내’ 클립 단계에서 실패했어요.",
+    message: "‘호텔조리제빵학과 면접 80% 안내’ 영상 클립 단계에서 실패했어요.",
     targetUrl: "/requests/121/progress",
-    createdAt: "1시간 전",
+    createdAt: "2026-12-02 09:45",
     read: false,
   },
   {
     id: 3,
     message: "‘컴퓨터공학과 AI 실습실 투어’ 수정 요청이 도착했어요.",
     targetUrl: "/requests/122/edit",
-    createdAt: "어제",
+    createdAt: "2026-12-02 10:30",
     read: true,
   },
 ];
@@ -616,16 +872,82 @@ const INITIAL_POLICY: SystemPolicy = {
   costLimitUsd: 10,
   monthlyBudgetUsd: 150,
   aiWatermarkEnabled: true,
+  enforceAiWatermark: true,
   aiWatermarkText: "본 영상은 AI 기술을 활용하여 제작되었습니다",
 };
 
 const INITIAL_AUDITS: AuditLogItem[] = [
   { id: 1, actor: "김진욱", action: "요청당 비용 상한 변경 ($10.00)", target: "운영 정책", createdAt: "2026-12-02 18:00" },
-  { id: 2, actor: "김진욱", action: "자동 트리거 활성화", target: "수시 1차 D-7 안내", createdAt: "2026-12-02 16:30" },
+  { id: 2, actor: "김진욱", action: "자동 생성 규칙 활성화", target: "수시 1차 D-7 전액장학금 안내", createdAt: "2026-12-02 16:30" },
   { id: 3, actor: "김진욱", action: "입시 일정 등록", target: "2027 수시 1차 원서접수", createdAt: "2026-12-01 11:20" },
+  { id: 4, actor: "이민호", action: "영상 검수 승인", target: "칠갑산 캠퍼스·신축 기숙사 소개", createdAt: "2026-12-02 13:15" },
+  { id: 5, actor: "김진욱", action: "AI 기본법 표기 필수 정책 적용", target: "운영 정책", createdAt: "2026-12-01 09:40" },
+  { id: 6, actor: "박서윤", action: "신규 영상 제작 요청", target: "2027 수시 1차 전액장학금 안내", createdAt: "2026-12-02 14:20" },
+  { id: 7, actor: "김진욱", action: "사용자 계정 등록", target: "정다은 (자치행정학과)", createdAt: "2026-11-29 15:10" },
 ];
 
+/** 역할·상태별 삭제 가능 여부 판정 */
+export function canDeleteRequest(req: ContentRequestItem, user: UserSummary | null): boolean {
+  if (!user) return false;
+  if (user.role === "REVIEWER") return false;
+  if (req.status === "GENERATING" || req.status === "PUBLISHED" || req.status === "PUBLISH_SCHEDULED") {
+    return false;
+  }
+  if (user.role === "ADMIN") return true;
+  // REQUESTER는 본인 요청 중 진행 전/취소 상태만 삭제 가능
+  return (
+    req.requesterId === user.id &&
+    (req.status === "DRAFT" || req.status === "PROPOSAL_READY" || req.status === "CANCELED")
+  );
+}
+
+/** 역할·상태별 편집 가능 여부 판정 */
+export function canEditRequest(req: ContentRequestItem, user: UserSummary | null): boolean {
+  if (!user) return false;
+  if (user.role === "REVIEWER") return false;
+  const editableStatus: RequestStatus[] = ["DRAFT", "PROPOSAL_READY", "REJECTED"];
+  if (!editableStatus.includes(req.status)) return false;
+  if (user.role === "ADMIN") return true;
+  return req.requesterId === user.id;
+}
+
+interface PersistedState {
+  users: UserSummary[];
+  passwords: Record<string, string>;
+  requests: ContentRequestItem[];
+  schedules: AdmissionSchedule[];
+  triggers: AutoTrigger[];
+  publications: PublicationRecord[];
+  notifications: NotificationItem[];
+  policy: SystemPolicy;
+  audits: AuditLogItem[];
+}
+
+function loadPersistedState(): PersistedState | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    if (!Array.isArray(parsed.users) || !Array.isArray(parsed.requests)) return null;
+    return {
+      users: parsed.users,
+      passwords: parsed.passwords ?? INITIAL_PASSWORDS,
+      requests: parsed.requests,
+      schedules: parsed.schedules ?? INITIAL_SCHEDULES,
+      triggers: parsed.triggers ?? INITIAL_TRIGGERS,
+      publications: parsed.publications ?? INITIAL_PUBLICATIONS,
+      notifications: parsed.notifications ?? INITIAL_NOTIFICATIONS,
+      policy: { ...INITIAL_POLICY, ...(parsed.policy ?? {}) },
+      audits: parsed.audits ?? INITIAL_AUDITS,
+    };
+  } catch {
+    return null;
+  }
+}
+
 interface AppStoreValue {
+  hydrated: boolean;
   currentUser: UserSummary | null;
   users: UserSummary[];
   requests: ContentRequestItem[];
@@ -640,18 +962,22 @@ interface AppStoreValue {
   showToast: (message: string, undo?: { label: string; onUndo: () => void }) => void;
 
   // Auth
-  login: (email: string, password: string) => { ok: boolean; error?: string; locked?: boolean };
+  login: (
+    email: string,
+    password: string,
+    remember?: boolean,
+  ) => { ok: boolean; error?: string; locked?: boolean };
   quickLoginAsRole: (role: UserRole) => void;
   logout: () => void;
 
-  // Requests (S03, S04, S05, S06)
+  // Requests
   createOrUpdateRequest: (input: {
     id?: number;
     title: string;
     dept: string;
     purpose: string;
     durationSec: VideoDurationSec;
-    scriptMode: "AI" | "MANUAL";
+    scriptMode: ScriptMode;
     scriptText: string;
     ttsVoice: string;
     subtitleStyle: SubtitleStyleCode;
@@ -662,48 +988,64 @@ interface AppStoreValue {
     proposals: ProposalVariant[];
     selectedProposalId: string | null;
     status: RequestStatus;
-  }) => ContentRequestItem;
+  }) => { ok: true; item: ContentRequestItem } | { ok: false; error: string };
   deleteRequestsBulk: (ids: number[]) => void;
   cancelRequest: (id: number) => void;
   advanceRequestStep: (id: number) => void;
   retryFailedJob: (id: number) => void;
-  updateSubtitlesLightweight: (id: number, cues: SubtitleCue[]) => void;
+  updateSubtitlesLightweight: (id: number, version: number, cues: SubtitleCue[]) => void;
   submitReview: (
     id: number,
     decision: "APPROVED" | "REJECTED",
     reasonCode?: RejectReasonCode,
     comment?: string,
   ) => void;
-  requestPartialRegen: (id: number, target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE", comment: string) => void;
+  requestPartialRegen: (
+    id: number,
+    target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
+    comment: string,
+  ) => { ok: boolean; error?: string };
 
-  // Triggers (S04)
+  // Triggers
   toggleTrigger: (id: number) => void;
   addTrigger: (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => void;
+  updateTrigger: (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => void;
   deleteTrigger: (id: number) => void;
 
-  // Publications (S07)
-  publishRequest: (requestId: number, mode: "IMMEDIATE" | "SCHEDULED", scheduledAt: string | null) => void;
+  // Publications
+  publishRequest: (
+    requestId: number,
+    mode: "IMMEDIATE" | "SCHEDULED",
+    scheduledAt: string | null,
+  ) => { ok: boolean; error?: string };
   cancelPublication: (pubId: number) => void;
 
   // Notifications
   markNotificationRead: (id: number) => void;
   markAllNotificationsRead: () => void;
 
-  // Admin (S08)
-  addUser: (u: { name: string; dept: string; email: string; role: UserRole }) => void;
+  // Admin
+  addUser: (u: { name: string; dept: string; email: string; role: UserRole }) => {
+    ok: boolean;
+    error?: string;
+  };
+  updateUser: (id: number, patch: { name: string; dept: string; role: UserRole }) => void;
   unlockUser: (id: number) => void;
-  resetUserPassword: (id: number) => void;
+  resetUserPassword: (id: number) => { tempPassword: string; name: string; email: string } | null;
   toggleUserActive: (id: number) => void;
   addSchedule: (name: string, baseDate: string) => void;
-  deleteSchedule: (id: number) => void;
+  updateSchedule: (id: number, name: string, baseDate: string) => void;
+  deleteSchedule: (id: number) => { ok: boolean; error?: string };
   updatePolicy: (next: SystemPolicy) => void;
 }
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
 
 export function AppStoreProvider({ children }: { children: ReactNode }) {
+  const [hydrated, setHydrated] = useState(false);
   const [users, setUsers] = useState<UserSummary[]>(INITIAL_USERS);
-  const [currentUser, setCurrentUser] = useState<UserSummary | null>(INITIAL_USERS[0]);
+  const [passwords, setPasswords] = useState<Record<string, string>>(INITIAL_PASSWORDS);
+  const [currentUser, setCurrentUser] = useState<UserSummary | null>(null);
   const [requests, setRequests] = useState<ContentRequestItem[]>(createInitialRequests);
   const [schedules, setSchedules] = useState<AdmissionSchedule[]>(INITIAL_SCHEDULES);
   const [triggers, setTriggers] = useState<AutoTrigger[]>(INITIAL_TRIGGERS);
@@ -712,6 +1054,64 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [policy, setPolicy] = useState<SystemPolicy>(INITIAL_POLICY);
   const [audits, setAudits] = useState<AuditLogItem[]>(INITIAL_AUDITS);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  // 클라이언트 마운트 시 영속 저장소 및 로그인 세션 복원
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      const saved = loadPersistedState();
+      const activeUsers = saved ? saved.users : INITIAL_USERS;
+      if (saved) {
+        setUsers(saved.users);
+        setPasswords(saved.passwords);
+        setRequests(saved.requests);
+        setSchedules(saved.schedules);
+        setTriggers(saved.triggers);
+        setPublications(saved.publications);
+        setNotifications(saved.notifications);
+        setPolicy(saved.policy);
+        setAudits(saved.audits);
+      }
+
+      try {
+        const savedIdRaw =
+          window.sessionStorage.getItem(STORAGE_AUTH_SESSION) ??
+          window.localStorage.getItem(STORAGE_AUTH_LOCAL);
+        if (savedIdRaw) {
+          const uid = Number(savedIdRaw);
+          const found = activeUsers.find((u) => u.id === uid && u.status === "ACTIVE");
+          setCurrentUser(found ?? null);
+        } else {
+          setCurrentUser(null);
+        }
+      } catch {
+        setCurrentUser(null);
+      }
+
+      setHydrated(true);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
+  // 상태 변경 시 localStorage 영속 저장
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      const payload: PersistedState = {
+        users,
+        passwords,
+        requests,
+        schedules,
+        triggers,
+        publications,
+        notifications,
+        policy,
+        audits,
+      };
+      window.localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore quota errors
+    }
+  }, [hydrated, users, passwords, requests, schedules, triggers, publications, notifications, policy, audits]);
 
   const showToast = useCallback((message: string, undo?: { label: string; onUndo: () => void }) => {
     const id = Date.now();
@@ -727,11 +1127,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     (action: string, target: string) => {
       setAudits((prev) => [
         {
-          id: Date.now(),
+          id: Date.now() + Math.floor(Math.random() * 1000),
           actor: currentUser?.name ?? "시스템",
           action,
           target,
-          createdAt: "방금",
+          createdAt: formatKstNow(),
         },
         ...prev,
       ]);
@@ -740,23 +1140,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const login = useCallback(
-    (email: string, password: string) => {
-      const found = users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
+    (email: string, password: string, remember = true) => {
+      const normEmail = email.trim().toLowerCase();
+      const found = users.find((u) => u.email.toLowerCase() === normEmail);
       if (!found) {
-        return { ok: false, error: "등록되지 않은 계정입니다." };
+        return { ok: false, error: "등록되지 않은 교내 계정입니다." };
       }
       if (found.status === "LOCKED") {
         return {
           ok: false,
           locked: true,
-          error: "5회 실패로 잠긴 계정입니다. 관리자에게 잠금 해제를 요청해 주세요.",
+          error: "5회 실패로 잠긴 계정입니다. 입학홍보처 관리자에게 잠금 해제를 요청해 주세요.",
         };
       }
       if (found.status === "INACTIVE") {
-        return { ok: false, error: "비활성화된 계정입니다." };
+        return { ok: false, error: "비활성화된 계정입니다. 관리자에게 문의해 주세요." };
       }
-      // Demo password check: "fail" triggers failed attempt simulation; any other >= 4 chars succeeds
-      if (password === "fail" || password.length < 4) {
+
+      const expected = passwords[normEmail] ?? "cnsu2027!";
+      if (password !== expected) {
         const nextCount = found.failedLoginCount + 1;
         const locked = nextCount >= 5;
         setUsers((prev) =>
@@ -779,67 +1181,160 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      setUsers((prev) =>
-        prev.map((u) => (u.id === found.id ? { ...u, failedLoginCount: 0, lastLoginAt: "방금" } : u)),
-      );
-      setCurrentUser({ ...found, failedLoginCount: 0 });
+      const now = formatKstNow();
+      const authedUser: UserSummary = { ...found, failedLoginCount: 0, lastLoginAt: now };
+      setUsers((prev) => prev.map((u) => (u.id === found.id ? authedUser : u)));
+      setCurrentUser(authedUser);
+      try {
+        if (remember) {
+          window.localStorage.setItem(STORAGE_AUTH_LOCAL, String(found.id));
+          window.sessionStorage.removeItem(STORAGE_AUTH_SESSION);
+        } else {
+          window.sessionStorage.setItem(STORAGE_AUTH_SESSION, String(found.id));
+          window.localStorage.removeItem(STORAGE_AUTH_LOCAL);
+        }
+      } catch {
+        // ignore storage restrictions
+      }
       return { ok: true };
     },
-    [users],
+    [users, passwords],
   );
 
   const quickLoginAsRole = useCallback(
     (role: UserRole) => {
       const target = users.find((u) => u.role === role && u.status === "ACTIVE") ?? users[0];
       setCurrentUser(target);
-      showToast(`${target.name} (${role === "ADMIN" ? "관리자" : role === "REVIEWER" ? "검수자" : "요청자"}) 권한으로 전환했어요.`);
+      try {
+        window.sessionStorage.setItem(STORAGE_AUTH_SESSION, String(target.id));
+        window.localStorage.removeItem(STORAGE_AUTH_LOCAL);
+      } catch {
+        // ignore
+      }
+      showToast(
+        `${target.name} (${role === "ADMIN" ? "관리자" : role === "REVIEWER" ? "검수자" : "요청자"}) 권한으로 전환했어요.`,
+      );
     },
     [users, showToast],
   );
 
   const logout = useCallback(() => {
     setCurrentUser(null);
+    try {
+      window.localStorage.removeItem(STORAGE_AUTH_LOCAL);
+      window.sessionStorage.removeItem(STORAGE_AUTH_SESSION);
+    } catch {
+      // ignore
+    }
   }, []);
 
   const createOrUpdateRequest: AppStoreValue["createOrUpdateRequest"] = useCallback(
     (input) => {
-      const estCost =
+      if (currentUser?.role === "REVIEWER") {
+        return { ok: false, error: "검수자 계정은 영상을 생성하거나 수정할 수 없습니다." };
+      }
+
+      const now = formatKstNow();
+      const finalShowAiWatermark = policy.enforceAiWatermark ? true : input.showAiWatermark;
+      const videoCost = +(input.durationSec * 0.084).toFixed(2);
+      const addCost =
         input.status === "DRAFT"
           ? 0
           : input.status === "PROPOSAL_READY"
             ? 0.03
-            : +(input.durationSec * 0.084 + 0.03).toFixed(2);
+            : +(videoCost + 0.03).toFixed(2);
+
       const selectedProp = input.proposals.find((p) => p.id === input.selectedProposalId);
       const scriptFromProp = selectedProp
         ? selectedProp.scenes.map((s) => s.narrationKo).join(" ")
         : input.scriptText;
 
       if (input.id) {
-        let updatedItem: ContentRequestItem | null = null;
-        setRequests((prev) =>
-          prev.map((r) => {
-            if (r.id !== input.id) return r;
-            updatedItem = {
-              ...r,
-              ...input,
-              scriptText: scriptFromProp || r.scriptText,
-              currentVersion: input.status === "GENERATING" ? r.currentVersion + 1 : r.currentVersion,
-              totalCostUsd: +(r.totalCostUsd + (input.status === "GENERATING" ? estCost : 0)).toFixed(2),
-              steps: input.status === "GENERATING" ? makeSteps(0) : r.steps,
-              updatedAt: "방금",
-            };
-            return updatedItem;
-          }),
+        const existing = requests.find((r) => r.id === input.id);
+        if (!existing) {
+          return { ok: false, error: "수정할 요청을 찾을 수 없습니다." };
+        }
+        if (!canEditRequest(existing, currentUser)) {
+          return { ok: false, error: "이 요청을 수정할 권한이 없습니다." };
+        }
+        const nextTotalCost = +(
+          existing.totalCostUsd + (input.status === "GENERATING" ? videoCost : 0)
+        ).toFixed(2);
+        if (input.status === "GENERATING" && nextTotalCost > policy.costLimitUsd) {
+          return {
+            ok: false,
+            error: `요청당 비용 상한($${policy.costLimitUsd.toFixed(2)})을 초과해 재생성할 수 없습니다. 관리자에게 문의하세요.`,
+          };
+        }
+
+        const nextVersion =
+          input.status === "GENERATING" ? existing.currentVersion + 1 : existing.currentVersion;
+        const newCues = buildCuesForRequest({
+          title: input.title,
+          dept: input.dept,
+          purpose: input.purpose,
+          durationSec: input.durationSec,
+          scriptText: scriptFromProp || existing.scriptText,
+        });
+        const nextVersions: VideoVersion[] =
+          input.status === "GENERATING"
+            ? [
+                ...existing.versions,
+                {
+                  version: nextVersion,
+                  createdAt: now,
+                  videoUrl: null,
+                  cues: newCues,
+                  note: "수정 후 재제출",
+                },
+              ]
+            : existing.versions.map((v) =>
+                v.version === existing.currentVersion ? { ...v, cues: newCues } : v,
+              );
+
+        const updatedItem: ContentRequestItem = {
+          ...existing,
+          ...input,
+          showAiWatermark: finalShowAiWatermark,
+          scriptText: scriptFromProp || existing.scriptText,
+          currentVersion: nextVersion,
+          totalCostUsd: nextTotalCost,
+          steps: input.status === "GENERATING" ? makeSteps(0, input.durationSec) : existing.steps,
+          versions: nextVersions,
+          updatedAt: now,
+        };
+
+        setRequests((prev) => prev.map((r) => (r.id === existing.id ? updatedItem : r)));
+        appendAudit(
+          input.status === "GENERATING" ? "영상 수정·재제출" : "요청 임시저장",
+          updatedItem.title,
         );
-        return updatedItem ?? requests[0];
+        return { ok: true, item: updatedItem };
+      }
+
+      if (input.status === "GENERATING" && addCost > policy.costLimitUsd) {
+        return {
+          ok: false,
+          error: `요청당 비용 상한($${policy.costLimitUsd.toFixed(2)})을 초과합니다.`,
+        };
       }
 
       const nextId = Math.max(100, ...requests.map((r) => r.id)) + 1;
+      const safeTitle = input.title.trim() || "제목 없는 입시 홍보영상";
+      const safeDept = input.dept || currentUser?.dept || "입학홍보처";
+      const cues = buildCuesForRequest({
+        title: safeTitle,
+        dept: safeDept,
+        purpose: input.purpose,
+        durationSec: input.durationSec,
+        scriptText: scriptFromProp,
+      });
+
       const item: ContentRequestItem = {
         id: nextId,
-        title: input.title || "제목 없는 입시 홍보영상",
-        dept: input.dept || currentUser?.dept || "입학홍보처",
-        requesterName: currentUser?.name ?? "김진욱",
+        title: safeTitle,
+        dept: safeDept,
+        requesterName: currentUser?.name ?? "담당자",
         requesterId: currentUser?.id ?? 1,
         purpose: input.purpose,
         durationSec: input.durationSec,
@@ -847,34 +1342,46 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         scriptText: scriptFromProp,
         ttsVoice: input.ttsVoice,
         subtitleStyle: input.subtitleStyle,
-        showAiWatermark: input.showAiWatermark,
-        desiredPublishDate: input.desiredPublishDate || "2026-12-18",
+        showAiWatermark: finalShowAiWatermark,
+        desiredPublishDate: input.desiredPublishDate,
         status: input.status,
         currentVersion: 1,
-        totalCostUsd: estCost,
+        totalCostUsd: addCost,
         thumbColor: THUMB_COLORS[nextId % THUMB_COLORS.length],
-        createdAt: "방금",
-        updatedAt: "방금",
+        createdAt: now,
+        updatedAt: now,
         documents: input.documents,
         photos: input.photos,
         proposals: input.proposals,
         selectedProposalId: input.selectedProposalId,
-        steps: input.status === "GENERATING" || input.status === "QUEUED" ? makeSteps(0) : makeSteps(0),
-        cuesV1: defaultCues(input.title),
-        cuesV2: defaultCues(input.title),
+        steps: makeSteps(0, input.durationSec),
+        versions: [{ version: 1, createdAt: now, videoUrl: null, cues, note: "최초 생성본" }],
         reviews: [],
       };
       setRequests((prev) => [item, ...prev]);
-      return item;
+      appendAudit(
+        input.status === "GENERATING" ? "신규 영상 제작 요청" : "신규 요청 임시저장",
+        item.title,
+      );
+      return { ok: true, item };
     },
-    [currentUser, requests],
+    [currentUser, requests, policy, appendAudit],
   );
 
   const deleteRequestsBulk = useCallback(
     (ids: number[]) => {
+      const deletableIds = ids.filter((id) => {
+        const req = requests.find((r) => r.id === id);
+        return req ? canDeleteRequest(req, currentUser) : false;
+      });
+      if (deletableIds.length === 0) {
+        showToast("삭제할 수 있는 요청이 없습니다. (제작 중·배포 완료·타인 요청은 삭제 불가)");
+        return;
+      }
       const backup = requests;
-      setRequests((prev) => prev.filter((r) => !ids.includes(r.id)));
-      showToast(`${ids.length}건을 삭제했어요.`, {
+      setRequests((prev) => prev.filter((r) => !deletableIds.includes(r.id)));
+      appendAudit("요청 일괄 삭제", `${deletableIds.length}건`);
+      showToast(`${deletableIds.length}건을 삭제했어요.`, {
         label: "되돌리기",
         onUndo: () => {
           setRequests(backup);
@@ -882,16 +1389,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [requests, showToast, dismissToast],
+    [requests, currentUser, appendAudit, showToast, dismissToast],
   );
 
   const cancelRequest = useCallback(
     (id: number) => {
       const prevRequests = requests;
+      const now = formatKstNow();
       setRequests((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, status: "CANCELED", updatedAt: "방금" } : r)),
+        prev.map((r) => (r.id === id ? { ...r, status: "CANCELED", updatedAt: now } : r)),
       );
-      showToast("요청을 취소했어요.", {
+      showToast("대기 중인 요청을 취소했어요.", {
         label: "되돌리기",
         onUndo: () => {
           setRequests(prevRequests);
@@ -902,54 +1410,66 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [requests, showToast, dismissToast],
   );
 
-  const advanceRequestStep = useCallback(
-    (id: number) => {
-      setRequests((prev) =>
-        prev.map((r) => {
-          if (r.id !== id) return r;
-          const runIdx = r.steps.findIndex((s) => s.status === "RUNNING" || s.status === "PENDING");
-          if (runIdx === -1) return r;
-          const nextIdx = runIdx + 1;
-          if (nextIdx >= 5) {
-            return {
-              ...r,
-              status: "REVIEW_PENDING",
-              steps: makeSteps(5),
-              updatedAt: "방금",
-            };
-          }
+  const advanceRequestStep = useCallback((id: number) => {
+    const now = formatKstNow();
+    setRequests((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const runIdx = r.steps.findIndex((s) => s.status === "RUNNING" || s.status === "PENDING");
+        if (runIdx === -1) return r;
+        const nextIdx = runIdx + 1;
+        if (nextIdx >= 5) {
           return {
             ...r,
-            status: "GENERATING",
-            steps: makeSteps(nextIdx),
-            updatedAt: "방금",
+            status: "REVIEW_PENDING",
+            steps: makeSteps(5, r.durationSec),
+            updatedAt: now,
           };
-        }),
-      );
-    },
-    [],
-  );
+        }
+        return {
+          ...r,
+          status: "GENERATING",
+          steps: makeSteps(nextIdx, r.durationSec),
+          updatedAt: now,
+        };
+      }),
+    );
+  }, []);
 
   const retryFailedJob = useCallback(
     (id: number) => {
+      if (currentUser?.role !== "ADMIN") {
+        showToast("관리자만 실패 작업을 재시도할 수 있습니다.");
+        return;
+      }
+      const now = formatKstNow();
       setRequests((prev) =>
         prev.map((r) =>
-          r.id === id ? { ...r, status: "GENERATING", steps: makeSteps(2), updatedAt: "방금" } : r,
+          r.id === id
+            ? { ...r, status: "GENERATING", steps: makeSteps(2, r.durationSec), updatedAt: now }
+            : r,
         ),
       );
+      appendAudit("실패 작업 재시도", `요청 #${id}`);
       showToast("실패한 단계를 다시 시작했어요.");
     },
-    [showToast],
+    [currentUser, appendAudit, showToast],
   );
 
   const updateSubtitlesLightweight = useCallback(
-    (id: number, cues: SubtitleCue[]) => {
+    (id: number, version: number, cues: SubtitleCue[]) => {
+      const now = formatKstNow();
       setRequests((prev) =>
-        prev.map((r) =>
-          r.id === id ? { ...r, cuesV2: cues, updatedAt: "방금" } : r,
-        ),
+        prev.map((r) => {
+          if (r.id !== id) return r;
+          return {
+            ...r,
+            updatedAt: now,
+            versions: r.versions.map((v) => (v.version === version ? { ...v, cues } : v)),
+          };
+        }),
       );
-      showToast("자막만 다시 입혔어요. (추가 비용 $0)");
+      showToast("자막만 다시 입혔어요. (추가 비용 $0.00)");
     },
     [showToast],
   );
@@ -961,6 +1481,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       reasonCode?: RejectReasonCode,
       comment = "",
     ) => {
+      const target = requests.find((r) => r.id === id);
+      const now = formatKstNow();
       setRequests((prev) =>
         prev.map((r) => {
           if (r.id !== id) return r;
@@ -968,7 +1490,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           return {
             ...r,
             status: nextStatus,
-            updatedAt: "방금",
+            updatedAt: now,
             reviews: [
               {
                 id: `rev-${Date.now()}`,
@@ -977,81 +1499,129 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 decision,
                 reasonCode,
                 comment: comment || (decision === "APPROVED" ? "검수 승인 완료" : "수정 요청"),
-                createdAt: "방금",
+                createdAt: now,
               },
               ...r.reviews,
             ],
           };
         }),
       );
+      appendAudit(
+        decision === "APPROVED" ? "영상 검수 승인" : "영상 수정 요청(반려)",
+        target?.title ?? `#${id}`,
+      );
       showToast(
         decision === "APPROVED"
-          ? "승인 완료! 배포 대기 목록으로 넘어갔어요."
+          ? "검수 승인 완료! 배포 대기 목록으로 전달했어요."
           : "수정 요청을 보냈어요. 요청자가 수정 후 다시 제출합니다.",
       );
     },
-    [currentUser, showToast],
+    [requests, currentUser, appendAudit, showToast],
   );
 
   const requestPartialRegen = useCallback(
     (id: number, target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE", comment: string) => {
+      const req = requests.find((r) => r.id === id);
+      if (!req) return { ok: false, error: "요청을 찾을 수 없습니다." };
+
       const startMap: Record<typeof target, number> = {
         SCRIPT: 0,
         TTS: 1,
         CLIPS: 2,
         SUBTITLE: 3,
       };
-      const addCost = target === "SCRIPT" || target === "CLIPS" ? 1.68 : target === "TTS" ? 0.01 : 0;
+      const videoCost = +(req.durationSec * 0.084).toFixed(2);
+      const addCost =
+        target === "SCRIPT" || target === "CLIPS" ? videoCost : target === "TTS" ? 0.01 : 0;
+
+      if (req.totalCostUsd + addCost > policy.costLimitUsd) {
+        const msg = `요청당 비용 상한($${policy.costLimitUsd.toFixed(2)})을 초과해 실행할 수 없습니다.`;
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+
+      const now = formatKstNow();
+      const targetKo = PIPELINE_STEPS.find((p) => p.key === target)?.short ?? target;
+      const latestCues = req.versions[req.versions.length - 1]?.cues ?? [];
+      const nextVer = req.currentVersion + 1;
+
       setRequests((prev) =>
         prev.map((r) => {
           if (r.id !== id) return r;
           return {
             ...r,
             status: "GENERATING",
-            currentVersion: r.currentVersion + 1,
+            currentVersion: nextVer,
             totalCostUsd: +(r.totalCostUsd + addCost).toFixed(2),
-            steps: makeSteps(startMap[target]),
-            updatedAt: "방금",
+            steps: makeSteps(startMap[target], r.durationSec),
+            versions: [
+              ...r.versions,
+              {
+                version: nextVer,
+                createdAt: now,
+                videoUrl: null,
+                cues: latestCues.map((c) => ({ ...c })),
+                note: `${targetKo} 부분 재생성`,
+              },
+            ],
+            updatedAt: now,
             reviews: [
               {
                 id: `rev-${Date.now()}`,
                 version: r.currentVersion,
                 reviewerName: currentUser?.name ?? "검수자",
                 decision: "PARTIAL_REGEN",
-                comment: `[${target} 재생성] ${comment || "부분 재생성 요청"}`,
-                createdAt: "방금",
+                comment: `[${targetKo} 재생성] ${comment || "부분 재생성 요청"}`,
+                createdAt: now,
               },
               ...r.reviews,
             ],
           };
         }),
       );
-      showToast(`${target} 단계부터 다시 만들고 있어요.`);
+      appendAudit(`부분 재생성(${targetKo})`, req.title);
+      showToast(`${targetKo} 단계부터 v${nextVer}로 다시 만들고 있어요.`);
+      return { ok: true };
     },
-    [currentUser, showToast],
+    [requests, policy, currentUser, appendAudit, showToast],
   );
 
   const toggleTrigger = useCallback(
     (id: number) => {
+      const target = triggers.find((t) => t.id === id);
       setTriggers((prev) => prev.map((t) => (t.id === id ? { ...t, active: !t.active } : t)));
+      if (target) {
+        appendAudit(target.active ? "자동 생성 규칙 비활성화" : "자동 생성 규칙 활성화", target.name);
+      }
       showToast("자동 생성 규칙 상태를 변경했어요.");
     },
-    [showToast],
+    [triggers, appendAudit, showToast],
   );
 
   const addTrigger = useCallback(
     (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
       setTriggers((prev) => [{ ...t, id: Date.now(), lastTriggeredAt: null }, ...prev]);
-      appendAudit("자동 트리거 등록", t.name);
+      appendAudit("자동 생성 규칙 등록", t.name);
       showToast("자동 생성 규칙을 추가했어요.");
+    },
+    [appendAudit, showToast],
+  );
+
+  const updateTrigger = useCallback(
+    (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
+      setTriggers((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+      appendAudit("자동 생성 규칙 수정", patch.name);
+      showToast("자동 생성 규칙을 수정했어요.");
     },
     [appendAudit, showToast],
   );
 
   const deleteTrigger = useCallback(
     (id: number) => {
+      const target = triggers.find((t) => t.id === id);
       const backup = triggers;
       setTriggers((prev) => prev.filter((t) => t.id !== id));
+      appendAudit("자동 생성 규칙 삭제", target?.name ?? String(id));
       showToast("자동 생성 규칙을 삭제했어요.", {
         label: "되돌리기",
         onUndo: () => {
@@ -1060,13 +1630,37 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [triggers, showToast, dismissToast],
+    [triggers, appendAudit, showToast, dismissToast],
   );
 
   const publishRequest = useCallback(
     (requestId: number, mode: "IMMEDIATE" | "SCHEDULED", scheduledAt: string | null) => {
+      if (currentUser?.role !== "ADMIN") {
+        return { ok: false, error: "관리자만 배포할 수 있습니다." };
+      }
       const req = requests.find((r) => r.id === requestId);
-      if (!req) return;
+      if (!req) return { ok: false, error: "배포 대상 영상을 찾을 수 없습니다." };
+      if (req.status !== "PUBLISH_PENDING") {
+        return { ok: false, error: "이미 배포 완료되었거나 예약된 영상입니다." };
+      }
+      const alreadyScheduled = publications.some(
+        (p) => p.requestId === requestId && p.status === "SCHEDULED",
+      );
+      if (alreadyScheduled) {
+        return { ok: false, error: "이미 예약 배포가 등록된 영상입니다." };
+      }
+
+      if (mode === "SCHEDULED") {
+        if (!scheduledAt) {
+          return { ok: false, error: "예약 배포 일시를 선택해 주세요." };
+        }
+        const nowStr = getNowKstDateTimeLocal().replace("T", " ");
+        if (scheduledAt <= nowStr) {
+          return { ok: false, error: "예약 배포 일시는 현재 시각 이후로 설정해야 합니다." };
+        }
+      }
+
+      const now = formatKstNow();
       const pubId = Math.max(300, ...publications.map((p) => p.id)) + 1;
       const nextPub: PublicationRecord = {
         id: pubId,
@@ -1076,36 +1670,59 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         channel: "HOMEPAGE",
         mode,
         scheduledAt: mode === "SCHEDULED" ? scheduledAt : null,
-        publishedAt: mode === "IMMEDIATE" ? "방금" : null,
+        publishedAt: mode === "IMMEDIATE" ? now : null,
         status: mode === "IMMEDIATE" ? "PUBLISHED" : "SCHEDULED",
         externalUrl: `https://ipsi.cnsu.ac.kr/shorts/v/${pubId}`,
       };
       setPublications((prev) => [nextPub, ...prev]);
-      if (mode === "IMMEDIATE") {
-        setRequests((prev) =>
-          prev.map((r) => (r.id === requestId ? { ...r, status: "PUBLISHED", updatedAt: "방금" } : r)),
-        );
-      }
+      setRequests((prev) =>
+        prev.map((r) =>
+          r.id === requestId
+            ? {
+                ...r,
+                status: mode === "IMMEDIATE" ? "PUBLISHED" : "PUBLISH_SCHEDULED",
+                updatedAt: now,
+              }
+            : r,
+        ),
+      );
+      appendAudit(mode === "IMMEDIATE" ? "홈페이지 즉시 배포" : "홈페이지 예약 배포", req.title);
       showToast(mode === "IMMEDIATE" ? "홈페이지 게시용 URL을 발행했어요." : "예약 배포를 등록했어요.");
+      return { ok: true };
     },
-    [requests, publications, showToast],
+    [currentUser, requests, publications, appendAudit, showToast],
   );
 
   const cancelPublication = useCallback(
     (pubId: number) => {
-      const backup = publications;
+      const target = publications.find((p) => p.id === pubId);
+      const backupPubs = publications;
+      const backupReqs = requests;
+      const now = formatKstNow();
+
       setPublications((prev) =>
         prev.map((p) => (p.id === pubId ? { ...p, status: "CANCELED" } : p)),
       );
-      showToast("예약 배포를 취소했어요.", {
+      if (target) {
+        setRequests((prev) =>
+          prev.map((r) =>
+            r.id === target.requestId && r.status === "PUBLISH_SCHEDULED"
+              ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
+              : r,
+          ),
+        );
+        appendAudit("예약 배포 취소", target.requestTitle);
+      }
+      showToast("예약 배포를 취소했어요. 다시 배포 대기 목록에서 설정할 수 있습니다.", {
         label: "되돌리기",
         onUndo: () => {
-          setPublications(backup);
+          setPublications(backupPubs);
+          setRequests(backupReqs);
           dismissToast();
         },
       });
     },
-    [publications, showToast, dismissToast],
+    [publications, requests, appendAudit, showToast, dismissToast],
   );
 
   const markNotificationRead = useCallback((id: number) => {
@@ -1118,14 +1735,39 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const addUser = useCallback(
     (u: { name: string; dept: string; email: string; role: UserRole }) => {
+      const normEmail = u.email.trim().toLowerCase();
+      if (users.some((existing) => existing.email.toLowerCase() === normEmail)) {
+        return { ok: false, error: "이미 등록된 이메일 주소입니다." };
+      }
       setUsers((prev) => [
         ...prev,
-        { ...u, id: Date.now(), status: "ACTIVE", failedLoginCount: 0, lastLoginAt: "-" },
+        {
+          ...u,
+          email: normEmail,
+          id: Date.now(),
+          status: "ACTIVE",
+          failedLoginCount: 0,
+          lastLoginAt: "-",
+        },
       ]);
-      appendAudit("사용자 추가", `${u.name} (${u.email})`);
-      showToast("사용자를 추가했어요.");
+      setPasswords((prev) => ({ ...prev, [normEmail]: "cnsu2027!" }));
+      appendAudit("사용자 추가", `${u.name} (${normEmail})`);
+      showToast("사용자를 추가했어요. 초기 비밀번호가 교내 메일로 안내됩니다.");
+      return { ok: true };
     },
-    [appendAudit, showToast],
+    [users, appendAudit, showToast],
+  );
+
+  const updateUser = useCallback(
+    (id: number, patch: { name: string; dept: string; role: UserRole }) => {
+      setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...patch } : u)));
+      if (currentUser?.id === id) {
+        setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
+      }
+      appendAudit("사용자 정보 수정", `${patch.name} (${patch.dept})`);
+      showToast("사용자 정보를 수정했어요.");
+    },
+    [currentUser, appendAudit, showToast],
   );
 
   const unlockUser = useCallback(
@@ -1143,24 +1785,33 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const resetUserPassword = useCallback(
     (id: number) => {
       const target = users.find((u) => u.id === id);
-      appendAudit("임시 비밀번호 발급", target?.email ?? String(id));
-      showToast(`${target?.name ?? "사용자"} 계정의 임시 비밀번호를 발급했어요.`);
+      if (!target) return null;
+      const rand = Math.floor(1000 + Math.random() * 9000);
+      const tempPassword = `Cnsu!${rand}`;
+      setPasswords((prev) => ({ ...prev, [target.email.toLowerCase()]: tempPassword }));
+      setUsers((prev) =>
+        prev.map((u) => (u.id === id ? { ...u, failedLoginCount: 0, status: u.status === "LOCKED" ? "ACTIVE" : u.status } : u)),
+      );
+      appendAudit("임시 비밀번호 발급", target.email);
+      return { tempPassword, name: target.name, email: target.email };
     },
-    [users, appendAudit, showToast],
+    [users, appendAudit],
   );
 
   const toggleUserActive = useCallback(
     (id: number) => {
+      const target = users.find((u) => u.id === id);
+      const nextStatus = target?.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
       setUsers((prev) =>
-        prev.map((u) =>
-          u.id === id
-            ? { ...u, status: u.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }
-            : u,
-        ),
+        prev.map((u) => (u.id === id ? { ...u, status: nextStatus } : u)),
       );
-      showToast("계정 상태를 변경했어요.");
+      appendAudit(
+        nextStatus === "INACTIVE" ? "계정 비활성화" : "계정 활성화",
+        target?.email ?? String(id),
+      );
+      showToast(nextStatus === "INACTIVE" ? "계정을 비활성화했어요." : "계정을 활성화했어요.");
     },
-    [showToast],
+    [users, appendAudit, showToast],
   );
 
   const addSchedule = useCallback(
@@ -1172,24 +1823,36 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [appendAudit, showToast],
   );
 
+  const updateSchedule = useCallback(
+    (id: number, name: string, baseDate: string) => {
+      setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, name, baseDate } : s)));
+      appendAudit("입시 일정 수정", `${name} (${baseDate})`);
+      showToast("입시 일정을 수정했어요.");
+    },
+    [appendAudit, showToast],
+  );
+
   const deleteSchedule = useCallback(
     (id: number) => {
-      const linked = triggers.filter((t) => t.scheduleId === id && t.active).length;
-      if (linked > 0) {
-        showToast(`활성 자동 규칙 ${linked}건이 연결되어 있어 먼저 비활성화해 주세요.`);
-        return;
+      const linkedAll = triggers.filter((t) => t.scheduleId === id);
+      if (linkedAll.length > 0) {
+        const msg = `이 일정에 연결된 자동 생성 규칙이 ${linkedAll.length}건(활성/비활성 포함) 있어 삭제할 수 없습니다. 먼저 규칙을 수정하거나 삭제해 주세요.`;
+        showToast(msg);
+        return { ok: false, error: msg };
       }
+      const target = schedules.find((s) => s.id === id);
       setSchedules((prev) => prev.filter((s) => s.id !== id));
-      appendAudit("입시 일정 삭제", String(id));
+      appendAudit("입시 일정 삭제", target?.name ?? String(id));
       showToast("입시 일정을 삭제했어요.");
+      return { ok: true };
     },
-    [triggers, appendAudit, showToast],
+    [triggers, schedules, appendAudit, showToast],
   );
 
   const updatePolicy = useCallback(
     (next: SystemPolicy) => {
       setPolicy(next);
-      appendAudit("운영 정책 저장", `상한 $${next.costLimitUsd}`);
+      appendAudit("운영 정책 저장", `상한 $${next.costLimitUsd.toFixed(2)} · 월 $${next.monthlyBudgetUsd.toFixed(2)}`);
       showToast("운영 정책을 저장했어요.");
     },
     [appendAudit, showToast],
@@ -1197,6 +1860,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AppStoreValue>(
     () => ({
+      hydrated,
       currentUser,
       users,
       requests,
@@ -1222,20 +1886,24 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       requestPartialRegen,
       toggleTrigger,
       addTrigger,
+      updateTrigger,
       deleteTrigger,
       publishRequest,
       cancelPublication,
       markNotificationRead,
       markAllNotificationsRead,
       addUser,
+      updateUser,
       unlockUser,
       resetUserPassword,
       toggleUserActive,
       addSchedule,
+      updateSchedule,
       deleteSchedule,
       updatePolicy,
     }),
     [
+      hydrated,
       currentUser,
       users,
       requests,
@@ -1261,16 +1929,19 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       requestPartialRegen,
       toggleTrigger,
       addTrigger,
+      updateTrigger,
       deleteTrigger,
       publishRequest,
       cancelPublication,
       markNotificationRead,
       markAllNotificationsRead,
       addUser,
+      updateUser,
       unlockUser,
       resetUserPassword,
       toggleUserActive,
       addSchedule,
+      updateSchedule,
       deleteSchedule,
       updatePolicy,
     ],

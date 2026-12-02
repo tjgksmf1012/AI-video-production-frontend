@@ -1,7 +1,12 @@
 "use client";
 
+import { X } from "lucide-react";
+
 import { useAppStore } from "@/lib/mock-store";
 
+/**
+ * 하단 페이지네이션·액션 바를 가리지 않도록 우측 상단에 표시되는 알림 토스트
+ */
 export function ToastViewport() {
   const { toast, dismissToast } = useAppStore();
   if (!toast) return null;
@@ -10,14 +15,14 @@ export function ToastViewport() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3.5 rounded-xl bg-[#181B20] px-5 py-3 text-sm text-white shadow-2xl"
+      className="fixed top-20 right-6 z-50 flex max-w-md items-center gap-3 rounded-xl border border-white/10 bg-[#181B20] px-4 py-3 text-sm text-white shadow-2xl"
     >
-      <span>{toast.message}</span>
+      <span className="leading-snug">{toast.message}</span>
       {toast.onUndo && (
         <button
           type="button"
           onClick={toast.onUndo}
-          className="cursor-pointer font-bold text-sky-300 hover:underline"
+          className="shrink-0 cursor-pointer font-bold text-sky-300 hover:underline"
         >
           {toast.undoLabel ?? "되돌리기"}
         </button>
@@ -25,10 +30,10 @@ export function ToastViewport() {
       <button
         type="button"
         onClick={dismissToast}
-        aria-label="닫기"
-        className="ml-1 cursor-pointer text-white/60 hover:text-white"
+        aria-label="알림 닫기"
+        className="ml-0.5 shrink-0 cursor-pointer rounded p-0.5 text-white/65 hover:bg-white/10 hover:text-white"
       >
-        ✕
+        <X className="h-4 w-4" />
       </button>
     </div>
   );

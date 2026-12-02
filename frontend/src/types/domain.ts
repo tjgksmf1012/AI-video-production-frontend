@@ -10,6 +10,7 @@ export type RequestStatus =
   | "REJECTED"
   | "FAILED"
   | "PUBLISH_PENDING"
+  | "PUBLISH_SCHEDULED"
   | "PUBLISHED"
   | "CANCELED";
 
@@ -38,6 +39,7 @@ export const REQUEST_STATUS_META: Record<
   REJECTED: { label: "수정 요청", dotColor: "#C81E1E" },
   FAILED: { label: "생성 실패", dotColor: "#C81E1E" },
   PUBLISH_PENDING: { label: "배포 대기", dotColor: "#0D9488" },
+  PUBLISH_SCHEDULED: { label: "배포 예약", dotColor: "#0F3D75" },
   PUBLISHED: { label: "배포 완료", dotColor: "#157347" },
   CANCELED: { label: "취소", dotColor: "#9CA3AF" },
 };
@@ -102,6 +104,15 @@ export const CNSU_DEPARTMENTS = [
   "스마트농생명학과",
 ] as const;
 
+export const CAMPUS_PHOTO_LIBRARY = [
+  { id: "lib-campus-autumn", name: "칠갑산_캠퍼스_전경.jpg", category: "캠퍼스", color: "#1B365D" },
+  { id: "lib-dormitory", name: "신축_학생생활관.jpg", category: "기숙사", color: "#2B3A4A" },
+  { id: "lib-ai-lab", name: "AI_소프트웨어_실습실.jpg", category: "실습실", color: "#1E4337" },
+  { id: "lib-library", name: "중앙도서관_열람실.jpg", category: "캠퍼스", color: "#2D3E50" },
+  { id: "lib-kitchen", name: "호텔조리_베이커리실습실.jpg", category: "실습실", color: "#4A3F35" },
+  { id: "lib-emblem", name: "충남도립대_공식로고.png", category: "로고", color: "#0F3D75" },
+] as const;
+
 export interface UserSummary {
   id: number;
   name: string;
@@ -152,6 +163,14 @@ export interface SubtitleCue {
   text: string;
 }
 
+export interface VideoVersion {
+  version: number;
+  createdAt: string;
+  videoUrl: string | null;
+  cues: SubtitleCue[];
+  note?: string;
+}
+
 export interface ReviewEntry {
   id: string;
   version: number;
@@ -198,8 +217,7 @@ export interface ContentRequestItem {
   proposals: ProposalVariant[];
   selectedProposalId: string | null;
   steps: StepState[];
-  cuesV1: SubtitleCue[];
-  cuesV2: SubtitleCue[];
+  versions: VideoVersion[];
   reviews: ReviewEntry[];
 }
 
@@ -245,6 +263,7 @@ export interface SystemPolicy {
   costLimitUsd: number;
   monthlyBudgetUsd: number;
   aiWatermarkEnabled: boolean;
+  enforceAiWatermark: boolean;
   aiWatermarkText: string;
 }
 

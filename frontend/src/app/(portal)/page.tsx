@@ -9,14 +9,13 @@ import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import { useAppStore } from "@/lib/mock-store";
-
-function calcDDay(dateStr: string): string {
-  const base = new Date(`${dateStr}T00:00:00`);
-  const today = new Date("2026-12-03T00:00:00");
-  const diff = Math.round((base.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  if (diff === 0) return "D-DAY";
-  return diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`;
-}
+import {
+  diffDaysFromTodayKst,
+  formatDDay,
+  formatDurationTimecode,
+  formatKrwApprox,
+  formatUsd,
+} from "@/lib/utils/date";
 
 export default function DashboardPage() {
   const { currentUser, requests, schedules, triggers, policy } = useAppStore();
@@ -36,11 +35,23 @@ export default function DashboardPage() {
     const review = visibleRequests.filter((r) => r.status === "REVIEW_PENDING").length;
     const rejected = visibleRequests.filter((r) => r.status === "REJECTED").length;
     const failed = visibleRequests.filter((r) => r.status === "FAILED").length;
-    const publishPending = visibleRequests.filter((r) => r.status === "PUBLISH_PENDING").length;
+    const publishPending = visibleRequests.filter(
+      (r) => r.status === "PUBLISH_PENDING" || r.status === "PUBLISH_SCHEDULED",
+    ).length;
     const published = visibleRequests.filter((r) => r.status === "PUBLISHED").length;
     const monthlyCost = requests.reduce((sum, r) => sum + r.totalCostUsd, 0);
     return { generating, review, rejected, failed, publishPending, published, monthlyCost };
   }, [visibleRequests, requests]);
+
+  // 기준일자 오름차순 정렬 + 오늘(KST) 이후 가장 가까운 일정 강조
+  const sortedSchedules = useMemo(() => {
+    return [...schedules].sort((a, b) => a.baseDate.localeCompare(b.baseDate));
+  }, [schedules]);
+
+  const nextScheduleId = useMemo(() => {
+    const upcoming = sortedSchedules.find((s) => diffDaysFromTodayKst(s.baseDate) >= 0);
+    return upcoming?.id ?? null;
+  }, [sortedSchedules]);
 
   const recentEight = visibleRequests.slice(0, 8);
   const totalPipeline = Math.max(
@@ -93,7 +104,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-8">
-      {/* Top 2-Column Command Band (Replaces empty 4 KPI cards) */}
+      {/* Top 2-Column Command Band */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left 7 cols: Unified Pipeline Summary + Urgent Action */}
         <div className="surface-panel flex flex-col justify-between p-6 lg:col-span-7">
@@ -108,26 +119,44 @@ export default function DashboardPage() {
             </div>
             <Link
               href={actionFocus.href}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C]"
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C]"
             >
               <span>{actionFocus.cta}</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
 
-          {/* Integrated 4-stage metrics with vertical dividers + bottom stage ratio bar */}
+          {/* Integrated 4-stage metrics with clean light dividers + bottom stage ratio bar */}
           <div className="mt-6 overflow-hidden rounded-xl border hairline bg-[#F9F9F7]">
-            <div className="grid grid-cols-2 divide-x hairline sm:grid-cols-4">
+            <div className="grid grid-cols-2 divide-y divide-hairline sm:grid-cols-4 sm:divide-x sm:divide-y-0">
               {[
-                { status: "GENERATING" as const, count: counts.generating, href: "/requests?status=GENERATING" },
-                { status: "REVIEW_PENDING" as const, count: counts.review, href: "/requests?status=REVIEW_PENDING" },
-                { status: "PUBLISH_PENDING" as const, count: counts.publishPending, href: "/requests?status=PUBLISH_PENDING" },
-                { status: "PUBLISHED" as const, count: counts.published, href: "/requests?status=PUBLISHED" },
-              ].map((m) => (
+                {
+                  status: "GENERATING" as const,
+                  count: counts.generating,
+                  href: "/requests?status=GENERATING",
+                },
+                {
+                  status: "REVIEW_PENDING" as const,
+                  count: counts.review,
+                  href: "/requests?status=REVIEW_PENDING",
+                },
+                {
+                  status: "PUBLISH_PENDING" as const,
+                  count: counts.publishPending,
+                  href: "/requests?status=PUBLISH_PENDING",
+                },
+                {
+                  status: "PUBLISHED" as const,
+                  count: counts.published,
+                  href: "/requests?status=PUBLISHED",
+                },
+              ].map((m, idx) => (
                 <Link
                   key={m.status}
                   href={m.href}
-                  className="group flex flex-col justify-between p-4 transition hover:bg-white"
+                  className={`group flex flex-col justify-between p-4 transition hover:bg-white ${
+                    idx % 2 === 1 ? "border-l hairline sm:border-l-0" : ""
+                  }`}
                 >
                   <StatusBadge status={m.status} />
                   <div className="tnum mt-3 flex items-baseline gap-1">
@@ -159,23 +188,24 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Admin monthly budget footer (visually separated from pipeline ratio) */}
+          {/* Admin monthly budget footer */}
           {currentUser?.role === "ADMIN" && (
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t hairline pt-4 text-[13px] text-[#525965]">
               <div className="flex items-center gap-1.5">
                 <span className="font-medium">월간 AI 비용</span>
                 <InfoTip text="이번 달 누적 AI 생성 비용입니다. 설정 화면에서 요청당 상한과 월 예산을 조정할 수 있습니다." />
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#ECEBE5]">
                   <div
                     className="h-full rounded-full bg-[#0F3D75]"
                     style={{ width: `${budgetPct}%` }}
                   />
                 </div>
-                <span className="tnum">
-                  <strong className="text-[#111418]">${counts.monthlyCost.toFixed(2)}</strong> / $
-                  {policy.monthlyBudgetUsd} ({budgetPct}%)
+                <span className="tnum whitespace-nowrap">
+                  <strong className="text-[#111418]">{formatUsd(counts.monthlyCost)}</strong> /{" "}
+                  {formatUsd(policy.monthlyBudgetUsd)} ({budgetPct}% ·{" "}
+                  {formatKrwApprox(counts.monthlyCost)})
                 </span>
               </div>
             </div>
@@ -196,7 +226,7 @@ export default function DashboardPage() {
             {currentUser?.role === "ADMIN" && (
               <Link
                 href="/requests?tab=triggers"
-                className="text-[13px] font-semibold text-[#0F3D75] hover:underline"
+                className="whitespace-nowrap text-[13px] font-semibold text-[#0F3D75] hover:underline"
               >
                 규칙 관리 →
               </Link>
@@ -204,27 +234,31 @@ export default function DashboardPage() {
           </div>
 
           <ol className="mt-4 space-y-2.5">
-            {schedules.map((sc, idx) => {
+            {sortedSchedules.map((sc) => {
               const linked = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
-              const isNext = idx === 0;
+              const diff = diffDaysFromTodayKst(sc.baseDate);
+              const isPast = diff < 0;
+              const isNext = sc.id === nextScheduleId;
               return (
                 <li
                   key={sc.id}
                   className={`flex items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 ${
                     isNext
                       ? "border border-[#0F3D75]/20 bg-[#0F3D75]/[0.05]"
-                      : "border hairline bg-[#FAF9F7]"
+                      : isPast
+                        ? "border hairline bg-[#FAF9F7] opacity-60"
+                        : "border hairline bg-[#FAF9F7]"
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <span
-                      className={`tnum shrink-0 rounded-md px-2 py-0.5 text-xs font-bold ${
+                      className={`tnum shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-bold ${
                         isNext
                           ? "bg-[#0F3D75] text-white"
                           : "bg-[#ECEBE5] text-[#525965]"
                       }`}
                     >
-                      {calcDDay(sc.baseDate)}
+                      {formatDDay(sc.baseDate)}
                     </span>
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold text-[#111418]">
@@ -233,7 +267,7 @@ export default function DashboardPage() {
                       <div className="tnum text-xs text-[#525965]">자동 규칙 {linked}건</div>
                     </div>
                   </div>
-                  <span className="tnum shrink-0 text-[13px] font-medium text-[#525965]">
+                  <span className="tnum shrink-0 whitespace-nowrap text-[13px] font-medium text-[#525965]">
                     {sc.baseDate.slice(5)}
                   </span>
                 </li>
@@ -243,7 +277,7 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* Recent Videos Gallery (Cinematic Thumbnails + Title Below) */}
+      {/* Recent Videos Gallery */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-baseline gap-3">
@@ -260,7 +294,7 @@ export default function DashboardPage() {
               type="button"
               onClick={() => setViewMode("grid")}
               aria-label="썸네일 보기"
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 font-semibold ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 font-semibold ${
                 viewMode === "grid" ? "bg-white text-[#111418] shadow-xs" : "text-[#525965]"
               }`}
             >
@@ -271,7 +305,7 @@ export default function DashboardPage() {
               type="button"
               onClick={() => setViewMode("list")}
               aria-label="목록 보기"
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 font-semibold ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 font-semibold ${
                 viewMode === "list" ? "bg-white text-[#111418] shadow-xs" : "text-[#525965]"
               }`}
             >
@@ -284,20 +318,22 @@ export default function DashboardPage() {
         {recentEight.length === 0 ? (
           <div className="surface-panel flex flex-col items-center justify-center gap-3 py-16 text-center">
             <div className="text-base font-semibold text-[#525965]">아직 등록된 요청이 없어요</div>
-            <Link
-              href="/requests/new"
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white"
-            >
-              <Plus className="h-4 w-4" />
-              첫 영상 만들기
-            </Link>
+            {currentUser?.role !== "REVIEWER" && (
+              <Link
+                href="/requests/new"
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white"
+              >
+                <Plus className="h-4 w-4" />
+                첫 영상 만들기
+              </Link>
+            )}
           </div>
         ) : viewMode === "grid" ? (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {recentEight.map((r) => (
               <Link
                 key={r.id}
-                href={getSmartRequestRoute(r)}
+                href={getSmartRequestRoute(r, currentUser?.role)}
                 className="surface-panel surface-card-hover group flex flex-col overflow-hidden"
               >
                 <VideoThumbnail
@@ -313,18 +349,20 @@ export default function DashboardPage() {
                   </h3>
                   <div className="flex items-center justify-between border-t hairline pt-3">
                     <StatusBadge status={r.status} />
-                    <span className="tnum text-xs text-[#525965]">{r.updatedAt}</span>
+                    <span className="tnum whitespace-nowrap text-xs text-[#525965]">
+                      {r.updatedAt}
+                    </span>
                   </div>
                 </div>
               </Link>
             ))}
           </div>
         ) : (
-          <div className="surface-panel divide-y hairline">
+          <div className="surface-panel divide-y divide-hairline">
             {recentEight.map((r) => (
               <Link
                 key={r.id}
-                href={getSmartRequestRoute(r)}
+                href={getSmartRequestRoute(r, currentUser?.role)}
                 className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition hover:bg-[#FAF9F7]"
               >
                 <div className="flex min-w-0 items-center gap-4">
@@ -339,13 +377,15 @@ export default function DashboardPage() {
                   <div className="min-w-0">
                     <div className="truncate text-[15px] font-bold text-[#111418]">{r.title}</div>
                     <div className="tnum mt-0.5 text-[13px] text-[#525965]">
-                      {r.dept} · {r.durationSec}초 · v{r.currentVersion}
+                      {r.dept} · {formatDurationTimecode(r.durationSec)} · v{r.currentVersion}
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-5">
                   <StatusBadge status={r.status} />
-                  <span className="tnum text-[13px] text-[#525965]">{r.updatedAt}</span>
+                  <span className="tnum whitespace-nowrap text-[13px] text-[#525965]">
+                    {r.updatedAt}
+                  </span>
                 </div>
               </Link>
             ))}
