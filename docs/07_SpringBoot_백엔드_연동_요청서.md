@@ -3,6 +3,9 @@
 - **최종 개정일**: 2026-12-03 (`Gemini Omni 1.2 Flash` 5초×N컷 병렬 파이프라인 반영)
 - **프론트엔드 저장소**: `https://github.com/tjgksmf1012/admission-shorts-studio` (Next.js 16 · Vercel 배포 `https://admission-shorts-studio.vercel.app`)
 - **백엔드 대상 저장소**: `https://github.com/Junyeong0721/AI-video-production-backend` (`kr.cnsu.shortsapi`)
+- **바로 복붙 가능한 실전 파일**:
+  - **PostgreSQL Flyway DDL**: [`docs/sql/V1__init.sql`](./sql/V1__init.sql) (`src/main/resources/db/migration/V1__init.sql`에 그대로 배치)
+  - **Java 21 Enum · Record DTO 전체 명세**: [`docs/09_PostgreSQL_Flyway_DDL_및_SpringBoot_DTO_가이드.md`](./09_PostgreSQL_Flyway_DDL_및_SpringBoot_DTO_가이드.md)
 - **백엔드 현재 세팅 확인 결과**:
   - Spring Boot `4.2.0` / Java `21` / Gradle (`rootProject.name = 'shortsapi'`)
   - 이미 추가된 의존성: `webmvc`, `data-jpa`, `flyway` + `flyway-database-postgresql`, `postgresql`, `security`, `validation`, `lombok`, `devtools`
