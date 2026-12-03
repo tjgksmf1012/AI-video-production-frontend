@@ -1,9 +1,9 @@
 "use client";
 
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Copy, Download, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useMemo, useState, type FormEvent } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { StatusBadge } from "@/components/requests/status-badge";
@@ -13,8 +13,16 @@ import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import { canDeleteRequest, canEditRequest, useAppStore } from "@/lib/mock-store";
-import { formatDurationTimecode, formatUsd, subtractDays } from "@/lib/utils/date";
+import { downloadCsv } from "@/lib/utils/csv";
 import {
+  formatDurationTimecode,
+  formatKrwApprox,
+  formatUsd,
+  subtractDays,
+  usdToKrwRounded,
+} from "@/lib/utils/date";
+import {
+  CNSU_DEPARTMENTS,
   REQUEST_STATUS_META,
   TTS_VOICES,
   type AutoTrigger,
@@ -32,26 +40,63 @@ function RequestsPageInner() {
     requests,
     schedules,
     triggers,
+    duplicateRequest,
     deleteRequestsBulk,
     cancelRequest,
     toggleTrigger,
     addTrigger,
     updateTrigger,
     deleteTrigger,
+    showToast,
   } = useAppStore();
 
   const activeTab =
     searchParams.get("tab") === "triggers" && currentUser?.role === "ADMIN" ? "triggers" : "list";
   const statusFilter = (searchParams.get("status") as RequestStatus | "ALL") || "ALL";
-  const query = searchParams.get("q") || "";
+  const deptFilter = searchParams.get("dept") || "ALL";
+  const urlQuery = searchParams.get("q") || "";
   const sortBy = (searchParams.get("sort") as "latest" | "date" | "cost") || "latest";
   const pageSize = ([10, 20, 50].includes(Number(searchParams.get("size")))
     ? Number(searchParams.get("size"))
     : 10) as 10 | 20 | 50;
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
 
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  // 250ms 디바운스 로컬 검색 입력 (한글 IME 조합 안정성)
+  const [searchInput, setSearchInput] = useState(urlQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(urlQuery);
+
+  const updateParams = useCallback(
+    (patch: Record<string, string | null>) => {
+      const base =
+        typeof window !== "undefined" ? window.location.search : searchParams.toString();
+      const next = new URLSearchParams(base);
+      for (const [k, v] of Object.entries(patch)) {
+        if (!v || v === "ALL" || (k === "page" && v === "1") || (k === "tab" && v === "list")) {
+          next.delete(k);
+        } else {
+          next.set(k, v);
+        }
+      }
+      const qs = next.toString();
+      const nextUrl = qs ? `/requests?${qs}` : "/requests";
+      if (typeof window !== "undefined") {
+        window.history.replaceState(null, "", nextUrl);
+      } else {
+        router.replace(nextUrl, { scroll: false });
+      }
+    },
+    [router, searchParams],
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(searchInput);
+      if (searchInput !== urlQuery) {
+        updateParams({ q: searchInput.trim() ? searchInput : null, page: "1" });
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, urlQuery, updateParams]);
 
   // Trigger Add / Edit / Delete modal states
   const [triggerModalOpen, setTriggerModalOpen] = useState(false);
@@ -64,26 +109,6 @@ function RequestsPageInner() {
   const [trigError, setTrigError] = useState<string | null>(null);
   const [pendingDeleteTrigger, setPendingDeleteTrigger] = useState<AutoTrigger | null>(null);
 
-  const updateParams = (patch: Record<string, string | null>) => {
-    const base =
-      typeof window !== "undefined" ? window.location.search : searchParams.toString();
-    const next = new URLSearchParams(base);
-    for (const [k, v] of Object.entries(patch)) {
-      if (!v || v === "ALL" || (k === "page" && v === "1") || (k === "tab" && v === "list")) {
-        next.delete(k);
-      } else {
-        next.set(k, v);
-      }
-    }
-    const qs = next.toString();
-    const nextUrl = qs ? `/requests?${qs}` : "/requests";
-    if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", nextUrl);
-    } else {
-      router.replace(nextUrl, { scroll: false });
-    }
-  };
-
   const filtered = useMemo(() => {
     let rows =
       currentUser?.role === "REQUESTER"
@@ -93,8 +118,11 @@ function RequestsPageInner() {
     if (statusFilter !== "ALL") {
       rows = rows.filter((r) => r.status === statusFilter);
     }
-    if (query.trim()) {
-      const q = query.trim().toLowerCase();
+    if (deptFilter !== "ALL") {
+      rows = rows.filter((r) => r.dept === deptFilter);
+    }
+    if (debouncedQuery.trim()) {
+      const q = debouncedQuery.trim().toLowerCase();
       rows = rows.filter((r) =>
         `${r.title} ${r.dept} ${r.requesterName}`.toLowerCase().includes(q),
       );
@@ -106,19 +134,89 @@ function RequestsPageInner() {
     else rows.sort((a, b) => b.id - a.id);
 
     return rows;
-  }, [requests, currentUser, statusFilter, query, sortBy]);
+  }, [requests, currentUser, statusFilter, deptFilter, debouncedQuery, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const start = (safePage - 1) * pageSize;
   const pageItems = filtered.slice(start, start + pageSize);
 
+  // 필터·검색·페이지가 변경되면 선택 상태가 자동으로 무효화되는 범위 키 패턴
+  const selectionScopeKey = `${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${safePage}|${pageSize}`;
+  const [selectionState, setSelectionState] = useState<{
+    scopeKey: string;
+    ids: number[];
+  }>({ scopeKey: selectionScopeKey, ids: [] });
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+
+  const selectedIds = useMemo(() => {
+    if (selectionState.scopeKey !== selectionScopeKey) return new Set<number>();
+    const validIds = new Set(pageItems.filter((r) => canDeleteRequest(r, currentUser)).map((r) => r.id));
+    return new Set(selectionState.ids.filter((id) => validIds.has(id)));
+  }, [selectionState, selectionScopeKey, pageItems, currentUser]);
+
+  const setSelectedIdsForScope = (next: Set<number>) => {
+    setSelectionState({ scopeKey: selectionScopeKey, ids: Array.from(next) });
+  };
+
+  const selectedItems = useMemo(
+    () => pageItems.filter((r) => selectedIds.has(r.id)),
+    [pageItems, selectedIds],
+  );
+
   const canSelectAny = currentUser?.role !== "REVIEWER";
   const deletableOnPage = pageItems.filter((r) => canDeleteRequest(r, currentUser));
   const allDeletableSelected =
     deletableOnPage.length > 0 && deletableOnPage.every((r) => selectedIds.has(r.id));
 
-  const hasFilters = statusFilter !== "ALL" || query.trim() !== "";
+  const hasFilters =
+    statusFilter !== "ALL" || deptFilter !== "ALL" || debouncedQuery.trim() !== "";
+
+  const handleResetFilters = () => {
+    setSearchInput("");
+    setDebouncedQuery("");
+    updateParams({ status: null, dept: null, q: null, page: "1" });
+  };
+
+  const handleDuplicate = (id: number) => {
+    const cloned = duplicateRequest(id);
+    if (cloned) {
+      router.push(`/requests/${cloned.id}/edit`);
+    }
+  };
+
+  const handleCsvExport = () => {
+    downloadCsv(
+      "cnsu_requests.csv",
+      [
+        "ID",
+        "제목",
+        "학과/부서",
+        "요청자",
+        "상태",
+        "길이(초)",
+        "버전",
+        "추정 비용(원)",
+        "비용(USD)",
+        "희망 배포일",
+        "등록일시",
+      ],
+      filtered.map((r) => [
+        r.id,
+        r.title,
+        r.dept,
+        r.requesterName,
+        REQUEST_STATUS_META[r.status].label,
+        r.durationSec,
+        `v${r.currentVersion}`,
+        usdToKrwRounded(r.totalCostUsd),
+        r.totalCostUsd.toFixed(2),
+        r.desiredPublishDate,
+        r.createdAt,
+      ]),
+    );
+    showToast(`요청 목록 ${filtered.length}건을 CSV로 저장했어요.`, { type: "success" });
+  };
 
   const openNewTriggerModal = () => {
     setEditingTriggerId(null);
@@ -190,7 +288,7 @@ function RequestsPageInner() {
       {/* Header & Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
         <div className="flex flex-wrap items-center gap-5 sm:gap-6">
-          <h1 className="text-2xl font-bold tracking-tight">제작 현황</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#111827]">제작 현황</h1>
           <div className="flex items-center gap-4 text-sm font-semibold">
             <button
               type="button"
@@ -198,7 +296,7 @@ function RequestsPageInner() {
               className={`cursor-pointer whitespace-nowrap pb-1 ${
                 activeTab === "list"
                   ? "border-b-2 border-[#0F3D75] text-[#0F3D75]"
-                  : "text-[#525965] hover:text-[#111418]"
+                  : "text-[#4B5563] hover:text-[#111827]"
               }`}
             >
               요청 목록 ({filtered.length})
@@ -210,7 +308,7 @@ function RequestsPageInner() {
                 className={`cursor-pointer whitespace-nowrap pb-1 ${
                   activeTab === "triggers"
                     ? "border-b-2 border-[#0F3D75] text-[#0F3D75]"
-                    : "text-[#525965] hover:text-[#111418]"
+                    : "text-[#4B5563] hover:text-[#111827]"
                 }`}
               >
                 자동 생성 규칙 ({triggers.length})
@@ -219,16 +317,29 @@ function RequestsPageInner() {
           </div>
         </div>
 
-        {activeTab === "triggers" && (
-          <button
-            type="button"
-            onClick={openNewTriggerModal}
-            className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
-          >
-            <Plus className="h-4 w-4" />
-            규칙 추가
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {activeTab === "list" && (
+            <button
+              type="button"
+              onClick={handleCsvExport}
+              disabled={filtered.length === 0}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 text-sm font-semibold text-[#111827] hover:bg-[#ECEBE5] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Download className="h-4 w-4" />
+              목록 CSV
+            </button>
+          )}
+          {activeTab === "triggers" && (
+            <button
+              type="button"
+              onClick={openNewTriggerModal}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+            >
+              <Plus className="h-4 w-4" />
+              규칙 추가
+            </button>
+          )}
+        </div>
       </div>
 
       {/* TAB 1: REQUESTS LIST */}
@@ -237,16 +348,48 @@ function RequestsPageInner() {
           {/* Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <div className="flex flex-wrap items-center gap-2.5">
-              <label htmlFor="req-search" className="sr-only">
-                제목, 학과, 요청자 검색
-              </label>
-              <input
-                id="req-search"
-                value={query}
-                onChange={(e) => updateParams({ q: e.target.value, page: "1" })}
-                placeholder="제목 · 학과 · 요청자 검색"
-                className="h-10 w-full rounded-lg border hairline-strong bg-white px-3.5 text-sm outline-none focus:border-[#0F3D75] sm:w-60"
-              />
+              <div className="relative w-full sm:w-60">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#6B7280]" />
+                <label htmlFor="req-search" className="sr-only">
+                  제목, 학과, 요청자 검색
+                </label>
+                <input
+                  id="req-search"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="제목 · 학과 · 요청자 검색"
+                  className="h-10 w-full rounded-lg border hairline-strong bg-white pr-8 pl-9 text-sm outline-none focus:border-[#0F3D75]"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    aria-label="검색어 지우기"
+                    onClick={() => {
+                      setSearchInput("");
+                      setDebouncedQuery("");
+                      updateParams({ q: null, page: "1" });
+                    }}
+                    className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#6B7280] hover:bg-[#ECEBE5] hover:text-[#111827]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <Select
+                aria-label="학과 필터"
+                value={deptFilter}
+                onChange={(e) => updateParams({ dept: e.target.value, page: "1" })}
+                wrapperClassName="w-40"
+              >
+                <option value="ALL">전체 학과</option>
+                {CNSU_DEPARTMENTS.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </Select>
+
               <Select
                 aria-label="상태 필터"
                 value={statusFilter}
@@ -260,6 +403,7 @@ function RequestsPageInner() {
                   </option>
                 ))}
               </Select>
+
               <Select
                 aria-label="정렬 기준"
                 value={sortBy}
@@ -273,7 +417,7 @@ function RequestsPageInner() {
             </div>
 
             <div className="flex items-center gap-3">
-              <span className="tnum whitespace-nowrap text-[13px] text-[#525965]">
+              <span className="tnum whitespace-nowrap text-[13px] text-[#4B5563]">
                 {filtered.length > 0
                   ? `전체 ${filtered.length}건 중 ${start + 1}–${Math.min(start + pageSize, filtered.length)}`
                   : "0건"}
@@ -294,29 +438,62 @@ function RequestsPageInner() {
           {/* Active Filter Chips */}
           {hasFilters && (
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
-              {statusFilter !== "ALL" && (
-                <span className="rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
-                  상태: {REQUEST_STATUS_META[statusFilter].label}
+              {deptFilter !== "ALL" && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
+                  <span>학과: {deptFilter}</span>
+                  <button
+                    type="button"
+                    aria-label="학과 필터 해제"
+                    onClick={() => updateParams({ dept: null, page: "1" })}
+                    className="cursor-pointer text-[#6B7280] hover:text-[#111827]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </span>
               )}
-              {query.trim() && (
-                <span className="rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
-                  검색: {query}
+              {statusFilter !== "ALL" && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
+                  <span>상태: {REQUEST_STATUS_META[statusFilter].label}</span>
+                  <button
+                    type="button"
+                    aria-label="상태 필터 해제"
+                    onClick={() => updateParams({ status: null, page: "1" })}
+                    className="cursor-pointer text-[#6B7280] hover:text-[#111827]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              )}
+              {debouncedQuery.trim() && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
+                  <span>검색: {debouncedQuery}</span>
+                  <button
+                    type="button"
+                    aria-label="검색 필터 해제"
+                    onClick={() => {
+                      setSearchInput("");
+                      setDebouncedQuery("");
+                      updateParams({ q: null, page: "1" });
+                    }}
+                    className="cursor-pointer text-[#6B7280] hover:text-[#111827]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </span>
               )}
               <button
                 type="button"
-                onClick={() => updateParams({ status: null, q: null, page: "1" })}
+                onClick={handleResetFilters}
                 className="ml-1 cursor-pointer font-semibold text-[#0F3D75] hover:underline"
               >
-                초기화
+                전체 초기화
               </button>
             </div>
           )}
 
-          {/* Bulk Action Bar */}
+          {/* Bulk Action Bar (Desktop & Mobile) */}
           {canSelectAny && selectedIds.size > 0 && (
-            <div className="flex items-center justify-between rounded-xl bg-[#0F3D75] px-5 py-3 text-sm text-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0F3D75] px-5 py-3 text-sm text-white shadow-sm">
               <span className="tnum font-semibold">{selectedIds.size}건 선택됨</span>
               <div className="flex items-center gap-2.5">
                 <button
@@ -329,7 +506,7 @@ function RequestsPageInner() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedIds(new Set())}
+                  onClick={() => setSelectedIdsForScope(new Set())}
                   className="cursor-pointer px-2.5 py-1.5 text-[13px] opacity-85 hover:opacity-100"
                 >
                   해제
@@ -340,70 +517,127 @@ function RequestsPageInner() {
 
           {/* Mobile Responsive Card List (< md) */}
           <div className="space-y-3 md:hidden">
+            {canSelectAny && deletableOnPage.length > 0 && (
+              <label className="surface-inset flex cursor-pointer items-center justify-between px-4 py-2.5 text-xs font-semibold text-[#4B5563]">
+                <span className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    aria-label="삭제 가능한 항목 전체 선택"
+                    checked={allDeletableSelected}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedIdsForScope(new Set(deletableOnPage.map((r) => r.id)));
+                      } else {
+                        setSelectedIdsForScope(new Set());
+                      }
+                    }}
+                    className="h-4 w-4 accent-[#0F3D75]"
+                  />
+                  삭제 가능 항목 전체 선택 ({deletableOnPage.length}건)
+                </span>
+                {selectedIds.size > 0 && (
+                  <span className="tnum text-[#0F3D75]">{selectedIds.size}건 선택</span>
+                )}
+              </label>
+            )}
+
             {pageItems.length === 0 ? (
-              <div className="surface-panel p-10 text-center text-sm text-[#525965]">
+              <div className="surface-panel p-10 text-center text-sm text-[#4B5563]">
                 조건에 맞는 요청이 없어요.
               </div>
             ) : (
-              pageItems.map((r) => (
-                <div key={r.id} className="surface-panel space-y-3 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <Link
-                      href={getSmartRequestRoute(r, currentUser?.role)}
-                      className="flex min-w-0 items-center gap-3"
-                    >
-                      <div className="w-16 shrink-0 overflow-hidden rounded">
-                        <VideoThumbnail
-                          seed={r.id}
-                          baseColor={r.thumbColor}
-                          durationSec={r.durationSec}
-                          compact
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="line-clamp-2 text-sm font-bold text-[#111418]">
-                          {r.title}
-                        </div>
-                        <div className="mt-0.5 text-xs text-[#525965]">
-                          {r.dept} · {r.requesterName}
-                        </div>
-                      </div>
-                    </Link>
-                    <StatusBadge status={r.status} />
-                  </div>
-                  <div className="tnum flex items-center justify-between border-t hairline pt-2.5 text-xs text-[#525965]">
-                    <span>
-                      {formatDurationTimecode(r.durationSec)} · v{r.currentVersion} ·{" "}
-                      {formatUsd(r.totalCostUsd)}
-                    </span>
-                    <div className="flex items-center gap-3">
-                      <Link
-                        href={getSmartRequestRoute(r, currentUser?.role)}
-                        className="font-semibold text-[#0F3D75]"
-                      >
-                        {getActionLabel(r)}
-                      </Link>
-                      {r.status === "QUEUED" && currentUser?.role !== "REVIEWER" && (
-                        <button
-                          type="button"
-                          onClick={() => cancelRequest(r.id)}
-                          className="cursor-pointer font-semibold text-[#C81E1E]"
+              pageItems.map((r) => {
+                const deletable = canDeleteRequest(r, currentUser);
+                return (
+                  <div key={r.id} className="surface-panel space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        {canSelectAny && (
+                          <input
+                            type="checkbox"
+                            aria-label={`${r.title} 선택`}
+                            disabled={!deletable}
+                            checked={selectedIds.has(r.id)}
+                            onChange={(e) => {
+                              const next = new Set(selectedIds);
+                              if (e.target.checked) next.add(r.id);
+                              else next.delete(r.id);
+                              setSelectedIdsForScope(next);
+                            }}
+                            className="mt-1 h-4 w-4 shrink-0 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-35"
+                          />
+                        )}
+                        <Link
+                          href={getSmartRequestRoute(r, currentUser?.role)}
+                          className="flex min-w-0 items-center gap-3"
                         >
-                          취소
-                        </button>
-                      )}
+                          <div className="w-16 shrink-0 overflow-hidden rounded">
+                            <VideoThumbnail
+                              seed={r.id}
+                              baseColor={r.thumbColor}
+                              imageUrl={r.thumbImageUrl}
+                              durationSec={r.durationSec}
+                              compact
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="line-clamp-2 text-sm font-bold text-[#111827]">
+                              {r.title}
+                            </div>
+                            <div className="mt-0.5 text-xs text-[#4B5563]">
+                              {r.dept} · {r.requesterName}
+                            </div>
+                          </div>
+                        </Link>
+                      </div>
+                      <StatusBadge status={r.status} />
+                    </div>
+
+                    <div className="tnum flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5 text-xs text-[#4B5563]">
+                      <span>
+                        {formatDurationTimecode(r.durationSec)} · v{r.currentVersion} ·{" "}
+                        <strong className="text-[#111827]">{formatKrwApprox(r.totalCostUsd)}</strong>{" "}
+                        <span className="text-[#6B7280]">({formatUsd(r.totalCostUsd)})</span>
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <Link
+                          href={getSmartRequestRoute(r, currentUser?.role)}
+                          className="font-semibold text-[#0F3D75]"
+                        >
+                          {getActionLabel(r)}
+                        </Link>
+                        {currentUser?.role !== "REVIEWER" && (
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicate(r.id)}
+                            className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#4B5563] hover:text-[#111827]"
+                          >
+                            <Copy className="h-3 w-3" />
+                            복제
+                          </button>
+                        )}
+                        {r.status === "QUEUED" && currentUser?.role !== "REVIEWER" && (
+                          <button
+                            type="button"
+                            onClick={() => cancelRequest(r.id)}
+                            className="cursor-pointer font-semibold text-[#C81E1E]"
+                          >
+                            취소
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
 
           {/* Desktop Data Table (>= md) */}
           <div className="surface-panel hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[820px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
+                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#4B5563]">
                   {canSelectAny && (
                     <th className="w-11 px-4 py-3.5">
                       <input
@@ -413,9 +647,9 @@ function RequestsPageInner() {
                         disabled={deletableOnPage.length === 0}
                         onChange={(e) => {
                           if (e.target.checked) {
-                            setSelectedIds(new Set(deletableOnPage.map((r) => r.id)));
+                            setSelectedIdsForScope(new Set(deletableOnPage.map((r) => r.id)));
                           } else {
-                            setSelectedIds(new Set());
+                            setSelectedIdsForScope(new Set());
                           }
                         }}
                         className="h-4 w-4 accent-[#0F3D75]"
@@ -426,7 +660,7 @@ function RequestsPageInner() {
                   <th className="px-4 py-3.5 font-semibold whitespace-nowrap">학과 · 요청자</th>
                   <th className="px-4 py-3.5 font-semibold whitespace-nowrap">길이</th>
                   <th className="px-4 py-3.5 font-semibold whitespace-nowrap">상태</th>
-                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">비용</th>
+                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">추정 비용</th>
                   <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">희망 배포일</th>
                   <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">작업</th>
                 </tr>
@@ -436,7 +670,7 @@ function RequestsPageInner() {
                   <tr>
                     <td
                       colSpan={canSelectAny ? 8 : 7}
-                      className="p-12 text-center text-sm text-[#525965]"
+                      className="p-12 text-center text-sm text-[#4B5563]"
                     >
                       조건에 맞는 요청이 없어요.
                     </td>
@@ -459,12 +693,10 @@ function RequestsPageInner() {
                               }
                               checked={selectedIds.has(r.id)}
                               onChange={(e) => {
-                                setSelectedIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (e.target.checked) next.add(r.id);
-                                  else next.delete(r.id);
-                                  return next;
-                                });
+                                const next = new Set(selectedIds);
+                                if (e.target.checked) next.add(r.id);
+                                else next.delete(r.id);
+                                setSelectedIdsForScope(next);
                               }}
                               className="h-4 w-4 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-35"
                             />
@@ -473,12 +705,13 @@ function RequestsPageInner() {
                         <td className="px-4 py-3.5">
                           <Link
                             href={getSmartRequestRoute(r, currentUser?.role)}
-                            className="group inline-flex items-center gap-3 font-semibold text-[#111418] hover:text-[#0F3D75]"
+                            className="group inline-flex items-center gap-3 font-semibold text-[#111827] hover:text-[#0F3D75]"
                           >
                             <div className="w-16 shrink-0 overflow-hidden rounded">
                               <VideoThumbnail
                                 seed={r.id}
                                 baseColor={r.thumbColor}
+                                imageUrl={r.thumbImageUrl}
                                 durationSec={r.durationSec}
                                 compact
                               />
@@ -486,19 +719,24 @@ function RequestsPageInner() {
                             <span className="group-hover:underline">{r.title}</span>
                           </Link>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#525965]">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
                           {r.dept} · {r.requesterName}
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#525965]">
+                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
                           {formatDurationTimecode(r.durationSec)} · v{r.currentVersion}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5">
                           <StatusBadge status={r.status} />
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-right font-medium">
-                          {formatUsd(r.totalCostUsd)}
+                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-right">
+                          <div className="font-semibold text-[#111827]">
+                            {formatKrwApprox(r.totalCostUsd)}
+                          </div>
+                          <div className="text-[11px] text-[#6B7280]">
+                            {formatUsd(r.totalCostUsd)}
+                          </div>
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-right text-[13px] text-[#525965]">
+                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-right text-[13px] text-[#4B5563]">
                           {r.desiredPublishDate}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-right text-[13px]">
@@ -509,6 +747,17 @@ function RequestsPageInner() {
                             >
                               {getActionLabel(r)}
                             </Link>
+                            {currentUser?.role !== "REVIEWER" && (
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicate(r.id)}
+                                title="이 요청을 복사해 새 초안으로 열기"
+                                className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#4B5563] hover:text-[#111827] hover:underline"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                                복제
+                              </button>
+                            )}
                             {r.status === "QUEUED" && currentUser?.role !== "REVIEWER" && (
                               <button
                                 type="button"
@@ -547,7 +796,7 @@ function RequestsPageInner() {
                   className={`h-9 min-w-9 cursor-pointer rounded-lg border px-3 font-semibold ${
                     p === safePage
                       ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                      : "hairline-strong bg-white text-[#111418] hover:bg-[#FAF9F7]"
+                      : "hairline-strong bg-white text-[#111827] hover:bg-[#FAF9F7]"
                   }`}
                 >
                   {p}
@@ -569,7 +818,7 @@ function RequestsPageInner() {
       {/* TAB 2: AUTO TRIGGERS (ADMIN ONLY) */}
       {activeTab === "triggers" && currentUser?.role === "ADMIN" && (
         <div className="space-y-4">
-          <div className="flex items-center gap-2 text-sm text-[#525965]">
+          <div className="flex items-center gap-2 text-sm text-[#4B5563]">
             <span>입시 일정 기준 D-n일에 요청을 자동 생성합니다.</span>
             <InfoTip text="입시 일정은 설정 → 입시 일정 탭에서 관리합니다. 활성화된 규칙만 실행됩니다." />
           </div>
@@ -577,7 +826,7 @@ function RequestsPageInner() {
           <div className="surface-panel overflow-x-auto">
             <table className="w-full min-w-[680px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
+                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#4B5563]">
                   <th className="px-4 py-3.5 font-semibold">규칙명</th>
                   <th className="px-4 py-3.5 font-semibold whitespace-nowrap">기준 일정</th>
                   <th className="px-4 py-3.5 font-semibold whitespace-nowrap">실행 예정일</th>
@@ -592,24 +841,25 @@ function RequestsPageInner() {
                   const runDate = sc ? subtractDays(sc.baseDate, t.offsetDays) : "-";
                   return (
                     <tr key={t.id} className="hover:bg-[#FAF9F7]">
-                      <td className="px-4 py-3.5 font-semibold text-[#111418]">{t.name}</td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#525965]">
+                      <td className="px-4 py-3.5 font-semibold text-[#111827]">{t.name}</td>
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
                         {sc?.name ?? "-"} (D-{t.offsetDays})
                       </td>
                       <td className="tnum whitespace-nowrap px-4 py-3.5 font-semibold text-[#0F3D75]">
                         {runDate}
                       </td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#525965]">
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
                         {t.durationSec}초
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5">
                         <button
                           type="button"
                           onClick={() => toggleTrigger(t.id)}
+                          aria-pressed={t.active}
                           className={`cursor-pointer rounded-full px-3 py-1 text-xs font-bold ${
                             t.active
                               ? "bg-[#157347]/12 text-[#157347]"
-                              : "bg-slate-200 text-[#525965]"
+                              : "bg-slate-200 text-[#4B5563]"
                           }`}
                         >
                           {t.active ? "ON" : "OFF"}
@@ -653,7 +903,7 @@ function RequestsPageInner() {
           <div>
             <label
               htmlFor="trig-name"
-              className="mb-1.5 block text-[13px] font-semibold text-[#525965]"
+              className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
             >
               규칙명
             </label>
@@ -667,33 +917,35 @@ function RequestsPageInner() {
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div className="col-span-2">
-              <label
-                htmlFor="trig-schedule"
-                className="mb-1.5 block text-[13px] font-semibold text-[#525965]"
-              >
-                기준 입시일정
-              </label>
-              <Select
-                id="trig-schedule"
-                wrapperClassName="w-full"
-                value={trigScheduleId}
-                onChange={(e) => setTrigScheduleId(Number(e.target.value))}
-              >
-                {schedules.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.baseDate})
-                  </option>
-                ))}
-              </Select>
-            </div>
+          {/* 기준 입시일정을 단독 풀폭으로 배치해 날짜(2026-12-10) 말줄임 방지 */}
+          <div>
+            <label
+              htmlFor="trig-schedule"
+              className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+            >
+              기준 입시일정
+            </label>
+            <Select
+              id="trig-schedule"
+              wrapperClassName="w-full"
+              value={trigScheduleId}
+              onChange={(e) => setTrigScheduleId(Number(e.target.value))}
+            >
+              {schedules.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.baseDate})
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label
                 htmlFor="trig-offset"
-                className="mb-1.5 block text-[13px] font-semibold text-[#525965]"
+                className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
               >
-                D-일수
+                D-일수 (며칠 전)
               </label>
               <input
                 id="trig-offset"
@@ -709,23 +961,23 @@ function RequestsPageInner() {
                 className="tnum h-10 w-full rounded-lg border hairline-strong px-3 outline-none focus:border-[#0F3D75]"
               />
             </div>
+            {selectedSchedule && (
+              <div className="sm:col-span-2 flex flex-col justify-end">
+                <div className="tnum flex h-10 items-center justify-between rounded-lg bg-[#ECEBE5] px-3.5 text-[13px] text-[#111827]">
+                  <span className="text-[#4B5563]">실행 예정일</span>
+                  <strong className="text-[#0F3D75]">
+                    {subtractDays(selectedSchedule.baseDate, trigOffset)}
+                  </strong>
+                </div>
+              </div>
+            )}
           </div>
-
-          {selectedSchedule && (
-            <div className="tnum rounded-lg bg-[#ECEBE5] px-3.5 py-2.5 text-[13px] text-[#111418]">
-              자동 실행 예정일:{" "}
-              <strong className="text-[#0F3D75]">
-                {subtractDays(selectedSchedule.baseDate, trigOffset)}
-              </strong>{" "}
-              (기준일 {selectedSchedule.baseDate} 기준 {Math.max(0, trigOffset)}일 전)
-            </div>
-          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label
                 htmlFor="trig-dur"
-                className="mb-1.5 block text-[13px] font-semibold text-[#525965]"
+                className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
               >
                 길이
               </label>
@@ -743,7 +995,7 @@ function RequestsPageInner() {
             <div>
               <label
                 htmlFor="trig-voice"
-                className="mb-1.5 block text-[13px] font-semibold text-[#525965]"
+                className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
               >
                 목소리
               </label>
@@ -786,17 +1038,33 @@ function RequestsPageInner() {
         </form>
       </Modal>
 
-      {/* Bulk Delete Confirm Dialog */}
+      {/* Bulk Delete Confirm Dialog (Lists Selected Titles) */}
       <ConfirmDialog
         open={bulkDeleteConfirm}
         onClose={() => setBulkDeleteConfirm(false)}
         title={`선택한 요청 ${selectedIds.size}건을 삭제할까요?`}
-        message="삭제된 요청은 목록에서 제거됩니다. 삭제 직후 상단 알림에서 되돌릴 수 있습니다."
+        message={
+          <div className="space-y-3">
+            <p>삭제된 요청은 목록에서 제거됩니다. 삭제 직후 하단 알림에서 되돌릴 수 있습니다.</p>
+            {selectedItems.length > 0 && (
+              <ul className="surface-inset max-h-36 space-y-1 overflow-y-auto px-3.5 py-2.5 text-xs text-[#111827]">
+                {selectedItems.slice(0, 5).map((item) => (
+                  <li key={item.id} className="truncate font-medium">
+                    · [{item.dept}] {item.title}
+                  </li>
+                ))}
+                {selectedItems.length > 5 && (
+                  <li className="text-[#4B5563]">외 {selectedItems.length - 5}건</li>
+                )}
+              </ul>
+            )}
+          </div>
+        }
         confirmLabel="삭제"
         danger
         onConfirm={() => {
           deleteRequestsBulk(Array.from(selectedIds));
-          setSelectedIds(new Set());
+          setSelectedIdsForScope(new Set());
           setBulkDeleteConfirm(false);
         }}
       />

@@ -1,14 +1,15 @@
 "use client";
 
-import { Check, Copy, Download, ExternalLink } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, Globe, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
 import { useAppStore } from "@/lib/mock-store";
+import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
 import { formatDurationTimecode, getNowKstDateTimeLocal } from "@/lib/utils/date";
 import { downloadVideoAsset } from "@/lib/utils/download";
@@ -52,35 +53,51 @@ function PublicationsPageInner() {
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [pendingCancelPub, setPendingCancelPub] = useState<PublicationRecord | null>(null);
 
-  // URL-synced history state
-  const query = searchParams.get("q") || "";
+  // URL-synced history state with 250ms debounced search
+  const urlQuery = searchParams.get("q") || "";
+  const [searchInput, setSearchInput] = useState(urlQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(urlQuery);
+
   const pageSize = ([10, 20, 50].includes(Number(searchParams.get("size")))
     ? Number(searchParams.get("size"))
     : 10) as 10 | 20 | 50;
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
 
-  const updateParams = (patch: Record<string, string | null>) => {
-    const base =
-      typeof window !== "undefined" ? window.location.search : searchParams.toString();
-    const next = new URLSearchParams(base);
-    for (const [k, v] of Object.entries(patch)) {
-      if (!v || (k === "page" && v === "1")) next.delete(k);
-      else next.set(k, v);
-    }
-    const qs = next.toString();
-    const nextUrl = qs ? `/publications?${qs}` : "/publications";
-    if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", nextUrl);
-    } else {
-      router.replace(nextUrl, { scroll: false });
-    }
-  };
+  const updateParams = useCallback(
+    (patch: Record<string, string | null>) => {
+      const base =
+        typeof window !== "undefined" ? window.location.search : searchParams.toString();
+      const next = new URLSearchParams(base);
+      for (const [k, v] of Object.entries(patch)) {
+        if (!v || (k === "page" && v === "1")) next.delete(k);
+        else next.set(k, v);
+      }
+      const qs = next.toString();
+      const nextUrl = qs ? `/publications?${qs}` : "/publications";
+      if (typeof window !== "undefined") {
+        window.history.replaceState(null, "", nextUrl);
+      } else {
+        router.replace(nextUrl, { scroll: false });
+      }
+    },
+    [router, searchParams],
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(searchInput);
+      if (searchInput !== urlQuery) {
+        updateParams({ q: searchInput.trim() ? searchInput : null, page: "1" });
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, urlQuery, updateParams]);
 
   const filteredPubs = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     if (!q) return publications;
     return publications.filter((p) => `${p.requestTitle} ${p.dept}`.toLowerCase().includes(q));
-  }, [publications, query]);
+  }, [publications, debouncedQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredPubs.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -95,8 +112,8 @@ function PublicationsPageInner() {
   if (currentUser?.role !== "ADMIN") {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
-        <div className="text-lg font-bold">관리자 전용 화면입니다</div>
-        <p className="text-sm text-[#525965]">
+        <div className="text-lg font-bold text-[#111827]">관리자 전용 화면입니다</div>
+        <p className="text-sm text-[#4B5563]">
           홈페이지 배포 및 예약 관리는 입학홍보처 관리자 계정에서만 이용할 수 있습니다.
         </p>
         <Link
@@ -110,17 +127,21 @@ function PublicationsPageInner() {
   }
 
   const copyUrl = async (id: number, url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      // ignore clipboard errors
+    const ok = await copyToClipboard(url);
+    if (!ok) {
+      showToast("자동 복사에 실패했습니다. URL을 직접 복사해 주세요.", { type: "warning" });
+      return;
     }
     setCopiedId(id);
-    showToast("게시용 URL을 복사했어요.");
+    showToast("게시용 URL을 복사했어요.", { type: "success" });
     window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
   };
 
-  const handleDownloadByRequestId = async (requestId: number, fallbackTitle: string, fallbackDept: string) => {
+  const handleDownloadByRequestId = async (
+    requestId: number,
+    fallbackTitle: string,
+    fallbackDept: string,
+  ) => {
     const key = String(requestId);
     if (downloadingKey === key) return;
     setDownloadingKey(key);
@@ -136,7 +157,7 @@ function PublicationsPageInner() {
         thumbColor: req?.thumbColor,
         cues: latestVer?.cues,
       });
-      showToast(`‘${res.filename}’ (${res.format}) 다운로드를 시작했어요.`);
+      showToast(`‘${res.filename}’ (${res.format}) 다운로드를 시작했어요.`, { type: "success" });
     } finally {
       setDownloadingKey(null);
     }
@@ -156,7 +177,7 @@ function PublicationsPageInner() {
         p.externalUrl ?? "-",
       ]),
     );
-    showToast("배포 이력 CSV를 다운로드했어요.");
+    showToast("배포 이력 CSV를 다운로드했어요.", { type: "success" });
   };
 
   const handlePublish = () => {
@@ -172,17 +193,23 @@ function PublicationsPageInner() {
     }
   };
 
+  const resetSearch = () => {
+    setSearchInput("");
+    setDebouncedQuery("");
+    updateParams({ q: null, page: "1" });
+  };
+
   return (
     <div className="space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <h1 className="text-2xl font-bold tracking-tight text-[#111418]">배포 관리</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#111827]">배포 관리</h1>
           <InfoTip text="검수 승인된 영상을 홈페이지 게시용 URL로 발행하거나 영상 파일로 내려받습니다. YouTube·Instagram 자동 업로드는 2차 연동 예정입니다." />
         </div>
         <button
           type="button"
           onClick={handleCsvExport}
-          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold hover:bg-[#ECEBE5]"
+          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#111827] hover:bg-[#ECEBE5]"
         >
           <Download className="h-4 w-4" />
           이력 CSV
@@ -193,60 +220,60 @@ function PublicationsPageInner() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="surface-panel p-6 lg:col-span-7">
           <div className="mb-4 flex items-center justify-between text-base">
-            <span className="font-bold text-[#111418]">배포 대기 ({pendingList.length})</span>
+            <span className="font-bold text-[#111827]">배포 대기 ({pendingList.length})</span>
           </div>
           {pendingList.length === 0 ? (
-            <div className="py-10 text-center text-sm text-[#525965]">
+            <div className="py-10 text-center text-sm text-[#4B5563]">
               승인되어 배포 대기 중인 영상이 없어요.
             </div>
           ) : (
             <div className="divide-y divide-hairline text-sm">
               {pendingList.map((r) => {
                 const selected = r.id === activeTargetId;
+                const radioId = `pub-target-${r.id}`;
                 return (
                   <div
                     key={r.id}
-                    onClick={() => {
-                      setSelectedReqId(r.id);
-                      setPublishError(null);
-                    }}
-                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3.5 py-3.5 transition ${
+                    className={`flex flex-col gap-2.5 rounded-lg px-3.5 py-3.5 transition sm:flex-row sm:items-center sm:justify-between ${
                       selected ? "bg-[#0F3D75]/[0.06]" : "hover:bg-[#FAF9F7]"
                     }`}
                   >
-                    <label className="flex min-w-0 cursor-pointer items-center gap-3.5">
+                    <label
+                      htmlFor={radioId}
+                      className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 sm:items-center"
+                    >
                       <input
+                        id={radioId}
                         type="radio"
                         name="publish-target"
+                        aria-label={`${r.title} 선택`}
                         checked={selected}
                         onChange={() => {
                           setSelectedReqId(r.id);
                           setPublishError(null);
                         }}
-                        className="h-4 w-4 shrink-0 accent-[#0F3D75]"
+                        className="mt-1 h-4 w-4 shrink-0 accent-[#0F3D75] sm:mt-0"
                       />
                       <div className="min-w-0">
-                        <div className="truncate font-semibold text-[#111418]">{r.title}</div>
-                        <div className="tnum mt-0.5 text-[13px] text-[#525965]">
+                        <div className="line-clamp-2 font-semibold text-[#111827] sm:truncate">
+                          {r.title}
+                        </div>
+                        <div className="tnum mt-0.5 text-[13px] text-[#4B5563]">
                           {r.dept} · {formatDurationTimecode(r.durationSec)} · v{r.currentVersion}
                         </div>
                       </div>
                     </label>
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 items-center justify-end gap-2.5 pl-7 sm:pl-0">
                       <Link
                         href={`/requests/${r.id}/review`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="text-xs font-semibold text-[#525965] hover:text-[#0F3D75] hover:underline"
+                        className="text-xs font-semibold text-[#4B5563] hover:text-[#0F3D75] hover:underline"
                       >
                         보기
                       </Link>
                       <button
                         type="button"
                         disabled={downloadingKey === String(r.id)}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDownloadByRequestId(r.id, r.title, r.dept);
-                        }}
+                        onClick={() => handleDownloadByRequestId(r.id, r.title, r.dept)}
                         className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-[13px] font-semibold hover:bg-[#ECEBE5] disabled:opacity-50"
                       >
                         <Download className="h-3.5 w-3.5" />
@@ -260,58 +287,63 @@ function PublicationsPageInner() {
           )}
         </div>
 
-        {/* Publish Action Box */}
+        {/* Publish Action Box (Single Primary CTA Hierarchy) */}
         <div className="surface-panel space-y-5 p-6 text-sm lg:col-span-5">
-          <div className="text-base font-bold text-[#111418]">배포 설정</div>
+          <div className="text-base font-bold text-[#111827]">배포 설정</div>
 
           <div className="space-y-2">
-            <div className="text-[13px] font-semibold text-[#525965]">채널</div>
-            <label
-              htmlFor="pub-channel-homepage"
-              className="flex items-center gap-2.5 rounded-lg border hairline-strong bg-[#FAF9F7] px-3.5 py-2.5 font-semibold"
-            >
-              <input
-                id="pub-channel-homepage"
-                type="checkbox"
-                checked
-                readOnly
-                className="h-4 w-4 accent-[#0F3D75]"
-              />
-              <span>대학 홈페이지 (URL 발행)</span>
-            </label>
-            <div className="flex items-center justify-between rounded-lg border hairline px-3.5 py-2.5 text-[#9CA3AF]">
+            <div className="text-[13px] font-semibold text-[#4B5563]">채널</div>
+            <div className="flex items-center justify-between gap-2 rounded-lg border hairline-strong bg-[#FAF9F7] px-3.5 py-2.5">
+              <span className="flex items-center gap-2 font-semibold text-[#111827]">
+                <Globe className="h-4 w-4 text-[#0F3D75]" />
+                <span>대학 홈페이지 (URL 발행)</span>
+              </span>
+              <span className="shrink-0 rounded-full bg-[#E7F5EE] px-2.5 py-0.5 text-[11px] font-bold text-[#157347]">
+                기본 연동 · 활성
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg border hairline px-3.5 py-2.5 text-[#6B7280]">
               <span>YouTube · Instagram</span>
-              <span className="text-xs">2차 연동 예정 (MP4 저장 후 업로드 가능)</span>
+              <span className="text-xs">2차 연동 예정 (MP4 저장 후 업로드)</span>
             </div>
           </div>
 
           <div className="space-y-2.5">
-            <div className="text-[13px] font-semibold text-[#525965]">일정</div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="text-[13px] font-semibold text-[#4B5563]">배포 방식</div>
+            {/* Segmented Control (keeps solid #0F3D75 exclusively for final action button) */}
+            <div
+              role="radiogroup"
+              aria-label="배포 방식 선택"
+              className="grid grid-cols-2 rounded-lg bg-[#ECEBE5] p-1"
+            >
               <button
                 type="button"
+                role="radio"
+                aria-checked={mode === "IMMEDIATE"}
                 onClick={() => {
                   setMode("IMMEDIATE");
                   setPublishError(null);
                 }}
-                className={`h-10 cursor-pointer rounded-lg border font-semibold ${
+                className={`h-9 cursor-pointer rounded-md text-sm font-semibold transition ${
                   mode === "IMMEDIATE"
-                    ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                    : "hairline-strong bg-white hover:bg-[#FAF9F7]"
+                    ? "bg-white text-[#111827] shadow-xs"
+                    : "text-[#4B5563] hover:text-[#111827]"
                 }`}
               >
                 즉시 배포
               </button>
               <button
                 type="button"
+                role="radio"
+                aria-checked={mode === "SCHEDULED"}
                 onClick={() => {
                   setMode("SCHEDULED");
                   setPublishError(null);
                 }}
-                className={`h-10 cursor-pointer rounded-lg border font-semibold ${
+                className={`h-9 cursor-pointer rounded-md text-sm font-semibold transition ${
                   mode === "SCHEDULED"
-                    ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                    : "hairline-strong bg-white hover:bg-[#FAF9F7]"
+                    ? "bg-white text-[#111827] shadow-xs"
+                    : "text-[#4B5563] hover:text-[#111827]"
                 }`}
               >
                 예약 배포
@@ -357,24 +389,37 @@ function PublicationsPageInner() {
         </div>
       </div>
 
-      {/* Publication History (with MP4 Re-download, Preview Link, Search Empty State, Pagination) */}
+      {/* Publication History */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-lg font-bold tracking-tight text-[#111418]">배포 이력</h2>
-            <label htmlFor="pub-search" className="sr-only">
-              배포 이력 검색
-            </label>
-            <input
-              id="pub-search"
-              value={query}
-              onChange={(e) => updateParams({ q: e.target.value, page: "1" })}
-              placeholder="콘텐츠·학과 검색"
-              className="h-10 w-56 rounded-lg border hairline-strong bg-white px-3.5 text-sm outline-none focus:border-[#0F3D75]"
-            />
+            <h2 className="text-lg font-bold tracking-tight text-[#111827]">배포 이력</h2>
+            <div className="relative w-56">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#6B7280]" />
+              <label htmlFor="pub-search" className="sr-only">
+                배포 이력 검색
+              </label>
+              <input
+                id="pub-search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="콘텐츠·학과 검색"
+                className="h-10 w-full rounded-lg border hairline-strong bg-white pr-8 pl-9 text-sm outline-none focus:border-[#0F3D75]"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  aria-label="검색어 지우기"
+                  onClick={resetSearch}
+                  className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#6B7280] hover:bg-[#ECEBE5] hover:text-[#111827]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-3">
-            <span className="tnum whitespace-nowrap text-[13px] text-[#525965]">
+            <span className="tnum whitespace-nowrap text-[13px] text-[#4B5563]">
               전체 {filteredPubs.length}건 중 {filteredPubs.length ? start + 1 : 0}–
               {Math.min(start + pageSize, filteredPubs.length)}
             </span>
@@ -394,12 +439,12 @@ function PublicationsPageInner() {
         {/* Mobile Cards (< md) */}
         <div className="space-y-3 md:hidden">
           {pagePubs.length === 0 ? (
-            <div className="surface-panel space-y-2 p-10 text-center text-sm text-[#525965]">
+            <div className="surface-panel space-y-2 p-10 text-center text-sm text-[#4B5563]">
               <div>검색어에 일치하는 배포 이력이 없습니다.</div>
-              {query && (
+              {debouncedQuery && (
                 <button
                   type="button"
-                  onClick={() => updateParams({ q: null, page: "1" })}
+                  onClick={resetSearch}
                   className="cursor-pointer font-semibold text-[#0F3D75] hover:underline"
                 >
                   검색 초기화
@@ -412,9 +457,9 @@ function PublicationsPageInner() {
               return (
                 <div key={p.id} className="surface-panel space-y-2.5 p-4 text-sm">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-[#111418]">{p.requestTitle}</div>
-                      <div className="text-xs text-[#525965]">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[#111827]">{p.requestTitle}</div>
+                      <div className="text-xs text-[#4B5563]">
                         {p.dept} · 홈페이지 · {p.publishedAt ?? p.scheduledAt ?? "-"}
                       </div>
                     </div>
@@ -426,7 +471,7 @@ function PublicationsPageInner() {
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t hairline pt-2.5 text-xs">
                     <Link
                       href={`/requests/${p.requestId}/review`}
-                      className="rounded-md border hairline-strong px-2.5 py-1 font-semibold text-[#525965]"
+                      className="rounded-md border hairline-strong px-2.5 py-1 font-semibold text-[#4B5563]"
                     >
                       영상 보기
                     </Link>
@@ -467,7 +512,7 @@ function PublicationsPageInner() {
         <div className="surface-panel hidden overflow-x-auto md:block">
           <table className="w-full min-w-[740px] border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#525965]">
+              <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#4B5563]">
                 <th className="px-4 py-3.5 font-semibold">콘텐츠명</th>
                 <th className="px-4 py-3.5 font-semibold whitespace-nowrap">채널</th>
                 <th className="px-4 py-3.5 font-semibold whitespace-nowrap">일시</th>
@@ -478,12 +523,12 @@ function PublicationsPageInner() {
             <tbody className="divide-y divide-hairline">
               {pagePubs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-12 text-center text-sm text-[#525965]">
+                  <td colSpan={5} className="p-12 text-center text-sm text-[#4B5563]">
                     <div>검색어에 일치하는 배포 이력이 없습니다.</div>
-                    {query && (
+                    {debouncedQuery && (
                       <button
                         type="button"
-                        onClick={() => updateParams({ q: null, page: "1" })}
+                        onClick={resetSearch}
                         className="mt-2 cursor-pointer font-semibold text-[#0F3D75] hover:underline"
                       >
                         검색 초기화
@@ -499,17 +544,17 @@ function PublicationsPageInner() {
                       <td className="px-4 py-3.5">
                         <Link
                           href={`/requests/${p.requestId}/review`}
-                          className="group inline-flex items-center gap-1.5 font-semibold text-[#111418] hover:text-[#0F3D75]"
+                          className="group inline-flex items-center gap-1.5 font-semibold text-[#111827] hover:text-[#0F3D75]"
                         >
                           <span className="group-hover:underline">{p.requestTitle}</span>
                           <ExternalLink className="h-3.5 w-3.5 opacity-0 transition group-hover:opacity-70" />
                         </Link>
-                        <div className="text-xs text-[#525965]">{p.dept}</div>
+                        <div className="text-xs text-[#4B5563]">{p.dept}</div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#525965]">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
                         홈페이지
                       </td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#525965]">
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
                         {p.publishedAt ?? p.scheduledAt ?? "-"}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-[13px]">
@@ -569,7 +614,7 @@ function PublicationsPageInner() {
           </table>
         </div>
 
-        {/* Pagination (consistent with /requests) */}
+        {/* Pagination */}
         {totalPages > 1 && (
           <div className="tnum flex items-center justify-center gap-1.5 pt-1 text-[13px]">
             <button

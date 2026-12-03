@@ -105,12 +105,48 @@ export const CNSU_DEPARTMENTS = [
 ] as const;
 
 export const CAMPUS_PHOTO_LIBRARY = [
-  { id: "lib-campus-autumn", name: "칠갑산_캠퍼스_전경.jpg", category: "캠퍼스", color: "#1B365D" },
-  { id: "lib-dormitory", name: "신축_학생생활관.jpg", category: "기숙사", color: "#2B3A4A" },
-  { id: "lib-ai-lab", name: "AI_소프트웨어_실습실.jpg", category: "실습실", color: "#1E4337" },
-  { id: "lib-library", name: "중앙도서관_열람실.jpg", category: "캠퍼스", color: "#2D3E50" },
-  { id: "lib-kitchen", name: "호텔조리_베이커리실습실.jpg", category: "실습실", color: "#4A3F35" },
-  { id: "lib-emblem", name: "충남도립대_공식로고.png", category: "로고", color: "#0F3D75" },
+  {
+    id: "lib-campus-autumn",
+    name: "칠갑산_캠퍼스_전경.jpg",
+    category: "캠퍼스",
+    color: "#1B365D",
+    imageUrl: "/samples/campus/campus-autumn.jpg",
+  },
+  {
+    id: "lib-dormitory",
+    name: "신축_학생생활관.jpg",
+    category: "기숙사",
+    color: "#2B3A4A",
+    imageUrl: "/samples/campus/dormitory.jpg",
+  },
+  {
+    id: "lib-ai-lab",
+    name: "AI_소프트웨어_실습실.jpg",
+    category: "실습실",
+    color: "#1E4337",
+    imageUrl: "/samples/campus/ai-lab.jpg",
+  },
+  {
+    id: "lib-library",
+    name: "중앙도서관_열람실.jpg",
+    category: "캠퍼스",
+    color: "#2D3E50",
+    imageUrl: "/samples/campus/library.jpg",
+  },
+  {
+    id: "lib-kitchen",
+    name: "호텔조리_베이커리실습실.jpg",
+    category: "실습실",
+    color: "#4A3F35",
+    imageUrl: "/samples/campus/culinary-lab.jpg",
+  },
+  {
+    id: "lib-lecture",
+    name: "자치행정_세미나강의실.jpg",
+    category: "강의실",
+    color: "#1E3A5F",
+    imageUrl: "/samples/campus/lecture-hall.jpg",
+  },
 ] as const;
 
 export interface UserSummary {
@@ -122,6 +158,7 @@ export interface UserSummary {
   status: UserStatus;
   failedLoginCount: number;
   lastLoginAt: string;
+  mustChangePassword?: boolean;
 }
 
 export interface RequestPhoto {
@@ -129,6 +166,7 @@ export interface RequestPhoto {
   name: string;
   color: string;
   dataUrl?: string;
+  imageUrl?: string;
   role: "I2V_REF" | "ENDING_CARD";
 }
 
@@ -143,6 +181,7 @@ export interface ProposalScene {
   sceneNo: number;
   label: string;
   bg: string;
+  imageUrl?: string;
   narrationKo: string;
   photoId: string | null;
 }
@@ -210,6 +249,7 @@ export interface ContentRequestItem {
   currentVersion: number;
   totalCostUsd: number;
   thumbColor: string;
+  thumbImageUrl?: string | null;
   createdAt: string;
   updatedAt: string;
   documents: RequestDocument[];
@@ -257,6 +297,8 @@ export interface NotificationItem {
   targetUrl: string;
   createdAt: string;
   read: boolean;
+  audienceRoles?: UserRole[];
+  targetUserId?: number;
 }
 
 export interface SystemPolicy {

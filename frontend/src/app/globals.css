@@ -2,24 +2,26 @@
 
 @theme {
   --font-sans: var(--font-pretendard), "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif;
-  --color-canvas: #f3f3ef;
+  --color-canvas: #f4f4f1;
   --color-surface: #ffffff;
+  --color-inset: #f8f8f5;
   --color-subtle: #ecebe5;
-  --color-ink: #111418;
-  --color-muted: #525965;
+  --color-ink: #111827;
+  --color-muted: #4b5563;
+  --color-tertiary: #6b7280;
   --color-brand: #0f3d75;
   --color-brand-hover: #0a2e5c;
   --color-success: #157347;
   --color-warning: #b45309;
   --color-danger: #c81e1e;
   --color-cinema: #0d1117;
-  --color-hairline: rgba(15, 23, 42, 0.09);
-  --color-hairline-strong: rgba(15, 23, 42, 0.16);
+  --color-hairline: rgba(15, 23, 42, 0.08);
+  --color-hairline-strong: rgba(15, 23, 42, 0.15);
 }
 
 :root {
-  --hairline: rgba(15, 23, 42, 0.09);
-  --hairline-strong: rgba(15, 23, 42, 0.16);
+  --hairline: rgba(15, 23, 42, 0.08);
+  --hairline-strong: rgba(15, 23, 42, 0.15);
 }
 
 html {
@@ -40,6 +42,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* KWCAG 2.2 전역 키보드 초점 가시성 보장 */
+:where(a, button, input, textarea, select, [tabindex], [role="radio"], [role="combobox"]):focus-visible {
+  outline: 2px solid #0f3d75;
+  outline-offset: 2px;
+}
+
 .tnum {
   font-variant-numeric: tabular-nums;
 }
@@ -52,26 +60,37 @@ body {
   border-color: var(--hairline-strong);
 }
 
-/* Tailwind v4 divide-y / divide-x 자식 구분선 색상 정규화 (검정 #111418 방지) */
+/* Tailwind v4 divide-y / divide-x 자식 구분선 색상 정규화 */
 .divide-hairline > :not(:last-child),
 .divide-y.hairline > :not(:last-child),
 .divide-x.hairline > :not(:last-child) {
   border-color: var(--hairline);
 }
 
+/* 3단계 표면 깊이: Level 1 Card (12px 통일 반경) */
 .surface-panel {
   background-color: var(--color-surface);
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
+/* Level 2 Inset Well (카드 안의 보조 영역) */
+.surface-inset {
+  background-color: var(--color-inset);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  border-radius: 8px;
+}
+
 .surface-card-hover {
-  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+  transition:
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .surface-card-hover:hover {
-  border-color: rgba(15, 61, 117, 0.35);
+  border-color: rgba(15, 61, 117, 0.32);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.07);
   transform: translateY(-2px);
 }
@@ -87,4 +106,66 @@ body {
 
 .dot-pulse {
   animation: softPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes overlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes panelIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes popoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.radix-overlay {
+  animation: overlayIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.radix-dialog-content {
+  animation: panelIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.radix-popover-content {
+  animation: popoverIn 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* KWCAG 2.2 / WCAG 2.3.3 움직임 저감(prefers-reduced-motion) 대응 */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .dot-pulse,
+  .radix-overlay,
+  .radix-dialog-content,
+  .radix-popover-content,
+  .animate-pulse {
+    animation: none !important;
+  }
+  .surface-card-hover,
+  .surface-card-hover:hover,
+  * {
+    transition-duration: 0.01ms !important;
+  }
 }

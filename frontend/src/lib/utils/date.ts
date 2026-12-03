@@ -1,9 +1,10 @@
 /**
- * KST(Asia/Seoul) 기준 날짜 계산 및 비용 포맷팅 유틸리티
+ * KST(Asia/Seoul) 기준 날짜 계산 및 원화 우선 비용 포맷팅 유틸리티
  * - UTC(-9시간) 오차 없이 순수 달력 날짜(YYYY-MM-DD) 단위로 연산
  */
 
 export const USD_TO_KRW = 1400;
+export const EXCHANGE_RATE_LABEL = "추정 환율 1$=1,400원 기준";
 
 /** 현재 시각 기준 KST YYYY-MM-DD */
 export function getTodayKstStr(): string {
@@ -36,7 +37,11 @@ export function formatKstNow(): string {
   return getNowKstDateTimeLocal().replace("T", " ");
 }
 
-/** YYYY-MM-DD 문자열을 순수 UTC 자정 타임스탬프로 변환 */
+/** 현재 시각 기준 KST HH:mm */
+export function formatKstTimeOnly(): string {
+  return getNowKstDateTimeLocal().slice(11, 16);
+}
+
 function parseDateParts(dateStr: string): [number, number, number] | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim());
   if (!match) return null;
@@ -79,14 +84,29 @@ export function formatUsd(amount: number): string {
   return `$${amount.toFixed(2)}`;
 }
 
-/** 원화 참고 환산 (100원 단위 반올림) */
+/** 원화 환산 수치 (0원은 0원, 100원 미만 소액은 10원 단위, 이상은 100원 단위 반올림) */
+export function usdToKrwRounded(usd: number): number {
+  if (usd <= 0) return 0;
+  const raw = usd * USD_TO_KRW;
+  if (raw < 100) return Math.max(10, Math.round(raw / 10) * 10);
+  return Math.round(raw / 100) * 100;
+}
+
+/** 원화 우선 표기: 약 2,400원 / 0원 */
 export function formatKrwApprox(usd: number): string {
-  const krw = Math.round((usd * USD_TO_KRW) / 100) * 100;
+  const krw = usdToKrwRounded(usd);
+  if (krw === 0) return "0원";
   return `약 ${krw.toLocaleString("ko-KR")}원`;
 }
 
+/** 원화 우선 + 달러 보조 표기: 약 2,400원 ($1.69) */
+export function formatKrwWithUsd(usd: number): string {
+  if (usd <= 0) return "무료 ($0.00)";
+  return `${formatKrwApprox(usd)} (${formatUsd(usd)})`;
+}
+
 export function formatUsdWithKrw(usd: number): string {
-  return `${formatUsd(usd)} (${formatKrwApprox(usd)})`;
+  return formatKrwWithUsd(usd);
 }
 
 /** 초(15/20/30)를 일관된 00:20 형식으로 포맷 */

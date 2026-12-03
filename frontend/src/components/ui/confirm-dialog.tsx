@@ -1,12 +1,14 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { Modal } from "@/components/ui/modal";
 
 interface ConfirmDialogProps {
   open: boolean;
   onClose: () => void;
   title: string;
-  message: string;
+  message: ReactNode;
   confirmLabel?: string;
   secondaryLabel?: string;
   cancelLabel?: string;
@@ -30,12 +32,12 @@ export function ConfirmDialog({
   return (
     <Modal open={open} onClose={onClose} title={title} maxWidthClass="max-w-md">
       <div className="space-y-5">
-        <p className="text-sm leading-relaxed text-[#525965]">{message}</p>
+        <div className="text-sm leading-relaxed text-[#4B5563]">{message}</div>
         <div className="flex flex-wrap justify-end gap-2 pt-1 text-sm">
           <button
             type="button"
             onClick={onClose}
-            className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 font-semibold text-[#111418] hover:bg-[#FAF9F7]"
+            className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 font-semibold text-[#111827] hover:bg-[#FAF9F7]"
           >
             {cancelLabel}
           </button>

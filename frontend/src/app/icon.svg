@@ -1,4 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="14" fill="#0F3D75"/>
-  <text x="32" y="42" text-anchor="middle" fill="#FFFFFF" font-family="Pretendard, 'Malgun Gothic', sans-serif" font-size="30" font-weight="700">충</text>
+  <path d="M32 10L51 17V32.5C51 44.2 42.8 53.5 32 57.2C21.2 53.5 13 44.2 13 32.5V17L32 10Z" fill="none" stroke="#FFFFFF" stroke-width="3.4" stroke-linejoin="round"/>
+  <path d="M20 38.5L28 27.8L34.2 34.8L38.8 29.6L44.2 38.5" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M21 43.4C24.8 41.8 28.6 42.3 32 44.8C35.4 42.3 39.2 41.8 43 43.4" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="32" cy="21" r="2.7" fill="#FFFFFF"/>
 </svg>

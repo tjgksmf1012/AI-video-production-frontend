@@ -1,7 +1,8 @@
 "use client";
 
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils/cn";
 
@@ -13,15 +14,16 @@ interface ModalProps {
   children: ReactNode;
   maxWidthClass?: string;
   hideHeader?: boolean;
+  preventClose?: boolean;
 }
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const INPUT_FOCUS_SELECTOR =
+  '[data-autofocus], input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), [role="combobox"]:not([disabled]), button:not([disabled])';
 
 /**
- * KWCAG / WCAG 2.1 AA 준수 공용 모달
- * - role="dialog", aria-modal="true", aria-labelledby
- * - ESC 닫기, 포커스 트랩, 닫힘 시 이전 포커스 복원
+ * Radix Dialog 기반 KWCAG 2.2 준수 공용 모달
+ * - 타이핑 중 리렌더링 시 포커스 탈취 0건
+ * - 배경 스크롤 자동 잠금, max-h-[90vh] 내부 스크롤, 포커스 트랩, ESC 닫기
  */
 export function Modal({
   open,
@@ -31,102 +33,81 @@ export function Modal({
   children,
   maxWidthClass = "max-w-md",
   hideHeader = false,
+  preventClose = false,
 }: ModalProps) {
-  const titleId = useId();
-  const descId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const prevFocused = document.activeElement as HTMLElement | null;
-
-    // 모달 내부 첫 포커스 가능 요소로 이동
-    const raf = window.requestAnimationFrame(() => {
-      const panel = panelRef.current;
-      if (!panel) return;
-      const first = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      (first ?? panel).focus();
-    });
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-      if (e.key === "Tab" && panelRef.current) {
-        const nodes = Array.from(
-          panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        ).filter((el) => el.offsetParent !== null);
-        if (nodes.length === 0) return;
-        const first = nodes[0];
-        const last = nodes[nodes.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      document.removeEventListener("keydown", onKeyDown);
-      prevFocused?.focus?.();
-    };
-  }, [open, onClose]);
-
-  if (!open) return null;
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
-      onClick={onClose}
+    <DialogPrimitive.Root
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !preventClose) {
+          onClose();
+        }
+      }}
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={description ? descId : undefined}
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        className={cn(
-          "surface-panel w-full overflow-hidden bg-white shadow-2xl outline-none",
-          maxWidthClass,
-        )}
-      >
-        {hideHeader ? (
-          <h2 id={titleId} className="sr-only">
-            {title}
-          </h2>
-        ) : (
-          <div className="flex items-start justify-between gap-4 border-b hairline px-6 py-4">
-            <div>
-              <h2 id={titleId} className="text-lg font-bold tracking-tight text-[#111418]">
-                {title}
-              </h2>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="radix-overlay fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]" />
+        <DialogPrimitive.Content
+          onOpenAutoFocus={(e) => {
+            // 닫기(X) 버튼 대신 본문 내 첫 입력 필드나 주요 컨트롤로 초점 이동
+            const firstInBody = bodyRef.current?.querySelector<HTMLElement>(INPUT_FOCUS_SELECTOR);
+            if (firstInBody) {
+              e.preventDefault();
+              firstInBody.focus();
+            }
+          }}
+          onInteractOutside={(e) => {
+            if (preventClose) e.preventDefault();
+          }}
+          onEscapeKeyDown={(e) => {
+            if (preventClose) e.preventDefault();
+          }}
+          className={cn(
+            "radix-dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border hairline bg-white shadow-2xl outline-none",
+            maxWidthClass,
+          )}
+        >
+          {hideHeader ? (
+            <>
+              <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
               {description && (
-                <p id={descId} className="mt-1 text-[13px] text-[#525965]">
+                <DialogPrimitive.Description className="sr-only">
                   {description}
-                </p>
+                </DialogPrimitive.Description>
+              )}
+            </>
+          ) : (
+            <div className="flex shrink-0 items-start justify-between gap-4 border-b hairline px-6 py-4">
+              <div>
+                <DialogPrimitive.Title className="text-lg font-bold tracking-tight text-[#111827]">
+                  {title}
+                </DialogPrimitive.Title>
+                {description && (
+                  <DialogPrimitive.Description className="mt-1 text-[13px] text-[#4B5563]">
+                    {description}
+                  </DialogPrimitive.Description>
+                )}
+              </div>
+              {!preventClose && (
+                <DialogPrimitive.Close
+                  aria-label="창 닫기"
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#4B5563] transition hover:bg-[#ECEBE5] hover:text-[#111827]"
+                >
+                  <X className="h-4 w-4" />
+                </DialogPrimitive.Close>
               )}
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="창 닫기"
-              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#525965] hover:bg-[#ECEBE5] hover:text-[#111418]"
-            >
-              <X className="h-4 w-4" />
-            </button>
+          )}
+
+          <div
+            ref={bodyRef}
+            className={cn("overflow-y-auto", hideHeader ? "" : "p-6")}
+          >
+            {children}
           </div>
-        )}
-        <div className={hideHeader ? "" : "p-6"}>{children}</div>
-      </div>
-    </div>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

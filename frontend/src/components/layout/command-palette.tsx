@@ -2,7 +2,7 @@
 
 import { Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { StatusBadge } from "@/components/requests/status-badge";
 import { Modal } from "@/components/ui/modal";
@@ -42,19 +42,12 @@ export function CommandPalette({
   const { requests, currentUser } = useAppStore();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const handleClose = useCallback(() => {
     setQuery("");
     setActiveIdx(0);
     onClose();
   }, [onClose]);
-
-  useEffect(() => {
-    if (open) {
-      window.setTimeout(() => inputRef.current?.focus(), 20);
-    }
-  }, [open]);
 
   const quickActions = useMemo<PaletteEntry[]>(() => {
     const items: PaletteEntry[] = [];
@@ -157,7 +150,7 @@ export function CommandPalette({
           </label>
           <input
             id="command-palette-input"
-            ref={inputRef}
+            data-autofocus
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

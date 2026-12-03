@@ -9,9 +9,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { toast as sonnerToast } from "sonner";
 
 import { formatKstNow, getNowKstDateTimeLocal } from "@/lib/utils/date";
 import {
+  CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
   PIPELINE_STEPS,
   type AdmissionSchedule,
@@ -37,18 +39,20 @@ import {
   type VideoVersion,
 } from "@/types/domain";
 
-export interface ToastMessage {
-  id: number;
-  message: string;
-  undoLabel?: string;
+export type ToastTone = "default" | "success" | "error" | "warning";
+
+export interface ShowToastOptions {
+  type?: ToastTone;
+  label?: string;
   onUndo?: () => void;
 }
 
-const STORAGE_STATE_KEY = "cnsu_portal_state_v2";
-const STORAGE_AUTH_LOCAL = "cnsu_auth_user_local_v2";
-const STORAGE_AUTH_SESSION = "cnsu_auth_user_session_v2";
+const STORAGE_STATE_KEY = "cnsu_portal_state_v3";
+const STORAGE_AUTH_LOCAL = "cnsu_auth_user_local_v3";
+const STORAGE_AUTH_SESSION = "cnsu_auth_user_session_v3";
 
 const THUMB_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#1F4252"];
+const CAMPUS_IMAGES = CAMPUS_PHOTO_LIBRARY.map((p) => p.imageUrl);
 
 const STEP_KO_NAME: Record<PipelineStep, string> = {
   SCRIPT: "대본 작성",
@@ -57,6 +61,22 @@ const STEP_KO_NAME: Record<PipelineStep, string> = {
   SUBTITLE: "자막 정렬",
   COMPOSE: "최종 합성",
 };
+
+/**
+ * 로컬 스탠드얼론 모드 전용 단방향 다이제스트(평문 비밀번호 localStorage 저장 원천 차단)
+ * 백엔드 실연동 시 서버 bcrypt/Argon2 + HttpOnly 쿠키 인증으로 대체됩니다.
+ */
+function hashLocalCredential(email: string, password: string): string {
+  const input = `cnsu-v3::${email.trim().toLowerCase()}::${password}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return `h3_${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
 
 function makeSteps(activeIdx: number, durationSec: VideoDurationSec = 20, failedAt?: number): StepState[] {
   const keys: PipelineStep[] = ["SCRIPT", "TTS", "CLIPS", "SUBTITLE", "COMPOSE"];
@@ -122,13 +142,13 @@ function splitManualScript(scriptText: string, count: number): string[] {
     return res;
   }
   const chunkLen = Math.ceil(clean.length / count);
-  return Array.from({ length: count }, (_, i) => clean.slice(i * chunkLen, (i + 1) * chunkLen).trim()).filter(
-    Boolean,
-  );
+  return Array.from({ length: count }, (_, i) =>
+    clean.slice(i * chunkLen, (i + 1) * chunkLen).trim(),
+  ).filter(Boolean);
 }
 
 /**
- * 1단계 입력(제목·학과·목적·직접 대본) + 2단계 추출 정보·AI 질문 답변을
+ * 1단계 입력(제목·학과·목적·직접 대본) + 2단계 추출 정보·AI 질문 답변(다중 강점 포함)을
  * 실제 3단계 3가지 시안에 반영해 생성합니다.
  */
 export function buildSmartProposals(params: {
@@ -149,8 +169,10 @@ export function buildSmartProposals(params: {
   const q2 = params.qaSelected?.q2 ?? [];
   const q3 = params.qaSelected?.q3 ?? [];
 
-  const highlight = q1[0] || facts[0] || "전국 최초 전액장학금과 실무 중심 교육";
-  const factLine = facts.length > 0 ? facts.slice(0, 2).join(" · ") : purpose || `${dept} 핵심 입학 혜택`;
+  const highlightPrimary =
+    q1.length > 0 ? q1.slice(0, 2).join(" · ") : facts[0] || "전국 최초 전액장학금과 실무 중심 교육";
+  const factLine =
+    facts.length > 0 ? facts.slice(0, 2).join(" · ") : purpose || `${dept} 핵심 입학 혜택`;
   const ctaLine =
     q3[0] === "입시설명회 신청"
       ? "지금 충남도립대학교 입시설명회를 신청하고 캠퍼스를 직접 만나보세요."
@@ -160,7 +182,6 @@ export function buildSmartProposals(params: {
 
   const titleEnding = safeTitle.endsWith("안내") ? `${safeTitle}입니다.` : `${safeTitle} 안내입니다.`;
 
-  // 직접 입력 대본이 있으면 A안 3장면에 실제 분할 반영
   const manualParts =
     params.scriptMode === "MANUAL" && params.scriptText?.trim()
       ? splitManualScript(params.scriptText, 3)
@@ -179,6 +200,7 @@ export function buildSmartProposals(params: {
           sceneNo: 1,
           label: `${dept} 캠퍼스 오프닝`,
           bg: "#1B365D",
+          imageUrl: "/samples/campus/campus-autumn.jpg",
           narrationKo: manualParts[0] || `충청남도가 설립한 공립대학, ${dept} ${titleEnding}`,
           photoId: null,
         },
@@ -186,13 +208,15 @@ export function buildSmartProposals(params: {
           sceneNo: 2,
           label: "핵심 혜택 · 문서 정보",
           bg: "#264653",
-          narrationKo: manualParts[1] || `${highlight}! ${factLine.slice(0, 48)}`,
+          imageUrl: "/samples/campus/lecture-hall.jpg",
+          narrationKo: manualParts[1] || `${highlightPrimary}! ${factLine.slice(0, 48)}`,
           photoId: null,
         },
         {
           sceneNo: 3,
           label: "지원 안내 엔딩",
           bg: "#0F3D75",
+          imageUrl: "/samples/campus/dormitory.jpg",
           narrationKo: manualParts[2] || ctaLine,
           photoId: null,
         },
@@ -202,19 +226,21 @@ export function buildSmartProposals(params: {
       id: "prop-b",
       code: "B",
       name: "핵심 혜택 · 임팩트",
-      tone: "첫 3초 시선 집중 숏폼",
+      tone: `첫 3초 시선 집중 숏폼${toneTag}`,
       scenes: [
         {
           sceneNo: 1,
           label: "핵심 키워드 타이포",
           bg: "#14532D",
-          narrationKo: `${highlight}, 충남도립대학교 ${dept}에서 시작하세요!`,
+          imageUrl: "/samples/campus/ai-lab.jpg",
+          narrationKo: `${highlightPrimary}, 충남도립대학교 ${dept}에서 시작하세요!`,
           photoId: null,
         },
         {
           sceneNo: 2,
           label: "실습 · 취업 성과",
           bg: "#1E3A5F",
+          imageUrl: "/samples/campus/culinary-lab.jpg",
           narrationKo: manualParts[1] || `${factLine.slice(0, 44)} — 현장 실무와 취업까지 한 번에!`,
           photoId: null,
         },
@@ -222,6 +248,7 @@ export function buildSmartProposals(params: {
           sceneNo: 3,
           label: "마감 · 행동 유도",
           bg: "#0F3D75",
+          imageUrl: "/samples/campus/campus-autumn.jpg",
           narrationKo: `${safeTitle} — ${ctaLine}`,
           photoId: null,
         },
@@ -231,12 +258,13 @@ export function buildSmartProposals(params: {
       id: "prop-c",
       code: "C",
       name: "캠퍼스 감성 · 스토리",
-      tone: "따뜻한 대학 일상 톤",
+      tone: `따뜻한 대학 일상 톤${toneTag}`,
       scenes: [
         {
           sceneNo: 1,
           label: "칠갑산 캠퍼스 일상",
           bg: "#4A3F35",
+          imageUrl: "/samples/campus/campus-autumn.jpg",
           narrationKo: `계절이 아름다운 칠갑산 캠퍼스, ${dept}에서 열리는 나의 스무 살.`,
           photoId: null,
         },
@@ -244,13 +272,15 @@ export function buildSmartProposals(params: {
           sceneNo: 2,
           label: "학생 성장 스토리",
           bg: "#374151",
-          narrationKo: `${highlight} 속에서 ${purpose ? purpose.slice(0, 36) : "꿈에만 집중하는 하루"}.`,
+          imageUrl: "/samples/campus/library.jpg",
+          narrationKo: `${highlightPrimary} 속에서 ${purpose ? purpose.slice(0, 36) : "꿈에만 집중하는 하루"}.`,
           photoId: null,
         },
         {
           sceneNo: 3,
           label: "충남도립대 시그니처",
           bg: "#0F3D75",
+          imageUrl: "/samples/campus/dormitory.jpg",
           narrationKo: ctaLine,
           photoId: null,
         },
@@ -263,9 +293,6 @@ export function buildDefaultProposals(title: string, purpose: string): ProposalV
   return buildSmartProposals({ title, purpose });
 }
 
-/**
- * 영상 길이(15/20/30초)와 학과·제목·목적·대본에 정확히 동기화된 자막 타임라인 생성
- */
 export function buildCuesForRequest(opts: {
   title: string;
   dept: string;
@@ -327,6 +354,7 @@ const INITIAL_USERS: UserSummary[] = [
     status: "ACTIVE",
     failedLoginCount: 0,
     lastLoginAt: "2026-12-03 00:15",
+    mustChangePassword: false,
   },
   {
     id: 2,
@@ -337,6 +365,7 @@ const INITIAL_USERS: UserSummary[] = [
     status: "ACTIVE",
     failedLoginCount: 0,
     lastLoginAt: "2026-12-02 17:42",
+    mustChangePassword: false,
   },
   {
     id: 3,
@@ -347,6 +376,7 @@ const INITIAL_USERS: UserSummary[] = [
     status: "ACTIVE",
     failedLoginCount: 0,
     lastLoginAt: "2026-12-02 18:10",
+    mustChangePassword: false,
   },
   {
     id: 4,
@@ -357,14 +387,15 @@ const INITIAL_USERS: UserSummary[] = [
     status: "LOCKED",
     failedLoginCount: 5,
     lastLoginAt: "2026-12-01 11:05",
+    mustChangePassword: false,
   },
 ];
 
-const INITIAL_PASSWORDS: Record<string, string> = {
-  "admin@cnsu.ac.kr": "cnsu2027!",
-  "requester@cnsu.ac.kr": "cnsu2027!",
-  "reviewer@cnsu.ac.kr": "cnsu2027!",
-  "daeun@cnsu.ac.kr": "cnsu2027!",
+const INITIAL_PASSWORD_HASHES: Record<string, string> = {
+  "admin@cnsu.ac.kr": hashLocalCredential("admin@cnsu.ac.kr", "cnsu2027!"),
+  "requester@cnsu.ac.kr": hashLocalCredential("requester@cnsu.ac.kr", "cnsu2027!"),
+  "reviewer@cnsu.ac.kr": hashLocalCredential("reviewer@cnsu.ac.kr", "cnsu2027!"),
+  "daeun@cnsu.ac.kr": hashLocalCredential("daeun@cnsu.ac.kr", "cnsu2027!"),
 };
 
 const INITIAL_SCHEDULES: AdmissionSchedule[] = [
@@ -438,6 +469,7 @@ function createInitialRequests(): ContentRequestItem[] {
       currentVersion: 2,
       totalCostUsd: 1.69,
       thumbColor: "#1B365D",
+      thumbImageUrl: "/samples/campus/campus-autumn.jpg",
       createdAt: "2026-12-02 14:20",
       updatedAt: "2026-12-02 16:05",
       documents: [
@@ -449,8 +481,20 @@ function createInitialRequests(): ContentRequestItem[] {
         },
       ],
       photos: [
-        { id: "p-1", name: "캠퍼스_가을.jpg", color: "#1B365D", role: "I2V_REF" },
-        { id: "p-2", name: "신축_기숙사.jpg", color: "#2B3A4A", role: "ENDING_CARD" },
+        {
+          id: "p-1",
+          name: "칠갑산_캠퍼스_전경.jpg",
+          color: "#1B365D",
+          imageUrl: "/samples/campus/campus-autumn.jpg",
+          role: "I2V_REF",
+        },
+        {
+          id: "p-2",
+          name: "신축_학생생활관.jpg",
+          color: "#2B3A4A",
+          imageUrl: "/samples/campus/dormitory.jpg",
+          role: "ENDING_CARD",
+        },
       ],
       proposals: buildSmartProposals({
         title: "2027 수시 1차 전액장학금 안내",
@@ -521,10 +565,19 @@ function createInitialRequests(): ContentRequestItem[] {
       currentVersion: 1,
       totalCostUsd: 1.68,
       thumbColor: "#1E4337",
+      thumbImageUrl: "/samples/campus/lecture-hall.jpg",
       createdAt: "2026-12-02 22:10",
       updatedAt: "2026-12-03 00:05",
       documents: [],
-      photos: [{ id: "p-3", name: "자치행정_강의실.jpg", color: "#1E4337", role: "I2V_REF" }],
+      photos: [
+        {
+          id: "p-3",
+          name: "자치행정_세미나강의실.jpg",
+          color: "#1E4337",
+          imageUrl: "/samples/campus/lecture-hall.jpg",
+          role: "I2V_REF",
+        },
+      ],
       proposals: buildSmartProposals({
         title: "자치행정학과 공직진출 합격 수기",
         dept: "자치행정학과",
@@ -568,10 +621,19 @@ function createInitialRequests(): ContentRequestItem[] {
       currentVersion: 1,
       totalCostUsd: 1.26,
       thumbColor: "#3A2D42",
+      thumbImageUrl: "/samples/campus/ai-lab.jpg",
       createdAt: "2026-12-01 15:00",
       updatedAt: "2026-12-02 10:30",
       documents: [],
-      photos: [{ id: "p-4", name: "AI_실습실.jpg", color: "#3A2D42", role: "I2V_REF" }],
+      photos: [
+        {
+          id: "p-4",
+          name: "AI_소프트웨어_실습실.jpg",
+          color: "#3A2D42",
+          imageUrl: "/samples/campus/ai-lab.jpg",
+          role: "I2V_REF",
+        },
+      ],
       proposals: buildSmartProposals({
         title: "컴퓨터공학과 AI 실습실 투어",
         dept: "컴퓨터공학과",
@@ -628,10 +690,19 @@ function createInitialRequests(): ContentRequestItem[] {
       currentVersion: 1,
       totalCostUsd: 1.26,
       thumbColor: "#4A3F35",
+      thumbImageUrl: "/samples/campus/culinary-lab.jpg",
       createdAt: "2026-12-02 09:00",
       updatedAt: "2026-12-02 09:45",
       documents: [],
-      photos: [],
+      photos: [
+        {
+          id: "p-6",
+          name: "호텔조리_베이커리실습실.jpg",
+          color: "#4A3F35",
+          imageUrl: "/samples/campus/culinary-lab.jpg",
+          role: "I2V_REF",
+        },
+      ],
       proposals: buildSmartProposals({
         title: "호텔조리제빵학과 면접 80% 안내",
         dept: "호텔조리제빵학과",
@@ -675,10 +746,19 @@ function createInitialRequests(): ContentRequestItem[] {
       currentVersion: 1,
       totalCostUsd: 0.03,
       thumbColor: "#1E3A5F",
+      thumbImageUrl: "/samples/campus/library.jpg",
       createdAt: "2026-12-02 20:00",
       updatedAt: "2026-12-02 20:02",
       documents: [],
-      photos: [{ id: "p-5", name: "경찰행정_모의법정.jpg", color: "#1E3A5F", role: "I2V_REF" }],
+      photos: [
+        {
+          id: "p-5",
+          name: "중앙도서관_열람실.jpg",
+          color: "#1E3A5F",
+          imageUrl: "/samples/campus/library.jpg",
+          role: "I2V_REF",
+        },
+      ],
       proposals: buildSmartProposals({
         title: "경찰행정학과 합격 로드맵",
         dept: "경찰행정학과",
@@ -720,6 +800,7 @@ function createInitialRequests(): ContentRequestItem[] {
       currentVersion: 1,
       totalCostUsd: 1.68,
       thumbColor: "#2B3A4A",
+      thumbImageUrl: "/samples/campus/dormitory.jpg",
       createdAt: "2026-12-01 11:00",
       updatedAt: "2026-12-02 13:15",
       documents: [],
@@ -759,12 +840,22 @@ function createInitialRequests(): ContentRequestItem[] {
     },
   ];
 
+  // 상태 분포: PUBLISHED(6), PUBLISH_SCHEDULED(2), PUBLISH_PENDING(2), REVIEW_PENDING(4), DRAFT(2), QUEUED(1), CANCELED(1)
   const statuses: RequestStatus[] = [
     "PUBLISHED",
     "REVIEW_PENDING",
     "PUBLISH_PENDING",
     "DRAFT",
     "QUEUED",
+    "PUBLISHED",
+    "PUBLISH_SCHEDULED",
+    "PUBLISHED",
+    "REVIEW_PENDING",
+    "PUBLISHED",
+    "REVIEW_PENDING",
+    "PUBLISH_PENDING",
+    "DRAFT",
+    "PUBLISH_SCHEDULED",
     "PUBLISHED",
     "CANCELED",
     "PUBLISHED",
@@ -779,7 +870,7 @@ function createInitialRequests(): ContentRequestItem[] {
     const topic = topics[i % topics.length];
     const title = `2027 ${dept} ${topic}`;
     const purpose = `${dept} 수험생 대상 ${topic} 및 진로·장학 혜택 홍보`;
-    const doneSteps = status === "QUEUED" || status === "DRAFT" ? 0 : 5;
+    const doneSteps = status === "QUEUED" || status === "DRAFT" || status === "CANCELED" ? 0 : 5;
     const scriptText =
       durationSec === 15
         ? `충남도립대학교 ${dept} ${topic}! 현장 중심 실무 교육과 전액장학금 혜택을 만나보세요. 2027 신입생 모집, 지금 입학처에서 확인하세요.`
@@ -805,6 +896,7 @@ function createInitialRequests(): ContentRequestItem[] {
       currentVersion: 1,
       totalCostUsd: status === "DRAFT" || status === "CANCELED" ? 0 : +(durationSec * 0.084).toFixed(2),
       thumbColor: THUMB_COLORS[i % THUMB_COLORS.length],
+      thumbImageUrl: CAMPUS_IMAGES[i % CAMPUS_IMAGES.length],
       createdAt: `2026-11-${String(28 - (i % 12)).padStart(2, "0")} 14:00`,
       updatedAt: `2026-12-01 10:${String(10 + i).padStart(2, "0")}`,
       documents: [],
@@ -827,22 +919,49 @@ function createInitialRequests(): ContentRequestItem[] {
   return [...featured, ...extras];
 }
 
-const INITIAL_PUBLICATIONS: PublicationRecord[] = Array.from({ length: 12 }, (_, i) => {
-  const reqId = 118 - i;
-  const dept = CNSU_DEPARTMENTS[(i + 2) % CNSU_DEPARTMENTS.length];
-  return {
-    id: 300 - i,
-    requestId: reqId,
-    requestTitle: `2027 ${dept} 홍보영상`,
-    dept,
-    channel: "HOMEPAGE",
-    mode: i < 2 ? "SCHEDULED" : "IMMEDIATE",
-    scheduledAt: i < 2 ? `2026-12-${12 + i} 09:00` : null,
-    publishedAt: i < 2 ? null : `2026-12-0${Math.max(1, 3 - (i % 3))} 15:20`,
-    status: i < 2 ? "SCHEDULED" : i === 8 ? "CANCELED" : "PUBLISHED",
-    externalUrl: i === 8 ? null : `https://ipsi.cnsu.ac.kr/shorts/v/${300 - i}`,
-  };
-});
+/**
+ * 교차 페이지 데이터 정합성 보장:
+ * INITIAL_PUBLICATIONS를 실제 requests의 PUBLISH_SCHEDULED / PUBLISHED 항목에서 직접 파생 생성
+ */
+function createInitialPublications(requests: ContentRequestItem[]): PublicationRecord[] {
+  const scheduled = requests.filter((r) => r.status === "PUBLISH_SCHEDULED");
+  const published = requests.filter((r) => r.status === "PUBLISHED");
+
+  const records: PublicationRecord[] = [];
+  let pubId = 310;
+
+  scheduled.forEach((r, idx) => {
+    records.push({
+      id: pubId--,
+      requestId: r.id,
+      requestTitle: r.title,
+      dept: r.dept,
+      channel: "HOMEPAGE",
+      mode: "SCHEDULED",
+      scheduledAt: `2026-12-${String(12 + idx).padStart(2, "0")} 09:00`,
+      publishedAt: null,
+      status: "SCHEDULED",
+      externalUrl: `https://ipsi.cnsu.ac.kr/shorts/v/${pubId + 1}`,
+    });
+  });
+
+  published.forEach((r, idx) => {
+    records.push({
+      id: pubId--,
+      requestId: r.id,
+      requestTitle: r.title,
+      dept: r.dept,
+      channel: "HOMEPAGE",
+      mode: "IMMEDIATE",
+      scheduledAt: null,
+      publishedAt: `2026-12-0${Math.max(1, 3 - (idx % 3))} 15:${String(10 + idx * 5).padStart(2, "0")}`,
+      status: "PUBLISHED",
+      externalUrl: `https://ipsi.cnsu.ac.kr/shorts/v/${pubId + 1}`,
+    });
+  });
+
+  return records;
+}
 
 const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
@@ -851,6 +970,7 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
     targetUrl: "/requests/124/review",
     createdAt: "2026-12-02 16:05",
     read: false,
+    audienceRoles: ["REVIEWER", "ADMIN"],
   },
   {
     id: 2,
@@ -858,13 +978,16 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
     targetUrl: "/requests/121/progress",
     createdAt: "2026-12-02 09:45",
     read: false,
+    audienceRoles: ["ADMIN"],
   },
   {
     id: 3,
     message: "‘컴퓨터공학과 AI 실습실 투어’ 수정 요청이 도착했어요.",
     targetUrl: "/requests/122/edit",
     createdAt: "2026-12-02 10:30",
-    read: true,
+    read: false,
+    audienceRoles: ["REQUESTER", "ADMIN"],
+    targetUserId: 2,
   },
 ];
 
@@ -877,31 +1000,83 @@ const INITIAL_POLICY: SystemPolicy = {
 };
 
 const INITIAL_AUDITS: AuditLogItem[] = [
-  { id: 1, actor: "김진욱", action: "요청당 비용 상한 변경 ($10.00)", target: "운영 정책", createdAt: "2026-12-02 18:00" },
-  { id: 2, actor: "김진욱", action: "자동 생성 규칙 활성화", target: "수시 1차 D-7 전액장학금 안내", createdAt: "2026-12-02 16:30" },
-  { id: 3, actor: "김진욱", action: "입시 일정 등록", target: "2027 수시 1차 원서접수", createdAt: "2026-12-01 11:20" },
-  { id: 4, actor: "이민호", action: "영상 검수 승인", target: "칠갑산 캠퍼스·신축 기숙사 소개", createdAt: "2026-12-02 13:15" },
-  { id: 5, actor: "김진욱", action: "AI 기본법 표기 필수 정책 적용", target: "운영 정책", createdAt: "2026-12-01 09:40" },
-  { id: 6, actor: "박서윤", action: "신규 영상 제작 요청", target: "2027 수시 1차 전액장학금 안내", createdAt: "2026-12-02 14:20" },
-  { id: 7, actor: "김진욱", action: "사용자 계정 등록", target: "정다은 (자치행정학과)", createdAt: "2026-11-29 15:10" },
+  {
+    id: 1,
+    actor: "김진욱",
+    action: "요청당 비용 상한 변경 ($10.00)",
+    target: "운영 정책",
+    createdAt: "2026-12-02 18:00",
+  },
+  {
+    id: 2,
+    actor: "김진욱",
+    action: "자동 생성 규칙 활성화",
+    target: "수시 1차 D-7 전액장학금 안내",
+    createdAt: "2026-12-02 16:30",
+  },
+  {
+    id: 3,
+    actor: "김진욱",
+    action: "입시 일정 등록",
+    target: "2027 수시 1차 원서접수",
+    createdAt: "2026-12-01 11:20",
+  },
+  {
+    id: 4,
+    actor: "이민호",
+    action: "영상 검수 승인",
+    target: "칠갑산 캠퍼스·신축 기숙사 소개",
+    createdAt: "2026-12-02 13:15",
+  },
+  {
+    id: 5,
+    actor: "김진욱",
+    action: "AI 기본법 표기 필수 정책 적용",
+    target: "운영 정책",
+    createdAt: "2026-12-01 09:40",
+  },
+  {
+    id: 6,
+    actor: "박서윤",
+    action: "신규 영상 제작 요청",
+    target: "2027 수시 1차 전액장학금 안내",
+    createdAt: "2026-12-02 14:20",
+  },
+  {
+    id: 7,
+    actor: "김진욱",
+    action: "사용자 계정 등록",
+    target: "정다은 (자치행정학과)",
+    createdAt: "2026-11-29 15:10",
+  },
 ];
 
-/** 역할·상태별 삭제 가능 여부 판정 */
+/** 역할·상태별 열람 가능 여부 (REQUESTER는 본인 요청만 열람) */
+export function canViewRequest(req: ContentRequestItem, user: UserSummary | null): boolean {
+  if (!user) return false;
+  if (user.role === "ADMIN" || user.role === "REVIEWER") return true;
+  return req.requesterId === user.id;
+}
+
+/** 역할·상태별 삭제 가능 여부 */
 export function canDeleteRequest(req: ContentRequestItem, user: UserSummary | null): boolean {
   if (!user) return false;
   if (user.role === "REVIEWER") return false;
-  if (req.status === "GENERATING" || req.status === "PUBLISHED" || req.status === "PUBLISH_SCHEDULED") {
+  if (
+    req.status === "GENERATING" ||
+    req.status === "PUBLISHED" ||
+    req.status === "PUBLISH_SCHEDULED"
+  ) {
     return false;
   }
   if (user.role === "ADMIN") return true;
-  // REQUESTER는 본인 요청 중 진행 전/취소 상태만 삭제 가능
   return (
     req.requesterId === user.id &&
     (req.status === "DRAFT" || req.status === "PROPOSAL_READY" || req.status === "CANCELED")
   );
 }
 
-/** 역할·상태별 편집 가능 여부 판정 */
+/** 역할·상태별 편집 가능 여부 */
 export function canEditRequest(req: ContentRequestItem, user: UserSummary | null): boolean {
   if (!user) return false;
   if (user.role === "REVIEWER") return false;
@@ -913,7 +1088,7 @@ export function canEditRequest(req: ContentRequestItem, user: UserSummary | null
 
 interface PersistedState {
   users: UserSummary[];
-  passwords: Record<string, string>;
+  passwordHashes: Record<string, string>;
   requests: ContentRequestItem[];
   schedules: AdmissionSchedule[];
   triggers: AutoTrigger[];
@@ -921,6 +1096,21 @@ interface PersistedState {
   notifications: NotificationItem[];
   policy: SystemPolicy;
   audits: AuditLogItem[];
+}
+
+function sanitizeRequestsForStorage(requests: ContentRequestItem[]): ContentRequestItem[] {
+  return requests.map((r) => ({
+    ...r,
+    photos: r.photos.map((p) => {
+      // Base64/blob: 대용량 로컬 미리보기 URL은 localStorage 5MB 초과 방지를 위해 제외
+      if (p.dataUrl && (p.dataUrl.startsWith("blob:") || p.dataUrl.length > 4096)) {
+        const rest = { ...p };
+        delete rest.dataUrl;
+        return rest;
+      }
+      return p;
+    }),
+  }));
 }
 
 function loadPersistedState(): PersistedState | null {
@@ -932,11 +1122,11 @@ function loadPersistedState(): PersistedState | null {
     if (!Array.isArray(parsed.users) || !Array.isArray(parsed.requests)) return null;
     return {
       users: parsed.users,
-      passwords: parsed.passwords ?? INITIAL_PASSWORDS,
+      passwordHashes: parsed.passwordHashes ?? INITIAL_PASSWORD_HASHES,
       requests: parsed.requests,
       schedules: parsed.schedules ?? INITIAL_SCHEDULES,
       triggers: parsed.triggers ?? INITIAL_TRIGGERS,
-      publications: parsed.publications ?? INITIAL_PUBLICATIONS,
+      publications: parsed.publications ?? createInitialPublications(parsed.requests),
       notifications: parsed.notifications ?? INITIAL_NOTIFICATIONS,
       policy: { ...INITIAL_POLICY, ...(parsed.policy ?? {}) },
       audits: parsed.audits ?? INITIAL_AUDITS,
@@ -949,6 +1139,8 @@ function loadPersistedState(): PersistedState | null {
 interface AppStoreValue {
   hydrated: boolean;
   currentUser: UserSummary | null;
+  sessionExpired: boolean;
+  clearSessionExpired: () => void;
   users: UserSummary[];
   requests: ContentRequestItem[];
   schedules: AdmissionSchedule[];
@@ -957,17 +1149,23 @@ interface AppStoreValue {
   notifications: NotificationItem[];
   policy: SystemPolicy;
   audits: AuditLogItem[];
-  toast: ToastMessage | null;
   dismissToast: () => void;
-  showToast: (message: string, undo?: { label: string; onUndo: () => void }) => void;
+  showToast: (
+    message: string,
+    opts?: ShowToastOptions | { label: string; onUndo: () => void },
+  ) => void;
 
-  // Auth
+  // Auth & Account
   login: (
     email: string,
     password: string,
     remember?: boolean,
   ) => { ok: boolean; error?: string; locked?: boolean };
   quickLoginAsRole: (role: UserRole) => void;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+  ) => { ok: boolean; error?: string };
   logout: () => void;
 
   // Requests
@@ -989,6 +1187,7 @@ interface AppStoreValue {
     selectedProposalId: string | null;
     status: RequestStatus;
   }) => { ok: true; item: ContentRequestItem } | { ok: false; error: string };
+  duplicateRequest: (id: number) => ContentRequestItem | null;
   deleteRequestsBulk: (ids: number[]) => void;
   cancelRequest: (id: number) => void;
   advanceRequestStep: (id: number) => void;
@@ -1041,19 +1240,23 @@ interface AppStoreValue {
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
 
+const INITIAL_REQUESTS_SEED = createInitialRequests();
+const INITIAL_PUBLICATIONS_SEED = createInitialPublications(INITIAL_REQUESTS_SEED);
+
 export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [users, setUsers] = useState<UserSummary[]>(INITIAL_USERS);
-  const [passwords, setPasswords] = useState<Record<string, string>>(INITIAL_PASSWORDS);
+  const [passwordHashes, setPasswordHashes] =
+    useState<Record<string, string>>(INITIAL_PASSWORD_HASHES);
   const [currentUser, setCurrentUser] = useState<UserSummary | null>(null);
-  const [requests, setRequests] = useState<ContentRequestItem[]>(createInitialRequests);
+  const [requests, setRequests] = useState<ContentRequestItem[]>(INITIAL_REQUESTS_SEED);
   const [schedules, setSchedules] = useState<AdmissionSchedule[]>(INITIAL_SCHEDULES);
   const [triggers, setTriggers] = useState<AutoTrigger[]>(INITIAL_TRIGGERS);
-  const [publications, setPublications] = useState<PublicationRecord[]>(INITIAL_PUBLICATIONS);
+  const [publications, setPublications] = useState<PublicationRecord[]>(INITIAL_PUBLICATIONS_SEED);
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
   const [policy, setPolicy] = useState<SystemPolicy>(INITIAL_POLICY);
   const [audits, setAudits] = useState<AuditLogItem[]>(INITIAL_AUDITS);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
 
   // 클라이언트 마운트 시 영속 저장소 및 로그인 세션 복원
   useEffect(() => {
@@ -1062,7 +1265,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const activeUsers = saved ? saved.users : INITIAL_USERS;
       if (saved) {
         setUsers(saved.users);
-        setPasswords(saved.passwords);
+        setPasswordHashes(saved.passwordHashes);
         setRequests(saved.requests);
         setSchedules(saved.schedules);
         setTriggers(saved.triggers);
@@ -1092,14 +1295,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     return () => window.cancelAnimationFrame(raf);
   }, []);
 
-  // 상태 변경 시 localStorage 영속 저장
+  // API 401 세션 만료 커스텀 이벤트 수신 (실백엔드 연동 대비)
+  useEffect(() => {
+    const onExpired = () => setSessionExpired(true);
+    window.addEventListener("cnsu:session-expired", onExpired);
+    return () => window.removeEventListener("cnsu:session-expired", onExpired);
+  }, []);
+
+  // 상태 변경 시 localStorage 영속 저장 (대용량 이미지 및 평문 비밀번호 제외)
   useEffect(() => {
     if (!hydrated) return;
     try {
       const payload: PersistedState = {
         users,
-        passwords,
-        requests,
+        passwordHashes,
+        requests: sanitizeRequestsForStorage(requests),
         schedules,
         triggers,
         publications,
@@ -1109,19 +1319,40 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       };
       window.localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(payload));
     } catch {
-      // ignore quota errors
+      // ignore storage quota errors
     }
-  }, [hydrated, users, passwords, requests, schedules, triggers, publications, notifications, policy, audits]);
+  }, [
+    hydrated,
+    users,
+    passwordHashes,
+    requests,
+    schedules,
+    triggers,
+    publications,
+    notifications,
+    policy,
+    audits,
+  ]);
 
-  const showToast = useCallback((message: string, undo?: { label: string; onUndo: () => void }) => {
-    const id = Date.now();
-    setToast({ id, message, undoLabel: undo?.label, onUndo: undo?.onUndo });
-    window.setTimeout(() => {
-      setToast((cur) => (cur?.id === id ? null : cur));
-    }, 5000);
+  const showToast: AppStoreValue["showToast"] = useCallback((message, opts) => {
+    const undoAction =
+      opts && "onUndo" in opts && opts.onUndo
+        ? { label: opts.label ?? "되돌리기", onClick: opts.onUndo }
+        : undefined;
+    const tone: ToastTone = opts && "type" in opts && opts.type ? opts.type : "default";
+    const config = undoAction ? { action: undoAction, duration: 5500 } : undefined;
+
+    if (tone === "success") sonnerToast.success(message, config);
+    else if (tone === "error") sonnerToast.error(message, config);
+    else if (tone === "warning") sonnerToast.warning(message, config);
+    else sonnerToast(message, config);
   }, []);
 
-  const dismissToast = useCallback(() => setToast(null), []);
+  const dismissToast = useCallback(() => {
+    sonnerToast.dismiss();
+  }, []);
+
+  const clearSessionExpired = useCallback(() => setSessionExpired(false), []);
 
   const appendAudit = useCallback(
     (action: string, target: string) => {
@@ -1157,8 +1388,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: "비활성화된 계정입니다. 관리자에게 문의해 주세요." };
       }
 
-      const expected = passwords[normEmail] ?? "cnsu2027!";
-      if (password !== expected) {
+      const expectedHash =
+        passwordHashes[normEmail] ?? hashLocalCredential(normEmail, "cnsu2027!");
+      if (hashLocalCredential(normEmail, password) !== expectedHash) {
         const nextCount = found.failedLoginCount + 1;
         const locked = nextCount >= 5;
         setUsers((prev) =>
@@ -1185,6 +1417,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const authedUser: UserSummary = { ...found, failedLoginCount: 0, lastLoginAt: now };
       setUsers((prev) => prev.map((u) => (u.id === found.id ? authedUser : u)));
       setCurrentUser(authedUser);
+      setSessionExpired(false);
       try {
         if (remember) {
           window.localStorage.setItem(STORAGE_AUTH_LOCAL, String(found.id));
@@ -1198,7 +1431,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
       return { ok: true };
     },
-    [users, passwords],
+    [users, passwordHashes],
   );
 
   const quickLoginAsRole = useCallback(
@@ -1213,13 +1446,47 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
       showToast(
         `${target.name} (${role === "ADMIN" ? "관리자" : role === "REVIEWER" ? "검수자" : "요청자"}) 권한으로 전환했어요.`,
+        { type: "success" },
       );
     },
     [users, showToast],
   );
 
+  const changePassword = useCallback(
+    (currentPassword: string, newPassword: string) => {
+      if (!currentUser) return { ok: false, error: "로그인 상태를 확인할 수 없습니다." };
+      const normEmail = currentUser.email.toLowerCase();
+      const expectedHash =
+        passwordHashes[normEmail] ?? hashLocalCredential(normEmail, "cnsu2027!");
+      if (hashLocalCredential(normEmail, currentPassword) !== expectedHash) {
+        return { ok: false, error: "현재 비밀번호가 일치하지 않습니다." };
+      }
+      if (newPassword.length < 8) {
+        return { ok: false, error: "새 비밀번호는 8자 이상으로 입력해 주세요." };
+      }
+      if (!/[A-Za-z]/.test(newPassword) || !/[0-9!@#$%^&*]/.test(newPassword)) {
+        return { ok: false, error: "영문과 숫자 또는 특수문자를 함께 포함해 주세요." };
+      }
+      if (newPassword === currentPassword) {
+        return { ok: false, error: "기존 비밀번호와 다른 새 비밀번호를 입력해 주세요." };
+      }
+
+      const nextHash = hashLocalCredential(normEmail, newPassword);
+      setPasswordHashes((prev) => ({ ...prev, [normEmail]: nextHash }));
+      setUsers((prev) =>
+        prev.map((u) => (u.id === currentUser.id ? { ...u, mustChangePassword: false } : u)),
+      );
+      setCurrentUser((prev) => (prev ? { ...prev, mustChangePassword: false } : prev));
+      appendAudit("비밀번호 변경", currentUser.email);
+      showToast("비밀번호가 안전하게 변경되었습니다.", { type: "success" });
+      return { ok: true };
+    },
+    [currentUser, passwordHashes, appendAudit, showToast],
+  );
+
   const logout = useCallback(() => {
     setCurrentUser(null);
+    setSessionExpired(false);
     try {
       window.localStorage.removeItem(STORAGE_AUTH_LOCAL);
       window.sessionStorage.removeItem(STORAGE_AUTH_SESSION);
@@ -1248,6 +1515,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const scriptFromProp = selectedProp
         ? selectedProp.scenes.map((s) => s.narrationKo).join(" ")
         : input.scriptText;
+
+      const firstPhotoImg =
+        input.photos.find((p) => p.imageUrl)?.imageUrl ??
+        selectedProp?.scenes[0]?.imageUrl ??
+        null;
 
       if (input.id) {
         const existing = requests.find((r) => r.id === input.id);
@@ -1296,6 +1568,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           ...existing,
           ...input,
           showAiWatermark: finalShowAiWatermark,
+          thumbImageUrl: firstPhotoImg ?? existing.thumbImageUrl,
           scriptText: scriptFromProp || existing.scriptText,
           currentVersion: nextVersion,
           totalCostUsd: nextTotalCost,
@@ -1348,6 +1621,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         currentVersion: 1,
         totalCostUsd: addCost,
         thumbColor: THUMB_COLORS[nextId % THUMB_COLORS.length],
+        thumbImageUrl: firstPhotoImg ?? CAMPUS_IMAGES[nextId % CAMPUS_IMAGES.length],
         createdAt: now,
         updatedAt: now,
         documents: input.documents,
@@ -1368,6 +1642,56 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, requests, policy, appendAudit],
   );
 
+  const duplicateRequest = useCallback(
+    (id: number): ContentRequestItem | null => {
+      if (!currentUser || currentUser.role === "REVIEWER") {
+        showToast("검수자 계정은 요청을 복제할 수 없습니다.", { type: "warning" });
+        return null;
+      }
+      const src = requests.find((r) => r.id === id);
+      if (!src) return null;
+      const now = formatKstNow();
+      const nextId = Math.max(100, ...requests.map((r) => r.id)) + 1;
+      const cloned: ContentRequestItem = {
+        ...src,
+        id: nextId,
+        title: `${src.title} (복사본)`,
+        requesterName: currentUser.name,
+        requesterId: currentUser.id,
+        status: "DRAFT",
+        currentVersion: 1,
+        totalCostUsd: 0,
+        createdAt: now,
+        updatedAt: now,
+        selectedProposalId: null,
+        steps: makeSteps(0, src.durationSec),
+        versions: [
+          {
+            version: 1,
+            createdAt: now,
+            videoUrl: null,
+            cues: buildCuesForRequest({
+              title: `${src.title} (복사본)`,
+              dept: src.dept,
+              purpose: src.purpose,
+              durationSec: src.durationSec,
+              scriptText: src.scriptText,
+            }),
+            note: "기존 요청 복제본",
+          },
+        ],
+        reviews: [],
+      };
+      setRequests((prev) => [cloned, ...prev]);
+      appendAudit("기존 요청 복제", `${src.title} → ${cloned.title}`);
+      showToast("기존 요청을 복제했습니다. 날짜와 문구만 수정해 바로 제작할 수 있어요.", {
+        type: "success",
+      });
+      return cloned;
+    },
+    [currentUser, requests, appendAudit, showToast],
+  );
+
   const deleteRequestsBulk = useCallback(
     (ids: number[]) => {
       const deletableIds = ids.filter((id) => {
@@ -1375,21 +1699,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return req ? canDeleteRequest(req, currentUser) : false;
       });
       if (deletableIds.length === 0) {
-        showToast("삭제할 수 있는 요청이 없습니다. (제작 중·배포 완료·타인 요청은 삭제 불가)");
+        showToast("삭제할 수 있는 요청이 없습니다. (제작 중·배포 완료·타인 요청은 삭제 불가)", {
+          type: "warning",
+        });
         return;
       }
       const backup = requests;
       setRequests((prev) => prev.filter((r) => !deletableIds.includes(r.id)));
       appendAudit("요청 일괄 삭제", `${deletableIds.length}건`);
       showToast(`${deletableIds.length}건을 삭제했어요.`, {
+        type: "success",
         label: "되돌리기",
         onUndo: () => {
           setRequests(backup);
-          dismissToast();
         },
       });
     },
-    [requests, currentUser, appendAudit, showToast, dismissToast],
+    [requests, currentUser, appendAudit, showToast],
   );
 
   const cancelRequest = useCallback(
@@ -1400,14 +1726,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         prev.map((r) => (r.id === id ? { ...r, status: "CANCELED", updatedAt: now } : r)),
       );
       showToast("대기 중인 요청을 취소했어요.", {
+        type: "default",
         label: "되돌리기",
         onUndo: () => {
           setRequests(prevRequests);
-          dismissToast();
         },
       });
     },
-    [requests, showToast, dismissToast],
+    [requests, showToast],
   );
 
   const advanceRequestStep = useCallback((id: number) => {
@@ -1439,19 +1765,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const retryFailedJob = useCallback(
     (id: number) => {
       if (currentUser?.role !== "ADMIN") {
-        showToast("관리자만 실패 작업을 재시도할 수 있습니다.");
+        showToast("관리자만 실패 작업을 재시도할 수 있습니다.", { type: "warning" });
         return;
       }
       const now = formatKstNow();
       setRequests((prev) =>
-        prev.map((r) =>
-          r.id === id
-            ? { ...r, status: "GENERATING", steps: makeSteps(2, r.durationSec), updatedAt: now }
-            : r,
-        ),
+        prev.map((r) => {
+          if (r.id !== id) return r;
+          const failedIdx = r.steps.findIndex((s) => s.status === "FAILED");
+          const restartAt = failedIdx >= 0 ? failedIdx : 0;
+          return {
+            ...r,
+            status: "GENERATING",
+            steps: makeSteps(restartAt, r.durationSec),
+            updatedAt: now,
+          };
+        }),
       );
       appendAudit("실패 작업 재시도", `요청 #${id}`);
-      showToast("실패한 단계를 다시 시작했어요.");
+      showToast("실패한 단계부터 다시 시작했어요.", { type: "success" });
     },
     [currentUser, appendAudit, showToast],
   );
@@ -1469,7 +1801,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           };
         }),
       );
-      showToast("자막만 다시 입혔어요. (추가 비용 $0.00)");
+      showToast("자막만 다시 입혔어요. (추가 비용 0원)", { type: "success" });
     },
     [showToast],
   );
@@ -1514,6 +1846,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         decision === "APPROVED"
           ? "검수 승인 완료! 배포 대기 목록으로 전달했어요."
           : "수정 요청을 보냈어요. 요청자가 수정 후 다시 제출합니다.",
+        { type: decision === "APPROVED" ? "success" : "warning" },
       );
     },
     [requests, currentUser, appendAudit, showToast],
@@ -1536,7 +1869,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       if (req.totalCostUsd + addCost > policy.costLimitUsd) {
         const msg = `요청당 비용 상한($${policy.costLimitUsd.toFixed(2)})을 초과해 실행할 수 없습니다.`;
-        showToast(msg);
+        showToast(msg, { type: "error" });
         return { ok: false, error: msg };
       }
 
@@ -1580,7 +1913,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         }),
       );
       appendAudit(`부분 재생성(${targetKo})`, req.title);
-      showToast(`${targetKo} 단계부터 v${nextVer}로 다시 만들고 있어요.`);
+      showToast(`${targetKo} 단계부터 v${nextVer}로 다시 만들고 있어요.`, { type: "success" });
       return { ok: true };
     },
     [requests, policy, currentUser, appendAudit, showToast],
@@ -1593,7 +1926,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (target) {
         appendAudit(target.active ? "자동 생성 규칙 비활성화" : "자동 생성 규칙 활성화", target.name);
       }
-      showToast("자동 생성 규칙 상태를 변경했어요.");
+      showToast("자동 생성 규칙 상태를 변경했어요.", { type: "success" });
     },
     [triggers, appendAudit, showToast],
   );
@@ -1602,7 +1935,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
       setTriggers((prev) => [{ ...t, id: Date.now(), lastTriggeredAt: null }, ...prev]);
       appendAudit("자동 생성 규칙 등록", t.name);
-      showToast("자동 생성 규칙을 추가했어요.");
+      showToast("자동 생성 규칙을 추가했어요.", { type: "success" });
     },
     [appendAudit, showToast],
   );
@@ -1611,7 +1944,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
       setTriggers((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
       appendAudit("자동 생성 규칙 수정", patch.name);
-      showToast("자동 생성 규칙을 수정했어요.");
+      showToast("자동 생성 규칙을 수정했어요.", { type: "success" });
     },
     [appendAudit, showToast],
   );
@@ -1623,14 +1956,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setTriggers((prev) => prev.filter((t) => t.id !== id));
       appendAudit("자동 생성 규칙 삭제", target?.name ?? String(id));
       showToast("자동 생성 규칙을 삭제했어요.", {
+        type: "success",
         label: "되돌리기",
         onUndo: () => {
           setTriggers(backup);
-          dismissToast();
         },
       });
     },
-    [triggers, appendAudit, showToast, dismissToast],
+    [triggers, appendAudit, showToast],
   );
 
   const publishRequest = useCallback(
@@ -1687,7 +2020,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         ),
       );
       appendAudit(mode === "IMMEDIATE" ? "홈페이지 즉시 배포" : "홈페이지 예약 배포", req.title);
-      showToast(mode === "IMMEDIATE" ? "홈페이지 게시용 URL을 발행했어요." : "예약 배포를 등록했어요.");
+      showToast(
+        mode === "IMMEDIATE" ? "홈페이지 게시용 URL을 발행했어요." : "예약 배포를 등록했어요.",
+        { type: "success" },
+      );
       return { ok: true };
     },
     [currentUser, requests, publications, appendAudit, showToast],
@@ -1714,15 +2050,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         appendAudit("예약 배포 취소", target.requestTitle);
       }
       showToast("예약 배포를 취소했어요. 다시 배포 대기 목록에서 설정할 수 있습니다.", {
+        type: "default",
         label: "되돌리기",
         onUndo: () => {
           setPublications(backupPubs);
           setRequests(backupReqs);
-          dismissToast();
         },
       });
     },
-    [publications, requests, appendAudit, showToast, dismissToast],
+    [publications, requests, appendAudit, showToast],
   );
 
   const markNotificationRead = useCallback((id: number) => {
@@ -1748,11 +2084,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           status: "ACTIVE",
           failedLoginCount: 0,
           lastLoginAt: "-",
+          mustChangePassword: true,
         },
       ]);
-      setPasswords((prev) => ({ ...prev, [normEmail]: "cnsu2027!" }));
+      setPasswordHashes((prev) => ({
+        ...prev,
+        [normEmail]: hashLocalCredential(normEmail, "cnsu2027!"),
+      }));
       appendAudit("사용자 추가", `${u.name} (${normEmail})`);
-      showToast("사용자를 추가했어요. 초기 비밀번호가 교내 메일로 안내됩니다.");
+      showToast("사용자를 추가했어요. 초기 비밀번호가 교내 메일로 안내됩니다.", { type: "success" });
       return { ok: true };
     },
     [users, appendAudit, showToast],
@@ -1765,7 +2105,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
       }
       appendAudit("사용자 정보 수정", `${patch.name} (${patch.dept})`);
-      showToast("사용자 정보를 수정했어요.");
+      showToast("사용자 정보를 수정했어요.", { type: "success" });
     },
     [currentUser, appendAudit, showToast],
   );
@@ -1777,7 +2117,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         prev.map((u) => (u.id === id ? { ...u, status: "ACTIVE", failedLoginCount: 0 } : u)),
       );
       appendAudit("계정 잠금 해제", target?.email ?? String(id));
-      showToast("계정 잠금을 해제했어요.");
+      showToast("계정 잠금을 해제했어요.", { type: "success" });
     },
     [users, appendAudit, showToast],
   );
@@ -1788,9 +2128,22 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (!target) return null;
       const rand = Math.floor(1000 + Math.random() * 9000);
       const tempPassword = `Cnsu!${rand}`;
-      setPasswords((prev) => ({ ...prev, [target.email.toLowerCase()]: tempPassword }));
+      const normEmail = target.email.toLowerCase();
+      setPasswordHashes((prev) => ({
+        ...prev,
+        [normEmail]: hashLocalCredential(normEmail, tempPassword),
+      }));
       setUsers((prev) =>
-        prev.map((u) => (u.id === id ? { ...u, failedLoginCount: 0, status: u.status === "LOCKED" ? "ACTIVE" : u.status } : u)),
+        prev.map((u) =>
+          u.id === id
+            ? {
+                ...u,
+                failedLoginCount: 0,
+                mustChangePassword: true,
+                status: u.status === "LOCKED" ? "ACTIVE" : u.status,
+              }
+            : u,
+        ),
       );
       appendAudit("임시 비밀번호 발급", target.email);
       return { tempPassword, name: target.name, email: target.email };
@@ -1802,14 +2155,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     (id: number) => {
       const target = users.find((u) => u.id === id);
       const nextStatus = target?.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
-      setUsers((prev) =>
-        prev.map((u) => (u.id === id ? { ...u, status: nextStatus } : u)),
-      );
+      setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, status: nextStatus } : u)));
       appendAudit(
         nextStatus === "INACTIVE" ? "계정 비활성화" : "계정 활성화",
         target?.email ?? String(id),
       );
-      showToast(nextStatus === "INACTIVE" ? "계정을 비활성화했어요." : "계정을 활성화했어요.");
+      showToast(
+        nextStatus === "INACTIVE" ? "계정을 비활성화했어요." : "계정을 활성화했어요.",
+        { type: nextStatus === "INACTIVE" ? "warning" : "success" },
+      );
     },
     [users, appendAudit, showToast],
   );
@@ -1818,7 +2172,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     (name: string, baseDate: string) => {
       setSchedules((prev) => [...prev, { id: Date.now(), name, baseDate }]);
       appendAudit("입시 일정 등록", `${name} (${baseDate})`);
-      showToast("입시 일정을 등록했어요.");
+      showToast("입시 일정을 등록했어요.", { type: "success" });
     },
     [appendAudit, showToast],
   );
@@ -1827,7 +2181,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     (id: number, name: string, baseDate: string) => {
       setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, name, baseDate } : s)));
       appendAudit("입시 일정 수정", `${name} (${baseDate})`);
-      showToast("입시 일정을 수정했어요.");
+      showToast("입시 일정을 수정했어요.", { type: "success" });
     },
     [appendAudit, showToast],
   );
@@ -1837,13 +2191,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const linkedAll = triggers.filter((t) => t.scheduleId === id);
       if (linkedAll.length > 0) {
         const msg = `이 일정에 연결된 자동 생성 규칙이 ${linkedAll.length}건(활성/비활성 포함) 있어 삭제할 수 없습니다. 먼저 규칙을 수정하거나 삭제해 주세요.`;
-        showToast(msg);
+        showToast(msg, { type: "warning" });
         return { ok: false, error: msg };
       }
       const target = schedules.find((s) => s.id === id);
       setSchedules((prev) => prev.filter((s) => s.id !== id));
       appendAudit("입시 일정 삭제", target?.name ?? String(id));
-      showToast("입시 일정을 삭제했어요.");
+      showToast("입시 일정을 삭제했어요.", { type: "success" });
       return { ok: true };
     },
     [triggers, schedules, appendAudit, showToast],
@@ -1852,31 +2206,49 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const updatePolicy = useCallback(
     (next: SystemPolicy) => {
       setPolicy(next);
-      appendAudit("운영 정책 저장", `상한 $${next.costLimitUsd.toFixed(2)} · 월 $${next.monthlyBudgetUsd.toFixed(2)}`);
-      showToast("운영 정책을 저장했어요.");
+      appendAudit(
+        "운영 정책 저장",
+        `상한 $${next.costLimitUsd.toFixed(2)} · 월 $${next.monthlyBudgetUsd.toFixed(2)}`,
+      );
+      showToast("운영 정책을 저장했어요.", { type: "success" });
     },
     [appendAudit, showToast],
   );
+
+  // 역할·소유권 기반 알림 필터링
+  const scopedNotifications = useMemo(() => {
+    if (!currentUser) return [];
+    return notifications.filter((n) => {
+      if (n.audienceRoles && !n.audienceRoles.includes(currentUser.role)) return false;
+      if (currentUser.role === "REQUESTER" && n.targetUserId && n.targetUserId !== currentUser.id) {
+        return false;
+      }
+      return true;
+    });
+  }, [notifications, currentUser]);
 
   const value = useMemo<AppStoreValue>(
     () => ({
       hydrated,
       currentUser,
+      sessionExpired,
+      clearSessionExpired,
       users,
       requests,
       schedules,
       triggers,
       publications,
-      notifications,
+      notifications: scopedNotifications,
       policy,
       audits,
-      toast,
       dismissToast,
       showToast,
       login,
       quickLoginAsRole,
+      changePassword,
       logout,
       createOrUpdateRequest,
+      duplicateRequest,
       deleteRequestsBulk,
       cancelRequest,
       advanceRequestStep,
@@ -1905,21 +2277,24 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [
       hydrated,
       currentUser,
+      sessionExpired,
+      clearSessionExpired,
       users,
       requests,
       schedules,
       triggers,
       publications,
-      notifications,
+      scopedNotifications,
       policy,
       audits,
-      toast,
       dismissToast,
       showToast,
       login,
       quickLoginAsRole,
+      changePassword,
       logout,
       createOrUpdateRequest,
+      duplicateRequest,
       deleteRequestsBulk,
       cancelRequest,
       advanceRequestStep,

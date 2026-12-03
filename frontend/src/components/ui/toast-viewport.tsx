@@ -1,40 +1,27 @@
 "use client";
 
-import { X } from "lucide-react";
-
-import { useAppStore } from "@/lib/mock-store";
+import { Toaster } from "sonner";
 
 /**
- * 하단 페이지네이션·액션 바를 가리지 않도록 우측 상단에 표시되는 알림 토스트
+ * Sonner 기반 스택형 알림 토스트
+ * - 우측 상단 버튼·유저 메뉴 및 우측 하단 ScrollToTop과 충돌하지 않는 bottom-center 배치
+ * - 성공/경고/오류 시맨틱 아이콘, Undo 액션, 호버 시 자동 일시정지 기본 지원
  */
 export function ToastViewport() {
-  const { toast, dismissToast } = useAppStore();
-  if (!toast) return null;
-
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="fixed top-20 right-6 z-50 flex max-w-md items-center gap-3 rounded-xl border border-white/10 bg-[#181B20] px-4 py-3 text-sm text-white shadow-2xl"
-    >
-      <span className="leading-snug">{toast.message}</span>
-      {toast.onUndo && (
-        <button
-          type="button"
-          onClick={toast.onUndo}
-          className="shrink-0 cursor-pointer font-bold text-sky-300 hover:underline"
-        >
-          {toast.undoLabel ?? "되돌리기"}
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={dismissToast}
-        aria-label="알림 닫기"
-        className="ml-0.5 shrink-0 cursor-pointer rounded p-0.5 text-white/65 hover:bg-white/10 hover:text-white"
-      >
-        <X className="h-4 w-4" />
-      </button>
-    </div>
+    <Toaster
+      position="bottom-center"
+      richColors
+      closeButton
+      expand={false}
+      duration={4500}
+      toastOptions={{
+        classNames: {
+          toast:
+            "!rounded-xl !border !border-slate-900/10 !shadow-xl !font-sans !text-[13px]",
+          actionButton: "!bg-[#0F3D75] !text-white !font-semibold !rounded-md",
+        },
+      }}
+    />
   );
 }

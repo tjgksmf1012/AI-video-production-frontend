@@ -10,6 +10,7 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import { useAppStore } from "@/lib/mock-store";
 import {
+  EXCHANGE_RATE_LABEL,
   diffDaysFromTodayKst,
   formatDDay,
   formatDurationTimecode,
@@ -43,7 +44,6 @@ export default function DashboardPage() {
     return { generating, review, rejected, failed, publishPending, published, monthlyCost };
   }, [visibleRequests, requests]);
 
-  // 기준일자 오름차순 정렬 + 오늘(KST) 이후 가장 가까운 일정 강조
   const sortedSchedules = useMemo(() => {
     return [...schedules].sort((a, b) => a.baseDate.localeCompare(b.baseDate));
   }, [schedules]);
@@ -58,10 +58,12 @@ export default function DashboardPage() {
     1,
     counts.generating + counts.review + counts.publishPending + counts.published,
   );
-  const budgetPct = Math.min(
-    100,
-    Math.round((counts.monthlyCost / Math.max(1, policy.monthlyBudgetUsd)) * 100),
+  const budgetPctRaw = Math.round(
+    (counts.monthlyCost / Math.max(1, policy.monthlyBudgetUsd)) * 100,
   );
+  const budgetPct = Math.min(100, budgetPctRaw);
+  const budgetTone =
+    budgetPctRaw >= 100 ? "danger" : budgetPctRaw >= 80 ? "warning" : "normal";
 
   const actionFocus = useMemo(() => {
     if (currentUser?.role === "REVIEWER") {
@@ -110,43 +112,51 @@ export default function DashboardPage() {
         <div className="surface-panel flex flex-col justify-between p-6 lg:col-span-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <div className="text-[13px] font-medium text-[#525965]">
+              <div className="text-[13px] font-medium text-[#4B5563]">
                 {currentUser?.dept} · {currentUser?.name}님
               </div>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#111418] sm:text-[26px]">
+              <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#111827] sm:text-[26px]">
                 {actionFocus.headline}
               </h1>
             </div>
             <Link
               href={actionFocus.href}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C]"
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98]"
             >
               <span>{actionFocus.cta}</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
 
-          {/* Integrated 4-stage metrics with clean light dividers + bottom stage ratio bar */}
-          <div className="mt-6 overflow-hidden rounded-xl border hairline bg-[#F9F9F7]">
+          {/* Level 2 Inset: 4-stage metrics + bottom stage ratio bar */}
+          <div className="surface-inset mt-6 overflow-hidden">
             <div className="grid grid-cols-2 divide-y divide-hairline sm:grid-cols-4 sm:divide-x sm:divide-y-0">
               {[
                 {
                   status: "GENERATING" as const,
+                  label: "만드는 중",
+                  dot: "#0F3D75",
                   count: counts.generating,
                   href: "/requests?status=GENERATING",
                 },
                 {
                   status: "REVIEW_PENDING" as const,
+                  label: "검수 대기",
+                  dot: "#B45309",
                   count: counts.review,
                   href: "/requests?status=REVIEW_PENDING",
                 },
                 {
                   status: "PUBLISH_PENDING" as const,
+                  label: "배포 대기",
+                  dot: "#0D9488",
                   count: counts.publishPending,
                   href: "/requests?status=PUBLISH_PENDING",
                 },
                 {
                   status: "PUBLISHED" as const,
+                  label: "배포 완료",
+                  dot: "#157347",
                   count: counts.published,
                   href: "/requests?status=PUBLISHED",
                 },
@@ -158,17 +168,28 @@ export default function DashboardPage() {
                     idx % 2 === 1 ? "border-l hairline sm:border-l-0" : ""
                   }`}
                 >
-                  <StatusBadge status={m.status} />
+                  <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#4B5563]">
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: m.dot }}
+                    />
+                    {m.label}
+                  </span>
                   <div className="tnum mt-3 flex items-baseline gap-1">
-                    <span className="text-3xl font-bold tracking-tight text-[#111418] group-hover:text-[#0F3D75]">
+                    <span className="text-3xl font-bold tracking-tight text-[#111827] group-hover:text-[#0F3D75]">
                       {m.count}
                     </span>
-                    <span className="text-[13px] text-[#525965]">건</span>
+                    <span className="text-[13px] text-[#6B7280]">건</span>
                   </div>
                 </Link>
               ))}
             </div>
-            <div className="flex h-1.5 w-full bg-[#ECEBE5]">
+            <div
+              role="img"
+              aria-label={`제작 단계 비율: 만드는 중 ${counts.generating}건, 검수 대기 ${counts.review}건, 배포 대기 ${counts.publishPending}건, 배포 완료 ${counts.published}건`}
+              className="flex h-1.5 w-full bg-[#ECEBE5]"
+            >
               <div
                 style={{ width: `${(counts.generating / totalPipeline) * 100}%` }}
                 className="bg-[#0F3D75]"
@@ -188,24 +209,51 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Admin monthly budget footer */}
+          {/* Admin monthly budget footer — KRW First + 80%/100% Warning */}
           {currentUser?.role === "ADMIN" && (
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t hairline pt-4 text-[13px] text-[#525965]">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t hairline pt-4 text-[13px] text-[#4B5563]">
               <div className="flex items-center gap-1.5">
-                <span className="font-medium">월간 AI 비용</span>
-                <InfoTip text="이번 달 누적 AI 생성 비용입니다. 설정 화면에서 요청당 상한과 월 예산을 조정할 수 있습니다." />
+                <span className="font-semibold">월간 AI 비용</span>
+                <InfoTip
+                  text={`이번 달 누적 AI 생성 비용입니다. (${EXCHANGE_RATE_LABEL}) 월 예산 80% 도달 시 주의, 100% 초과 시 경고 표시됩니다.`}
+                />
+                {budgetTone === "warning" && (
+                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200">
+                    예산 주의
+                  </span>
+                )}
+                {budgetTone === "danger" && (
+                  <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-bold text-[#C81E1E] ring-1 ring-red-200">
+                    예산 초과
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#ECEBE5]">
+                <div
+                  role="progressbar"
+                  aria-label="월간 AI 예산 사용률"
+                  aria-valuenow={budgetPctRaw}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-1.5 w-28 overflow-hidden rounded-full bg-[#ECEBE5]"
+                >
                   <div
-                    className="h-full rounded-full bg-[#0F3D75]"
+                    className={`h-full rounded-full ${
+                      budgetTone === "danger"
+                        ? "bg-[#C81E1E]"
+                        : budgetTone === "warning"
+                          ? "bg-[#D97706]"
+                          : "bg-[#0F3D75]"
+                    }`}
                     style={{ width: `${budgetPct}%` }}
                   />
                 </div>
                 <span className="tnum whitespace-nowrap">
-                  <strong className="text-[#111418]">{formatUsd(counts.monthlyCost)}</strong> /{" "}
-                  {formatUsd(policy.monthlyBudgetUsd)} ({budgetPct}% ·{" "}
-                  {formatKrwApprox(counts.monthlyCost)})
+                  <strong className="text-[#111827]">{formatKrwApprox(counts.monthlyCost)}</strong>
+                  <span className="ml-1.5 text-xs text-[#6B7280]">
+                    ({formatUsd(counts.monthlyCost)} / {formatUsd(policy.monthlyBudgetUsd)} ·{" "}
+                    {budgetPctRaw}%)
+                  </span>
                 </span>
               </div>
             </div>
@@ -215,7 +263,7 @@ export default function DashboardPage() {
         {/* Right 5 cols: 2027 Admission Timeline Rail */}
         <div className="surface-panel flex flex-col justify-between p-6 lg:col-span-5">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-base font-bold text-[#111418]">
+            <div className="flex items-center gap-2 text-base font-bold text-[#111827]">
               <Calendar className="h-4 w-4 text-[#0F3D75]" />
               <span>2027 입시 일정</span>
               <InfoTip
@@ -246,28 +294,26 @@ export default function DashboardPage() {
                     isNext
                       ? "border border-[#0F3D75]/20 bg-[#0F3D75]/[0.05]"
                       : isPast
-                        ? "border hairline bg-[#FAF9F7] opacity-60"
-                        : "border hairline bg-[#FAF9F7]"
+                        ? "surface-inset opacity-60"
+                        : "surface-inset"
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <span
                       className={`tnum shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-bold ${
-                        isNext
-                          ? "bg-[#0F3D75] text-white"
-                          : "bg-[#ECEBE5] text-[#525965]"
+                        isNext ? "bg-[#0F3D75] text-white" : "bg-[#ECEBE5] text-[#4B5563]"
                       }`}
                     >
                       {formatDDay(sc.baseDate)}
                     </span>
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-[#111418]">
+                      <div className="truncate text-sm font-semibold text-[#111827]">
                         {sc.name}
                       </div>
-                      <div className="tnum text-xs text-[#525965]">자동 규칙 {linked}건</div>
+                      <div className="tnum text-xs text-[#6B7280]">자동 규칙 {linked}건</div>
                     </div>
                   </div>
-                  <span className="tnum shrink-0 whitespace-nowrap text-[13px] font-medium text-[#525965]">
+                  <span className="tnum shrink-0 whitespace-nowrap text-[13px] font-medium text-[#6B7280]">
                     {sc.baseDate.slice(5)}
                   </span>
                 </li>
@@ -281,10 +327,10 @@ export default function DashboardPage() {
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-baseline gap-3">
-            <h2 className="text-lg font-bold tracking-tight text-[#111418]">최근 영상</h2>
+            <h2 className="text-lg font-bold tracking-tight text-[#111827]">최근 영상</h2>
             <Link
               href="/requests"
-              className="text-[13px] font-semibold text-[#525965] hover:text-[#0F3D75]"
+              className="text-[13px] font-semibold text-[#4B5563] hover:text-[#0F3D75]"
             >
               전체 보기 →
             </Link>
@@ -294,8 +340,8 @@ export default function DashboardPage() {
               type="button"
               onClick={() => setViewMode("grid")}
               aria-label="썸네일 보기"
-              className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 font-semibold ${
-                viewMode === "grid" ? "bg-white text-[#111418] shadow-xs" : "text-[#525965]"
+              className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 font-semibold transition ${
+                viewMode === "grid" ? "bg-white text-[#111827] shadow-xs" : "text-[#4B5563]"
               }`}
             >
               <LayoutGrid className="h-4 w-4" />
@@ -305,8 +351,8 @@ export default function DashboardPage() {
               type="button"
               onClick={() => setViewMode("list")}
               aria-label="목록 보기"
-              className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 font-semibold ${
-                viewMode === "list" ? "bg-white text-[#111418] shadow-xs" : "text-[#525965]"
+              className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 font-semibold transition ${
+                viewMode === "list" ? "bg-white text-[#111827] shadow-xs" : "text-[#4B5563]"
               }`}
             >
               <List className="h-4 w-4" />
@@ -317,7 +363,7 @@ export default function DashboardPage() {
 
         {recentEight.length === 0 ? (
           <div className="surface-panel flex flex-col items-center justify-center gap-3 py-16 text-center">
-            <div className="text-base font-semibold text-[#525965]">아직 등록된 요청이 없어요</div>
+            <div className="text-base font-semibold text-[#4B5563]">아직 등록된 요청이 없어요</div>
             {currentUser?.role !== "REVIEWER" && (
               <Link
                 href="/requests/new"
@@ -339,17 +385,19 @@ export default function DashboardPage() {
                 <VideoThumbnail
                   seed={r.id}
                   baseColor={r.thumbColor}
+                  imageUrl={r.thumbImageUrl}
                   durationSec={r.durationSec}
                   version={r.currentVersion}
                   dept={r.dept}
+                  titlePreview={r.title}
                 />
                 <div className="flex flex-1 flex-col justify-between gap-3 p-4">
-                  <h3 className="line-clamp-2 text-[15px] leading-snug font-bold text-[#111418] group-hover:text-[#0F3D75]">
+                  <h3 className="line-clamp-2 text-[15px] leading-snug font-bold text-[#111827] group-hover:text-[#0F3D75]">
                     {r.title}
                   </h3>
-                  <div className="flex items-center justify-between border-t hairline pt-3">
+                  <div className="flex items-center justify-between gap-2 border-t hairline pt-3">
                     <StatusBadge status={r.status} />
-                    <span className="tnum whitespace-nowrap text-xs text-[#525965]">
+                    <span className="tnum whitespace-nowrap text-xs text-[#6B7280]">
                       {r.updatedAt}
                     </span>
                   </div>
@@ -363,27 +411,30 @@ export default function DashboardPage() {
               <Link
                 key={r.id}
                 href={getSmartRequestRoute(r, currentUser?.role)}
-                className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition hover:bg-[#FAF9F7]"
+                className="group flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition hover:bg-[#F8F8F5]"
               >
                 <div className="flex min-w-0 items-center gap-4">
-                  <div className="w-24 shrink-0 overflow-hidden rounded-md">
+                  <div className="w-24 shrink-0 overflow-hidden rounded-lg">
                     <VideoThumbnail
                       seed={r.id}
                       baseColor={r.thumbColor}
+                      imageUrl={r.thumbImageUrl}
                       durationSec={r.durationSec}
                       compact
                     />
                   </div>
                   <div className="min-w-0">
-                    <div className="truncate text-[15px] font-bold text-[#111418]">{r.title}</div>
-                    <div className="tnum mt-0.5 text-[13px] text-[#525965]">
+                    <div className="truncate text-[15px] font-bold text-[#111827] group-hover:text-[#0F3D75]">
+                      {r.title}
+                    </div>
+                    <div className="tnum mt-0.5 text-[13px] text-[#6B7280]">
                       {r.dept} · {formatDurationTimecode(r.durationSec)} · v{r.currentVersion}
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-5">
                   <StatusBadge status={r.status} />
-                  <span className="tnum whitespace-nowrap text-[13px] text-[#525965]">
+                  <span className="tnum whitespace-nowrap text-[13px] text-[#6B7280]">
                     {r.updatedAt}
                   </span>
                 </div>
