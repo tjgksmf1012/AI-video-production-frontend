@@ -52,10 +52,18 @@ function RequestsPageInner() {
 
   const activeTab =
     searchParams.get("tab") === "triggers" && currentUser?.role === "ADMIN" ? "triggers" : "list";
-  const statusFilter = (searchParams.get("status") as RequestStatus | "ALL") || "ALL";
-  const deptFilter = searchParams.get("dept") || "ALL";
+  const rawStatus = searchParams.get("status");
+  const statusFilter: RequestStatus | "ALL" =
+    rawStatus && (ALL_STATUSES as string[]).includes(rawStatus)
+      ? (rawStatus as RequestStatus)
+      : "ALL";
+  const rawDept = searchParams.get("dept");
+  const deptFilter =
+    rawDept && (CNSU_DEPARTMENTS as readonly string[]).includes(rawDept) ? rawDept : "ALL";
   const urlQuery = searchParams.get("q") || "";
-  const sortBy = (searchParams.get("sort") as "latest" | "date" | "cost") || "latest";
+  const rawSort = searchParams.get("sort");
+  const sortBy: "latest" | "date" | "cost" =
+    rawSort === "date" || rawSort === "cost" ? rawSort : "latest";
   const pageSize = ([10, 20, 50].includes(Number(searchParams.get("size")))
     ? Number(searchParams.get("size"))
     : 10) as 10 | 20 | 50;

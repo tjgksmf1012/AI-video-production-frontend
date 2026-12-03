@@ -7,6 +7,7 @@ import { useCallback, useMemo, useState } from "react";
 import { StatusBadge } from "@/components/requests/status-badge";
 import { Modal } from "@/components/ui/modal";
 import { useAppStore } from "@/lib/mock-store";
+import { canNavigateTo } from "@/lib/utils/nav-guard";
 import type { ContentRequestItem, UserRole } from "@/types/domain";
 
 export function getSmartRequestRoute(req: ContentRequestItem, role?: UserRole): string {
@@ -120,13 +121,21 @@ export function CommandPalette({
   const navigate = useCallback(
     (href: string) => {
       handleClose();
+      if (!canNavigateTo(href)) return;
       router.push(href);
     },
     [handleClose, router],
   );
 
   return (
-    <Modal open={open} onClose={handleClose} title="통합 검색" maxWidthClass="max-w-xl" hideHeader>
+    <Modal
+      open={open}
+      onClose={handleClose}
+      title="통합 검색"
+      maxWidthClass="max-w-xl"
+      hideHeader
+      returnFocusSelector="#cmd-trigger"
+    >
       <div
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {

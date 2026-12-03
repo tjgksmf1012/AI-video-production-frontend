@@ -2,7 +2,7 @@
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils/cn";
 
@@ -15,6 +15,7 @@ interface ModalProps {
   maxWidthClass?: string;
   hideHeader?: boolean;
   preventClose?: boolean;
+  returnFocusSelector?: string;
 }
 
 const INPUT_FOCUS_SELECTOR =
@@ -23,7 +24,7 @@ const INPUT_FOCUS_SELECTOR =
 /**
  * Radix Dialog 기반 KWCAG 2.2 준수 공용 모달
  * - 타이핑 중 리렌더링 시 포커스 탈취 0건
- * - 배경 스크롤 자동 잠금, max-h-[90vh] 내부 스크롤, 포커스 트랩, ESC 닫기
+ * - 배경 스크롤 자동 잠금, max-h-[90vh] 내부 스크롤, 포커스 트랩, ESC 닫기 및 직전 요소 초점 복귀
  */
 export function Modal({
   open,
@@ -34,8 +35,45 @@ export function Modal({
   maxWidthClass = "max-w-md",
   hideHeader = false,
   preventClose = false,
+  returnFocusSelector,
 }: ModalProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open) {
+      wasOpenRef.current = true;
+      return;
+    }
+    if (!wasOpenRef.current) return;
+    wasOpenRef.current = false;
+
+    const savedOpener = openerRef.current;
+    openerRef.current = null;
+
+    const raf = window.requestAnimationFrame(() => {
+      // 다른 모달·확인 다이얼로그가 연이어 열린 경우 초점을 빼앗지 않음
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement) return;
+
+      if (
+        savedOpener &&
+        savedOpener.isConnected &&
+        savedOpener !== document.body &&
+        savedOpener !== document.documentElement
+      ) {
+        savedOpener.focus();
+        return;
+      }
+      if (returnFocusSelector) {
+        const fallback = document.querySelector<HTMLElement>(returnFocusSelector);
+        fallback?.focus();
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, returnFocusSelector]);
 
   return (
     <DialogPrimitive.Root
@@ -50,11 +88,28 @@ export function Modal({
         <DialogPrimitive.Overlay className="radix-overlay fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]" />
         <DialogPrimitive.Content
           onOpenAutoFocus={(e) => {
+            if (document.activeElement instanceof HTMLElement) {
+              openerRef.current = document.activeElement;
+            }
             // 닫기(X) 버튼 대신 본문 내 첫 입력 필드나 주요 컨트롤로 초점 이동
             const firstInBody = bodyRef.current?.querySelector<HTMLElement>(INPUT_FOCUS_SELECTOR);
             if (firstInBody) {
               e.preventDefault();
               firstInBody.focus();
+            }
+          }}
+          onCloseAutoFocus={(e) => {
+            const target =
+              openerRef.current &&
+              openerRef.current.isConnected &&
+              openerRef.current !== document.body
+                ? openerRef.current
+                : returnFocusSelector
+                  ? document.querySelector<HTMLElement>(returnFocusSelector)
+                  : null;
+            if (target) {
+              e.preventDefault();
+              target.focus();
             }
           }}
           onInteractOutside={(e) => {

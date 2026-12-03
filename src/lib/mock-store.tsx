@@ -1294,8 +1294,29 @@ function loadPersistedState(): PersistedState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
     if (!Array.isArray(parsed.users) || !Array.isArray(parsed.requests)) return null;
+
+    // 단독 시연 모드 영속 상태에 활성 관리자가 0명이 된 경우 기본 관리자(id=1 / admin@cnsu.ac.kr)를 자동 복구
+    let restoredUsers = parsed.users;
+    const hasActiveAdmin = restoredUsers.some(
+      (u) => u.role === "ADMIN" && u.status === "ACTIVE",
+    );
+    if (!hasActiveAdmin) {
+      const defaultAdminIdx = restoredUsers.findIndex(
+        (u) => u.id === 1 || u.email.toLowerCase() === "admin@cnsu.ac.kr",
+      );
+      if (defaultAdminIdx >= 0) {
+        restoredUsers = restoredUsers.map((u, idx) =>
+          idx === defaultAdminIdx
+            ? { ...u, role: "ADMIN", status: "ACTIVE", failedLoginCount: 0 }
+            : u,
+        );
+      } else {
+        restoredUsers = [INITIAL_USERS[0], ...restoredUsers];
+      }
+    }
+
     return {
-      users: parsed.users,
+      users: restoredUsers,
       passwordHashes: parsed.passwordHashes ?? INITIAL_PASSWORD_HASHES,
       requests: parsed.requests,
       schedules: parsed.schedules ?? INITIAL_SCHEDULES,

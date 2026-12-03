@@ -28,6 +28,7 @@ import { Select } from "@/components/ui/select";
 import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { copyToClipboard } from "@/lib/utils/clipboard";
+import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
 import {
   formatDurationTimecode,
   formatKrwApprox,
@@ -294,7 +295,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [totalSec, togglePlay]);
 
-  // 미저장 자막 보호: 브라우저 닫기/새로고침 + 전역 GNB 링크 클릭 가로채기
+  // 미저장 자막 보호: 브라우저 닫기/새로고침 + 전역 GNB 링크 클릭 + Ctrl+K/알림 프로그래밍 이동 가로채기
   useEffect(() => {
     if (!cuesDirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -316,11 +317,26 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       e.stopPropagation();
       setPendingAction({ type: "navigate", href: rawHref });
     };
+    const onBeforeNavigate = (e: Event) => {
+      const targetHref = (e as CustomEvent<{ href?: string }>).detail?.href;
+      if (
+        !targetHref ||
+        !targetHref.startsWith("/") ||
+        targetHref.startsWith("//") ||
+        targetHref === pathname
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setPendingAction({ type: "navigate", href: targetHref });
+    };
     window.addEventListener("beforeunload", onBeforeUnload);
     document.addEventListener("click", onDocClick, true);
+    window.addEventListener(BEFORE_NAVIGATE_EVENT, onBeforeNavigate);
     return () => {
       window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("click", onDocClick, true);
+      window.removeEventListener(BEFORE_NAVIGATE_EVENT, onBeforeNavigate);
     };
   }, [cuesDirty, pathname]);
 

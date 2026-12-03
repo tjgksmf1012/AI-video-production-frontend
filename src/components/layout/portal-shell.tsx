@@ -23,6 +23,7 @@ import { ToastViewport } from "@/components/ui/toast-viewport";
 import { IS_DEMO_MODE, PORTAL_META } from "@/lib/config";
 import { useAppStore } from "@/lib/mock-store";
 import { cn } from "@/lib/utils/cn";
+import { canNavigateTo } from "@/lib/utils/nav-guard";
 import { ROLE_LABEL, type UserRole } from "@/types/domain";
 
 function getPageTitleForPath(pathname: string): string {
@@ -354,6 +355,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
             {/* Right Utilities */}
             <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               <button
+                id="cmd-trigger"
                 type="button"
                 onClick={() => setCmdOpen(true)}
                 aria-label="통합 검색 열기 (Ctrl+K)"
@@ -509,6 +511,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                               markNotificationRead(n.id);
                               setNotifOpen(false);
                               const reqMatch = /^\/requests\/(\d+)(\/|$)/.exec(n.targetUrl);
+                              let dest = n.targetUrl;
                               if (reqMatch) {
                                 const targetId = Number(reqMatch[1]);
                                 const targetReq = requests.find((r) => r.id === targetId);
@@ -516,13 +519,13 @@ export function PortalShell({ children }: { children: ReactNode }) {
                                   showToast("삭제되었거나 찾을 수 없는 요청입니다.", {
                                     type: "warning",
                                   });
-                                  router.push("/requests");
-                                  return;
+                                  dest = "/requests";
+                                } else {
+                                  dest = getSmartRequestRoute(targetReq, currentUser.role);
                                 }
-                                router.push(getSmartRequestRoute(targetReq, currentUser.role));
-                                return;
                               }
-                              router.push(n.targetUrl);
+                              if (!canNavigateTo(dest)) return;
+                              router.push(dest);
                             }}
                             className={cn(
                               "block w-full cursor-pointer px-4 py-3 text-left transition hover:bg-[#F8FAFC]",

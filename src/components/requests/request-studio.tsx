@@ -35,6 +35,7 @@ import {
   formatUsd,
   getTodayKstStr,
 } from "@/lib/utils/date";
+import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
 import {
   ASPECT_RATIOS,
   BGM_PRESETS,
@@ -129,6 +130,12 @@ const CLARIFY_QUESTIONS = [
 
 const PHOTO_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#4A3F35"];
 
+const DEFAULT_MOCK_QA_SELECTED: Record<string, string[]> = {
+  q1: ["등록금 0원 (전액장학금)"],
+  q2: ["신뢰감 있는 공식 안내"],
+  q3: ["입학처 홈페이지 확인"],
+};
+
 function defaultPublishDate(): string {
   return addDays(getTodayKstStr(), 7);
 }
@@ -197,6 +204,7 @@ export function RequestStudio({
   const [activePresetIdx, setActivePresetIdx] = useState<number | null>(null);
   const [pendingPresetIdx, setPendingPresetIdx] = useState<number | null>(null);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [pendingLeaveHref, setPendingLeaveHref] = useState("/requests");
   const [photoLibraryOpen, setPhotoLibraryOpen] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [playingVoice, setPlayingVoice] = useState(false);
@@ -245,14 +253,7 @@ export function RequestStudio({
     () => existing?.documents?.flatMap((d) => d.facts.slice(0, 2)) ?? [],
   );
   const [qaSelected, setQaSelected] = useState<Record<string, string[]>>(
-    (): Record<string, string[]> =>
-      isMockMode
-        ? {
-            q1: ["등록금 0원 (전액장학금)"],
-            q2: ["신뢰감 있는 공식 안내"],
-            q3: ["입학처 홈페이지 확인"],
-          }
-        : {},
+    (): Record<string, string[]> => (isMockMode ? { ...DEFAULT_MOCK_QA_SELECTED } : {}),
   );
 
   // Step 3 proposals state (실서버 모드에서는 하드코딩 없이 /requests/{id}/proposals 응답 사용)
@@ -275,6 +276,8 @@ export function RequestStudio({
   const photoInputRef = useRef<HTMLInputElement>(null);
   const objectUrlsRef = useRef<string[]>([]);
   const duplicateAppliedRef = useRef(false);
+  const savingDraftRef = useRef(false);
+  const submittingRef = useRef(false);
 
   // /requests/new?duplicate={id} 직접 URL 진입 시 기존 요청 내용 사전 채움
   useEffect(() => {
@@ -342,6 +345,19 @@ export function RequestStudio({
         if (!parsed || typeof parsed.title !== "string") return;
 
         if (existing) {
+          const initialSelectedPropId =
+            existing.selectedProposalId ?? existing.proposals?.[0]?.id ?? "prop-a";
+          const initialWatermark = policy.enforceAiWatermark ? true : existing.showAiWatermark;
+          const initialFacts = existing.documents.flatMap((d) => d.facts.slice(0, 2));
+          const initialQa = isMockMode ? DEFAULT_MOCK_QA_SELECTED : {};
+          const normalizePhotos = (list: RequestPhoto[]) =>
+            list.map((p) => ({
+              id: p.id,
+              name: p.name,
+              role: p.role,
+              imageUrl: p.imageUrl ?? "",
+            }));
+
           const differsFromExisting =
             parsed.title !== existing.title ||
             parsed.dept !== existing.dept ||
@@ -356,8 +372,21 @@ export function RequestStudio({
             (parsed.subtitleStyle && parsed.subtitleStyle !== existing.subtitleStyle) ||
             (parsed.desiredPublishDate &&
               parsed.desiredPublishDate !== existing.desiredPublishDate) ||
-            (parsed.selectedPropId &&
-              parsed.selectedPropId !== (existing.selectedProposalId ?? "")) ||
+            (typeof parsed.showAiWatermark === "boolean" &&
+              parsed.showAiWatermark !== initialWatermark) ||
+            (Array.isArray(parsed.documents) &&
+              JSON.stringify(parsed.documents) !== JSON.stringify(existing.documents)) ||
+            (Array.isArray(parsed.photos) &&
+              JSON.stringify(normalizePhotos(parsed.photos)) !==
+                JSON.stringify(normalizePhotos(existing.photos))) ||
+            (typeof parsed.skippedLocalPhotoCount === "number" &&
+              parsed.skippedLocalPhotoCount > 0) ||
+            (Array.isArray(parsed.selectedFacts) &&
+              JSON.stringify(parsed.selectedFacts) !== JSON.stringify(initialFacts)) ||
+            (parsed.qaSelected &&
+              typeof parsed.qaSelected === "object" &&
+              JSON.stringify(parsed.qaSelected) !== JSON.stringify(initialQa)) ||
+            (parsed.selectedPropId && parsed.selectedPropId !== initialSelectedPropId) ||
             (Array.isArray(parsed.proposals) &&
               JSON.stringify(parsed.proposals) !== JSON.stringify(existing.proposals));
           if (differsFromExisting) {
@@ -379,7 +408,7 @@ export function RequestStudio({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [existing, autoDraftKey]);
+  }, [existing, autoDraftKey, isMockMode, policy.enforceAiWatermark]);
 
   // 작성 중 자동 임시저장 (3초 유휴 시 자동 저장)
   useEffect(() => {
@@ -471,21 +500,31 @@ export function RequestStudio({
     step,
   ]);
 
-  // 브라우저 탭 닫기 이탈 방지 + 언마운트 시 ObjectURL & 음성 정리
+  // 브라우저 탭 닫기 이탈 방지 + Ctrl+K 프로그래밍 이동 보호 + 언마운트 시 ObjectURL & 음성 정리
   useEffect(() => {
     const urlsRef = objectUrlsRef;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (!dirty || submitting) return;
       e.preventDefault();
     };
+    const onBeforeNavigate = (e: Event) => {
+      if (!dirty || submitting || savingDraft) return;
+      const targetHref = (e as CustomEvent<{ href?: string }>).detail?.href;
+      if (!targetHref || !targetHref.startsWith("/") || targetHref.startsWith("//")) return;
+      e.preventDefault();
+      setPendingLeaveHref(targetHref);
+      setLeaveConfirmOpen(true);
+    };
     window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener(BEFORE_NAVIGATE_EVENT, onBeforeNavigate);
     return () => {
       window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener(BEFORE_NAVIGATE_EVENT, onBeforeNavigate);
       stopVoicePreview();
       urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
       urlsRef.current = [];
     };
-  }, [dirty, submitting]);
+  }, [dirty, submitting, savingDraft]);
 
   const hasAccess =
     currentUser &&
@@ -940,13 +979,15 @@ export function RequestStudio({
   };
 
   const handleSaveDraft = async (redirectTo = "/requests") => {
-    if (savingDraft || submitting) return;
+    if (savingDraftRef.current || submittingRef.current || savingDraft || submitting) return;
     if (!title.trim()) {
       setValidationError("임시저장하려면 영상 제목을 입력해 주세요.");
       setStep(1);
       return;
     }
+    savingDraftRef.current = true;
     setSavingDraft(true);
+    let navigatingAway = false;
     try {
       const res = await createOrUpdateRequest({
         id: draftRequestId,
@@ -977,14 +1018,18 @@ export function RequestStudio({
       clearAutoDraft();
       setDirty(false);
       showToast(step === 3 ? "시안 선택 상태로 저장했어요." : "임시저장했어요.", { type: "success" });
+      navigatingAway = true;
       router.push(redirectTo);
     } finally {
-      setSavingDraft(false);
+      if (!navigatingAway) {
+        savingDraftRef.current = false;
+        setSavingDraft(false);
+      }
     }
   };
 
   const handleFinalSubmit = async () => {
-    if (submitting || savingDraft) return;
+    if (submittingRef.current || savingDraftRef.current || submitting || savingDraft) return;
     if (!validateStep1()) return;
     if (!activeProposal) {
       setValidationError("먼저 3단계 시안을 생성하고 선택해 주세요.");
@@ -1003,7 +1048,9 @@ export function RequestStudio({
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
+    let navigatingAway = false;
     try {
       if (!isMockMode && draftRequestId) {
         await saveProposalEdits(
@@ -1047,14 +1094,19 @@ export function RequestStudio({
       clearAutoDraft();
       setDirty(false);
       showToast(`Gemini Omni 5초×${cutCount}컷 병렬 제작을 시작했어요.`, { type: "success" });
+      navigatingAway = true;
       router.push(`/requests/${res.item.id}/progress`);
     } finally {
-      setSubmitting(false);
+      if (!navigatingAway) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     }
   };
 
   const handleLeave = () => {
     if (dirty && !submitting) {
+      setPendingLeaveHref("/requests");
       setLeaveConfirmOpen(true);
       return;
     }
@@ -2292,11 +2344,19 @@ export function RequestStudio({
                     role="radio"
                     aria-checked={selected}
                     tabIndex={0}
-                    onClick={() => setSelectedPropId(pr.id)}
+                    onClick={() => {
+                      if (pr.id !== selectedPropId) {
+                        setSelectedPropId(pr.id);
+                        if (!dirty) setDirty(true);
+                      }
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        setSelectedPropId(pr.id);
+                        if (pr.id !== selectedPropId) {
+                          setSelectedPropId(pr.id);
+                          if (!dirty) setDirty(true);
+                        }
                       }
                     }}
                     className={`surface-panel cursor-pointer space-y-3.5 p-5 transition ${
@@ -2771,13 +2831,13 @@ export function RequestStudio({
         cancelLabel="계속 작성"
         onConfirm={() => {
           setLeaveConfirmOpen(false);
-          handleSaveDraft("/requests");
+          handleSaveDraft(pendingLeaveHref);
         }}
         onSecondary={() => {
           setLeaveConfirmOpen(false);
           clearAutoDraft();
           setDirty(false);
-          router.push("/requests");
+          router.push(pendingLeaveHref);
         }}
       />
 
