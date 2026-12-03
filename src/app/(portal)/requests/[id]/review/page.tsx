@@ -33,11 +33,16 @@ import {
 import { diffWords } from "@/lib/utils/diff";
 import { downloadVideoAsset } from "@/lib/utils/download";
 import {
+  BGM_PRESETS,
+  calcOmniClipsCostUsd,
+  getCutCountForDuration,
+  OMNI_CUT_SEC,
   REJECT_REASONS,
   TTS_VOICES,
   type ContentRequestItem,
   type RejectReasonCode,
   type SubtitleCue,
+  type VideoResolution,
 } from "@/types/domain";
 
 export default function RequestReviewPage() {
@@ -134,6 +139,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [comment, setComment] = useState("");
   const [reasonCode, setReasonCode] = useState<RejectReasonCode | "">("");
   const [activePanel, setActivePanel] = useState<"none" | "reject" | "regen">("none");
+  const [selectedCutNos, setSelectedCutNos] = useState<number[]>([1]);
 
   // Unsaved subtitle guard dialog
   const [pendingAction, setPendingAction] = useState<
@@ -366,8 +372,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
-  const handleRegen = async (target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE") => {
-    const res = await requestPartialRegen(req.id, target, comment);
+  const handleRegen = async (
+    target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
+    sceneNos?: number[],
+  ) => {
+    const res = await requestPartialRegen(req.id, target, comment, sceneNos);
     if (!res.ok) return;
     setActivePanel("none");
     router.push(`/requests/${req.id}/progress`);
@@ -406,14 +415,26 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
-  const videoRegenCost = +(req.durationSec * 0.084).toFixed(2);
+  const resCode: VideoResolution = activeVersionObj?.resolution ?? req.resolution ?? "720p";
+  const aspectCode = req.aspectRatio ?? "16:9";
+  const bgmLabel =
+    BGM_PRESETS.find((b) => b.code === (req.bgmPreset ?? "campus_bright"))?.label ??
+    "밝은 캠퍼스 팝 (통 BGM)";
+  const totalCutCount = activeCues.length || getCutCountForDuration(req.durationSec);
+  const selectedCutsCost = calcOmniClipsCostUsd(selectedCutNos.length * OMNI_CUT_SEC, resCode);
+  const selectedCutsOverBudget = req.totalCostUsd + selectedCutsCost > policy.costLimitUsd;
+  const videoRegenCost = calcOmniClipsCostUsd(req.durationSec, resCode);
   const regenOptions = [
-    { key: "SUBTITLE" as const, label: "자막만 다시 합성", cost: 0 },
-    { key: "TTS" as const, label: "음성 · 자막 재생성", cost: 0.01 },
-    { key: "CLIPS" as const, label: "영상 클립만 재생성", cost: videoRegenCost },
+    { key: "SUBTITLE" as const, label: "자막만 다시 합성 (FFmpeg)", cost: 0 },
+    { key: "TTS" as const, label: "한국어 음성 · 자막 재생성", cost: 0.01 },
+    {
+      key: "CLIPS" as const,
+      label: `전체 ${totalCutCount}개 컷 모두 재생성 (${resCode})`,
+      cost: videoRegenCost,
+    },
     {
       key: "SCRIPT" as const,
-      label: "대본부터 전체 재생성",
+      label: "대본·프롬프트부터 전체 재생성",
       cost: +(videoRegenCost + 0.01).toFixed(2),
     },
   ];
@@ -721,7 +742,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               className="flex w-full cursor-pointer items-center justify-between px-5 py-3.5 font-semibold hover:bg-[#FAF9F7]"
             >
               <span>
-                요청 정보 · {req.dept} {req.requesterName} · {req.durationSec}초
+                요청 정보 · {req.dept} {req.requesterName} · {req.durationSec}초 (5초×
+                {totalCutCount}컷 · {resCode} · {aspectCode})
               </span>
               {infoOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
             </button>
@@ -729,6 +751,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               <div className="space-y-2 border-t hairline px-5 py-4 text-[13px] text-[#4B5563]">
                 <div>
                   <strong className="text-[#111827]">목적:</strong> {req.purpose}
+                </div>
+                <div>
+                  <strong className="text-[#111827]">사양 · 통 BGM:</strong> Omni {resCode} ·{" "}
+                  {aspectCode} · {bgmLabel}
                 </div>
                 <div>
                   <strong className="text-[#111827]">희망 배포일:</strong> {req.desiredPublishDate}
@@ -915,7 +941,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActivePanel((p) => (p === "regen" ? "none" : "regen"))}
+                  onClick={() =>
+                    setActivePanel((p) => {
+                      if (p === "regen") return "none";
+                      setSelectedCutNos([activeCueIdx + 1]);
+                      return "regen";
+                    })
+                  }
                   className={`h-10 cursor-pointer rounded-lg border transition ${
                     activePanel === "regen"
                       ? "border-[#111827] bg-[#111827] text-white"
@@ -956,34 +988,101 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               )}
 
               {activePanel === "regen" && (
-                <div className="space-y-2 rounded-lg border hairline bg-[#FAF9F7] p-3.5 text-[13px]">
+                <div className="space-y-3 rounded-lg border hairline bg-[#FAF9F7] p-3.5 text-[13px]">
                   <div className="tnum flex flex-wrap items-center justify-between gap-1 font-bold">
                     <span>재생성 요소 선택</span>
                     <span className="text-xs text-[#4B5563]">
                       잔여 한도 {formatKrwWithUsd(remainingBudget)}
                     </span>
                   </div>
-                  {regenOptions.map((opt) => {
-                    const overBudget = req.totalCostUsd + opt.cost > policy.costLimitUsd;
-                    return (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        disabled={overBudget}
-                        onClick={() => handleRegen(opt.key)}
-                        className="flex w-full cursor-pointer items-center justify-between rounded-lg bg-white px-3 py-2 font-medium hover:bg-[#111827] hover:text-white disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-[#9CA3AF]"
-                      >
-                        <span>{opt.label}</span>
-                        <span className="tnum font-semibold">
-                          {overBudget
+
+                  {/* Cut-level 5s Selective Regeneration (Gemini Omni 1.2 Flash Advantage) */}
+                  <div className="space-y-2.5 rounded-lg border border-[#0F3D75]/20 bg-white p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[#0F3D75]">
+                        특정 5초 컷만 골라 재생성 (Omni {resCode})
+                      </span>
+                      <InfoTip
+                        align="right"
+                        text="어색한 5초 컷만 골라 다시 생성하고 나머지 정상 컷은 그대로 재조립하여 비용과 시간을 크게 아낍니다."
+                      />
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="재생성할 5초 컷 선택"
+                      className="grid grid-cols-3 gap-1.5"
+                    >
+                      {activeCues.map((c, idx) => {
+                        const cutNo = idx + 1;
+                        const selected = selectedCutNos.includes(cutNo);
+                        return (
+                          <button
+                            key={c.index}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => {
+                              setSelectedCutNos((prev) =>
+                                prev.includes(cutNo)
+                                  ? prev.filter((n) => n !== cutNo)
+                                  : [...prev, cutNo].sort((a, b) => a - b),
+                              );
+                            }}
+                            className={`tnum cursor-pointer rounded-md border px-2 py-1.5 text-xs font-semibold transition ${
+                              selected
+                                ? "border-[#0F3D75] bg-[#0F3D75] text-white"
+                                : "hairline-strong bg-[#FAF9F7] text-[#374151] hover:border-[#0F3D75]/50"
+                            }`}
+                          >
+                            {cutNo}컷 ({c.startSec}~{c.endSec}s)
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={selectedCutNos.length === 0 || selectedCutsOverBudget}
+                      onClick={() => handleRegen("CLIPS", selectedCutNos)}
+                      className="flex h-9 w-full cursor-pointer items-center justify-between rounded-lg bg-[#0F3D75] px-3 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-[#6B7280]"
+                    >
+                      <span>
+                        {selectedCutNos.length === 0
+                          ? "재생성할 컷을 선택하세요"
+                          : `선택한 ${selectedCutNos.length}개 컷만 재생성 (${selectedCutNos.map((n) => `${n}컷`).join("·")})`}
+                      </span>
+                      {selectedCutNos.length > 0 && (
+                        <span className="tnum text-xs">
+                          {selectedCutsOverBudget
                             ? "상한 초과"
-                            : opt.cost === 0
-                              ? "무료"
-                              : `~${formatKrwApprox(opt.cost)} (${formatUsd(opt.cost)})`}
+                            : `~${formatKrwApprox(selectedCutsCost)} (${formatUsd(selectedCutsCost)})`}
                         </span>
-                      </button>
-                    );
-                  })}
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Step-level Regeneration Options */}
+                  <div className="space-y-1.5">
+                    {regenOptions.map((opt) => {
+                      const overBudget = req.totalCostUsd + opt.cost > policy.costLimitUsd;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          disabled={overBudget}
+                          onClick={() => handleRegen(opt.key)}
+                          className="flex w-full cursor-pointer items-center justify-between rounded-lg bg-white px-3 py-2 font-medium hover:bg-[#111827] hover:text-white disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-[#9CA3AF]"
+                        >
+                          <span>{opt.label}</span>
+                          <span className="tnum font-semibold">
+                            {overBudget
+                              ? "상한 초과"
+                              : opt.cost === 0
+                                ? "무료"
+                                : `~${formatKrwApprox(opt.cost)} (${formatUsd(opt.cost)})`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

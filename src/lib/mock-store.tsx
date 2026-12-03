@@ -70,12 +70,18 @@ import {
 import { USE_MOCK_API } from "@/lib/config";
 import { formatKstNow, getNowKstDateTimeLocal } from "@/lib/utils/date";
 import {
+  calcOmniClipsCostUsd,
   CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
+  getCutCountForDuration,
+  OMNI_COMMON_PROMPT_SUFFIX,
+  OMNI_CUT_SEC,
   PIPELINE_STEPS,
   type AdmissionSchedule,
+  type AspectRatioCode,
   type AuditLogItem,
   type AutoTrigger,
+  type BgmPresetCode,
   type ContentRequestItem,
   type NotificationItem,
   type PipelineStep,
@@ -94,6 +100,7 @@ import {
   type UserRole,
   type UserSummary,
   type VideoDurationSec,
+  type VideoResolution,
   type VideoVersion,
 } from "@/types/domain";
 
@@ -105,19 +112,19 @@ export interface ShowToastOptions {
   onUndo?: () => void;
 }
 
-const STORAGE_STATE_KEY = "cnsu_portal_state_v3";
-const STORAGE_AUTH_LOCAL = "cnsu_auth_user_local_v3";
-const STORAGE_AUTH_SESSION = "cnsu_auth_user_session_v3";
+const STORAGE_STATE_KEY = "cnsu_portal_state_v4";
+const STORAGE_AUTH_LOCAL = "cnsu_auth_user_local_v4";
+const STORAGE_AUTH_SESSION = "cnsu_auth_user_session_v4";
 
 const THUMB_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#1F4252"];
 const CAMPUS_IMAGES = CAMPUS_PHOTO_LIBRARY.map((p) => p.imageUrl);
 
 const STEP_KO_NAME: Record<PipelineStep, string> = {
-  SCRIPT: "대본 작성",
-  TTS: "음성 합성",
-  CLIPS: "영상 클립",
-  SUBTITLE: "자막 정렬",
-  COMPOSE: "최종 합성",
+  SCRIPT: "컷 분할 · 영문 프롬프트",
+  TTS: "한국어 음성 합성",
+  CLIPS: "Omni 5초 컷 병렬 생성",
+  SUBTITLE: "한글 자막 정렬",
+  COMPOSE: "FFmpeg · 통 BGM 합성",
 };
 
 /**
@@ -136,15 +143,21 @@ function hashLocalCredential(email: string, password: string): string {
   return `h3_${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
-function makeSteps(activeIdx: number, durationSec: VideoDurationSec = 20, failedAt?: number): StepState[] {
+function makeSteps(
+  activeIdx: number,
+  durationSec: VideoDurationSec = 20,
+  failedAt?: number,
+  resolution: VideoResolution = "720p",
+): StepState[] {
   const keys: PipelineStep[] = ["SCRIPT", "TTS", "CLIPS", "SUBTITLE", "COMPOSE"];
-  const clipCost = +(durationSec * 0.084).toFixed(2);
+  const cutCount = getCutCountForDuration(durationSec);
+  const clipCost = calcOmniClipsCostUsd(durationSec, resolution);
   const previews: Record<PipelineStep, string> = {
-    SCRIPT: `${durationSec}초 기준 장면별 대본 및 화면 구성안 생성 완료`,
-    TTS: `한국어 안내 음성 합성 완료 · 약 ${(durationSec - 0.6).toFixed(1)}초`,
-    CLIPS: "AI 영상 클립 생성 및 대학 스토리지 이관 완료",
-    SUBTITLE: "음성 길이 기반 자막 자동 정렬 완료 (±0.15초)",
-    COMPOSE: "16:9 1080p MP4 · 자막 · AI 표기 워터마크 최종 합성 완료",
+    SCRIPT: `Gemini 3.5 Flash-Lite · 5초 × ${cutCount}컷 한글 대본 및 영문 프롬프트 분할 완료`,
+    TTS: `한국어 안내 내레이션 합성 완료 · 약 ${(durationSec - 0.6).toFixed(1)}초`,
+    CLIPS: `Gemini Omni 1.2 Flash · 5초 × ${cutCount}컷 (${resolution}) 비동기 병렬 생성 완료`,
+    SUBTITLE: "컷별 타임코드 기반 한글 자막 자동 정렬 완료 (±0.15초)",
+    COMPOSE: `FFmpeg 0.3초 디졸브(xfade) · ${durationSec}초 통 BGM · 선명한 한글 자막 합성 완료`,
   };
   return keys.map((step, i) => {
     const ko = STEP_KO_NAME[step];
@@ -153,9 +166,10 @@ function makeSteps(activeIdx: number, durationSec: VideoDurationSec = 20, failed
         step,
         status: "FAILED",
         attempts: 2,
-        costUsd: step === "CLIPS" ? +(clipCost * 0.5).toFixed(2) : 0,
-        log: `${ko} 단계 1회 자동 재시도 후 응답 시간 초과`,
-        error: "외부 영상 엔진 응답이 지연되었습니다. 관리자 재시도가 필요합니다.",
+        costUsd: step === "CLIPS" ? +(clipCost / cutCount).toFixed(2) : 0,
+        log: `${ko} 단계 일부 5초 컷 응답 시간 초과 (1회 자동 재시도 실패)`,
+        error:
+          "Gemini Omni Interactions API 일부 컷 폴링 응답이 지연되었습니다. 실패 단계 재시도 시 미완료 컷만 이어서 생성합니다.",
       };
     }
     if (i < activeIdx) {
@@ -163,8 +177,8 @@ function makeSteps(activeIdx: number, durationSec: VideoDurationSec = 20, failed
         step,
         status: "DONE",
         attempts: 1,
-        costUsd: step === "CLIPS" ? clipCost : step === "SCRIPT" ? 0.003 : 0,
-        durationSec: step === "CLIPS" ? 48 : 4,
+        costUsd: step === "CLIPS" ? clipCost : step === "SCRIPT" ? 0.005 : 0,
+        durationSec: step === "CLIPS" ? 32 : 4,
         log: `${ko} 완료`,
         previewText: previews[step],
       };
@@ -176,7 +190,10 @@ function makeSteps(activeIdx: number, durationSec: VideoDurationSec = 20, failed
         attempts: 1,
         costUsd: 0,
         log: `${ko} 진행 중…`,
-        previewText: step === "CLIPS" ? "장면 렌더링 진행 중 · 약 35초 남음" : undefined,
+        previewText:
+          step === "CLIPS"
+            ? `5초 × ${cutCount}컷 병렬 렌더링 폴링 중 (interaction_id 추적)`
+            : undefined,
       };
     }
     return { step, status: "PENDING", attempts: 0, costUsd: 0, log: "대기 중" };
@@ -205,9 +222,15 @@ function splitManualScript(scriptText: string, count: number): string[] {
   ).filter(Boolean);
 }
 
+function formatCutRange(idx: number): string {
+  const start = String(idx * OMNI_CUT_SEC).padStart(2, "0");
+  const end = String((idx + 1) * OMNI_CUT_SEC).padStart(2, "0");
+  return `00:${start}~00:${end}`;
+}
+
 /**
- * 1단계 입력(제목·학과·목적·직접 대본) + 2단계 추출 정보·AI 질문 답변(다중 강점 포함)을
- * 실제 3단계 3가지 시안에 반영해 생성합니다.
+ * Gemini 3.5 Flash-Lite 기획 분할 결과를 시뮬레이션 (단독 시연 모드 전용):
+ * 영상 총 길이(15s→3컷, 20s→4컷, 30s→6컷)에 맞춰 정확히 5초 단위 N컷(한글 대본 + 영문 Omni 프롬프트)을 생성합니다.
  */
 export function buildSmartProposals(params: {
   title: string;
@@ -222,133 +245,156 @@ export function buildSmartProposals(params: {
   const safeTitle = params.title.trim() || "입시 홍보영상";
   const dept = params.dept?.trim() || "충남도립대학교";
   const purpose = params.purpose.trim();
+  const durationSec: VideoDurationSec = params.durationSec ?? 20;
+  const cutCount = getCutCountForDuration(durationSec);
   const facts = params.selectedFacts?.filter(Boolean) ?? [];
   const q1 = params.qaSelected?.q1 ?? [];
   const q2 = params.qaSelected?.q2 ?? [];
   const q3 = params.qaSelected?.q3 ?? [];
 
   const highlightPrimary =
-    q1.length > 0 ? q1.slice(0, 2).join(" · ") : facts[0] || "전국 최초 전액장학금과 실무 중심 교육";
-  const factLine =
-    facts.length > 0 ? facts.slice(0, 2).join(" · ") : purpose || `${dept} 핵심 입학 혜택`;
+    q1.length > 0 ? q1[0] : facts[0]?.slice(0, 14) || "전액장학금 혜택";
+  const shortFact =
+    (facts[0] || purpose || `${dept} 핵심 혜택`).slice(0, 13).trim();
   const ctaLine =
     q3[0] === "입시설명회 신청"
-      ? "지금 충남도립대학교 입시설명회를 신청하고 캠퍼스를 직접 만나보세요."
+      ? "지금 입시설명회를 신청해 보세요."
       : q3[0] === "수시 원서접수 일정 강조"
-        ? "2027학년도 수시 원서접수 일정을 놓치지 말고 지금 지원하세요."
-        : "2027학년도 신입생 모집, 충남도립대학교 입학처 홈페이지에서 확인하세요.";
+        ? "2027 수시 원서접수, 지금 지원하세요."
+        : "2027 모집요강, 입학처에서 확인하세요.";
 
-  const titleEnding = safeTitle.endsWith("안내") ? `${safeTitle}입니다.` : `${safeTitle} 안내입니다.`;
+  const shortTitle = safeTitle.slice(0, 13).trim();
 
   const manualParts =
     params.scriptMode === "MANUAL" && params.scriptText?.trim()
-      ? splitManualScript(params.scriptText, 3)
+      ? splitManualScript(params.scriptText, cutCount)
       : [];
 
   const toneTag = q2[0] ? ` (${q2[0]})` : "";
+
+  // 5초 1컷당 자연스러운 한국어 TTS 발화량(약 23~27자, 5.2자/초 기준 약 4.8초)으로 구성
+  const baseCutBlueprints = [
+    {
+      labelA: `${dept} 드론 오프닝`,
+      labelB: "핵심 혜택 시선 집중",
+      labelC: "칠갑산 아침 캠퍼스",
+      bg: "#1B365D",
+      img: "/samples/campus/campus-autumn.jpg",
+      koA: `충남이 세운 공립대, ${dept} 안내입니다.`,
+      koB: `${highlightPrimary}, ${dept}에서 시작!`,
+      koC: `칠갑산 캠퍼스 ${dept}의 스무 살.`,
+      en: `A slow ascending aerial drone shot at sunrise over a modern Korean university campus with red brick and glass buildings and distant green mountains. ${OMNI_COMMON_PROMPT_SUFFIX}`,
+    },
+    {
+      labelA: "전액장학금 · 핵심 강점",
+      labelB: "전공 강의 · 멘토링",
+      labelC: "캠퍼스 산책로 등교",
+      bg: "#264653",
+      img: "/samples/campus/lecture-hall.jpg",
+      koA: `${highlightPrimary}, 학비 걱정 없이 배워요.`,
+      koB: "교수진 밀착 멘토링으로 탄탄히 성장해요.",
+      koC: "전액장학금 혜택 속에 등교하는 아침.",
+      en: `Inside a bright modern Korean university lecture hall, a professor gestures warmly while students take notes on laptops; smooth forward gimbal glide. ${OMNI_COMMON_PROMPT_SUFFIX}`,
+    },
+    {
+      labelA: "첨단 실습 환경",
+      labelB: "현장 실무 프로젝트",
+      labelC: "도서관 · 자기주도 성장",
+      bg: "#1E4337",
+      img: "/samples/campus/ai-lab.jpg",
+      koA: `${shortFact}, 최신 실습실에서 키워요.`,
+      koB: `${shortFact}, 현장 장비로 직접 배워요.`,
+      koC: "도서관과 실습실에서 쌓아가는 내일.",
+      en: `Medium close-up shot in a high-tech Korean university laboratory of students collaboratively operating modern equipment with focused expressions. ${OMNI_COMMON_PROMPT_SUFFIX}`,
+    },
+    {
+      labelA: "신축 기숙사 · 복지",
+      labelB: "취업 · 공직 합격 로드맵",
+      labelC: "동기들과 팀 프로젝트",
+      bg: "#2B3A4A",
+      img: "/samples/campus/dormitory.jpg",
+      koA: "쾌적한 신축 기숙사와 취업 지원도 든든해요.",
+      koB: "높은 공직·취업 합격률의 주인공이 되세요!",
+      koC: "동기들과 함께 꿈을 현실로 만드는 시간.",
+      en: `Smooth tracking shot of cheerful Korean university students walking together in front of a clean modern campus dormitory building in warm afternoon light. ${OMNI_COMMON_PROMPT_SUFFIX}`,
+    },
+    {
+      labelA: "전공 특화 실습 현장",
+      labelB: "생생한 캠퍼스 에너지",
+      labelC: "따뜻한 캠퍼스 오후",
+      bg: "#4A3F35",
+      img: "/samples/campus/culinary-lab.jpg",
+      koA: "면접 중심 선발로 열정과 잠재력을 봅니다.",
+      koB: "성적 너머 나만의 강점으로 당당히 도전하세요.",
+      koC: "매일 새로운 가능성을 만나는 캠퍼스 일상.",
+      en: `Cinematic slow-motion shot of Korean university students smiling and collaborating in a sunlit creative studio space with shallow bokeh. ${OMNI_COMMON_PROMPT_SUFFIX}`,
+    },
+    {
+      labelA: "모집 일정 · 지원 엔딩",
+      labelB: "원서접수 행동 유도",
+      labelC: "캠퍼스 파노라마 엔딩",
+      bg: "#0F3D75",
+      img: "/samples/campus/library.jpg",
+      koA: ctaLine,
+      koB: `${shortTitle}, ${ctaLine}`,
+      koC: ctaLine,
+      en: `Korean university students sitting on a sunlit green lawn; one student smiles warmly toward the camera as it pulls back to reveal the wide campus panorama. ${OMNI_COMMON_PROMPT_SUFFIX}`,
+    },
+  ];
+
+  // cutCount(3, 4, 6)에 맞춰 오프닝·중간 핵심 컷·엔딩 컷이 항상 자연스럽게 포함되도록 선택
+  const selectedIndices =
+    cutCount === 3 ? [0, 2, 5] : cutCount === 4 ? [0, 1, 2, 5] : [0, 1, 2, 3, 4, 5];
+
+  const buildScenes = (variant: "A" | "B" | "C"): ProposalScene[] =>
+    selectedIndices.map((bpIdx, idx) => {
+      const bp = baseCutBlueprints[bpIdx];
+      const defaultKo = variant === "A" ? bp.koA : variant === "B" ? bp.koB : bp.koC;
+      const label = variant === "A" ? bp.labelA : variant === "B" ? bp.labelB : bp.labelC;
+      return {
+        sceneNo: idx + 1,
+        durationSec: OMNI_CUT_SEC,
+        timeRangeLabel: formatCutRange(idx),
+        label,
+        bg: bp.bg,
+        imageUrl: bp.img,
+        narrationKo: manualParts[idx] || defaultKo,
+        visualPromptEn: bp.en,
+        photoId: null,
+      };
+    });
 
   return [
     {
       id: "prop-a",
       code: "A",
       name: manualParts.length > 0 ? "입력 대본 반영 · 공식형" : "공식 · 신뢰형",
-      tone: `명확하고 차분한 입시 안내${toneTag}`,
-      scenes: [
-        {
-          sceneNo: 1,
-          label: `${dept} 캠퍼스 오프닝`,
-          bg: "#1B365D",
-          imageUrl: "/samples/campus/campus-autumn.jpg",
-          narrationKo: manualParts[0] || `충청남도가 설립한 공립대학, ${dept} ${titleEnding}`,
-          photoId: null,
-        },
-        {
-          sceneNo: 2,
-          label: "핵심 혜택 · 문서 정보",
-          bg: "#264653",
-          imageUrl: "/samples/campus/lecture-hall.jpg",
-          narrationKo: manualParts[1] || `${highlightPrimary}! ${factLine.slice(0, 48)}`,
-          photoId: null,
-        },
-        {
-          sceneNo: 3,
-          label: "지원 안내 엔딩",
-          bg: "#0F3D75",
-          imageUrl: "/samples/campus/dormitory.jpg",
-          narrationKo: manualParts[2] || ctaLine,
-          photoId: null,
-        },
-      ],
+      tone: `5초 × ${cutCount}컷 · 명확하고 차분한 안내${toneTag}`,
+      scenes: buildScenes("A"),
     },
     {
       id: "prop-b",
       code: "B",
       name: "핵심 혜택 · 임팩트",
-      tone: `첫 3초 시선 집중 숏폼${toneTag}`,
-      scenes: [
-        {
-          sceneNo: 1,
-          label: "핵심 키워드 타이포",
-          bg: "#14532D",
-          imageUrl: "/samples/campus/ai-lab.jpg",
-          narrationKo: `${highlightPrimary}, 충남도립대학교 ${dept}에서 시작하세요!`,
-          photoId: null,
-        },
-        {
-          sceneNo: 2,
-          label: "실습 · 취업 성과",
-          bg: "#1E3A5F",
-          imageUrl: "/samples/campus/culinary-lab.jpg",
-          narrationKo: manualParts[1] || `${factLine.slice(0, 44)} — 현장 실무와 취업까지 한 번에!`,
-          photoId: null,
-        },
-        {
-          sceneNo: 3,
-          label: "마감 · 행동 유도",
-          bg: "#0F3D75",
-          imageUrl: "/samples/campus/campus-autumn.jpg",
-          narrationKo: `${safeTitle} — ${ctaLine}`,
-          photoId: null,
-        },
-      ],
+      tone: `5초 × ${cutCount}컷 · 첫 5초 시선 집중${toneTag}`,
+      scenes: buildScenes("B"),
     },
     {
       id: "prop-c",
       code: "C",
       name: "캠퍼스 감성 · 스토리",
-      tone: `따뜻한 대학 일상 톤${toneTag}`,
-      scenes: [
-        {
-          sceneNo: 1,
-          label: "칠갑산 캠퍼스 일상",
-          bg: "#4A3F35",
-          imageUrl: "/samples/campus/campus-autumn.jpg",
-          narrationKo: `계절이 아름다운 칠갑산 캠퍼스, ${dept}에서 열리는 나의 스무 살.`,
-          photoId: null,
-        },
-        {
-          sceneNo: 2,
-          label: "학생 성장 스토리",
-          bg: "#374151",
-          imageUrl: "/samples/campus/library.jpg",
-          narrationKo: `${highlightPrimary} 속에서 ${purpose ? purpose.slice(0, 36) : "꿈에만 집중하는 하루"}.`,
-          photoId: null,
-        },
-        {
-          sceneNo: 3,
-          label: "충남도립대 시그니처",
-          bg: "#0F3D75",
-          imageUrl: "/samples/campus/dormitory.jpg",
-          narrationKo: ctaLine,
-          photoId: null,
-        },
-      ],
+      tone: `5초 × ${cutCount}컷 · 따뜻한 대학 일상${toneTag}`,
+      scenes: buildScenes("C"),
     },
   ];
 }
 
-export function buildDefaultProposals(title: string, purpose: string): ProposalVariant[] {
-  return buildSmartProposals({ title, purpose });
+export function buildDefaultProposals(
+  title: string,
+  purpose: string,
+  durationSec: VideoDurationSec = 20,
+): ProposalVariant[] {
+  return buildSmartProposals({ title, purpose, durationSec });
 }
 
 export function buildCuesForRequest(opts: {
@@ -360,17 +406,17 @@ export function buildCuesForRequest(opts: {
   withV1Typo?: boolean;
 }): SubtitleCue[] {
   const { title, dept, purpose, durationSec, scriptText, withV1Typo } = opts;
-  const count = durationSec === 15 ? 3 : durationSec === 20 ? 4 : 5;
-  const stepSec = durationSec / count;
+  const count = getCutCountForDuration(durationSec);
 
   const manualParts = scriptText?.trim() ? splitManualScript(scriptText, count) : [];
 
   const sceneLabels = [
-    `장면 1 · ${dept} 오프닝`,
-    "장면 2 · 핵심 강점",
-    "장면 3 · 교육·실습 현장",
-    "장면 4 · 모집 일정 안내",
-    "장면 5 · 충남도립대 엔딩",
+    `CUT 01 · ${dept} 오프닝`,
+    "CUT 02 · 핵심 장학·혜택",
+    "CUT 03 · 첨단 실습 현장",
+    "CUT 04 · 기숙사·진로 지원",
+    "CUT 05 · 면접·전형 포인트",
+    "CUT 06 · 충남도립대 엔딩",
   ];
 
   const fallbackTexts = [
@@ -380,13 +426,18 @@ export function buildCuesForRequest(opts: {
       ? `${title} — 9월 9일부터 원서접수가 시작됩니다.`
       : `${title} — 9월 8일부터 원서접수가 시작됩니다.`,
     "쾌적한 신축 기숙사와 체계적인 취업·공직 지원 프로그램을 만나보세요.",
+    "내신보다 열정과 가능성으로 평가받는 면접 중심 전형에 도전하세요.",
     "등록금 걱정 없이 충남도립대학교에서 빛나는 내일을 시작하세요.",
   ];
 
   return Array.from({ length: count }, (_, idx) => {
-    const startSec = Math.round(idx * stepSec);
-    const endSec = Math.round((idx + 1) * stepSec);
-    let text = manualParts[idx] || fallbackTexts[idx] || fallbackTexts[fallbackTexts.length - 1];
+    const startSec = idx * OMNI_CUT_SEC;
+    const endSec = (idx + 1) * OMNI_CUT_SEC;
+    const isLast = idx === count - 1;
+    let text =
+      manualParts[idx] ||
+      (isLast ? fallbackTexts[fallbackTexts.length - 1] : fallbackTexts[idx]) ||
+      fallbackTexts[fallbackTexts.length - 1];
     if (withV1Typo && idx === Math.min(2, count - 1)) {
       text = text.includes("9월 8일")
         ? text.replace("9월 8일", "9월 9일")
@@ -396,7 +447,7 @@ export function buildCuesForRequest(opts: {
       index: idx,
       startSec,
       endSec,
-      sceneLabel: sceneLabels[idx] ?? `장면 ${idx + 1}`,
+      sceneLabel: isLast ? `CUT 0${count} · 지원 안내 엔딩` : (sceneLabels[idx] ?? `CUT 0${idx + 1}`),
       text,
     };
   });
@@ -944,6 +995,9 @@ function createInitialRequests(): ContentRequestItem[] {
       requesterId: i % 2 === 0 ? 2 : 1,
       purpose,
       durationSec,
+      resolution: "720p",
+      aspectRatio: "16:9",
+      bgmPreset: "campus_bright",
       scriptMode: "AI",
       scriptText,
       ttsVoice: i % 2 === 0 ? "ko_female_bright" : "ko_male_trust",
@@ -952,7 +1006,10 @@ function createInitialRequests(): ContentRequestItem[] {
       desiredPublishDate: `2026-12-${String(10 + (i % 15)).padStart(2, "0")}`,
       status,
       currentVersion: 1,
-      totalCostUsd: status === "DRAFT" || status === "CANCELED" ? 0 : +(durationSec * 0.084).toFixed(2),
+      totalCostUsd:
+        status === "DRAFT" || status === "CANCELED"
+          ? 0
+          : +(calcOmniClipsCostUsd(durationSec, "720p") + 0.02).toFixed(2),
       thumbColor: THUMB_COLORS[i % THUMB_COLORS.length],
       thumbImageUrl: CAMPUS_IMAGES[i % CAMPUS_IMAGES.length],
       createdAt: `2026-11-${String(28 - (i % 12)).padStart(2, "0")} 14:00`,
@@ -1200,6 +1257,9 @@ export interface RequestUpsertInput {
   dept: string;
   purpose: string;
   durationSec: VideoDurationSec;
+  resolution?: VideoResolution;
+  aspectRatio?: AspectRatioCode;
+  bgmPreset?: BgmPresetCode;
   scriptMode: ScriptMode;
   scriptText: string;
   ttsVoice: string;
@@ -1273,7 +1333,7 @@ interface AppStoreValue {
   saveProposalEdits: (
     requestId: number,
     proposalId: string,
-    scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "photoId">[],
+    scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "visualPromptEn" | "photoId">[],
   ) => Promise<boolean>;
   duplicateRequest: (id: number) => Promise<ContentRequestItem | null>;
   deleteRequestsBulk: (ids: number[]) => Promise<void>;
@@ -1291,6 +1351,7 @@ interface AppStoreValue {
     id: number,
     target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
     comment: string,
+    sceneNos?: number[],
   ) => Promise<{ ok: boolean; error?: string }>;
   resolveVideoDownloadUrl: (
     id: number,
@@ -1763,6 +1824,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: "검수자 계정은 영상을 생성하거나 수정할 수 없습니다." };
       }
 
+      const resolvedResolution: VideoResolution = input.resolution ?? "720p";
+      const resolvedAspectRatio: AspectRatioCode = input.aspectRatio ?? "16:9";
+      const resolvedBgmPreset: BgmPresetCode = input.bgmPreset ?? "campus_bright";
+
       if (!USE_MOCK_API) {
         try {
           const payload = {
@@ -1770,6 +1835,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             dept: input.dept,
             purpose: input.purpose,
             durationSec: input.durationSec,
+            resolution: resolvedResolution,
+            aspectRatio: resolvedAspectRatio,
+            bgmPreset: resolvedBgmPreset,
             scriptMode: input.scriptMode,
             scriptText: input.scriptText,
             ttsVoice: input.ttsVoice,
@@ -1788,7 +1856,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             : await createRequestApi(payload);
 
           if (input.status === "GENERATING" && input.selectedProposalId) {
-            saved = await selectProposalApi(saved.id, input.selectedProposalId);
+            saved = await selectProposalApi(saved.id, input.selectedProposalId, {
+              resolution: resolvedResolution,
+              aspectRatio: resolvedAspectRatio,
+              bgmPreset: resolvedBgmPreset,
+            });
           }
 
           upsertRequestInState(saved);
@@ -1803,13 +1875,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const now = formatKstNow();
       const finalShowAiWatermark = policy.enforceAiWatermark ? true : input.showAiWatermark;
-      const videoCost = +(input.durationSec * 0.084).toFixed(2);
+      const videoCost = calcOmniClipsCostUsd(input.durationSec, resolvedResolution);
       const addCost =
         input.status === "DRAFT"
           ? 0
           : input.status === "PROPOSAL_READY"
-            ? 0.03
-            : +(videoCost + 0.03).toFixed(2);
+            ? 0.005
+            : +(videoCost + 0.005).toFixed(2);
 
       const selectedProp = input.proposals.find((p) => p.id === input.selectedProposalId);
       const scriptFromProp = selectedProp
@@ -1867,12 +1939,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         const updatedItem: ContentRequestItem = {
           ...existing,
           ...input,
+          resolution: resolvedResolution,
+          aspectRatio: resolvedAspectRatio,
+          bgmPreset: resolvedBgmPreset,
           showAiWatermark: finalShowAiWatermark,
           thumbImageUrl: firstPhotoImg ?? existing.thumbImageUrl,
           scriptText: scriptFromProp || existing.scriptText,
           currentVersion: nextVersion,
           totalCostUsd: nextTotalCost,
-          steps: input.status === "GENERATING" ? makeSteps(0, input.durationSec) : existing.steps,
+          steps:
+            input.status === "GENERATING"
+              ? makeSteps(0, input.durationSec, undefined, resolvedResolution)
+              : existing.steps,
           versions: nextVersions,
           updatedAt: now,
         };
@@ -1911,6 +1989,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         requesterId: currentUser?.id ?? 1,
         purpose: input.purpose,
         durationSec: input.durationSec,
+        resolution: resolvedResolution,
+        aspectRatio: resolvedAspectRatio,
+        bgmPreset: resolvedBgmPreset,
         scriptMode: input.scriptMode,
         scriptText: scriptFromProp,
         ttsVoice: input.ttsVoice,
@@ -1928,8 +2009,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         photos: input.photos,
         proposals: input.proposals,
         selectedProposalId: input.selectedProposalId,
-        steps: makeSteps(0, input.durationSec),
-        versions: [{ version: 1, createdAt: now, videoUrl: null, cues, note: "최초 생성본" }],
+        steps: makeSteps(0, input.durationSec, undefined, resolvedResolution),
+        versions: [
+          {
+            version: 1,
+            createdAt: now,
+            videoUrl: null,
+            resolution: resolvedResolution,
+            cues,
+            note: "최초 생성본",
+          },
+        ],
         reviews: [],
       };
       setRequests((prev) => [item, ...prev]);
@@ -2434,18 +2524,33 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const requestPartialRegen = useCallback(
-    async (id: number, target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE", comment: string) => {
+    async (
+      id: number,
+      target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
+      comment: string,
+      sceneNos?: number[],
+    ) => {
+      const cleanSceneNos =
+        sceneNos && sceneNos.length > 0 ? Array.from(new Set(sceneNos)).sort((a, b) => a - b) : undefined;
+
       if (!USE_MOCK_API) {
         try {
-          const updated = await requestPartialRegenApi(id, { target, comment });
+          const updated = await requestPartialRegenApi(id, {
+            target,
+            sceneNos: cleanSceneNos,
+            comment,
+          });
           if (updated) {
             upsertRequestInState(updated);
           } else {
             const full = await getRequestApi(id).catch(() => null);
             if (full) upsertRequestInState(full);
           }
-          const targetKo = PIPELINE_STEPS.find((p) => p.key === target)?.short ?? target;
-          showToast(`${targetKo} 단계부터 다시 만들고 있어요.`, { type: "success" });
+          const targetKo =
+            target === "CLIPS" && cleanSceneNos
+              ? `선택한 ${cleanSceneNos.map((n) => `${n}컷`).join("·")}`
+              : (PIPELINE_STEPS.find((p) => p.key === target)?.short ?? target);
+          showToast(`${targetKo}부터 다시 만들고 있어요.`, { type: "success" });
           return { ok: true };
         } catch (err) {
           const msg = extractErrorMessage(err, "부분 재생성 요청에 실패했습니다.");
@@ -2463,9 +2568,22 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         CLIPS: 2,
         SUBTITLE: 3,
       };
-      const videoCost = +(req.durationSec * 0.084).toFixed(2);
+      const resCode: VideoResolution = req.resolution ?? "720p";
+      const fullVideoCost = calcOmniClipsCostUsd(req.durationSec, resCode);
+      const regenDurationSec =
+        target === "CLIPS" && cleanSceneNos
+          ? cleanSceneNos.length * OMNI_CUT_SEC
+          : req.durationSec;
+      const clipRegenCost = calcOmniClipsCostUsd(regenDurationSec, resCode);
+
       const addCost =
-        target === "SCRIPT" || target === "CLIPS" ? videoCost : target === "TTS" ? 0.01 : 0;
+        target === "SCRIPT"
+          ? +(fullVideoCost + 0.005).toFixed(2)
+          : target === "CLIPS"
+            ? clipRegenCost
+            : target === "TTS"
+              ? 0.01
+              : 0;
 
       if (req.totalCostUsd + addCost > policy.costLimitUsd) {
         const msg = `요청당 비용 상한($${policy.costLimitUsd.toFixed(2)})을 초과해 실행할 수 없습니다.`;
@@ -2474,7 +2592,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       const now = formatKstNow();
-      const targetKo = PIPELINE_STEPS.find((p) => p.key === target)?.short ?? target;
+      const targetKo =
+        target === "CLIPS" && cleanSceneNos
+          ? `${cleanSceneNos.map((n) => `${n}컷`).join("·")} (${regenDurationSec}초)`
+          : (PIPELINE_STEPS.find((p) => p.key === target)?.short ?? target);
       const latestCues = req.versions[req.versions.length - 1]?.cues ?? [];
       const nextVer = req.currentVersion + 1;
 
@@ -2486,13 +2607,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             status: "GENERATING",
             currentVersion: nextVer,
             totalCostUsd: +(r.totalCostUsd + addCost).toFixed(2),
-            steps: makeSteps(startMap[target], r.durationSec),
+            steps: makeSteps(startMap[target], r.durationSec, undefined, resCode),
             versions: [
               ...r.versions,
               {
                 version: nextVer,
                 createdAt: now,
                 videoUrl: null,
+                resolution: resCode,
                 cues: latestCues.map((c) => ({ ...c })),
                 note: `${targetKo} 부분 재생성`,
               },
@@ -2513,7 +2635,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         }),
       );
       appendAudit(`부분 재생성(${targetKo})`, req.title);
-      showToast(`${targetKo} 단계부터 v${nextVer}로 다시 만들고 있어요.`, { type: "success" });
+      showToast(`${targetKo}만 다시 생성해 v${nextVer}로 조립하고 있어요.`, { type: "success" });
       return { ok: true };
     },
     [requests, policy, currentUser, appendAudit, showToast, upsertRequestInState],

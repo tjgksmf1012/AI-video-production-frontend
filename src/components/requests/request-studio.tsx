@@ -2,6 +2,7 @@
 
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -33,12 +34,21 @@ import {
   getTodayKstStr,
 } from "@/lib/utils/date";
 import {
+  ASPECT_RATIOS,
+  BGM_PRESETS,
+  calcOmniClipsCostUsd,
+  calcOmniPreview360pCostUsd,
   CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
+  getCutCountForDuration,
+  OMNI_CUT_SEC,
   REJECT_REASONS,
   SCRIPT_CHAR_LIMITS,
   SUBTITLE_STYLES,
   TTS_VOICES,
+  VIDEO_RESOLUTIONS,
+  type AspectRatioCode,
+  type BgmPresetCode,
   type ContentRequestItem,
   type ProposalVariant,
   type RequestDocument,
@@ -46,6 +56,7 @@ import {
   type ScriptMode,
   type SubtitleStyleCode,
   type VideoDurationSec,
+  type VideoResolution,
 } from "@/types/domain";
 
 const CNSU_PRESETS = [
@@ -163,6 +174,9 @@ export function RequestStudio({
     dept: string;
     purpose: string;
     durationSec: VideoDurationSec;
+    resolution?: VideoResolution;
+    aspectRatio?: AspectRatioCode;
+    bgmPreset?: BgmPresetCode;
     scriptMode: ScriptMode;
     scriptText: string;
     savedAt: string;
@@ -176,6 +190,7 @@ export function RequestStudio({
   const [playingVoice, setPlayingVoice] = useState(false);
   const [proposalsGenerated, setProposalsGenerated] = useState(Boolean(existing?.proposals?.length));
   const [proposalsStale, setProposalsStale] = useState(false);
+  const [openPromptScenes, setOpenPromptScenes] = useState<Record<number, boolean>>({});
 
   // Drag-and-drop highlight states
   const [docDragging, setDocDragging] = useState(false);
@@ -186,6 +201,11 @@ export function RequestStudio({
   const [dept, setDept] = useState(existing?.dept ?? currentUser?.dept ?? "입학홍보처");
   const [purpose, setPurpose] = useState(existing?.purpose ?? "");
   const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 20);
+  const [resolution, setResolution] = useState<VideoResolution>(existing?.resolution ?? "720p");
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioCode>(existing?.aspectRatio ?? "16:9");
+  const [bgmPreset, setBgmPreset] = useState<BgmPresetCode>(
+    existing?.bgmPreset ?? "campus_bright",
+  );
   const [scriptMode, setScriptMode] = useState<ScriptMode>(existing?.scriptMode ?? "AI");
   const [scriptText, setScriptText] = useState(existing?.scriptText ?? "");
   const [ttsVoice, setTtsVoice] = useState(existing?.ttsVoice ?? "ko_female_bright");
@@ -227,7 +247,12 @@ export function RequestStudio({
   const [proposals, setProposals] = useState<ProposalVariant[]>(() => {
     if (existing?.proposals?.length) return existing.proposals;
     return isMockMode
-      ? buildSmartProposals({ title: existing?.title ?? "", dept, purpose: existing?.purpose ?? "" })
+      ? buildSmartProposals({
+          title: existing?.title ?? "",
+          dept,
+          purpose: existing?.purpose ?? "",
+          durationSec: existing?.durationSec ?? 20,
+        })
       : [];
   });
   const [selectedPropId, setSelectedPropId] = useState<string>(
@@ -269,6 +294,9 @@ export function RequestStudio({
             dept,
             purpose,
             durationSec,
+            resolution,
+            aspectRatio,
+            bgmPreset,
             scriptMode,
             scriptText,
             savedAt,
@@ -280,7 +308,20 @@ export function RequestStudio({
       }
     }, 3000);
     return () => window.clearTimeout(timer);
-  }, [dirty, submitting, autoDraftKey, title, dept, purpose, durationSec, scriptMode, scriptText]);
+  }, [
+    dirty,
+    submitting,
+    autoDraftKey,
+    title,
+    dept,
+    purpose,
+    durationSec,
+    resolution,
+    aspectRatio,
+    bgmPreset,
+    scriptMode,
+    scriptText,
+  ]);
 
   // 브라우저 탭 닫기 이탈 방지 + 언마운트 시 ObjectURL & 음성 정리
   useEffect(() => {
@@ -373,6 +414,9 @@ export function RequestStudio({
       dept,
       purpose,
       durationSec,
+      resolution,
+      aspectRatio,
+      bgmPreset,
       scriptMode,
       scriptText,
       ttsVoice,
@@ -555,10 +599,13 @@ export function RequestStudio({
 
   const todayKst = getTodayKstStr();
   const limits = SCRIPT_CHAR_LIMITS[durationSec];
+  const cutCount = getCutCountForDuration(durationSec);
   const charLen = scriptText.trim().length;
   const estSec = +(charLen / 5.2).toFixed(1);
-  const estProposalCost = 0.03;
-  const estVideoCost = +(durationSec * 0.084).toFixed(2);
+  const estProposalCost = 0.01;
+  const estPreview360pCost = calcOmniPreview360pCostUsd(durationSec);
+  const estSingleCutCost = calcOmniClipsCostUsd(OMNI_CUT_SEC, resolution);
+  const estVideoCost = calcOmniClipsCostUsd(durationSec, resolution);
   const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
   const activeProposal = proposals.find((p) => p.id === selectedPropId) ?? proposals[0];
   const allDocFacts = Array.from(
@@ -576,7 +623,7 @@ export function RequestStudio({
   const activeProposalEstSec = +(activeProposalTotalChars / 5.2).toFixed(1);
   const activeProposalOverLimit = activeProposalTotalChars > limits.hardMax;
 
-  // 1번 업로드/공용 사진 → 우측 실시간 16:9 프리뷰 배경 반영
+  // 1번 업로드/공용 사진 → 우측 실시간 프리뷰 배경 반영
   const primaryPreviewPhoto = photos[0]?.dataUrl || photos[0]?.imageUrl || null;
   // AI 모드일 때는 숨겨진 scriptText를 절대 노출하지 않음
   const liveSubtitleText =
@@ -625,6 +672,9 @@ export function RequestStudio({
         dept,
         purpose: purpose.trim(),
         durationSec,
+        resolution,
+        aspectRatio,
+        bgmPreset,
         scriptMode,
         scriptText,
         selectedFacts,
@@ -642,11 +692,13 @@ export function RequestStudio({
       setSelectedPropId(res.proposals[0].id);
       setProposalsGenerated(true);
       setProposalsStale(false);
+      setOpenPromptScenes({});
       setStep(3);
       const costText = formatKrwApprox(res.generationCostUsd ?? estProposalCost);
-      showToast(`입력 내용을 반영해 ${res.proposals.length}가지 시안을 만들었어요. (${costText})`, {
-        type: "success",
-      });
+      showToast(
+        `${durationSec}초(5초×${cutCount}컷) 기준 ${res.proposals.length}가지 시안을 만들었어요. (${costText})`,
+        { type: "success" },
+      );
     } finally {
       setGeneratingProposals(false);
     }
@@ -709,6 +761,9 @@ export function RequestStudio({
       dept,
       purpose,
       durationSec,
+      resolution,
+      aspectRatio,
+      bgmPreset,
       scriptMode,
       scriptText,
       ttsVoice,
@@ -755,6 +810,7 @@ export function RequestStudio({
           activeProposal.scenes.map((sc) => ({
             sceneNo: sc.sceneNo,
             narrationKo: sc.narrationKo,
+            visualPromptEn: sc.visualPromptEn,
             photoId: sc.photoId,
           })),
         );
@@ -766,6 +822,9 @@ export function RequestStudio({
         dept,
         purpose,
         durationSec,
+        resolution,
+        aspectRatio,
+        bgmPreset,
         scriptMode,
         scriptText,
         ttsVoice,
@@ -785,7 +844,7 @@ export function RequestStudio({
       setDraftRequestId(res.item.id);
       clearAutoDraft();
       setDirty(false);
-      showToast("영상 제작을 시작했어요.", { type: "success" });
+      showToast(`Gemini Omni 5초×${cutCount}컷 병렬 제작을 시작했어요.`, { type: "success" });
       router.push(`/requests/${res.item.id}/progress`);
     } finally {
       setSubmitting(false);
@@ -923,6 +982,9 @@ export function RequestStudio({
                   setDept(restorableDraft.dept);
                   setPurpose(restorableDraft.purpose);
                   setDurationSec(restorableDraft.durationSec);
+                  if (restorableDraft.resolution) setResolution(restorableDraft.resolution);
+                  if (restorableDraft.aspectRatio) setAspectRatio(restorableDraft.aspectRatio);
+                  if (restorableDraft.bgmPreset) setBgmPreset(restorableDraft.bgmPreset);
                   setScriptMode(restorableDraft.scriptMode);
                   setScriptText(restorableDraft.scriptText);
                   setRestorableDraft(null);
@@ -1432,9 +1494,13 @@ export function RequestStudio({
 
             {/* Right Sticky Preview & Properties Panel */}
             <div className="space-y-5 lg:sticky lg:top-24 lg:col-span-4 lg:self-start">
-              {/* Live 16:9 Frame Preview (Composites 1st photo + exact subtitle & AI watermark) */}
+              {/* Live Frame Preview (Supports 16:9 & 9:16 + 1st photo + subtitle & AI watermark) */}
               <div
-                className="relative flex aspect-video flex-col justify-between overflow-hidden rounded-xl p-4 text-white shadow-md"
+                className={`relative flex flex-col justify-between overflow-hidden rounded-xl p-4 text-white shadow-md transition-all ${
+                  aspectRatio === "9:16"
+                    ? "mx-auto aspect-[9/16] max-w-[235px]"
+                    : "aspect-video w-full"
+                }`}
                 style={
                   primaryPreviewPhoto
                     ? undefined
@@ -1458,9 +1524,9 @@ export function RequestStudio({
                   </>
                 )}
 
-                <div className="tnum relative z-10 flex items-center justify-between text-xs text-white/90">
+                <div className="tnum relative z-10 flex flex-wrap items-center justify-between gap-1 text-[11px] text-white/90">
                   <span className="rounded bg-black/55 px-2 py-0.5 font-medium backdrop-blur-xs">
-                    {durationSec}초 · 16:9
+                    {durationSec}초 ({cutCount}컷) · {aspectRatio} · {resolution}
                   </span>
                   {(policy.enforceAiWatermark || showAiWatermark) && (
                     <span
@@ -1495,7 +1561,12 @@ export function RequestStudio({
               {/* Properties Panel */}
               <div className="surface-panel divide-y divide-hairline p-5 text-sm">
                 <div className="flex items-center justify-between pb-3.5">
-                  <span className="font-semibold text-[#4B5563]">길이</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-[#4B5563]">길이</span>
+                    <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                      5초×{cutCount}컷
+                    </span>
+                  </div>
                   <div className="inline-flex rounded-lg bg-[#ECEBE5] p-0.5">
                     {([15, 20, 30] as VideoDurationSec[]).map((d) => (
                       <button
@@ -1515,6 +1586,86 @@ export function RequestStudio({
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="flex items-center justify-between py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-[#4B5563]">화질</span>
+                    <InfoTip
+                      align="right"
+                      text="Gemini Omni 1.2 Flash 공식 단가 기준 720p는 $0.070/초(가성비 최적), 1080p는 $0.104/초입니다."
+                    />
+                  </div>
+                  <div className="inline-flex rounded-lg bg-[#ECEBE5] p-0.5">
+                    {VIDEO_RESOLUTIONS.map((resOpt) => (
+                      <button
+                        key={resOpt.code}
+                        type="button"
+                        onClick={() => {
+                          setResolution(resOpt.code);
+                          if (!dirty) setDirty(true);
+                        }}
+                        className={`tnum cursor-pointer rounded-md px-2.5 py-1 text-[13px] font-semibold transition ${
+                          resolution === resOpt.code
+                            ? "bg-white text-[#111827] shadow-xs"
+                            : "text-[#4B5563] hover:text-[#111827]"
+                        }`}
+                      >
+                        {resOpt.code === "720p" ? "720p 표준" : "1080p 고화질"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between py-3.5">
+                  <span className="font-semibold text-[#4B5563]">비율</span>
+                  <div className="inline-flex rounded-lg bg-[#ECEBE5] p-0.5">
+                    {ASPECT_RATIOS.map((ar) => (
+                      <button
+                        key={ar.code}
+                        type="button"
+                        onClick={() => {
+                          setAspectRatio(ar.code);
+                          if (!dirty) setDirty(true);
+                        }}
+                        className={`tnum cursor-pointer rounded-md px-2.5 py-1 text-[13px] font-semibold transition ${
+                          aspectRatio === ar.code
+                            ? "bg-white text-[#111827] shadow-xs"
+                            : "text-[#4B5563] hover:text-[#111827]"
+                        }`}
+                      >
+                        {ar.short}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 py-3.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <label htmlFor="studio-bgm" className="font-semibold text-[#4B5563]">
+                      배경음악
+                    </label>
+                    <InfoTip
+                      align="right"
+                      text="5초 컷마다 음악이 끊기지 않도록 Omni 클립은 무음(현장음)으로 뽑고, FFmpeg 합성 시 전체 길이에 맞춰 통 BGM을 자연스럽게 깔아줍니다."
+                    />
+                  </div>
+                  <Select
+                    id="studio-bgm"
+                    compact
+                    wrapperClassName="w-48"
+                    value={bgmPreset}
+                    onChange={(e) => {
+                      setBgmPreset(e.target.value as BgmPresetCode);
+                      if (!dirty) setDirty(true);
+                    }}
+                  >
+                    {BGM_PRESETS.map((b) => (
+                      <option key={b.code} value={b.code}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </Select>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 py-3.5">
@@ -1630,14 +1781,14 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                {/* KRW-First Cost Breakdown */}
+                {/* KRW-First Cost Breakdown (Gemini Omni 1.2 Flash) */}
                 <div className="space-y-1.5 pt-3.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <span className="font-semibold text-[#4B5563]">총 예상 비용</span>
                       <InfoTip
                         align="right"
-                        text={`3가지 시안 비교는 약 40원($0.03)만 들고, 최종 고른 1개만 영상으로 생성합니다. (${EXCHANGE_RATE_LABEL})`}
+                        text={`Gemini 3.5 Flash-Lite 3안 기획(${formatUsd(estProposalCost)}) 후 최종 1개만 Omni ${resolution}(5초×${cutCount}컷)로 병렬 생성합니다. 360p 프리뷰 시 ${formatUsd(estPreview360pCost)}, 완성 후 특정 1컷(5초)만 재생성 시 ${formatKrwApprox(estSingleCutCost)}(${formatUsd(estSingleCutCost)})만 듭니다. (${EXCHANGE_RATE_LABEL})`}
                       />
                     </div>
                     <span className="tnum text-base font-bold text-[#0F3D75]">
@@ -1646,7 +1797,7 @@ export function RequestStudio({
                   </div>
                   <div className="tnum flex justify-between text-xs text-[#6B7280]">
                     <span>
-                      시안 {formatUsd(estProposalCost)} + 영상 {formatUsd(estVideoCost)}
+                      기획 {formatUsd(estProposalCost)} + Omni({resolution}) {formatUsd(estVideoCost)}
                     </span>
                     <span>총 {formatUsd(estTotalCost)}</span>
                   </div>
@@ -1795,13 +1946,17 @@ export function RequestStudio({
           </div>
         )}
 
-        {/* STEP 3: 3-PROPOSAL STORYBOARD SELECTION (KWCAG Keyboard Radio Group + Scene Char Counter) */}
+        {/* STEP 3: 3-PROPOSAL STORYBOARD SELECTION (5s × N-cut Gemini Omni Architecture) */}
         {step === 3 && activeProposal && (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-xl font-bold tracking-tight">시안 선택</h2>
-                <InfoTip text="3개 시안을 이미지로 먼저 확인(약 40원)한 뒤 고른 1개만 최종 영상으로 생성합니다. 아래에서 장면별 대본 수정 및 학교 사진 교체도 가능합니다." />
+                <span className="tnum rounded-full bg-[#0F3D75]/10 px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
+                  {durationSec}초 = 5초 × {activeProposal.scenes.length}컷 병렬 구성 · {resolution} ·{" "}
+                  {aspectRatio}
+                </span>
+                <InfoTip text="Gemini 3.5 Flash-Lite로 3가지 5초 단위 콘티를 먼저 기획(약 15원)한 뒤, 선택한 1안만 Gemini Omni 1.2 Flash로 병렬 생성합니다. 완성 후에도 특정 5초 컷만 골라 저렴하게 재생성할 수 있습니다." />
               </div>
               <button
                 type="button"
@@ -1814,7 +1969,10 @@ export function RequestStudio({
 
             {proposalsStale && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900">
-                <span>1·2단계 입력 내용이 변경되었습니다. 새 입력으로 시안을 다시 생성할 수 있습니다.</span>
+                <span>
+                  1·2단계 입력(영상 길이 {durationSec}초 → 5초×{cutCount}컷 등)이 변경되었습니다. 새
+                  설정에 맞춰 시안을 다시 생성할 수 있습니다.
+                </span>
                 <button
                   type="button"
                   onClick={goGenerateProposals}
@@ -1833,6 +1991,7 @@ export function RequestStudio({
             >
               {proposals.map((pr, pIdx) => {
                 const selected = pr.id === selectedPropId;
+                const stripCols = pr.scenes.length === 4 ? "grid-cols-2" : "grid-cols-3";
                 return (
                   <div
                     key={pr.id}
@@ -1853,9 +2012,12 @@ export function RequestStudio({
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <div>
+                      <div className="min-w-0">
                         <span className="text-[13px] font-bold text-[#0F3D75]">{pr.code}안</span>
                         <span className="ml-2 text-base font-bold text-[#111827]">{pr.name}</span>
+                        <span className="tnum ml-2 text-xs font-medium text-[#6B7280]">
+                          {pr.scenes.length}컷
+                        </span>
                       </div>
                       <span
                         aria-hidden="true"
@@ -1866,7 +2028,7 @@ export function RequestStudio({
                         {selected && <span className="h-2.5 w-2.5 rounded-full bg-[#0F3D75]" />}
                       </span>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className={`grid ${stripCols} gap-2`}>
                       {pr.scenes.map((sc) => {
                         const mapped = photos.find((p) => p.id === sc.photoId);
                         const imgSrc = mapped?.dataUrl || mapped?.imageUrl || sc.imageUrl || null;
@@ -1876,33 +2038,37 @@ export function RequestStudio({
                             className="relative aspect-video overflow-hidden rounded-md"
                           >
                             <VideoThumbnail
-                              seed={pIdx * 3 + sc.sceneNo}
+                              seed={pIdx * 6 + sc.sceneNo}
                               baseColor={mapped ? mapped.color : sc.bg}
                               imageUrl={imgSrc}
-                              durationSec={durationSec}
+                              durationSec={OMNI_CUT_SEC}
                               compact
                             />
-                            <span className="absolute bottom-1 left-1 z-10 max-w-[90%] truncate rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white">
-                              {mapped ? mapped.name : `컷 ${sc.sceneNo}`}
+                            <span className="tnum absolute top-1 left-1 z-10 rounded bg-black/55 px-1 py-0.2 text-[10px] font-semibold text-white/95">
+                              {sc.timeRangeLabel ?? `컷${sc.sceneNo}`}
+                            </span>
+                            <span className="absolute bottom-1 left-1 z-10 max-w-[90%] truncate rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                              {mapped ? mapped.name : sc.label}
                             </span>
                           </div>
                         );
                       })}
                     </div>
                     <p className="line-clamp-2 text-[13px] leading-relaxed text-[#4B5563]">
-                      {pr.scenes[0].narrationKo}
+                      {pr.scenes[0]?.narrationKo}
                     </p>
                   </div>
                 );
               })}
             </div>
 
-            {/* Selected Variant Scene Customization with Live Char/Time Validation */}
+            {/* Selected Variant 5s Cut Customization with Live Char/Time Validation & Omni Prompt */}
             <div className="surface-panel space-y-5 p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-base font-bold text-[#111827]">
-                    {activeProposal.code}안 장면 편집 · 사진 연결
+                    {activeProposal.code}안 5초 컷별 편집 · 사진 연결 (총 {activeProposal.scenes.length}
+                    컷)
                   </span>
                   <span
                     className={`tnum rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -1915,111 +2081,185 @@ export function RequestStudio({
                   </span>
                 </div>
                 <span className="tnum text-[13px] font-semibold text-[#4B5563]">
-                  최종 렌더링{" "}
+                  Omni {resolution} 렌더링{" "}
                   <strong className="text-[#0F3D75]">{formatKrwApprox(estVideoCost)}</strong> (
                   {formatUsd(estVideoCost)})
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+              <div
+                className={`grid grid-cols-1 gap-4 ${
+                  activeProposal.scenes.length === 4
+                    ? "sm:grid-cols-2"
+                    : "sm:grid-cols-2 lg:grid-cols-3"
+                }`}
+              >
                 {activeProposal.scenes.map((sc, sIdx) => {
                   const mapped = photos.find((p) => p.id === sc.photoId);
                   const imgSrc = mapped?.dataUrl || mapped?.imageUrl || sc.imageUrl || null;
                   const sceneChars = sc.narrationKo.trim().length;
                   const sceneSec = +(sceneChars / 5.2).toFixed(1);
+                  const promptOpen = Boolean(openPromptScenes[sc.sceneNo]);
+                  const cutStart = (sc.sceneNo - 1) * OMNI_CUT_SEC;
+                  const cutEnd = sc.sceneNo * OMNI_CUT_SEC;
+                  const rangeBadge =
+                    sc.timeRangeLabel ??
+                    `00:${String(cutStart).padStart(2, "0")}~00:${String(cutEnd).padStart(2, "0")}`;
+
                   return (
                     <div
                       key={sc.sceneNo}
-                      className="surface-inset space-y-3 p-4 text-sm"
+                      className="surface-inset flex flex-col justify-between space-y-3 p-4 text-sm"
                     >
-                      <div className="relative aspect-video overflow-hidden rounded-lg">
-                        <VideoThumbnail
-                          seed={sc.sceneNo + 10}
-                          baseColor={mapped ? mapped.color : sc.bg}
-                          imageUrl={imgSrc}
-                          durationSec={Math.round(durationSec / 3)}
-                          compact
-                        />
-                        <span className="absolute top-2.5 left-2.5 z-10 rounded bg-black/55 px-2 py-0.5 text-xs font-semibold text-white">
-                          장면 {sc.sceneNo}
-                        </span>
-                        <span className="absolute bottom-2.5 left-2.5 z-10 max-w-[85%] truncate rounded bg-black/65 px-2 py-0.5 text-xs font-semibold text-white">
-                          {mapped ? `사진: ${mapped.name}` : sc.label}
-                        </span>
-                      </div>
-
-                      <div>
-                        <div className="mb-1 flex items-center justify-between text-xs">
-                          <label
-                            htmlFor={`scene-narration-${sc.sceneNo}`}
-                            className="font-semibold text-[#4B5563]"
-                          >
-                            장면 {sc.sceneNo} 대본
-                          </label>
-                          <span className="tnum text-[#6B7280]">
-                            {sceneChars}자 · 약 {sceneSec}초
+                      <div className="space-y-3">
+                        <div className="relative aspect-video overflow-hidden rounded-lg">
+                          <VideoThumbnail
+                            seed={sc.sceneNo + 10}
+                            baseColor={mapped ? mapped.color : sc.bg}
+                            imageUrl={imgSrc}
+                            durationSec={sc.durationSec ?? OMNI_CUT_SEC}
+                            compact
+                          />
+                          <span className="tnum absolute top-2.5 left-2.5 z-10 rounded bg-black/60 px-2 py-0.5 text-xs font-semibold text-white">
+                            컷 {sc.sceneNo} · {rangeBadge}
+                          </span>
+                          <span className="absolute bottom-2.5 left-2.5 z-10 max-w-[85%] truncate rounded bg-black/65 px-2 py-0.5 text-xs font-semibold text-white">
+                            {mapped ? `참조 사진: ${mapped.name}` : sc.label}
                           </span>
                         </div>
-                        <textarea
-                          id={`scene-narration-${sc.sceneNo}`}
-                          rows={2}
-                          value={sc.narrationKo}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setProposals((prev) =>
-                              prev.map((p) =>
-                                p.id !== activeProposal.id
-                                  ? p
-                                  : {
-                                      ...p,
-                                      scenes: p.scenes.map((item, i) =>
-                                        i === sIdx ? { ...item, narrationKo: val } : item,
-                                      ),
-                                    },
-                              ),
-                            );
-                            if (!dirty) setDirty(true);
-                          }}
-                          className="w-full resize-none rounded-lg border hairline bg-white p-2.5 text-[13px] leading-relaxed outline-none focus:border-[#0F3D75]"
-                        />
+
+                        <div>
+                          <div className="mb-1 flex items-center justify-between text-xs">
+                            <label
+                              htmlFor={`scene-narration-${sc.sceneNo}`}
+                              className="font-semibold text-[#4B5563]"
+                            >
+                              컷 {sc.sceneNo} 한국어 대본·자막
+                            </label>
+                            <span className="tnum text-[#6B7280]">
+                              {sceneChars}자 · 약 {sceneSec}초
+                            </span>
+                          </div>
+                          <textarea
+                            id={`scene-narration-${sc.sceneNo}`}
+                            rows={2}
+                            value={sc.narrationKo}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setProposals((prev) =>
+                                prev.map((p) =>
+                                  p.id !== activeProposal.id
+                                    ? p
+                                    : {
+                                        ...p,
+                                        scenes: p.scenes.map((item, i) =>
+                                          i === sIdx ? { ...item, narrationKo: val } : item,
+                                        ),
+                                      },
+                                ),
+                              );
+                              if (!dirty) setDirty(true);
+                            }}
+                            className="w-full resize-none rounded-lg border hairline bg-white p-2.5 text-[13px] leading-relaxed outline-none focus:border-[#0F3D75]"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor={`scene-photo-${sc.sceneNo}`}
+                            className="mb-1 block text-xs font-semibold text-[#4B5563]"
+                          >
+                            컷 {sc.sceneNo} 참조 사진 (Omni I2V)
+                          </label>
+                          <Select
+                            id={`scene-photo-${sc.sceneNo}`}
+                            compact
+                            wrapperClassName="w-full"
+                            value={sc.photoId ?? ""}
+                            onChange={(e) => {
+                              const pid = e.target.value || null;
+                              setProposals((prev) =>
+                                prev.map((p) =>
+                                  p.id !== activeProposal.id
+                                    ? p
+                                    : {
+                                        ...p,
+                                        scenes: p.scenes.map((item, i) =>
+                                          i === sIdx ? { ...item, photoId: pid } : item,
+                                        ),
+                                      },
+                                ),
+                              );
+                              if (!dirty) setDirty(true);
+                            }}
+                          >
+                            <option value="">AI 키프레임 자동 생성</option>
+                            {photos.map((ph) => (
+                              <option key={ph.id} value={ph.id}>
+                                학교 사진: {ph.name}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
                       </div>
 
-                      <div>
-                        <label
-                          htmlFor={`scene-photo-${sc.sceneNo}`}
-                          className="mb-1 block text-xs font-semibold text-[#4B5563]"
+                      {/* Collapsible English Visual Prompt for Gemini Omni 1.2 Flash */}
+                      <div className="border-t hairline pt-2.5">
+                        <button
+                          type="button"
+                          aria-expanded={promptOpen}
+                          onClick={() =>
+                            setOpenPromptScenes((prev) => ({
+                              ...prev,
+                              [sc.sceneNo]: !prev[sc.sceneNo],
+                            }))
+                          }
+                          className="flex w-full cursor-pointer items-center justify-between text-xs font-semibold text-[#4B5563] hover:text-[#0F3D75]"
                         >
-                          장면 {sc.sceneNo} 화면 소스
-                        </label>
-                        <Select
-                          id={`scene-photo-${sc.sceneNo}`}
-                          compact
-                          wrapperClassName="w-full"
-                          value={sc.photoId ?? ""}
-                          onChange={(e) => {
-                            const pid = e.target.value || null;
-                            setProposals((prev) =>
-                              prev.map((p) =>
-                                p.id !== activeProposal.id
-                                  ? p
-                                  : {
-                                      ...p,
-                                      scenes: p.scenes.map((item, i) =>
-                                        i === sIdx ? { ...item, photoId: pid } : item,
-                                      ),
-                                    },
-                              ),
-                            );
-                            if (!dirty) setDirty(true);
-                          }}
-                        >
-                          <option value="">AI 키프레임 사용</option>
-                          {photos.map((ph) => (
-                            <option key={ph.id} value={ph.id}>
-                              학교 사진: {ph.name}
-                            </option>
-                          ))}
-                        </Select>
+                          <span>영문 영상 프롬프트 (Omni 5s)</span>
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 transition-transform ${
+                              promptOpen ? "rotate-180" : ""
+                            }`}
+                          />
+                        </button>
+                        {promptOpen && (
+                          <div className="mt-2 space-y-1.5">
+                            <label htmlFor={`scene-prompt-${sc.sceneNo}`} className="sr-only">
+                              컷 {sc.sceneNo} 영문 영상 프롬프트
+                            </label>
+                            <textarea
+                              id={`scene-prompt-${sc.sceneNo}`}
+                              rows={3}
+                              value={sc.visualPromptEn ?? ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setProposals((prev) =>
+                                  prev.map((p) =>
+                                    p.id !== activeProposal.id
+                                      ? p
+                                      : {
+                                          ...p,
+                                          scenes: p.scenes.map((item, i) =>
+                                            i === sIdx ? { ...item, visualPromptEn: val } : item,
+                                          ),
+                                        },
+                                  ),
+                                );
+                                if (!dirty) setDirty(true);
+                              }}
+                              placeholder="English cinematic prompt for Gemini Omni 1.2 Flash (5s cut)"
+                              className="w-full resize-none rounded-lg border hairline bg-white p-2 font-mono text-[11px] leading-relaxed text-[#374151] outline-none focus:border-[#0F3D75]"
+                            />
+                            <p className="text-[11px] leading-snug text-[#6B7280]">
+                              한글 깨짐·음악 끊김 방지를 위해{" "}
+                              <code className="rounded bg-white px-1 text-[10px]">
+                                no music, no text
+                              </code>{" "}
+                              조건이 자동 유지됩니다.
+                            </p>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -2037,8 +2277,8 @@ export function RequestStudio({
                 </button>
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="tnum text-[13px] text-[#4B5563]">
-                    {activeProposal.code}안 · 최종 {formatKrwApprox(estVideoCost)} (
-                    {formatUsd(estVideoCost)})
+                    {activeProposal.code}안 · 5초×{activeProposal.scenes.length}컷 ({resolution}) ·{" "}
+                    {formatKrwApprox(estVideoCost)} ({formatUsd(estVideoCost)})
                   </span>
                   <button
                     type="button"

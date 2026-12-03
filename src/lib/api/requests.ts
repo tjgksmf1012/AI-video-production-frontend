@@ -14,6 +14,7 @@ import {
   type RequestListQuery,
   type RequestProgressResponse,
   type RequestUpsertPayload,
+  type SelectProposalPayload,
   type SubmitReviewPayload,
   type UpdateProposalPayload,
 } from "@/lib/api/types";
@@ -173,11 +174,13 @@ export async function updateProposalApi(
 export async function selectProposalApi(
   requestId: number,
   proposalId: string,
+  payload?: SelectProposalPayload,
 ): Promise<ContentRequestItem> {
   return apiFetch<ContentRequestItem>(
     `/requests/${requestId}/proposals/${encodeURIComponent(proposalId)}/select`,
     {
       method: "POST",
+      body: payload,
     },
   );
 }

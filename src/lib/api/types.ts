@@ -1,4 +1,6 @@
 import type {
+  AspectRatioCode,
+  BgmPresetCode,
   ContentRequestItem,
   ProposalScene,
   ProposalVariant,
@@ -12,6 +14,7 @@ import type {
   UserRole,
   UserSummary,
   VideoDurationSec,
+  VideoResolution,
 } from "@/types/domain";
 
 /**
@@ -84,6 +87,9 @@ export interface RequestUpsertPayload {
   dept: string;
   purpose: string;
   durationSec: VideoDurationSec;
+  resolution: VideoResolution;
+  aspectRatio: AspectRatioCode;
+  bgmPreset: BgmPresetCode;
   scriptMode: ScriptMode;
   scriptText: string;
   ttsVoice: string;
@@ -138,6 +144,9 @@ export interface GenerateProposalsPayload {
   dept: string;
   purpose: string;
   durationSec: VideoDurationSec;
+  resolution?: VideoResolution;
+  aspectRatio?: AspectRatioCode;
+  bgmPreset?: BgmPresetCode;
   scriptMode: ScriptMode;
   scriptText: string;
   selectedFacts: string[];
@@ -151,7 +160,13 @@ export interface GenerateProposalsResponse {
 }
 
 export interface UpdateProposalPayload {
-  scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "photoId">[];
+  scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "visualPromptEn" | "photoId">[];
+}
+
+export interface SelectProposalPayload {
+  resolution?: VideoResolution;
+  aspectRatio?: AspectRatioCode;
+  bgmPreset?: BgmPresetCode;
 }
 
 export interface RequestProgressResponse {
@@ -169,8 +184,15 @@ export interface SubmitReviewPayload {
   comment?: string;
 }
 
+/**
+ * 부분 재생성 요청:
+ * - target === "CLIPS" 이고 sceneNos(예: [2, 5])가 주어지면 해당 5초 컷들만 Gemini Omni 1.2 Flash로 단독 재생성 후 FFmpeg 재합성
+ * - sceneNos가 비어 있으면 전체 컷 재생성
+ */
 export interface PartialRegenPayload {
   target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE";
+  sceneNos?: number[];
+  resolution?: VideoResolution;
   comment?: string;
 }
 

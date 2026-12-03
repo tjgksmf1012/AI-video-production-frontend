@@ -1,13 +1,13 @@
 # Admission Shorts Studio — 충남도립대학교 입시 홍보영상 자동 제작 포털 (Frontend)
 
-충남도립대학교 입학홍보처 및 학과 담당자가 16:9(15~30초) 입시 홍보영상을 **3단계 스마트 제작(입력 → AI 질문 → 3안 시안 선택) → 5단계 자동 렌더링 추적 → 검수실(v1↔v2 비교 · 무료 자막 교정) → 대학 홈페이지 배포**까지 한 곳에서 처리할 수 있는 Next.js 16 프론트엔드 포털입니다.
+충남도립대학교 입학홍보처 및 학과 담당자가 15·20·30초(`16:9` 가로형 / `9:16` 쇼츠형, `720p` / `1080p`) 입시 홍보영상을 **3단계 스마트 제작(입력 → AI 질문 → 5초×N컷 3안 시안 선택) → Gemini Omni 1.2 Flash 병렬 렌더링 추적 → 검수실(v1↔v2 비교 · 무료 자막 교정 · 특정 5초 컷 부분 재생성) → 대학 홈페이지 배포**까지 한 곳에서 처리할 수 있는 Next.js 16 프론트엔드 포털입니다.
 
 ## 저장소 분리 구성
 
 | 영역 | 저장소 | 기술 스택 |
 | --- | --- | --- |
 | **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/admission-shorts-studio` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner |
-| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, Gradle, PostgreSQL, Flyway, Spring Security |
+| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, `com.google.genai:google-genai:2.6.0` (`Gemini 3.5 Flash-Lite` + `Gemini Omni 1.2 Flash`), FFmpeg, PostgreSQL, Flyway, Spring Security |
 
 ## 주요 화면 (S01 ~ S08)
 

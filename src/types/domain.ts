@@ -18,6 +18,9 @@ export type PipelineStep = "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE" | "COMPOSE";
 export type StepStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
 export type ScriptMode = "AI" | "MANUAL";
 export type VideoDurationSec = 15 | 20 | 30;
+export type VideoResolution = "720p" | "1080p";
+export type AspectRatioCode = "16:9" | "9:16";
+export type BgmPresetCode = "campus_bright" | "acoustic_calm" | "trendy_beat" | "none";
 export type SubtitleStyleCode = "clean_white" | "highlight_yellow" | "navy_bar";
 
 export type RejectReasonCode =
@@ -26,6 +29,65 @@ export type RejectReasonCode =
   | "SUBTITLE_SYNC"
   | "VIDEO_QUALITY"
   | "OTHER";
+
+/**
+ * Gemini Omni 1.2 Flash 2026.11 기준 공식 초당 API 단가 (USD)
+ * - 360p 시안/프리뷰: $0.023 / 초
+ * - 720p 표준 확정: $0.070 / 초
+ * - 1080p 고화질 업스케일 확정: $0.104 / 초
+ * - Gemini 3.5 Flash-Lite 기획/영문 프롬프트 분할: 약 $0.005 / 요청
+ */
+export const OMNI_RATES_USD_PER_SEC = {
+  preview360p: 0.023,
+  "720p": 0.07,
+  "1080p": 0.104,
+} as const;
+
+export const OMNI_CUT_SEC = 5;
+export const OMNI_COMMON_PROMPT_SUFFIX =
+  "Warm golden-hour sunlight, natural cinematic color grading, realistic live-action, shallow depth of field, soft ambient sound only, no music, no text, no logos, no captions, no watermark.";
+
+/** 영상 총 길이(15/20/30초)를 5초 단위 병렬 생성 컷 수(3/4/6컷)로 변환 */
+export function getCutCountForDuration(durationSec: VideoDurationSec): 3 | 4 | 6 {
+  if (durationSec === 15) return 3;
+  if (durationSec === 20) return 4;
+  return 6;
+}
+
+/** Gemini Omni 1.2 Flash 기준 최종 클립 생성 비용(USD) 계산 */
+export function calcOmniClipsCostUsd(
+  durationSec: number,
+  resolution: VideoResolution = "720p",
+): number {
+  return +(durationSec * OMNI_RATES_USD_PER_SEC[resolution]).toFixed(2);
+}
+
+/** 360p 시안 클립 프리뷰 비용(USD) 계산 */
+export function calcOmniPreview360pCostUsd(durationSec: number): number {
+  return +(durationSec * OMNI_RATES_USD_PER_SEC.preview360p).toFixed(2);
+}
+
+export const VIDEO_RESOLUTIONS: {
+  code: VideoResolution;
+  label: string;
+  ratePerSecUsd: number;
+  desc: string;
+}[] = [
+  { code: "720p", label: "720p 표준 (추천)", ratePerSecUsd: 0.07, desc: "$0.070/초 · 가성비 최적" },
+  { code: "1080p", label: "1080p 고화질", ratePerSecUsd: 0.104, desc: "$0.104/초 · 선명한 업스케일" },
+];
+
+export const ASPECT_RATIOS: { code: AspectRatioCode; label: string; short: string }[] = [
+  { code: "16:9", label: "16:9 가로형 (홈페이지·유튜브)", short: "16:9 가로" },
+  { code: "9:16", label: "9:16 세로형 (쇼츠·릴스)", short: "9:16 세로" },
+];
+
+export const BGM_PRESETS: { code: BgmPresetCode; label: string }[] = [
+  { code: "campus_bright", label: "밝은 캠퍼스 팝 (통 BGM)" },
+  { code: "acoustic_calm", label: "차분한 어쿠스틱 (신뢰 톤)" },
+  { code: "trendy_beat", label: "경쾌한 숏폼 비트" },
+  { code: "none", label: "배경음악 없음 (내레이션만)" },
+];
 
 export const REQUEST_STATUS_META: Record<
   RequestStatus,
@@ -51,11 +113,11 @@ export const ROLE_LABEL: Record<UserRole, string> = {
 };
 
 export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }[] = [
-  { key: "SCRIPT", label: "1. 대본 작성", short: "대본" },
-  { key: "TTS", label: "2. 음성 합성", short: "음성" },
-  { key: "CLIPS", label: "3. 영상 클립", short: "클립" },
-  { key: "SUBTITLE", label: "4. 자막 정렬", short: "자막" },
-  { key: "COMPOSE", label: "5. 최종 합성", short: "합성" },
+  { key: "SCRIPT", label: "1. 컷 분할 · 영문 프롬프트", short: "대본·프롬프트" },
+  { key: "TTS", label: "2. 한국어 음성 합성", short: "음성" },
+  { key: "CLIPS", label: "3. Omni 5초 컷 병렬 생성", short: "영상 클립" },
+  { key: "SUBTITLE", label: "4. 한글 자막 타임코드 정렬", short: "자막" },
+  { key: "COMPOSE", label: "5. FFmpeg 조립 · 통 BGM 합성", short: "최종 합성" },
 ];
 
 export const SCRIPT_CHAR_LIMITS: Record<
@@ -83,7 +145,7 @@ export const REJECT_REASONS: { code: RejectReasonCode; label: string }[] = [
   { code: "SCRIPT_ERROR", label: "대본·정보 오류" },
   { code: "VOICE_UNNATURAL", label: "음성·발음 어색" },
   { code: "SUBTITLE_SYNC", label: "자막 오타·싱크" },
-  { code: "VIDEO_QUALITY", label: "영상 품질 미흡" },
+  { code: "VIDEO_QUALITY", label: "특정 컷 영상 품질 미흡" },
   { code: "OTHER", label: "기타" },
 ];
 
@@ -179,10 +241,13 @@ export interface RequestDocument {
 
 export interface ProposalScene {
   sceneNo: number;
+  durationSec?: number;
+  timeRangeLabel?: string;
   label: string;
   bg: string;
   imageUrl?: string;
   narrationKo: string;
+  visualPromptEn?: string;
   photoId: string | null;
 }
 
@@ -206,6 +271,7 @@ export interface VideoVersion {
   version: number;
   createdAt: string;
   videoUrl: string | null;
+  resolution?: VideoResolution;
   cues: SubtitleCue[];
   note?: string;
 }
@@ -239,6 +305,9 @@ export interface ContentRequestItem {
   requesterId: number;
   purpose: string;
   durationSec: VideoDurationSec;
+  resolution?: VideoResolution;
+  aspectRatio?: AspectRatioCode;
+  bgmPreset?: BgmPresetCode;
   scriptMode: ScriptMode;
   scriptText: string;
   ttsVoice: string;
