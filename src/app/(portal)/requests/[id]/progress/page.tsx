@@ -165,23 +165,23 @@ export default function RequestProgressPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      {/* Header (min-h 고정으로 폴링 상태 전환 시 스크롤 점프 방지 — BUG-08 수정) */}
+      <div className="flex min-h-[64px] flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-[13px] text-[#4B5563]">
-            <Link href="/requests" className="hover:text-[#111827]">
+          <div className="flex items-center gap-2 text-[13px] text-[#475569]">
+            <Link href="/requests" className="hover:text-[#0F172A]">
               제작 현황
             </Link>
             <span>/</span>
             <span className="tnum">#{req.id}</span>
           </div>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#111827]">{req.title}</h1>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0F172A]">{req.title}</h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
-          <span className="tnum rounded-lg bg-[#ECEBE5] px-3.5 py-2 font-semibold text-[#111827]">
+          <span className="tnum rounded-lg bg-[#EEF2F6] px-3.5 py-2 font-semibold text-[#0F172A]">
             추정 비용 {formatKrwApprox(req.totalCostUsd)}{" "}
-            <span className="font-normal text-[#4B5563]">
+            <span className="font-normal text-[#475569]">
               ({formatUsd(req.totalCostUsd)} / 상한 {formatUsd(policy.costLimitUsd)})
             </span>
           </span>
@@ -189,7 +189,7 @@ export default function RequestProgressPage() {
             <button
               type="button"
               onClick={() => advanceRequestStep(req.id)}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 font-semibold hover:bg-[#ECEBE5]"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 font-semibold hover:bg-[#EEF2F6]"
             >
               <FastForward className="h-4 w-4 text-[#0F3D75]" />
               다음 단계 (개발)
@@ -241,9 +241,9 @@ export default function RequestProgressPage() {
         </div>
       </div>
 
-      {/* Live Status Summary + Connected Horizontal 5-Step Stepper */}
-      <div className="surface-panel space-y-6 p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      {/* Live Status Summary + Connected Horizontal 5-Step Stepper (min-h 고정으로 레이아웃 시프트 방지) */}
+      <div className="surface-panel space-y-6 p-6 [overflow-anchor:none]">
+        <div className="flex min-h-[82px] flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <StatusBadge status={req.status} extra={`${doneCount}/5`} />
@@ -470,7 +470,7 @@ export default function RequestProgressPage() {
           type="button"
           aria-expanded={logsOpen}
           onClick={() => setLogsOpen((v) => !v)}
-          className="flex w-full cursor-pointer items-center justify-between px-6 py-4 text-sm font-bold text-[#111827] hover:bg-[#FAF9F7]"
+          className="flex w-full cursor-pointer items-center justify-between px-6 py-4 text-sm font-bold text-[#111827] hover:bg-[#F8FAFC]"
         >
           <span>상세 처리 로그</span>
           {logsOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}

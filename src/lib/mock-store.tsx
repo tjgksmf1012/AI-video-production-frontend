@@ -112,9 +112,9 @@ export interface ShowToastOptions {
   onUndo?: () => void;
 }
 
-const STORAGE_STATE_KEY = "cnsu_portal_state_v4";
-const STORAGE_AUTH_LOCAL = "cnsu_auth_user_local_v4";
-const STORAGE_AUTH_SESSION = "cnsu_auth_user_session_v4";
+const STORAGE_STATE_KEY = "cnsu_portal_state_v5";
+const STORAGE_AUTH_LOCAL = "cnsu_auth_user_local_v5";
+const STORAGE_AUTH_SESSION = "cnsu_auth_user_session_v5";
 
 const THUMB_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#1F4252"];
 const CAMPUS_IMAGES = CAMPUS_PHOTO_LIBRARY.map((p) => p.imageUrl);
@@ -209,17 +209,45 @@ function splitManualScript(scriptText: string, count: number): string[] {
     .filter(Boolean);
   if (sentences.length >= count) {
     const res: string[] = [];
-    const per = Math.ceil(sentences.length / count);
+    let cursor = 0;
     for (let i = 0; i < count; i++) {
-      const slice = sentences.slice(i * per, (i + 1) * per).join(" ").trim();
+      const remainingSentences = sentences.length - cursor;
+      const remainingSlots = count - i;
+      const take = Math.ceil(remainingSentences / remainingSlots);
+      const slice = sentences.slice(cursor, cursor + take).join(" ").trim();
+      cursor += take;
       if (slice) res.push(slice);
     }
     return res;
   }
-  const chunkLen = Math.ceil(clean.length / count);
-  return Array.from({ length: count }, (_, i) =>
-    clean.slice(i * chunkLen, (i + 1) * chunkLen).trim(),
-  ).filter(Boolean);
+
+  // 어절(공백) 경계 기준으로 균등 분할하여 한글 단어가 중간에서 잘리지 않도록 보장 (BUG-03 수정)
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return [clean];
+  const chunks: string[] = [];
+  let cursor = 0;
+  for (let i = 0; i < count && cursor < words.length; i++) {
+    const remainingSlots = count - i;
+    const remainingWords = words.slice(cursor);
+    if (remainingSlots === 1) {
+      chunks.push(remainingWords.join(" "));
+      break;
+    }
+    const targetChars = remainingWords.join(" ").length / remainingSlots;
+    let acc = words[cursor];
+    let nextCursor = cursor + 1;
+    while (
+      nextCursor < words.length - (remainingSlots - 1) &&
+      Math.abs((acc + " " + words[nextCursor]).length - targetChars) <=
+        Math.abs(acc.length - targetChars)
+    ) {
+      acc += " " + words[nextCursor];
+      nextCursor++;
+    }
+    chunks.push(acc);
+    cursor = nextCursor;
+  }
+  return chunks.filter(Boolean);
 }
 
 function formatCutRange(idx: number): string {
@@ -567,6 +595,9 @@ function createInitialRequests(): ContentRequestItem[] {
       requesterId: 2,
       purpose: "수시 1차 원서접수 일정과 전액장학금·기숙사 혜택 안내",
       durationSec: 20,
+      resolution: "720p",
+      aspectRatio: "16:9",
+      bgmPreset: "campus_bright",
       scriptMode: "AI",
       scriptText:
         "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교! 현장 중심 실무 교육으로 취업과 공직 진출까지 한 번에. 2027 수시 1차 원서접수가 9월 8일부터 시작됩니다. 등록금 걱정 없이 당신의 빛나는 내일을 시작하세요.",
@@ -576,7 +607,7 @@ function createInitialRequests(): ContentRequestItem[] {
       desiredPublishDate: "2026-12-10",
       status: "REVIEW_PENDING",
       currentVersion: 2,
-      totalCostUsd: 1.69,
+      totalCostUsd: +(calcOmniClipsCostUsd(20, "720p") + 0.02).toFixed(2),
       thumbColor: "#1B365D",
       thumbImageUrl: "/samples/campus/campus-autumn.jpg",
       createdAt: "2026-12-02 14:20",
@@ -663,6 +694,9 @@ function createInitialRequests(): ContentRequestItem[] {
       requesterId: 4,
       purpose: "공무원·공기업 진로 희망 수험생 대상 공립대 공직 지원 프로그램 홍보",
       durationSec: 20,
+      resolution: "720p",
+      aspectRatio: "16:9",
+      bgmPreset: "acoustic_calm",
       scriptMode: "AI",
       scriptText:
         "충청남도가 설립한 공립대학의 힘! 자치행정학과는 체계적인 공무원 시험 지원과 장학 혜택을 제공합니다. 선배들의 생생한 공직 합격 로드맵을 확인하세요. 자치행정학과에서 공직의 꿈을 이루세요.",
@@ -672,7 +706,7 @@ function createInitialRequests(): ContentRequestItem[] {
       desiredPublishDate: "2026-12-12",
       status: "GENERATING",
       currentVersion: 1,
-      totalCostUsd: 1.68,
+      totalCostUsd: +(calcOmniClipsCostUsd(20, "720p") + 0.02).toFixed(2),
       thumbColor: "#1E4337",
       thumbImageUrl: "/samples/campus/lecture-hall.jpg",
       createdAt: "2026-12-02 22:10",
@@ -719,6 +753,9 @@ function createInitialRequests(): ContentRequestItem[] {
       requesterId: 2,
       purpose: "학생부 60% + 면접 40% 전형 및 실무 프로젝트 홍보",
       durationSec: 15,
+      resolution: "720p",
+      aspectRatio: "9:16",
+      bgmPreset: "trendy_beat",
       scriptMode: "MANUAL",
       scriptText:
         "실무 중심 코딩과 AI 프로젝트! 최신 GPU 실습실에서 현장형 개발자로 성장합니다. 충남도립대학교 컴퓨터공학과에서 지금 도전하세요.",
@@ -728,7 +765,7 @@ function createInitialRequests(): ContentRequestItem[] {
       desiredPublishDate: "2026-12-11",
       status: "REJECTED",
       currentVersion: 1,
-      totalCostUsd: 1.26,
+      totalCostUsd: +(calcOmniClipsCostUsd(15, "720p") + 0.02).toFixed(2),
       thumbColor: "#3A2D42",
       thumbImageUrl: "/samples/campus/ai-lab.jpg",
       createdAt: "2026-12-01 15:00",
@@ -788,6 +825,9 @@ function createInitialRequests(): ContentRequestItem[] {
       requesterId: 2,
       purpose: "실습 환경과 면접 80% 전형 안내",
       durationSec: 30,
+      resolution: "720p",
+      aspectRatio: "16:9",
+      bgmPreset: "campus_bright",
       scriptMode: "AI",
       scriptText:
         "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과는 면접 80%로 여러분의 잠재력을 봅니다. 최신 베이커리·조리 실습실에서 매일 실전 감각을 키웁니다. 전액장학금과 신축 기숙사까지 든든하게 지원합니다. 칠갑산 캠퍼스에서 셰프의 꿈을 시작하세요.",
@@ -797,7 +837,7 @@ function createInitialRequests(): ContentRequestItem[] {
       desiredPublishDate: "2026-12-14",
       status: "FAILED",
       currentVersion: 1,
-      totalCostUsd: 1.26,
+      totalCostUsd: +(calcOmniClipsCostUsd(30, "720p") + 0.02).toFixed(2),
       thumbColor: "#4A3F35",
       thumbImageUrl: "/samples/campus/culinary-lab.jpg",
       createdAt: "2026-12-02 09:00",
@@ -844,6 +884,9 @@ function createInitialRequests(): ContentRequestItem[] {
       requesterId: 1,
       purpose: "경찰·공직 특화 교육과정 홍보",
       durationSec: 20,
+      resolution: "720p",
+      aspectRatio: "16:9",
+      bgmPreset: "acoustic_calm",
       scriptMode: "AI",
       scriptText:
         "경찰의 꿈을 현실로, 충남도립대학교 경찰행정학과! 실무 중심 형사법·체력 특강으로 합격을 앞당깁니다. 공립대 전액장학금 혜택과 함께 준비하세요. 2027 신입생 모집, 지금 확인하세요.",
@@ -853,7 +896,7 @@ function createInitialRequests(): ContentRequestItem[] {
       desiredPublishDate: "2026-12-13",
       status: "PROPOSAL_READY",
       currentVersion: 1,
-      totalCostUsd: 0.03,
+      totalCostUsd: 0.01,
       thumbColor: "#1E3A5F",
       thumbImageUrl: "/samples/campus/library.jpg",
       createdAt: "2026-12-02 20:00",
@@ -898,6 +941,9 @@ function createInitialRequests(): ContentRequestItem[] {
       requesterId: 1,
       purpose: "타지역 수험생 대상 신축 기숙사 및 통학 지원 안내",
       durationSec: 20,
+      resolution: "720p",
+      aspectRatio: "16:9",
+      bgmPreset: "campus_bright",
       scriptMode: "AI",
       scriptText:
         "쾌적한 신축 기숙사와 장학 혜택이 함께하는 충남도립대학교! 타지역 학생도 걱정 없는 최신 생활관과 통학버스를 지원합니다. 공부와 휴식이 조화로운 칠갑산 캠퍼스. 지금 입학처에서 자세히 확인하세요.",
@@ -907,7 +953,7 @@ function createInitialRequests(): ContentRequestItem[] {
       desiredPublishDate: "2026-12-09",
       status: "PUBLISH_PENDING",
       currentVersion: 1,
-      totalCostUsd: 1.68,
+      totalCostUsd: +(calcOmniClipsCostUsd(20, "720p") + 0.02).toFixed(2),
       thumbColor: "#2B3A4A",
       thumbImageUrl: "/samples/campus/dormitory.jpg",
       createdAt: "2026-12-01 11:00",
@@ -1624,8 +1670,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const normEmail = email.trim().toLowerCase();
       const found = users.find((u) => u.email.toLowerCase() === normEmail);
+      // 정보보안 감리 기준: 계정 존재 여부를 노출하지 않도록 미등록 계정과 비밀번호 오류 문구를 통합
       if (!found) {
-        return { ok: false, error: "등록되지 않은 교내 계정입니다." };
+        return {
+          ok: false,
+          error:
+            "교내 이메일 또는 비밀번호가 올바르지 않습니다. (5회 연속 실패 시 보안상 자동 잠금됩니다)",
+        };
       }
       if (found.status === "LOCKED") {
         return {
@@ -1635,7 +1686,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         };
       }
       if (found.status === "INACTIVE") {
-        return { ok: false, error: "비활성화된 계정입니다. 관리자에게 문의해 주세요." };
+        return {
+          ok: false,
+          error: "사용이 중지된 계정입니다. 입학홍보처 관리자에게 문의해 주세요.",
+        };
       }
 
       const expectedHash =
@@ -1654,12 +1708,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           return {
             ok: false,
             locked: true,
-            error: "비밀번호를 5회 잘못 입력해 계정이 잠겼습니다. 관리자에게 해제를 요청해 주세요.",
+            error: "로그인에 5회 연속 실패하여 계정이 잠겼습니다. 관리자에게 잠금 해제를 요청해 주세요.",
           };
         }
         return {
           ok: false,
-          error: `비밀번호가 일치하지 않습니다. (남은 시도 ${5 - nextCount}회)`,
+          error:
+            "교내 이메일 또는 비밀번호가 올바르지 않습니다. (5회 연속 실패 시 보안상 자동 잠금됩니다)",
         };
       }
 
@@ -1706,8 +1761,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const requestPasswordReset = useCallback(
     async (email: string) => {
-      const cleanEmail = email.trim();
-      if (!cleanEmail) return { ok: false, error: "이메일 주소를 입력해 주세요." };
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail) return { ok: false, error: "교내 이메일 주소를 입력해 주세요." };
+      if (!/^[^\s@]+@cnsu\.ac\.kr$/i.test(cleanEmail)) {
+        return {
+          ok: false,
+          error: "충남도립대학교 교내 이메일(@cnsu.ac.kr) 형식만 초기화 요청할 수 있습니다.",
+        };
+      }
 
       if (!USE_MOCK_API) {
         try {
@@ -2392,10 +2453,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           if (r.id !== id) return r;
           const failedIdx = r.steps.findIndex((s) => s.status === "FAILED");
           const restartAt = failedIdx >= 0 ? failedIdx : 0;
+          const rebuilt = makeSteps(restartAt, r.durationSec, undefined, r.resolution ?? "720p");
+          // BUG-07 수정: 이전 시도 횟수를 보존하고 재시도 대상 단계는 attempts + 1 누적
+          const mergedSteps = rebuilt.map((st, idx) => {
+            const prevStep = r.steps[idx];
+            if (!prevStep) return st;
+            if (idx < restartAt) {
+              return { ...st, attempts: Math.max(1, prevStep.attempts) };
+            }
+            if (idx === restartAt) {
+              return { ...st, attempts: Math.max(1, prevStep.attempts) + 1 };
+            }
+            return st;
+          });
           return {
             ...r,
             status: "GENERATING",
-            steps: makeSteps(restartAt, r.durationSec),
+            steps: mergedSteps,
             updatedAt: now,
           };
         }),

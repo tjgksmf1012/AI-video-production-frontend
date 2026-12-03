@@ -1,4 +1,4 @@
-import type { SubtitleCue } from "@/types/domain";
+import type { AspectRatioCode, SubtitleCue } from "@/types/domain";
 
 function sanitizeFilename(name: string): string {
   return name.replace(/[\\/:*?"<>|]+/g, "_").trim() || "cnsu_promo_video";
@@ -28,6 +28,7 @@ export async function downloadVideoAsset(opts: {
   videoUrl?: string | null;
   thumbColor?: string;
   cues?: SubtitleCue[];
+  aspectRatio?: AspectRatioCode;
   /** false(실서버 모드)일 때 서버 MP4 다운로드 실패 시 가짜 캔버스 폴백을 금지하고 예외 반환 */
   allowClientFallback?: boolean;
 }): Promise<{ filename: string; format: string }> {
@@ -55,12 +56,16 @@ export async function downloadVideoAsset(opts: {
     throw new Error("서버에서 생성된 최종 MP4 파일을 내려받을 수 없습니다. 잠시 후 다시 시도해 주세요.");
   }
 
-  // 2) 브라우저 캔버스 기반 실제 재생 가능한 16:9 프리뷰 비디오 생성
+  // 2) 브라우저 캔버스 기반 실제 재생 가능한 16:9 / 9:16 프리뷰 비디오 생성 (BUG-05 수정)
   if (typeof window !== "undefined" && typeof MediaRecorder !== "undefined") {
     try {
+      const isVertical = opts.aspectRatio === "9:16";
+      const width = isVertical ? 720 : 1280;
+      const height = isVertical ? 1280 : 720;
+      const pad = isVertical ? 48 : 64;
       const canvas = document.createElement("canvas");
-      canvas.width = 1280;
-      canvas.height = 720;
+      canvas.width = width;
+      canvas.height = height;
       const ctx = canvas.getContext("2d");
       if (ctx) {
         const mimeCandidates = [
@@ -83,39 +88,41 @@ export async function downloadVideoAsset(opts: {
           });
 
           const drawFrame = (progress: number) => {
-            const grad = ctx.createLinearGradient(0, 0, 1280, 720);
+            const grad = ctx.createLinearGradient(0, 0, width, height);
             grad.addColorStop(0, opts.thumbColor || "#0F3D75");
-            grad.addColorStop(1, "#0B111A");
+            grad.addColorStop(1, "#0B0F17");
             ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, 1280, 720);
+            ctx.fillRect(0, 0, width, height);
 
             // Header badge
-            ctx.fillStyle = "rgba(255,255,255,0.85)";
-            ctx.font = "600 24px Pretendard, sans-serif";
-            ctx.fillText(`충남도립대학교 · ${opts.dept}`, 64, 72);
+            ctx.fillStyle = "rgba(255,255,255,0.88)";
+            ctx.font = `600 ${isVertical ? 22 : 24}px Pretendard, sans-serif`;
+            ctx.fillText(`충남도립대학교 · ${opts.dept}`, pad, 72);
 
-            ctx.fillStyle = "rgba(255,255,255,0.65)";
-            ctx.font = "500 20px Pretendard, sans-serif";
-            ctx.fillText("AI 생성 영상", 1090, 72);
+            ctx.fillStyle = "rgba(255,255,255,0.75)";
+            ctx.font = `500 ${isVertical ? 18 : 20}px Pretendard, sans-serif`;
+            ctx.fillText("AI 생성 영상", width - pad - 120, 72);
 
             // Center title
             ctx.fillStyle = "#FFFFFF";
-            ctx.font = "700 44px Pretendard, sans-serif";
-            ctx.fillText(opts.title.slice(0, 28), 64, 340);
+            ctx.font = `700 ${isVertical ? 36 : 44}px Pretendard, sans-serif`;
+            ctx.fillText(opts.title.slice(0, isVertical ? 18 : 28), pad, Math.round(height * 0.47));
 
             // Subtitle preview
             const cueText = opts.cues?.[0]?.text ?? `${opts.dept} 입시 홍보영상 (${opts.durationSec}초)`;
-            ctx.fillStyle = "rgba(0,0,0,0.65)";
-            ctx.fillRect(64, 560, 1152, 74);
+            const subY = height - (isVertical ? 220 : 160);
+            ctx.fillStyle = "rgba(0,0,0,0.72)";
+            ctx.fillRect(pad, subY, width - pad * 2, 74);
             ctx.fillStyle = "#FFFFFF";
-            ctx.font = "700 28px Pretendard, sans-serif";
-            ctx.fillText(cueText.slice(0, 44), 92, 608);
+            ctx.font = `700 ${isVertical ? 24 : 28}px Pretendard, sans-serif`;
+            ctx.fillText(cueText.slice(0, isVertical ? 24 : 44), pad + 24, subY + 48);
 
             // Progress bar
+            const barY = height - 50;
             ctx.fillStyle = "rgba(255,255,255,0.25)";
-            ctx.fillRect(64, 670, 1152, 6);
+            ctx.fillRect(pad, barY, width - pad * 2, 6);
             ctx.fillStyle = "#38BDF8";
-            ctx.fillRect(64, 670, Math.round(1152 * progress), 6);
+            ctx.fillRect(pad, barY, Math.round((width - pad * 2) * progress), 6);
           };
 
           recorder.start();

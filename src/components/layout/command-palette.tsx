@@ -162,7 +162,7 @@ export function CommandPalette({
           <button
             type="button"
             onClick={handleClose}
-            className="shrink-0 cursor-pointer rounded border hairline px-2 py-0.5 text-xs font-medium text-[#525965] hover:bg-[#ECEBE5]"
+            className="shrink-0 cursor-pointer rounded border hairline px-2 py-0.5 text-xs font-medium text-[#525965] hover:bg-[#EEF2F6]"
           >
             ESC
           </button>
@@ -179,7 +179,7 @@ export function CommandPalette({
                   onMouseEnter={() => setActiveIdx(idx)}
                   onClick={() => navigate(item.href)}
                   className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-left ${
-                    safeActiveIdx === idx ? "bg-[#ECEBE5]" : "hover:bg-[#ECEBE5]/60"
+                    safeActiveIdx === idx ? "bg-[#EEF2F6]" : "hover:bg-[#EEF2F6]/60"
                   }`}
                 >
                   <span className={item.accent ? "font-semibold text-[#0F3D75]" : "text-[#111418]"}>
@@ -211,7 +211,7 @@ export function CommandPalette({
                   onMouseEnter={() => setActiveIdx(globalIdx)}
                   onClick={() => navigate(entry.href)}
                   className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left ${
-                    safeActiveIdx === globalIdx ? "bg-[#ECEBE5]" : "hover:bg-[#ECEBE5]/60"
+                    safeActiveIdx === globalIdx ? "bg-[#EEF2F6]" : "hover:bg-[#EEF2F6]/60"
                   }`}
                 >
                   <div className="min-w-0">
@@ -225,7 +225,7 @@ export function CommandPalette({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t hairline bg-[#FAF9F7] px-4 py-2 text-xs text-[#525965]">
+        <div className="flex items-center justify-between border-t hairline bg-[#F8FAFC] px-4 py-2 text-xs text-[#525965]">
           <span>↑/↓ 이동 · Enter 열기 · ESC 닫기</span>
           <span className="tnum">{allEntries.length}건</span>
         </div>

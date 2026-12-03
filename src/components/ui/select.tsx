@@ -150,7 +150,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
                     key={`${opt.value}-${idx}`}
                     value={toRadixVal(opt.value)}
                     disabled={opt.disabled}
-                    className="relative flex cursor-pointer items-center justify-between gap-2 rounded-lg py-2 pr-8 pl-3 text-[13px] text-[#111827] outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-[#ECEBE5] data-[state=checked]:bg-[#0F3D75]/10 data-[state=checked]:font-semibold data-[state=checked]:text-[#0F3D75]"
+                    className="relative flex cursor-pointer items-center justify-between gap-2 rounded-lg py-2 pr-8 pl-3 text-[13px] text-[#111827] outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-[#EEF2F6] data-[state=checked]:bg-[#0F3D75]/10 data-[state=checked]:font-semibold data-[state=checked]:text-[#0F3D75]"
                   >
                     <SelectPrimitive.ItemText>{opt.label}</SelectPrimitive.ItemText>
                     <SelectPrimitive.ItemIndicator className="absolute right-2.5 inline-flex items-center text-[#0F3D75]">

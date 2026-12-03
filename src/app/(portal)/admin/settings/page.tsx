@@ -12,7 +12,7 @@ import { Select } from "@/components/ui/select";
 import { useAppStore } from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
-import { EXCHANGE_RATE_LABEL, formatKrwApprox, formatUsd } from "@/lib/utils/date";
+import { EXCHANGE_RATE_LABEL, formatKrwApprox, formatUsd, getTodayKstStr } from "@/lib/utils/date";
 import {
   CNSU_DEPARTMENTS,
   ROLE_LABEL,
@@ -38,18 +38,34 @@ function PolicyForm({
   policy: SystemPolicy;
   onSave: (next: SystemPolicy) => Promise<boolean>;
 }) {
-  const [costLimit, setCostLimit] = useState(policy.costLimitUsd);
-  const [monthlyBudget, setMonthlyBudget] = useState(policy.monthlyBudgetUsd);
+  const [costLimitText, setCostLimitText] = useState(String(policy.costLimitUsd));
+  const [monthlyBudgetText, setMonthlyBudgetText] = useState(String(policy.monthlyBudgetUsd));
   const [wmEnabled, setWmEnabled] = useState(policy.aiWatermarkEnabled);
   const [wmEnforced, setWmEnforced] = useState(policy.enforceAiWatermark);
   const [wmText, setWmText] = useState(policy.aiWatermarkText);
   const [saving, setSaving] = useState(false);
 
+  const costLimit = Number(costLimitText);
+  const monthlyBudget = Number(monthlyBudgetText);
+  const costLimitErr =
+    costLimitText.trim() === "" || !Number.isFinite(costLimit) || costLimit < 2 || costLimit > 50
+      ? "요청당 상한은 $2 ~ $50 사이로 입력해 주세요."
+      : null;
+  const monthlyBudgetErr =
+    monthlyBudgetText.trim() === "" ||
+    !Number.isFinite(monthlyBudget) ||
+    monthlyBudget < 20 ||
+    monthlyBudget > 2000
+      ? "월 예산은 $20 ~ $2,000 사이로 입력해 주세요."
+      : null;
+  const hasValidationErr = Boolean(costLimitErr || monthlyBudgetErr);
+
   return (
     <form
+      noValidate
       onSubmit={async (e) => {
         e.preventDefault();
-        if (saving) return;
+        if (saving || hasValidationErr) return;
         setSaving(true);
         try {
           await onSave({
@@ -65,16 +81,16 @@ function PolicyForm({
       }}
       className="surface-panel space-y-5 p-6 text-sm"
     >
-      <div className="text-base font-bold text-[#111827]">비용 · AI 기본법 표기 정책</div>
+      <div className="text-base font-bold text-[#0F172A]">비용 · AI 기본법 표기 정책</div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label
             htmlFor="policy-cost-limit"
-            className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-[#4B5563]"
+            className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-[#475569]"
           >
             <span>요청당 상한 ($)</span>
-            <InfoTip text="재생성·재시도 포함 1건당 누적 비용이 이 금액을 넘으면 추가 실행을 차단합니다." />
+            <InfoTip text="재생성·재시도 포함 1건당 누적 비용이 이 금액을 넘으면 추가 실행을 차단합니다. ($2~$50)" />
           </label>
           <input
             id="policy-cost-limit"
@@ -82,18 +98,27 @@ function PolicyForm({
             step="0.5"
             min={2}
             max={50}
-            value={costLimit}
-            onChange={(e) => setCostLimit(Number(e.target.value))}
-            className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+            value={costLimitText}
+            aria-invalid={Boolean(costLimitErr)}
+            onChange={(e) => setCostLimitText(e.target.value)}
+            className={`tnum h-10 w-full rounded-lg border px-3.5 outline-none focus:border-[#0F3D75] ${
+              costLimitErr ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong bg-white"
+            }`}
           />
-          <p className="tnum mt-1 text-xs text-[#6B7280]">
-            원화 환산 {formatKrwApprox(costLimit)}
-          </p>
+          {costLimitErr ? (
+            <p role="alert" className="mt-1 text-xs font-medium text-[#C81E1E]">
+              {costLimitErr}
+            </p>
+          ) : (
+            <p className="tnum mt-1 text-xs text-[#64748B]">
+              원화 환산 {formatKrwApprox(costLimit)}
+            </p>
+          )}
         </div>
         <div>
           <label
             htmlFor="policy-monthly-budget"
-            className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+            className="mb-1.5 block text-[13px] font-medium text-[#475569]"
           >
             월 예산 ($)
           </label>
@@ -103,13 +128,22 @@ function PolicyForm({
             step="10"
             min={20}
             max={2000}
-            value={monthlyBudget}
-            onChange={(e) => setMonthlyBudget(Number(e.target.value))}
-            className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+            value={monthlyBudgetText}
+            aria-invalid={Boolean(monthlyBudgetErr)}
+            onChange={(e) => setMonthlyBudgetText(e.target.value)}
+            className={`tnum h-10 w-full rounded-lg border px-3.5 outline-none focus:border-[#0F3D75] ${
+              monthlyBudgetErr ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong bg-white"
+            }`}
           />
-          <p className="tnum mt-1 text-xs text-[#6B7280]">
-            원화 환산 {formatKrwApprox(monthlyBudget)}
-          </p>
+          {monthlyBudgetErr ? (
+            <p role="alert" className="mt-1 text-xs font-medium text-[#C81E1E]">
+              {monthlyBudgetErr}
+            </p>
+          ) : (
+            <p className="tnum mt-1 text-xs text-[#64748B]">
+              원화 환산 {formatKrwApprox(monthlyBudget)}
+            </p>
+          )}
         </div>
       </div>
 
@@ -117,8 +151,8 @@ function PolicyForm({
         <div className="space-y-1">
           <label
             htmlFor="policy-wm-enabled"
-            className={`flex items-center justify-between font-semibold ${
-              wmEnforced ? "cursor-not-allowed text-[#4B5563]" : "cursor-pointer text-[#111827]"
+            className={`flex items-center justify-between font-medium ${
+              wmEnforced ? "cursor-not-allowed text-[#475569]" : "cursor-pointer text-[#0F172A]"
             }`}
           >
             <span>AI 기본법 표기 기본 적용</span>
@@ -139,10 +173,10 @@ function PolicyForm({
         </div>
 
         {/* 하위 종속 정책으로 시각적 들여쓰기 */}
-        <div className="ml-3 rounded-lg border-l-2 border-[#0F3D75]/35 bg-[#F8F8F5] py-2.5 pr-3 pl-3.5">
+        <div className="ml-3 rounded-lg border-l-2 border-[#0F3D75]/35 bg-[#F8FAFC] py-2.5 pr-3 pl-3.5">
           <label
             htmlFor="policy-wm-enforce"
-            className="flex cursor-pointer items-center justify-between gap-2 text-[13px] font-semibold text-[#111827]"
+            className="flex cursor-pointer items-center justify-between gap-2 text-[13px] font-medium text-[#0F172A]"
           >
             <span className="flex items-center gap-1.5">
               <span>요청자 임의 해제 금지 (필수 고정)</span>
@@ -164,7 +198,7 @@ function PolicyForm({
         <div>
           <label
             htmlFor="policy-wm-text"
-            className="mb-1 block text-xs font-semibold text-[#4B5563]"
+            className="mb-1 block text-xs font-medium text-[#475569]"
           >
             표기 문구
           </label>
@@ -179,8 +213,8 @@ function PolicyForm({
 
       <button
         type="submit"
-        disabled={saving}
-        className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-60"
+        disabled={saving || hasValidationErr}
+        className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-50"
       >
         {saving ? "저장 중…" : "정책 저장"}
       </button>
@@ -245,10 +279,17 @@ function AdminSettingsInner() {
   // Schedule Add/Edit/Delete states
   const [scName, setScName] = useState("");
   const [scDate, setScDate] = useState("");
+  const [pendingPastSchedule, setPendingPastSchedule] = useState<{
+    name: string;
+    date: string;
+  } | null>(null);
   const [editingSchedule, setEditingSchedule] = useState<AdmissionSchedule | null>(null);
   const [editScName, setEditScName] = useState("");
   const [editScDate, setEditScDate] = useState("");
   const [pendingDeleteSchedule, setPendingDeleteSchedule] = useState<AdmissionSchedule | null>(null);
+
+  const todayKst = getTodayKstStr();
+  const isNewSchedulePast = Boolean(scDate && scDate < todayKst);
 
   // Audit Log search & pagination
   const [auditQuery, setAuditQuery] = useState("");
@@ -334,6 +375,10 @@ function AdminSettingsInner() {
   const handleCreateSchedule = async (e: FormEvent) => {
     e.preventDefault();
     if (!scName.trim() || !scDate) return;
+    if (scDate < todayKst) {
+      setPendingPastSchedule({ name: scName.trim(), date: scDate });
+      return;
+    }
     const ok = await addSchedule(scName.trim(), scDate);
     if (ok) {
       setScName("");
@@ -374,11 +419,15 @@ function AdminSettingsInner() {
 
   return (
     <div className="space-y-6">
-      {/* Header & Tabs */}
+      {/* Header & KWCAG Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
         <div className="flex flex-wrap items-center gap-5 sm:gap-6">
-          <h1 className="text-2xl font-bold tracking-tight text-[#111827]">시스템 설정</h1>
-          <div className="flex items-center gap-5 text-sm font-semibold">
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">시스템 설정</h1>
+          <div
+            role="tablist"
+            aria-label="시스템 설정 탭"
+            className="flex items-center gap-5 text-sm font-medium"
+          >
             {(
               [
                 { id: "users", label: `사용자 (${users.length})` },
@@ -389,11 +438,13 @@ function AdminSettingsInner() {
               <button
                 key={t.id}
                 type="button"
+                role="tab"
+                aria-selected={tab === t.id}
                 onClick={() => setTab(t.id)}
                 className={`cursor-pointer whitespace-nowrap pb-1 ${
                   tab === t.id
-                    ? "border-b-2 border-[#0F3D75] text-[#0F3D75]"
-                    : "text-[#4B5563] hover:text-[#111827]"
+                    ? "border-b-2 border-[#0F3D75] font-semibold text-[#0F3D75]"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 {t.label}
@@ -428,7 +479,7 @@ function AdminSettingsInner() {
                     </div>
                     <div className="text-xs text-[#4B5563]">{u.email}</div>
                   </div>
-                  <span className="rounded bg-[#ECEBE5] px-2 py-0.5 text-xs font-semibold text-[#0F3D75]">
+                  <span className="rounded bg-[#EEF2F6] px-2 py-0.5 text-xs font-semibold text-[#0F3D75]">
                     {ROLE_LABEL[u.role]}
                   </span>
                 </div>
@@ -486,32 +537,34 @@ function AdminSettingsInner() {
             ))}
           </div>
 
-          {/* Desktop Table */}
+          {/* Desktop Table with Sticky Right Action Column */}
           <div className="surface-panel hidden overflow-x-auto md:block">
             <table className="w-full min-w-[780px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#4B5563]">
-                  <th className="px-4 py-3.5 font-semibold">이름 · 부서</th>
-                  <th className="px-4 py-3.5 font-semibold">이메일</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">역할</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">상태</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">최근 로그인</th>
-                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">관리</th>
+                <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#475569]">
+                  <th className="px-4 py-3.5 font-medium">이름 · 부서</th>
+                  <th className="px-4 py-3.5 font-medium">이메일</th>
+                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">역할</th>
+                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">상태</th>
+                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">최근 로그인</th>
+                  <th className="sticky-action-col bg-[#F8FAFC] px-4 py-3.5 text-right font-medium whitespace-nowrap">
+                    관리
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline">
                 {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-[#FAF9F7]">
+                  <tr key={u.id} className="group hover:bg-[#F8FAFC]">
                     <td className="px-4 py-3.5">
-                      <div className="font-semibold text-[#111827]">{u.name}</div>
-                      <div className="text-xs text-[#4B5563]">{u.dept}</div>
+                      <div className="font-semibold text-[#0F172A]">{u.name}</div>
+                      <div className="text-xs text-[#64748B]">{u.dept}</div>
                     </td>
-                    <td className="px-4 py-3.5 text-[13px] text-[#4B5563]">{u.email}</td>
-                    <td className="whitespace-nowrap px-4 py-3.5 text-[13px] font-semibold">
+                    <td className="px-4 py-3.5 text-[13px] text-[#475569]">{u.email}</td>
+                    <td className="whitespace-nowrap px-4 py-3.5 text-[13px] font-medium">
                       {ROLE_LABEL[u.role]}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3.5 text-[13px]">
-                      <span className="inline-flex items-center gap-1.5 font-semibold">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
                         <span
                           className="h-2 w-2 rounded-full"
                           style={{
@@ -530,15 +583,15 @@ function AdminSettingsInner() {
                             : "비활성"}
                       </span>
                     </td>
-                    <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
+                    <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
                       {u.lastLoginAt}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 text-right text-[13px]">
+                    <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
                       <div className="inline-flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => openEditUserModal(u)}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-semibold text-[#111827] hover:bg-[#ECEBE5]"
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6]"
                         >
                           <Pencil className="h-3.5 w-3.5" />
                           수정
@@ -556,7 +609,7 @@ function AdminSettingsInner() {
                         <button
                           type="button"
                           onClick={() => setPendingResetUser(u)}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 font-semibold text-[#111827] hover:bg-[#ECEBE5]"
+                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6]"
                         >
                           <KeyRound className="h-3.5 w-3.5" />
                           비밀번호 초기화
@@ -565,7 +618,7 @@ function AdminSettingsInner() {
                           <button
                             type="button"
                             onClick={() => setPendingToggleUser(u)}
-                            className={`inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 font-semibold transition ${
+                            className={`inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 font-medium transition ${
                               u.status === "ACTIVE"
                                 ? "border-red-200 bg-white text-[#C81E1E] hover:bg-red-50"
                                 : "border-[#157347]/30 bg-white text-[#157347] hover:bg-emerald-50"
@@ -589,56 +642,68 @@ function AdminSettingsInner() {
         <div className="space-y-5">
           <form
             onSubmit={handleCreateSchedule}
-            className="surface-panel flex flex-wrap items-end gap-3 p-5 text-sm"
+            className="surface-panel space-y-3 p-5 text-sm"
           >
-            <div className="min-w-[220px] flex-1">
-              <label
-                htmlFor="new-sc-name"
-                className="mb-1 block text-xs font-semibold text-[#4B5563]"
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-[220px] flex-1">
+                <label
+                  htmlFor="new-sc-name"
+                  className="mb-1 block text-xs font-medium text-[#475569]"
+                >
+                  일정명
+                </label>
+                <input
+                  id="new-sc-name"
+                  required
+                  value={scName}
+                  onChange={(e) => setScName(e.target.value)}
+                  placeholder="예: 2027 정시 추가모집"
+                  className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-sc-date"
+                  className="mb-1 block text-xs font-medium text-[#475569]"
+                >
+                  기준일자
+                </label>
+                <input
+                  id="new-sc-date"
+                  required
+                  type="date"
+                  value={scDate}
+                  onChange={(e) => setScDate(e.target.value)}
+                  className={`tnum h-10 rounded-lg border px-3.5 outline-none focus:border-[#0F3D75] ${
+                    isNewSchedulePast ? "border-amber-400 bg-amber-50/40" : "hairline-strong bg-white"
+                  }`}
+                />
+              </div>
+              <button
+                type="submit"
+                className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
               >
-                일정명
-              </label>
-              <input
-                id="new-sc-name"
-                required
-                value={scName}
-                onChange={(e) => setScName(e.target.value)}
-                placeholder="예: 2027 정시 추가모집"
-                className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
-              />
+                일정 등록
+              </button>
             </div>
-            <div>
-              <label
-                htmlFor="new-sc-date"
-                className="mb-1 block text-xs font-semibold text-[#4B5563]"
-              >
-                기준일자
-              </label>
-              <input
-                id="new-sc-date"
-                required
-                type="date"
-                value={scDate}
-                onChange={(e) => setScDate(e.target.value)}
-                className="tnum h-10 rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
-              />
-            </div>
-            <button
-              type="submit"
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
-            >
-              일정 등록
-            </button>
+            {isNewSchedulePast && (
+              <p className="text-xs font-medium text-[#B45309]">
+                선택한 기준일자({scDate})는 오늘({todayKst})보다 이전 날짜입니다. 등록 시 확인 창이
+                표시됩니다.
+              </p>
+            )}
           </form>
 
           <div className="surface-panel overflow-x-auto">
             <table className="w-full min-w-[560px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#4B5563]">
-                  <th className="px-4 py-3.5 font-semibold">일정명</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">기준일자</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">연결 규칙</th>
-                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">관리</th>
+                <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#475569]">
+                  <th className="px-4 py-3.5 font-medium">일정명</th>
+                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">기준일자</th>
+                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">연결 규칙</th>
+                  <th className="sticky-action-col bg-[#F8FAFC] px-4 py-3.5 text-right font-medium whitespace-nowrap">
+                    관리
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline">
@@ -646,15 +711,15 @@ function AdminSettingsInner() {
                   const linkedActive = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
                   const linkedTotal = triggers.filter((t) => t.scheduleId === sc.id).length;
                   return (
-                    <tr key={sc.id} className="hover:bg-[#FAF9F7]">
-                      <td className="px-4 py-3.5 font-semibold text-[#111827]">{sc.name}</td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
+                    <tr key={sc.id} className="group hover:bg-[#F8FAFC]">
+                      <td className="px-4 py-3.5 font-semibold text-[#0F172A]">{sc.name}</td>
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
                         {sc.baseDate}
                       </td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
                         활성 {linkedActive}건 (전체 {linkedTotal}건)
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-[13px]">
+                      <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
                         <div className="inline-flex items-center gap-3">
                           <button
                             type="button"
@@ -663,7 +728,7 @@ function AdminSettingsInner() {
                               setEditScName(sc.name);
                               setEditScDate(sc.baseDate);
                             }}
-                            className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#0F3D75] hover:underline"
+                            className="inline-flex cursor-pointer items-center gap-1 font-medium text-[#0F3D75] hover:underline"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                             수정
@@ -671,7 +736,7 @@ function AdminSettingsInner() {
                           <button
                             type="button"
                             onClick={() => setPendingDeleteSchedule(sc)}
-                            className="cursor-pointer font-semibold text-[#C81E1E] hover:underline"
+                            className="cursor-pointer font-medium text-[#C81E1E] hover:underline"
                           >
                             삭제
                           </button>
@@ -725,7 +790,7 @@ function AdminSettingsInner() {
                 aria-valuenow={budgetBarPct}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                className="h-2.5 w-full overflow-hidden rounded-full bg-[#ECEBE5]"
+                className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]"
               >
                 <div
                   className="h-full rounded-full transition-all"
@@ -797,7 +862,7 @@ function AdminSettingsInner() {
                 <button
                   type="button"
                   onClick={handleExportAuditCsv}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold hover:bg-[#ECEBE5]"
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold hover:bg-[#EEF2F6]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   이력 CSV
@@ -918,7 +983,7 @@ function AdminSettingsInner() {
                 setUserError(null);
               }}
               placeholder="name@cnsu.ac.kr"
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75] disabled:bg-[#FAF9F7] disabled:text-[#4B5563]"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75] disabled:bg-[#F8FAFC] disabled:text-[#4B5563]"
             />
           </div>
           <div>
@@ -1049,7 +1114,7 @@ function AdminSettingsInner() {
                 <button
                   type="button"
                   onClick={() => handleCopyTempPassword(issuedTempPassword.tempPassword)}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold hover:bg-[#ECEBE5]"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold hover:bg-[#EEF2F6]"
                 >
                   {tempPwCopied ? (
                     <>
@@ -1099,6 +1164,25 @@ function AdminSettingsInner() {
         onConfirm={async () => {
           if (pendingToggleUser) await toggleUserActive(pendingToggleUser.id);
           setPendingToggleUser(null);
+        }}
+      />
+
+      {/* Confirm Past Admission Schedule */}
+      <ConfirmDialog
+        open={Boolean(pendingPastSchedule)}
+        onClose={() => setPendingPastSchedule(null)}
+        title="이미 지난 날짜입니다. 그대로 등록할까요?"
+        message={`‘${pendingPastSchedule?.name ?? ""}’의 기준일자(${pendingPastSchedule?.date ?? ""})가 오늘(${todayKst})보다 이전입니다. 연도 오타가 아닌지 확인 후 진행해 주세요.`}
+        confirmLabel="그대로 등록"
+        onConfirm={async () => {
+          if (pendingPastSchedule) {
+            const ok = await addSchedule(pendingPastSchedule.name, pendingPastSchedule.date);
+            if (ok) {
+              setScName("");
+              setScDate("");
+            }
+          }
+          setPendingPastSchedule(null);
         }}
       />
 

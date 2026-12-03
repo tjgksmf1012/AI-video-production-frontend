@@ -175,6 +175,7 @@ function PublicationsPageInner() {
         videoUrl: resolvedUrl,
         thumbColor: req?.thumbColor,
         cues: latestVer?.cues,
+        aspectRatio: req?.aspectRatio,
         allowClientFallback: isMockMode,
       });
       showToast(`‘${res.filename}’ (${res.format}) 다운로드를 시작했어요.`, { type: "success" });
@@ -238,7 +239,7 @@ function PublicationsPageInner() {
         <button
           type="button"
           onClick={handleCsvExport}
-          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#111827] hover:bg-[#ECEBE5]"
+          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6]"
         >
           <Download className="h-4 w-4" />
           이력 CSV
@@ -264,7 +265,7 @@ function PublicationsPageInner() {
                   <div
                     key={r.id}
                     className={`flex flex-col gap-2.5 rounded-lg px-3.5 py-3.5 transition sm:flex-row sm:items-center sm:justify-between ${
-                      selected ? "bg-[#0F3D75]/[0.06]" : "hover:bg-[#FAF9F7]"
+                      selected ? "bg-[#0F3D75]/[0.06]" : "hover:bg-[#F8FAFC]"
                     }`}
                   >
                     <label
@@ -303,7 +304,7 @@ function PublicationsPageInner() {
                         type="button"
                         disabled={downloadingKey === String(r.id)}
                         onClick={() => handleDownloadByRequestId(r.id, r.title, r.dept)}
-                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-[13px] font-semibold hover:bg-[#ECEBE5] disabled:opacity-50"
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-[13px] font-semibold hover:bg-[#EEF2F6] disabled:opacity-50"
                       >
                         <Download className="h-3.5 w-3.5" />
                         {downloadingKey === String(r.id) ? "준비 중" : "MP4"}
@@ -322,7 +323,7 @@ function PublicationsPageInner() {
 
           <div className="space-y-2">
             <div className="text-[13px] font-semibold text-[#4B5563]">채널</div>
-            <div className="flex items-center justify-between gap-2 rounded-lg border hairline-strong bg-[#FAF9F7] px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 rounded-lg border hairline-strong bg-[#F8FAFC] px-3.5 py-2.5">
               <span className="flex items-center gap-2 font-semibold text-[#111827]">
                 <Globe className="h-4 w-4 text-[#0F3D75]" />
                 <span>대학 홈페이지 (URL 발행)</span>
@@ -343,7 +344,7 @@ function PublicationsPageInner() {
             <div
               role="radiogroup"
               aria-label="배포 방식 선택"
-              className="grid grid-cols-2 rounded-lg bg-[#ECEBE5] p-1"
+              className="grid grid-cols-2 rounded-lg bg-[#EEF2F6] p-1"
             >
               <button
                 type="button"
@@ -444,7 +445,7 @@ function PublicationsPageInner() {
                   type="button"
                   aria-label="검색어 지우기"
                   onClick={resetSearch}
-                  className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#6B7280] hover:bg-[#ECEBE5] hover:text-[#111827]"
+                  className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#6B7280] hover:bg-[#EEF2F6] hover:text-[#111827]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -541,22 +542,24 @@ function PublicationsPageInner() {
           )}
         </div>
 
-        {/* Desktop Table (>= md) */}
+        {/* Desktop Table (>= md) with Sticky Right Action Column */}
         <div className="surface-panel hidden overflow-x-auto md:block">
           <table className="w-full min-w-[740px] border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#4B5563]">
-                <th className="px-4 py-3.5 font-semibold">콘텐츠명</th>
-                <th className="px-4 py-3.5 font-semibold whitespace-nowrap">채널</th>
-                <th className="px-4 py-3.5 font-semibold whitespace-nowrap">일시</th>
-                <th className="px-4 py-3.5 font-semibold whitespace-nowrap">상태</th>
-                <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">파일 · 링크 · 작업</th>
+              <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#475569]">
+                <th className="px-4 py-3.5 font-medium">콘텐츠명</th>
+                <th className="px-4 py-3.5 font-medium whitespace-nowrap">채널</th>
+                <th className="px-4 py-3.5 font-medium whitespace-nowrap">일시</th>
+                <th className="px-4 py-3.5 font-medium whitespace-nowrap">상태</th>
+                <th className="sticky-action-col bg-[#F8FAFC] px-4 py-3.5 text-right font-medium whitespace-nowrap">
+                  파일 · 링크 · 작업
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-hairline">
               {pagePubs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-12 text-center text-sm text-[#4B5563]">
+                  <td colSpan={5} className="p-12 text-center text-sm text-[#475569]">
                     <div>검색어에 일치하는 배포 이력이 없습니다.</div>
                     {debouncedQuery && (
                       <button
@@ -573,30 +576,30 @@ function PublicationsPageInner() {
                 pagePubs.map((p) => {
                   const st = PUB_STATUS_META[p.status];
                   return (
-                    <tr key={p.id} className="hover:bg-[#FAF9F7]">
+                    <tr key={p.id} className="group hover:bg-[#F8FAFC]">
                       <td className="px-4 py-3.5">
                         <Link
                           href={`/requests/${p.requestId}/review`}
-                          className="group inline-flex items-center gap-1.5 font-semibold text-[#111827] hover:text-[#0F3D75]"
+                          className="inline-flex items-center gap-1.5 font-semibold text-[#0F172A] hover:text-[#0F3D75]"
                         >
-                          <span className="group-hover:underline">{p.requestTitle}</span>
+                          <span className="hover:underline">{p.requestTitle}</span>
                           <ExternalLink className="h-3.5 w-3.5 opacity-0 transition group-hover:opacity-70" />
                         </Link>
-                        <div className="text-xs text-[#4B5563]">{p.dept}</div>
+                        <div className="text-xs text-[#64748B]">{p.dept}</div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
                         홈페이지
                       </td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
                         {p.publishedAt ?? p.scheduledAt ?? "-"}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-[13px]">
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
                           <span className="h-2 w-2 rounded-full" style={{ backgroundColor: st.dot }} />
                           {st.label}
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-[13px]">
+                      <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
                         <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
@@ -604,7 +607,7 @@ function PublicationsPageInner() {
                             onClick={() =>
                               handleDownloadByRequestId(p.requestId, p.requestTitle, p.dept)
                             }
-                            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-semibold hover:bg-[#ECEBE5] disabled:opacity-50"
+                            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] disabled:opacity-50"
                           >
                             <Download className="h-3.5 w-3.5" />
                             <span>MP4</span>
@@ -613,7 +616,7 @@ function PublicationsPageInner() {
                             <button
                               type="button"
                               onClick={() => copyUrl(p.id, p.externalUrl!)}
-                              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-semibold hover:bg-[#ECEBE5]"
+                              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6]"
                             >
                               {copiedId === p.id ? (
                                 <>
@@ -632,7 +635,7 @@ function PublicationsPageInner() {
                             <button
                               type="button"
                               onClick={() => setPendingCancelPub(p)}
-                              className="cursor-pointer px-1 font-semibold text-[#C81E1E] hover:underline"
+                              className="cursor-pointer px-1 font-medium text-[#C81E1E] hover:underline"
                             >
                               예약 취소
                             </button>
@@ -654,7 +657,7 @@ function PublicationsPageInner() {
               type="button"
               disabled={safePage <= 1}
               onClick={() => updateParams({ page: String(safePage - 1) })}
-              className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#FAF9F7] disabled:opacity-40"
+              className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-40"
             >
               이전
             </button>
@@ -666,7 +669,7 @@ function PublicationsPageInner() {
                 className={`h-9 min-w-9 cursor-pointer rounded-lg border px-3 font-semibold ${
                   p === safePage
                     ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                    : "hairline-strong bg-white hover:bg-[#FAF9F7]"
+                    : "hairline-strong bg-white hover:bg-[#F8FAFC]"
                 }`}
               >
                 {p}
@@ -676,7 +679,7 @@ function PublicationsPageInner() {
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => updateParams({ page: String(safePage + 1) })}
-              className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#FAF9F7] disabled:opacity-40"
+              className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-40"
             >
               다음
             </button>

@@ -103,11 +103,19 @@ function RequestsPageInner() {
   const [editingTriggerId, setEditingTriggerId] = useState<number | null>(null);
   const [trigName, setTrigName] = useState("");
   const [trigScheduleId, setTrigScheduleId] = useState<number>(schedules[0]?.id ?? 1);
-  const [trigOffset, setTrigOffset] = useState<number>(7);
+  const [trigOffsetText, setTrigOffsetText] = useState<string>("7");
   const [trigDur, setTrigDur] = useState<VideoDurationSec>(20);
   const [trigVoice, setTrigVoice] = useState<string>("ko_female_bright");
   const [trigError, setTrigError] = useState<string | null>(null);
   const [pendingDeleteTrigger, setPendingDeleteTrigger] = useState<AutoTrigger | null>(null);
+
+  const parsedTrigOffset = Number(trigOffsetText);
+  const isTrigOffsetInvalid =
+    trigOffsetText.trim() === "" ||
+    !Number.isFinite(parsedTrigOffset) ||
+    !Number.isInteger(parsedTrigOffset) ||
+    parsedTrigOffset < 0 ||
+    parsedTrigOffset > 90;
 
   const filtered = useMemo(() => {
     let rows =
@@ -222,7 +230,7 @@ function RequestsPageInner() {
     setEditingTriggerId(null);
     setTrigName("");
     setTrigScheduleId(schedules[0]?.id ?? 1);
-    setTrigOffset(7);
+    setTrigOffsetText("7");
     setTrigDur(20);
     setTrigVoice("ko_female_bright");
     setTrigError(null);
@@ -233,7 +241,7 @@ function RequestsPageInner() {
     setEditingTriggerId(t.id);
     setTrigName(t.name);
     setTrigScheduleId(t.scheduleId);
-    setTrigOffset(t.offsetDays);
+    setTrigOffsetText(String(t.offsetDays));
     setTrigDur(t.durationSec);
     setTrigVoice(t.ttsVoice);
     setTrigError(null);
@@ -246,14 +254,14 @@ function RequestsPageInner() {
       setTrigError("규칙명을 입력해 주세요.");
       return;
     }
-    if (!Number.isFinite(trigOffset) || trigOffset < 0 || trigOffset > 90) {
-      setTrigError("D-일수는 0~90 사이의 숫자만 입력할 수 있습니다.");
+    if (isTrigOffsetInvalid) {
+      setTrigError("D-일수는 0~90 사이의 정수만 입력할 수 있습니다.");
       return;
     }
     const payload = {
       name: trigName.trim(),
       scheduleId: trigScheduleId,
-      offsetDays: Math.floor(trigOffset),
+      offsetDays: parsedTrigOffset,
       durationSec: trigDur,
       ttsVoice: trigVoice,
       active: editingTriggerId
@@ -285,18 +293,24 @@ function RequestsPageInner() {
 
   return (
     <div className="space-y-6">
-      {/* Header & Tabs */}
+      {/* Header & KWCAG Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
         <div className="flex flex-wrap items-center gap-5 sm:gap-6">
-          <h1 className="text-2xl font-bold tracking-tight text-[#111827]">제작 현황</h1>
-          <div className="flex items-center gap-4 text-sm font-semibold">
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">제작 현황</h1>
+          <div
+            role="tablist"
+            aria-label="제작 현황 보기 전환"
+            className="flex items-center gap-4 text-sm font-medium"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === "list"}
               onClick={() => updateParams({ tab: "list", page: null })}
               className={`cursor-pointer whitespace-nowrap pb-1 ${
                 activeTab === "list"
-                  ? "border-b-2 border-[#0F3D75] text-[#0F3D75]"
-                  : "text-[#4B5563] hover:text-[#111827]"
+                  ? "border-b-2 border-[#0F3D75] font-semibold text-[#0F3D75]"
+                  : "text-[#475569] hover:text-[#0F172A]"
               }`}
             >
               요청 목록 ({filtered.length})
@@ -304,11 +318,13 @@ function RequestsPageInner() {
             {currentUser?.role === "ADMIN" && (
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === "triggers"}
                 onClick={() => updateParams({ tab: "triggers", page: null })}
                 className={`cursor-pointer whitespace-nowrap pb-1 ${
                   activeTab === "triggers"
-                    ? "border-b-2 border-[#0F3D75] text-[#0F3D75]"
-                    : "text-[#4B5563] hover:text-[#111827]"
+                    ? "border-b-2 border-[#0F3D75] font-semibold text-[#0F3D75]"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 자동 생성 규칙 ({triggers.length})
@@ -323,7 +339,7 @@ function RequestsPageInner() {
               type="button"
               onClick={handleCsvExport}
               disabled={filtered.length === 0}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 text-sm font-semibold text-[#111827] hover:bg-[#ECEBE5] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Download className="h-4 w-4" />
               목록 CSV
@@ -369,7 +385,7 @@ function RequestsPageInner() {
                       setDebouncedQuery("");
                       updateParams({ q: null, page: "1" });
                     }}
-                    className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#6B7280] hover:bg-[#ECEBE5] hover:text-[#111827]"
+                    className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#6B7280] hover:bg-[#EEF2F6] hover:text-[#111827]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -633,11 +649,11 @@ function RequestsPageInner() {
             )}
           </div>
 
-          {/* Desktop Data Table (>= md) */}
+          {/* Desktop Data Table (>= md) with Sticky Right Action Column */}
           <div className="surface-panel hidden overflow-x-auto md:block">
             <table className="w-full min-w-[820px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#4B5563]">
+                <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#475569]">
                   {canSelectAny && (
                     <th className="w-11 px-4 py-3.5">
                       <input
@@ -656,13 +672,15 @@ function RequestsPageInner() {
                       />
                     </th>
                   )}
-                  <th className="px-4 py-3.5 font-semibold">제목</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">학과 · 요청자</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">길이</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">상태</th>
-                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">추정 비용</th>
-                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">희망 배포일</th>
-                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">작업</th>
+                  <th className="px-4 py-3.5 font-medium">제목</th>
+                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">학과 · 요청자</th>
+                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">길이</th>
+                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">상태</th>
+                  <th className="px-4 py-3.5 text-right font-medium whitespace-nowrap">추정 비용</th>
+                  <th className="px-4 py-3.5 text-right font-medium whitespace-nowrap">희망 배포일</th>
+                  <th className="sticky-action-col bg-[#F8FAFC] px-4 py-3.5 text-right font-medium whitespace-nowrap">
+                    작업
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline">
@@ -670,7 +688,7 @@ function RequestsPageInner() {
                   <tr>
                     <td
                       colSpan={canSelectAny ? 8 : 7}
-                      className="p-12 text-center text-sm text-[#4B5563]"
+                      className="p-12 text-center text-sm text-[#475569]"
                     >
                       조건에 맞는 요청이 없어요.
                     </td>
@@ -679,7 +697,7 @@ function RequestsPageInner() {
                   pageItems.map((r) => {
                     const deletable = canDeleteRequest(r, currentUser);
                     return (
-                      <tr key={r.id} className="transition hover:bg-[#FAF9F7]">
+                      <tr key={r.id} className="group transition hover:bg-[#F8FAFC]">
                         {canSelectAny && (
                           <td className="px-4 py-3.5">
                             <input
@@ -705,7 +723,7 @@ function RequestsPageInner() {
                         <td className="px-4 py-3.5">
                           <Link
                             href={getSmartRequestRoute(r, currentUser?.role)}
-                            className="group inline-flex items-center gap-3 font-semibold text-[#111827] hover:text-[#0F3D75]"
+                            className="inline-flex items-center gap-3 font-semibold text-[#0F172A] hover:text-[#0F3D75]"
                           >
                             <div className="w-16 shrink-0 overflow-hidden rounded">
                               <VideoThumbnail
@@ -713,33 +731,35 @@ function RequestsPageInner() {
                                 baseColor={r.thumbColor}
                                 imageUrl={r.thumbImageUrl}
                                 durationSec={r.durationSec}
+                                aspectRatio={r.aspectRatio}
                                 compact
                               />
                             </div>
-                            <span className="group-hover:underline">{r.title}</span>
+                            <span className="hover:underline">{r.title}</span>
                           </Link>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
                           {r.dept} · {r.requesterName}
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
-                          {formatDurationTimecode(r.durationSec)} · v{r.currentVersion}
+                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
+                          {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"} · v
+                          {r.currentVersion}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5">
                           <StatusBadge status={r.status} />
                         </td>
                         <td className="tnum whitespace-nowrap px-4 py-3.5 text-right">
-                          <div className="font-semibold text-[#111827]">
+                          <div className="font-semibold text-[#0F172A]">
                             {formatKrwApprox(r.totalCostUsd)}
                           </div>
-                          <div className="text-[11px] text-[#6B7280]">
+                          <div className="text-[11px] text-[#64748B]">
                             {formatUsd(r.totalCostUsd)}
                           </div>
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-right text-[13px] text-[#4B5563]">
+                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-right text-[13px] text-[#475569]">
                           {r.desiredPublishDate}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-right text-[13px]">
+                        <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
                           <div className="inline-flex items-center gap-3">
                             <Link
                               href={getSmartRequestRoute(r, currentUser?.role)}
@@ -752,7 +772,7 @@ function RequestsPageInner() {
                                 type="button"
                                 onClick={() => handleDuplicate(r.id)}
                                 title="이 요청을 복사해 새 초안으로 열기"
-                                className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#4B5563] hover:text-[#111827] hover:underline"
+                                className="inline-flex cursor-pointer items-center gap-1 font-medium text-[#475569] hover:text-[#0F172A] hover:underline"
                               >
                                 <Copy className="h-3.5 w-3.5" />
                                 복제
@@ -762,7 +782,7 @@ function RequestsPageInner() {
                               <button
                                 type="button"
                                 onClick={() => cancelRequest(r.id)}
-                                className="cursor-pointer font-semibold text-[#C81E1E] hover:underline"
+                                className="cursor-pointer font-medium text-[#C81E1E] hover:underline"
                               >
                                 취소
                               </button>
@@ -784,7 +804,7 @@ function RequestsPageInner() {
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => updateParams({ page: String(safePage - 1) })}
-                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#FAF9F7] disabled:opacity-40"
+                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-40"
               >
                 이전
               </button>
@@ -796,7 +816,7 @@ function RequestsPageInner() {
                   className={`h-9 min-w-9 cursor-pointer rounded-lg border px-3 font-semibold ${
                     p === safePage
                       ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                      : "hairline-strong bg-white text-[#111827] hover:bg-[#FAF9F7]"
+                      : "hairline-strong bg-white text-[#111827] hover:bg-[#F8FAFC]"
                   }`}
                 >
                   {p}
@@ -806,7 +826,7 @@ function RequestsPageInner() {
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => updateParams({ page: String(safePage + 1) })}
-                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#FAF9F7] disabled:opacity-40"
+                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-40"
               >
                 다음
               </button>
@@ -826,7 +846,7 @@ function RequestsPageInner() {
           <div className="surface-panel overflow-x-auto">
             <table className="w-full min-w-[680px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b hairline bg-[#FAF9F7] text-[13px] text-[#4B5563]">
+                <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#4B5563]">
                   <th className="px-4 py-3.5 font-semibold">규칙명</th>
                   <th className="px-4 py-3.5 font-semibold whitespace-nowrap">기준 일정</th>
                   <th className="px-4 py-3.5 font-semibold whitespace-nowrap">실행 예정일</th>
@@ -840,7 +860,7 @@ function RequestsPageInner() {
                   const sc = schedules.find((s) => s.id === t.scheduleId);
                   const runDate = sc ? subtractDays(sc.baseDate, t.offsetDays) : "-";
                   return (
-                    <tr key={t.id} className="hover:bg-[#FAF9F7]">
+                    <tr key={t.id} className="hover:bg-[#F8FAFC]">
                       <td className="px-4 py-3.5 font-semibold text-[#111827]">{t.name}</td>
                       <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
                         {sc?.name ?? "-"} (D-{t.offsetDays})
@@ -899,11 +919,11 @@ function RequestsPageInner() {
         onClose={() => setTriggerModalOpen(false)}
         title={editingTriggerId ? "자동 생성 규칙 수정" : "자동 생성 규칙 추가"}
       >
-        <form onSubmit={handleSaveTrigger} className="space-y-4 text-sm">
+        <form onSubmit={handleSaveTrigger} noValidate className="space-y-4 text-sm">
           <div>
             <label
               htmlFor="trig-name"
-              className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+              className="mb-1.5 block text-[13px] font-medium text-[#475569]"
             >
               규칙명
             </label>
@@ -911,7 +931,10 @@ function RequestsPageInner() {
               id="trig-name"
               required
               value={trigName}
-              onChange={(e) => setTrigName(e.target.value)}
+              onChange={(e) => {
+                setTrigName(e.target.value);
+                if (trigError) setTrigError(null);
+              }}
               placeholder="예: 정시 D-7 모집 안내"
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
             />
@@ -921,7 +944,7 @@ function RequestsPageInner() {
           <div>
             <label
               htmlFor="trig-schedule"
-              className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+              className="mb-1.5 block text-[13px] font-medium text-[#475569]"
             >
               기준 입시일정
             </label>
@@ -939,37 +962,49 @@ function RequestsPageInner() {
             </Select>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label
-                htmlFor="trig-offset"
-                className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
-              >
-                D-일수 (며칠 전)
-              </label>
-              <input
-                id="trig-offset"
-                type="number"
-                min={0}
-                max={90}
-                value={trigOffset}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setTrigOffset(Number.isNaN(val) ? 0 : Math.max(0, Math.min(90, val)));
-                  setTrigError(null);
-                }}
-                className="tnum h-10 w-full rounded-lg border hairline-strong px-3 outline-none focus:border-[#0F3D75]"
-              />
-            </div>
-            {selectedSchedule && (
-              <div className="sm:col-span-2 flex flex-col justify-end">
-                <div className="tnum flex h-10 items-center justify-between rounded-lg bg-[#ECEBE5] px-3.5 text-[13px] text-[#111827]">
-                  <span className="text-[#4B5563]">실행 예정일</span>
-                  <strong className="text-[#0F3D75]">
-                    {subtractDays(selectedSchedule.baseDate, trigOffset)}
-                  </strong>
-                </div>
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="trig-offset"
+                  className="mb-1.5 block text-[13px] font-medium text-[#475569]"
+                >
+                  D-일수 (0~90일)
+                </label>
+                <input
+                  id="trig-offset"
+                  type="number"
+                  min={0}
+                  max={90}
+                  step={1}
+                  value={trigOffsetText}
+                  aria-invalid={isTrigOffsetInvalid}
+                  onChange={(e) => {
+                    setTrigOffsetText(e.target.value);
+                    if (trigError) setTrigError(null);
+                  }}
+                  className={`tnum h-10 w-full rounded-lg border px-3 outline-none focus:border-[#0F3D75] ${
+                    isTrigOffsetInvalid ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong bg-white"
+                  }`}
+                />
               </div>
+              {selectedSchedule && (
+                <div className="flex flex-col justify-end sm:col-span-2">
+                  <div className="tnum flex h-10 items-center justify-between rounded-lg bg-[#EEF2F6] px-3.5 text-[13px] text-[#0F172A]">
+                    <span className="text-[#475569]">실행 예정일</span>
+                    <strong className="text-[#0F3D75]">
+                      {isTrigOffsetInvalid
+                        ? "범위 확인 필요"
+                        : subtractDays(selectedSchedule.baseDate, parsedTrigOffset)}
+                    </strong>
+                  </div>
+                </div>
+              )}
+            </div>
+            {isTrigOffsetInvalid && (
+              <p role="alert" className="text-xs font-medium text-[#C81E1E]">
+                D-일수는 0~90 사이의 정수로 입력해 주세요. (음수나 90일 초과는 설정할 수 없습니다)
+              </p>
             )}
           </div>
 
@@ -1024,7 +1059,7 @@ function RequestsPageInner() {
             <button
               type="button"
               onClick={() => setTriggerModalOpen(false)}
-              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#FAF9F7]"
+              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#F8FAFC]"
             >
               취소
             </button>

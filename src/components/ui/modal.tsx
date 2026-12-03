@@ -92,7 +92,7 @@ export function Modal({
               {!preventClose && (
                 <DialogPrimitive.Close
                   aria-label="창 닫기"
-                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#4B5563] transition hover:bg-[#ECEBE5] hover:text-[#111827]"
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A]"
                 >
                   <X className="h-4 w-4" />
                 </DialogPrimitive.Close>

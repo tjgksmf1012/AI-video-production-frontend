@@ -21,9 +21,14 @@ export function InfoTip({ text, align = "left" }: InfoTipProps) {
           type="button"
           aria-label="상세 안내 보기"
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex h-[18px] w-[18px] shrink-0 cursor-pointer items-center justify-center rounded-full border border-slate-900/25 text-[11px] font-bold leading-none text-[#4B5563] transition hover:border-[#0F3D75] hover:bg-[#0F3D75]/10 hover:text-[#0F3D75] data-[state=open]:border-[#0F3D75] data-[state=open]:bg-[#0F3D75] data-[state=open]:text-white"
+          className="group/tip inline-flex h-[24px] w-[24px] min-h-[24px] min-w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-full text-[#475569] transition hover:bg-[#0F3D75]/10 hover:text-[#0F3D75] data-[state=open]:bg-[#0F3D75]/12 data-[state=open]:text-[#0F3D75]"
         >
-          i
+          <span
+            aria-hidden="true"
+            className="flex h-[18px] w-[18px] items-center justify-center rounded-full border border-slate-900/25 text-[11px] font-semibold leading-none transition group-hover/tip:border-[#0F3D75] group-data-[state=open]/tip:border-[#0F3D75] group-data-[state=open]/tip:bg-[#0F3D75] group-data-[state=open]/tip:text-white"
+          >
+            i
+          </span>
         </button>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>

@@ -1,6 +1,16 @@
 "use client";
 
-import { Bell, ChevronDown, Eye, EyeOff, KeyRound, LogOut, Plus, Search } from "lucide-react";
+import {
+  Bell,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LogOut,
+  Monitor,
+  Plus,
+  Search,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -50,6 +60,41 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [uiScale, setUiScale] = useState<"compact" | "auto" | "large">("auto");
+
+  // 저장된 화면 크기 설정 복원 (PC 해상도·DPI별 사용자 맞춤 스케일)
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      try {
+        const saved = window.localStorage.getItem("cnsu_ui_scale");
+        if (saved === "compact" || saved === "auto" || saved === "large") {
+          setUiScale(saved);
+        }
+      } catch {
+        // ignore
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
+  // 선택된 화면 크기를 루트 <html> data-ui-scale 속성에 동기화
+  useEffect(() => {
+    const root = document.documentElement;
+    if (uiScale === "auto") {
+      root.removeAttribute("data-ui-scale");
+    } else {
+      root.setAttribute("data-ui-scale", uiScale);
+    }
+  }, [uiScale]);
+
+  const applyUiScale = (next: "compact" | "auto" | "large") => {
+    setUiScale(next);
+    try {
+      window.localStorage.setItem("cnsu_ui_scale", next);
+    } catch {
+      // ignore
+    }
+  };
 
   // 비밀번호 변경 폼 상태
   const [curPw, setCurPw] = useState("");
@@ -105,13 +150,13 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
   if (!hydrated) {
     return (
-      <div className="min-h-screen bg-[#F4F4F1]">
-        <div className="h-16 border-b hairline bg-white" />
-        <div className="mx-auto max-w-[1440px] space-y-6 px-4 py-8 sm:px-6 lg:px-10">
-          <div className="h-44 animate-pulse rounded-xl bg-white/80" />
+      <div className="min-h-screen bg-[#F6F8FA]">
+        <div className="h-14 border-b hairline bg-white" />
+        <div className="portal-container space-y-6 py-8">
+          <div className="h-44 animate-pulse rounded-2xl bg-white/80" />
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="h-60 animate-pulse rounded-xl bg-white/80" />
+              <div key={n} className="h-60 animate-pulse rounded-2xl bg-white/80" />
             ))}
           </div>
         </div>
@@ -213,7 +258,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F4F4F1] text-[#111827]">
+    <div className="flex min-h-screen flex-col bg-[#F6F8FA] text-[#0F172A]">
       {/* KWCAG 2.2 반복 영역 건너뛰기 링크 */}
       <a
         href="#main-content"
@@ -224,45 +269,48 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
       {!isFocusStudio && (
         <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
-          <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-10">
-            {/* Brand + Desktop Single-Line Nav (lg: 1024px 이상에서만 1줄 배치 → 768~1023px 겹침 원천 차단) */}
-            <div className="flex min-w-0 items-center gap-4 lg:gap-8">
+          <div className="portal-container flex h-14 items-center justify-between gap-2.5">
+            {/* Brand + Single-Row Responsive Nav (768px 태블릿~2560px 모니터까지 1줄 56px 고정) */}
+            <div className="flex min-w-0 items-center gap-3 lg:gap-6">
               <Link
                 href="/"
                 className="flex shrink-0 items-center gap-2 whitespace-nowrap sm:gap-2.5"
               >
-                <CnsuLogo className="h-8 w-8 sm:h-9 sm:w-9" />
+                <CnsuLogo className="h-8 w-8" />
                 <div className="leading-tight">
-                  <div className="whitespace-nowrap text-sm font-bold tracking-tight text-[#111827] sm:text-[15px]">
-                    <span className="sm:hidden">충남도립대</span>
-                    <span className="hidden sm:inline">{PORTAL_META.universityName}</span>
+                  <div className="whitespace-nowrap text-sm font-bold tracking-tight text-[#0F172A] xl:text-[15px]">
+                    <span className="xl:hidden">충남도립대</span>
+                    <span className="hidden xl:inline">{PORTAL_META.universityName}</span>
                   </div>
-                  <div className="hidden whitespace-nowrap text-xs text-[#4B5563] sm:block">
+                  <div className="hidden whitespace-nowrap text-[11px] text-[#64748B] xl:block">
                     입시 홍보영상
                   </div>
                 </div>
               </Link>
 
-              <nav aria-label="주 메뉴" className="hidden items-center gap-1 lg:flex">
+              <nav aria-label="주 메뉴" className="hidden items-center gap-0.5 md:flex lg:gap-1">
                 {navItems.map((item) => {
                   const active = item.match(pathname);
                   return (
                     <Link
                       key={item.label}
                       href={item.href}
+                      aria-current={active ? "page" : undefined}
                       className={cn(
-                        "relative flex h-16 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 text-[15px] font-semibold transition-colors xl:px-3.5",
-                        active ? "text-[#0F3D75]" : "text-[#4B5563] hover:text-[#111827]",
+                        "relative flex h-14 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-sm transition-colors lg:px-3",
+                        active
+                          ? "font-semibold text-[#0F3D75]"
+                          : "font-medium text-[#475569] hover:text-[#0F172A]",
                       )}
                     >
                       <span>{item.label}</span>
                       {typeof item.badge === "number" && item.badge > 0 && (
-                        <span className="tnum shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-900">
+                        <span className="tnum shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">
                           {item.badge}
                         </span>
                       )}
                       {active && (
-                        <span className="absolute right-3 bottom-0 left-3 h-[2.5px] rounded-t bg-[#0F3D75]" />
+                        <span className="absolute right-2.5 bottom-0 left-2.5 h-[2.5px] rounded-t bg-[#0F3D75]" />
                       )}
                     </Link>
                   );
@@ -271,16 +319,16 @@ export function PortalShell({ children }: { children: ReactNode }) {
             </div>
 
             {/* Right Utilities */}
-            <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               <button
                 type="button"
                 onClick={() => setCmdOpen(true)}
                 aria-label="통합 검색 열기 (Ctrl+K)"
-                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8F8F5] text-[13px] text-[#4B5563] transition hover:bg-[#ECEBE5] sm:h-9 sm:w-auto sm:px-3"
+                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8FAFC] text-[13px] text-[#475569] transition hover:bg-[#EEF2F6] lg:h-9 lg:w-auto lg:px-2.5 xl:px-3"
               >
                 <Search className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">검색</span>
-                <kbd className="tnum hidden rounded border hairline bg-white px-1.5 py-0.5 font-sans text-[11px] font-semibold text-[#4B5563] xl:inline">
+                <span className="hidden lg:inline">검색</span>
+                <kbd className="tnum hidden rounded border hairline bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-[#64748B] xl:inline">
                   Ctrl K
                 </kbd>
               </button>
@@ -288,7 +336,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               {generatingList.length > 0 && (
                 <Link
                   href={`/requests/${generatingList[0].id}/progress`}
-                  className="hidden h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#ECEBE5] px-3 text-[13px] font-semibold text-[#111827] transition hover:bg-[#E2E0D8] xl:inline-flex"
+                  className="hidden h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#EEF2F6] px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#E2E8F0] xl:inline-flex"
                 >
                   <span className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" />
                   <span className="tnum">만드는 중 {generatingList.length}</span>
@@ -299,9 +347,13 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   aria-label={unreadCount > 0 ? `읽지 않은 알림 ${unreadCount}건` : "알림"}
+                  aria-haspopup="dialog"
                   aria-expanded={notifOpen}
-                  onClick={() => setNotifOpen((v) => !v)}
-                  className="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#4B5563] transition hover:bg-[#ECEBE5] hover:text-[#111827] sm:h-9 sm:w-9"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    setNotifOpen((v) => !v);
+                  }}
+                  className="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] sm:h-9 sm:w-9"
                 >
                   <Bell className="h-[18px] w-[18px]" />
                   {unreadCount > 0 && (
@@ -309,14 +361,20 @@ export function PortalShell({ children }: { children: ReactNode }) {
                   )}
                 </button>
                 {notifOpen && (
-                  <div className="radix-popover-content absolute right-0 mt-2 w-80 max-w-[90vw] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl sm:w-88">
+                  <div
+                    role="region"
+                    aria-label="알림 목록"
+                    className="radix-popover-content absolute right-0 mt-2 w-80 max-w-[90vw] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl sm:w-88"
+                  >
                     <div className="flex items-center justify-between border-b hairline px-4 py-3 text-[13px]">
-                      <span className="font-bold">알림 {unreadCount > 0 ? `(${unreadCount})` : ""}</span>
+                      <span className="font-semibold text-[#0F172A]">
+                        알림 {unreadCount > 0 ? `(${unreadCount})` : ""}
+                      </span>
                       {unreadCount > 0 && (
                         <button
                           type="button"
                           onClick={markAllNotificationsRead}
-                          className="cursor-pointer font-semibold text-[#0F3D75] hover:underline"
+                          className="cursor-pointer font-medium text-[#0F3D75] hover:underline"
                         >
                           모두 읽음
                         </button>
@@ -324,7 +382,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     </div>
                     <div className="max-h-80 divide-y divide-hairline overflow-y-auto text-[13px]">
                       {notifications.length === 0 ? (
-                        <div className="px-4 py-8 text-center text-[#6B7280]">
+                        <div className="px-4 py-8 text-center text-[#64748B]">
                           새로운 알림이 없습니다.
                         </div>
                       ) : (
@@ -338,12 +396,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
                               router.push(n.targetUrl);
                             }}
                             className={cn(
-                              "block w-full cursor-pointer px-4 py-3 text-left transition hover:bg-[#F8F8F5]",
+                              "block w-full cursor-pointer px-4 py-3 text-left transition hover:bg-[#F8FAFC]",
                               !n.read && "bg-[#0F3D75]/[0.04]",
                             )}
                           >
-                            <div className="font-medium text-[#111827]">{n.message}</div>
-                            <div className="tnum mt-1 text-xs text-[#6B7280]">{n.createdAt}</div>
+                            <div className="font-medium text-[#0F172A]">{n.message}</div>
+                            <div className="tnum mt-1 text-xs text-[#64748B]">{n.createdAt}</div>
                           </button>
                         ))
                       )}
@@ -355,44 +413,89 @@ export function PortalShell({ children }: { children: ReactNode }) {
               <div ref={userRef} className="relative shrink-0">
                 <button
                   type="button"
+                  aria-haspopup="menu"
                   aria-expanded={userMenuOpen}
-                  onClick={() => setUserMenuOpen((v) => !v)}
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[13px] font-semibold text-[#111827] transition hover:bg-[#ECEBE5] sm:h-9 sm:gap-2 sm:px-2.5"
+                  onClick={() => {
+                    setNotifOpen(false);
+                    setUserMenuOpen((v) => !v);
+                  }}
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[13px] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] sm:h-9 sm:gap-1.5 sm:px-2"
                 >
-                  <span className="shrink-0 whitespace-nowrap rounded bg-[#ECEBE5] px-1.5 py-0.5 text-[11px] font-bold text-[#0F3D75] sm:px-2 sm:text-xs">
+                  <span className="shrink-0 whitespace-nowrap rounded-md bg-[#EEF2F6] px-1.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
                     {ROLE_LABEL[currentUser.role]}
                   </span>
-                  <span className="hidden whitespace-nowrap sm:inline">{currentUser.name}</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#4B5563] sm:h-4 sm:w-4" />
+                  <span className="hidden whitespace-nowrap lg:inline">{currentUser.name}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
                 </button>
                 {userMenuOpen && (
-                  <div className="radix-popover-content absolute right-0 mt-2 w-60 overflow-hidden rounded-xl border hairline-strong bg-white p-1.5 text-[13px] shadow-xl">
+                  <div
+                    role="menu"
+                    aria-label="사용자 메뉴"
+                    className="radix-popover-content absolute right-0 mt-2 w-64 overflow-hidden rounded-xl border hairline-strong bg-white p-1.5 text-[13px] shadow-xl"
+                  >
                     <div className="border-b hairline px-3 py-2.5">
-                      <div className="font-bold text-[#111827]">{currentUser.name}</div>
-                      <div className="text-xs text-[#4B5563]">
+                      <div className="font-semibold text-[#0F172A]">{currentUser.name}</div>
+                      <div className="text-xs text-[#475569]">
                         {currentUser.dept} · {ROLE_LABEL[currentUser.role]}
                       </div>
-                      <div className="mt-0.5 truncate text-[11px] text-[#6B7280]">
+                      <div className="mt-0.5 truncate text-[11px] text-[#64748B]">
                         {currentUser.email}
+                      </div>
+                    </div>
+
+                    {/* PC 해상도·DPI별 1클릭 화면 크기 조절기 */}
+                    <div className="border-b hairline px-3 py-2.5">
+                      <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-[#64748B]">
+                        <Monitor className="h-3.5 w-3.5" />
+                        <span>화면 크기 (해상도 맞춤)</span>
+                      </div>
+                      <div
+                        role="group"
+                        aria-label="화면 크기 선택"
+                        className="grid grid-cols-3 gap-1 rounded-lg bg-[#EEF2F6] p-0.5 text-xs"
+                      >
+                        {(
+                          [
+                            { code: "compact", label: "작게" },
+                            { code: "auto", label: "자동" },
+                            { code: "large", label: "크게" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.code}
+                            type="button"
+                            aria-pressed={uiScale === opt.code}
+                            onClick={() => applyUiScale(opt.code)}
+                            className={cn(
+                              "cursor-pointer rounded-md py-1 font-medium transition",
+                              uiScale === opt.code
+                                ? "bg-white font-semibold text-[#0F3D75] shadow-xs"
+                                : "text-[#475569] hover:text-[#0F172A]",
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
                     {IS_DEMO_MODE && (
                       <div className="border-b hairline py-1">
-                        <div className="px-3 pt-1.5 pb-1 text-xs font-semibold text-[#6B7280]">
+                        <div className="px-3 pt-1.5 pb-1 text-xs font-medium text-[#64748B]">
                           개발자 역할 전환
                         </div>
                         {(["REQUESTER", "REVIEWER", "ADMIN"] as UserRole[]).map((role) => (
                           <button
                             key={role}
                             type="button"
+                            role="menuitem"
                             onClick={() => {
                               quickLoginAsRole(role);
                               setUserMenuOpen(false);
                             }}
                             className={cn(
-                              "flex w-full cursor-pointer items-center justify-between rounded-md px-3 py-2 text-left hover:bg-[#ECEBE5]",
-                              currentUser.role === role && "font-bold text-[#0F3D75]",
+                              "flex w-full cursor-pointer items-center justify-between rounded-md px-3 py-2 text-left hover:bg-[#EEF2F6]",
+                              currentUser.role === role && "font-semibold text-[#0F3D75]",
                             )}
                           >
                             <span>{ROLE_LABEL[role]}</span>
@@ -405,18 +508,20 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     <div className="space-y-0.5 pt-1">
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           setUserMenuOpen(false);
                           setPwError(null);
                           setPwModalOpen(true);
                         }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left font-medium text-[#111827] hover:bg-[#ECEBE5]"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left font-medium text-[#0F172A] hover:bg-[#EEF2F6]"
                       >
-                        <KeyRound className="h-4 w-4 text-[#4B5563]" />
+                        <KeyRound className="h-4 w-4 text-[#475569]" />
                         <span>비밀번호 변경</span>
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={async () => {
                           setUserMenuOpen(false);
                           setNotifOpen(false);
@@ -436,7 +541,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               {currentUser.role !== "REVIEWER" && (
                 <Link
                   href="/requests/new"
-                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] sm:h-9 sm:gap-1.5 sm:px-4 sm:text-[13px]"
+                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] sm:h-9 sm:gap-1.5 sm:px-3.5 sm:text-[13px]"
                 >
                   <Plus className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
                   <span>새 영상</span>
@@ -445,10 +550,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          {/* Tablet (768~1023px) & Mobile Sub Navigation — Zero Header Overlap */}
+          {/* Mobile (<768px) Sub Navigation Only — Tablets & PCs stay strictly 1-row 56px */}
           <nav
-            aria-label="보조 주 메뉴"
-            className="flex gap-1.5 overflow-x-auto border-t hairline px-4 py-2 sm:px-6 lg:hidden"
+            aria-label="모바일 주 메뉴"
+            className="flex gap-1.5 overflow-x-auto border-t hairline px-4 py-2 md:hidden"
           >
             {navItems.map((item) => {
               const active = item.match(pathname);
@@ -456,9 +561,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 <Link
                   key={item.label}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={cn(
-                    "shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-semibold transition",
-                    active ? "bg-[#0F3D75] text-white" : "text-[#4B5563] hover:bg-[#ECEBE5]",
+                    "shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-medium transition",
+                    active ? "bg-[#0F3D75] font-semibold text-white" : "text-[#475569] hover:bg-[#EEF2F6]",
                   )}
                 >
                   {item.label}
@@ -476,21 +582,21 @@ export function PortalShell({ children }: { children: ReactNode }) {
         className={
           isFocusStudio
             ? "flex-1 outline-none"
-            : "mx-auto w-full max-w-[1440px] flex-1 px-4 pt-7 pb-20 outline-none sm:px-6 lg:px-10 lg:pt-8"
+            : "portal-container flex-1 pt-6 pb-20 outline-none lg:pt-7"
         }
       >
         {children}
       </main>
 
       {!isFocusStudio && (
-        <footer className="border-t hairline bg-white/75">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-[#6B7280] sm:px-6 lg:px-10">
+        <footer className="border-t hairline bg-white/80">
+          <div className="portal-container flex flex-wrap items-center justify-between gap-2 py-4 text-xs text-[#64748B]">
             <div>
               {PORTAL_META.universityName} {PORTAL_META.departmentName} · {PORTAL_META.address} ·
               문의{" "}
               <a
                 href={`tel:${PORTAL_META.phone}`}
-                className="whitespace-nowrap font-medium text-[#4B5563] hover:underline"
+                className="whitespace-nowrap font-medium text-[#475569] hover:underline"
               >
                 {PORTAL_META.phone}
               </a>
@@ -596,7 +702,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setPwModalOpen(false)}
-                className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#F8F8F5]"
+                className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#F8FAFC]"
               >
                 취소
               </button>

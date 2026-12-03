@@ -21,7 +21,7 @@ export default function GlobalError({
             페이지를 불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.
           </p>
           {error.message && (
-            <p className="rounded-lg bg-[#FAF9F7] px-3 py-2 text-xs text-[#525965]">
+            <p className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs text-[#525965]">
               {error.message}
             </p>
           )}
@@ -36,7 +36,7 @@ export default function GlobalError({
           </button>
           <Link
             href="/"
-            className="inline-flex h-10 items-center rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#111418] hover:bg-[#FAF9F7]"
+            className="inline-flex h-10 items-center rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#111418] hover:bg-[#F8FAFC]"
           >
             홈으로 이동
           </Link>

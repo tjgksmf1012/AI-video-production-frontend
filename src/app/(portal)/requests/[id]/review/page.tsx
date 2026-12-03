@@ -30,7 +30,7 @@ import {
   formatKrwWithUsd,
   formatUsd,
 } from "@/lib/utils/date";
-import { diffWords } from "@/lib/utils/diff";
+import { diffWords, shouldUseTwoLineDiff } from "@/lib/utils/diff";
 import { downloadVideoAsset } from "@/lib/utils/download";
 import {
   BGM_PRESETS,
@@ -403,6 +403,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         videoUrl: resolvedUrl,
         thumbColor: req.thumbColor,
         cues: activeCues,
+        aspectRatio: aspectCode,
         allowClientFallback: isMockMode,
       });
       showToast(`‘${res.filename}’ (${res.format}) 다운로드를 시작했어요.`, { type: "success" });
@@ -477,7 +478,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 type="button"
                 disabled={!prevQueueItem}
                 onClick={() => prevQueueItem && safeNavigate(`/requests/${prevQueueItem.id}/review`)}
-                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-semibold hover:bg-[#FAF9F7] disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-semibold hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
                 이전 건
@@ -489,7 +490,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   const target = nextQueueItem ?? fallbackNextQueueItem;
                   if (target) safeNavigate(`/requests/${target.id}/review`);
                 }}
-                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-semibold hover:bg-[#FAF9F7] disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-semibold hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 다음 건
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -504,7 +505,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           <h1 className="text-2xl font-bold tracking-tight text-[#111827]">{req.title}</h1>
           <StatusBadge status={req.status} />
           {req.versions.length >= 2 && (
-            <div className="inline-flex rounded-lg bg-[#ECEBE5] p-1 text-[13px]">
+            <div className="inline-flex rounded-lg bg-[#EEF2F6] p-1 text-[13px]">
               {req.versions.map((v) => {
                 const isLatest = v.version === latestVersionObj?.version;
                 return (
@@ -540,7 +541,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               type="button"
               disabled={downloading}
               onClick={handleDownload}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3.5 text-[13px] font-semibold hover:bg-[#ECEBE5] disabled:opacity-50"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3.5 text-[13px] font-semibold hover:bg-[#EEF2F6] disabled:opacity-50"
             >
               <Download className="h-4 w-4" />
               {downloading ? "생성 중…" : "영상 저장"}
@@ -568,167 +569,184 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Sticky Cinema Player + Request Summary */}
+        {/* Left: Sticky Dark Cinema Player (Separated Bottom Controls + 16:9 / 9:16 Support) */}
         <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-7 lg:self-start">
           <div
             ref={playerContainerRef}
-            className="relative overflow-hidden rounded-xl text-white shadow-md"
-            style={{
-              background: `linear-gradient(135deg, ${req.thumbColor} 0%, #0A0F18 75%)`,
-            }}
+            className="overflow-hidden rounded-2xl border border-slate-900/15 bg-[#0B0F17] text-white shadow-lg"
           >
-            {activeVersionObj?.videoUrl ? (
-              <video
-                ref={videoRef}
-                src={activeVersionObj.videoUrl}
-                onTimeUpdate={(e) => setCurrentSec(e.currentTarget.currentTime)}
-                onEnded={() => setPlaying(false)}
-                className="absolute inset-0 h-full w-full object-cover"
-              />
-            ) : (
-              req.thumbImageUrl && (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={req.thumbImageUrl}
-                  alt=""
-                  aria-hidden="true"
-                  className="absolute inset-0 h-full w-full object-cover"
-                />
-              )
-            )}
-
-            <div className="relative z-10 flex aspect-video flex-col justify-between bg-gradient-to-t from-black/80 via-black/35 to-black/45 p-3.5 sm:p-6">
-              <div className="tnum flex items-center justify-between gap-2 text-[11px] text-white/90 sm:text-[13px]">
-                <span className="shrink-0 whitespace-nowrap rounded bg-black/55 px-2 py-0.5 font-medium backdrop-blur-[2px] sm:px-2.5 sm:py-1">
-                  00:{String(Math.floor(currentSec)).padStart(2, "0")}.
-                  {Math.floor((currentSec % 1) * 10)} / 00:{String(totalSec).padStart(2, "0")}.0
-                </span>
-                {req.showAiWatermark && (
-                  <span className="max-w-[55%] truncate whitespace-nowrap rounded bg-black/45 px-2 py-0.5 text-[11px] font-medium ring-1 ring-white/20 backdrop-blur-[2px] sm:max-w-none sm:px-2.5 sm:py-1 sm:text-xs">
-                    {policy.aiWatermarkText || "AI 생성 영상"}
-                  </span>
-                )}
-              </div>
-
-              <div className="space-y-2.5 text-center">
-                {!isLatestVersion && (
-                  <div className="inline-block rounded bg-amber-500/30 px-3 py-1 text-xs font-semibold text-amber-100 backdrop-blur-[2px]">
-                    이전 버전 (v{selectedVersion})
-                  </div>
-                )}
-                <div className="text-[13px] font-medium text-white/85 drop-shadow-xs">
-                  {activeCue?.sceneLabel}
-                </div>
-                <div>
-                  <span className="inline-block max-w-[92%] rounded-md bg-black/78 px-4 py-2 text-sm font-bold shadow-sm sm:px-5 sm:text-base">
-                    {activeCue?.text}
-                  </span>
-                </div>
-              </div>
-
-              {/* Continuous Seekbar + Dynamic Scene Segments + Media Controls */}
-              <div className="space-y-2.5">
-                <div
-                  className="grid gap-1.5"
-                  style={{
-                    gridTemplateColumns: `repeat(${Math.max(1, activeCues.length)}, minmax(0, 1fr))`,
-                  }}
-                >
-                  {activeCues.map((c, idx) => (
-                    <button
-                      key={c.index}
-                      type="button"
-                      onClick={() => {
-                        setCurrentSec(c.startSec);
-                        if (videoRef.current) videoRef.current.currentTime = c.startSec;
-                      }}
-                      title={c.sceneLabel}
-                      aria-label={`${c.sceneLabel} 구간으로 이동`}
-                      className="h-2 cursor-pointer rounded-xs transition"
-                      style={{
-                        backgroundColor:
-                          idx === activeCueIdx
-                            ? "#38BDF8"
-                            : idx < activeCueIdx
-                              ? "rgba(255,255,255,0.65)"
-                              : "rgba(255,255,255,0.26)",
-                      }}
+            {/* Video Stage Well (Unobstructed Frame — Controls sit outside below) */}
+            <div className="relative flex w-full items-center justify-center bg-[#070A10]">
+              <div
+                className={`relative overflow-hidden ${
+                  aspectCode === "9:16"
+                    ? "mx-auto aspect-[9/16] h-[440px] max-h-[60vh] w-auto sm:h-[490px]"
+                    : "aspect-video w-full"
+                }`}
+                style={{
+                  background: `linear-gradient(135deg, ${req.thumbColor} 0%, #0A0F18 75%)`,
+                }}
+              >
+                {activeVersionObj?.videoUrl ? (
+                  <video
+                    ref={videoRef}
+                    src={activeVersionObj.videoUrl}
+                    onTimeUpdate={(e) => setCurrentSec(e.currentTarget.currentTime)}
+                    onEnded={() => setPlaying(false)}
+                    className="absolute inset-0 h-full w-full object-cover"
+                  />
+                ) : (
+                  req.thumbImageUrl && (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={req.thumbImageUrl}
+                      alt=""
+                      aria-hidden="true"
+                      className="absolute inset-0 h-full w-full object-cover"
                     />
-                  ))}
-                </div>
+                  )
+                )}
 
-                <input
-                  type="range"
-                  aria-label="영상 재생 위치 조절"
-                  min={0}
-                  max={totalSec}
-                  step={0.1}
-                  value={currentSec}
-                  onChange={(e) => {
-                    const sec = Number(e.target.value);
-                    setCurrentSec(sec);
-                    if (videoRef.current) videoRef.current.currentTime = sec;
-                  }}
-                  className="h-1.5 w-full cursor-pointer accent-sky-400"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={togglePlay}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-white/18 px-3 font-semibold backdrop-blur-[2px] hover:bg-white/28"
-                    >
-                      {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                      <span>{playing ? "일시정지" : "재생"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPlaying(false);
-                        stopVoicePreview();
-                        setCurrentSec(0);
-                        if (videoRef.current) videoRef.current.currentTime = 0;
-                      }}
-                      aria-label="처음으로"
-                      className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-white/12 hover:bg-white/22"
-                    >
-                      <RotateCcw className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleMute}
-                      aria-label={muted ? "음소거 해제" : "음소거"}
-                      className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-white/12 hover:bg-white/22"
-                    >
-                      {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const order: (0.75 | 1 | 1.25 | 1.5)[] = [0.75, 1, 1.25, 1.5];
-                        const next = order[(order.indexOf(playbackRate) + 1) % order.length];
-                        setPlaybackRate(next);
-                        if (videoRef.current) videoRef.current.playbackRate = next;
-                      }}
-                      aria-label="재생 속도 변경"
-                      className="tnum h-9 cursor-pointer rounded-lg bg-white/12 px-2.5 text-xs font-semibold hover:bg-white/22"
-                    >
-                      {playbackRate}x
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleFullscreen}
-                      aria-label="전체 화면"
-                      className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-white/12 hover:bg-white/22"
-                    >
-                      <Maximize2 className="h-4 w-4" />
-                    </button>
+                <div className="relative z-10 flex h-full w-full flex-col justify-between bg-gradient-to-t from-black/75 via-black/15 to-black/35 p-3 sm:p-5">
+                  <div className="flex items-start justify-between gap-2 text-[11px] sm:text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {!isLatestVersion && (
+                        <span className="rounded-md bg-amber-500/85 px-2 py-0.5 font-semibold text-white">
+                          이전 버전 (v{selectedVersion})
+                        </span>
+                      )}
+                      <span className="rounded-md bg-black/65 px-2 py-0.5 font-medium text-white/95 backdrop-blur-xs">
+                        {activeCue?.sceneLabel}
+                      </span>
+                    </div>
+                    {req.showAiWatermark && (
+                      <span className="max-w-[58%] truncate whitespace-nowrap rounded-md bg-black/70 px-2 py-0.5 font-medium text-white ring-1 ring-white/25 backdrop-blur-xs sm:max-w-none">
+                        {policy.aiWatermarkText || "AI 생성 영상"}
+                      </span>
+                    )}
                   </div>
-                  <span className="hidden text-xs font-medium text-white/85 sm:inline">
-                    Space 재생 · ←/→ 2초 이동
+
+                  {/* Bottom Subtitle Overlay — Completely Clear of Controls */}
+                  <div className="text-center">
+                    <span
+                      className={`inline-block max-w-[94%] rounded-md bg-black/82 px-3.5 py-1.5 font-semibold leading-snug text-white shadow-sm ${
+                        aspectCode === "9:16" ? "text-xs sm:text-sm" : "text-sm sm:px-4 sm:py-2 sm:text-base"
+                      }`}
+                    >
+                      {activeCue?.text}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* External Bottom Control Deck (Zero Mobile Subtitle Overlap) */}
+            <div className="space-y-2.5 border-t border-white/10 bg-[#0B0F17] px-4 py-3.5 sm:px-5">
+              {/* Dynamic 5s Cut Progress Segments */}
+              <div
+                className="grid gap-1.5"
+                style={{
+                  gridTemplateColumns: `repeat(${Math.max(1, activeCues.length)}, minmax(0, 1fr))`,
+                }}
+              >
+                {activeCues.map((c, idx) => (
+                  <button
+                    key={c.index}
+                    type="button"
+                    onClick={() => {
+                      setCurrentSec(c.startSec);
+                      if (videoRef.current) videoRef.current.currentTime = c.startSec;
+                    }}
+                    title={c.sceneLabel}
+                    aria-label={`${c.sceneLabel} 구간으로 이동`}
+                    className="h-2 cursor-pointer rounded-xs transition"
+                    style={{
+                      backgroundColor:
+                        idx === activeCueIdx
+                          ? "#38BDF8"
+                          : idx < activeCueIdx
+                            ? "rgba(255,255,255,0.62)"
+                            : "rgba(255,255,255,0.22)",
+                    }}
+                  />
+                ))}
+              </div>
+
+              <input
+                type="range"
+                aria-label="영상 재생 위치 조절"
+                min={0}
+                max={totalSec}
+                step={0.1}
+                value={currentSec}
+                onChange={(e) => {
+                  const sec = Number(e.target.value);
+                  setCurrentSec(sec);
+                  if (videoRef.current) videoRef.current.currentTime = sec;
+                }}
+                className="h-1.5 w-full cursor-pointer accent-sky-400"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={togglePlay}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/16 px-3 font-medium text-white hover:bg-white/26 sm:h-9"
+                  >
+                    {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                    <span>{playing ? "일시정지" : "재생"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlaying(false);
+                      stopVoicePreview();
+                      setCurrentSec(0);
+                      if (videoRef.current) videoRef.current.currentTime = 0;
+                    }}
+                    aria-label="처음으로"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 sm:h-9 sm:w-9"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    aria-label={muted ? "음소거 해제" : "음소거"}
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 sm:h-9 sm:w-9"
+                  >
+                    {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const order: (0.75 | 1 | 1.25 | 1.5)[] = [0.75, 1, 1.25, 1.5];
+                      const next = order[(order.indexOf(playbackRate) + 1) % order.length];
+                      setPlaybackRate(next);
+                      if (videoRef.current) videoRef.current.playbackRate = next;
+                    }}
+                    aria-label="재생 속도 변경"
+                    className="tnum h-8 cursor-pointer rounded-lg bg-white/10 px-2.5 text-xs font-medium text-white hover:bg-white/20 sm:h-9"
+                  >
+                    {playbackRate}x
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFullscreen}
+                    aria-label="전체 화면"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 sm:h-9 sm:w-9"
+                  >
+                    <Maximize2 className="h-4 w-4" />
+                  </button>
+                  <span className="tnum ml-1 text-xs font-medium text-white/85">
+                    00:{String(Math.floor(currentSec)).padStart(2, "0")}.
+                    {Math.floor((currentSec % 1) * 10)} / 00:{String(totalSec).padStart(2, "0")}.0
                   </span>
                 </div>
+                <span className="hidden text-xs text-white/65 sm:inline">
+                  Space 재생 · ←/→ 2초 이동
+                </span>
               </div>
             </div>
           </div>
@@ -739,7 +757,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               type="button"
               aria-expanded={infoOpen}
               onClick={() => setInfoOpen((v) => !v)}
-              className="flex w-full cursor-pointer items-center justify-between px-5 py-3.5 font-semibold hover:bg-[#FAF9F7]"
+              className="flex w-full cursor-pointer items-center justify-between px-5 py-3.5 font-semibold hover:bg-[#F8FAFC]"
             >
               <span>
                 요청 정보 · {req.dept} {req.requesterName} · {req.durationSec}초 (5초×
@@ -802,6 +820,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 const isChangedFromPrev = Boolean(prevText && prevText !== c.text);
                 const diffSegments =
                   isChangedFromPrev && prevText ? diffWords(prevText, c.text) : null;
+                const useTwoLine = diffSegments ? shouldUseTwoLineDiff(diffSegments) : false;
+                const recommendedLineChars = aspectCode === "9:16" ? 22 : 34;
+                const cueLen = c.text.trim().length;
 
                 return (
                   <div
@@ -810,25 +831,33 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       setCurrentSec(c.startSec);
                       if (videoRef.current) videoRef.current.currentTime = c.startSec;
                     }}
-                    className={`group cursor-pointer rounded-lg border p-3 transition ${
+                    className={`group cursor-pointer rounded-xl border p-3 transition ${
                       isActive
-                        ? "border-[#0F3D75] bg-[#0F3D75]/[0.05]"
-                        : "hairline bg-white hover:border-[#0F3D75]/40 hover:bg-[#FAF9F7]"
+                        ? "border-[#0F3D75] bg-[#0F3D75]/[0.04]"
+                        : "hairline bg-white hover:border-[#0F3D75]/35 hover:bg-[#F8FAFC]"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="tnum text-xs text-[#4B5563]">
-                        00:{String(c.startSec).padStart(2, "0")} ~ 00:
+                      <span className="tnum text-xs font-medium text-[#64748B]">
+                        {idx + 1}컷 · 00:{String(c.startSec).padStart(2, "0")} ~ 00:
                         {String(c.endSec).padStart(2, "0")}
                       </span>
                       <div className="flex items-center gap-1.5">
+                        <span
+                          className={`tnum text-[11px] font-medium ${
+                            cueLen > recommendedLineChars ? "text-[#B45309]" : "text-[#64748B]"
+                          }`}
+                          title={`권장 한 줄 길이 ${recommendedLineChars}자 (${aspectCode} 기준)`}
+                        >
+                          {cueLen}/{recommendedLineChars}자
+                        </span>
                         {isChangedFromPrev && (
                           <span className="rounded bg-[#157347]/12 px-1.5 py-0.5 text-[11px] font-semibold text-[#157347]">
                             v{prevVersionObj!.version} 대비 변경됨
                           </span>
                         )}
                         {editable && (
-                          <Pencil className="h-3.5 w-3.5 text-[#4B5563] opacity-60 group-hover:text-[#0F3D75] group-hover:opacity-100" />
+                          <Pencil className="h-3.5 w-3.5 text-[#64748B] opacity-60 group-hover:text-[#0F3D75] group-hover:opacity-100" />
                         )}
                       </div>
                     </div>
@@ -846,44 +875,63 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         );
                         setCuesDirty(true);
                       }}
-                      className={`mt-1 w-full rounded px-1.5 py-0.5 text-sm font-semibold text-[#111827] outline-none ${
+                      className={`mt-1 w-full rounded px-1.5 py-0.5 text-sm font-medium text-[#0F172A] outline-none ${
                         editable
                           ? "bg-transparent focus:bg-white focus:ring-1 focus:ring-[#0F3D75]"
                           : "bg-transparent"
                       }`}
                     />
-                    {diffSegments && (
-                      <div className="mt-1.5 rounded-md bg-[#F8F8F5] px-2 py-1.5 text-xs leading-relaxed">
-                        <span className="mr-1.5 font-semibold text-[#6B7280]">
-                          v{prevVersionObj!.version} 비교:
-                        </span>
-                        {diffSegments.map((seg, sIdx) => {
-                          if (seg.type === "removed") {
-                            return (
-                              <del
-                                key={sIdx}
-                                className="rounded bg-red-100/90 px-0.5 text-[#B91C1C] line-through"
-                              >
-                                {seg.text}
-                              </del>
-                            );
-                          }
-                          if (seg.type === "added") {
-                            return (
-                              <ins
-                                key={sIdx}
-                                className="rounded bg-emerald-100/90 px-0.5 font-semibold text-[#157347] no-underline"
-                              >
-                                {seg.text}
-                              </ins>
-                            );
-                          }
-                          return (
-                            <span key={sIdx} className="text-[#4B5563]">
-                              {seg.text}
+                    {diffSegments && prevText && (
+                      <div className="mt-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-xs leading-relaxed">
+                        {useTwoLine ? (
+                          <div className="space-y-1">
+                            <div className="flex items-baseline gap-2">
+                              <span className="shrink-0 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#B91C1C]">
+                                이전 v{prevVersionObj!.version}
+                              </span>
+                              <del className="text-[#991B1B] line-through">{prevText}</del>
+                            </div>
+                            <div className="flex items-baseline gap-2">
+                              <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#157347]">
+                                현재 v{selectedVersion}
+                              </span>
+                              <span className="font-medium text-[#0F172A]">{c.text}</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <span className="mr-1.5 font-medium text-[#64748B]">
+                              v{prevVersionObj!.version} 비교:
                             </span>
-                          );
-                        })}
+                            {diffSegments.map((seg, sIdx) => {
+                              if (seg.type === "removed") {
+                                return (
+                                  <del
+                                    key={sIdx}
+                                    className="mx-0.5 rounded bg-red-100/90 px-1 text-[#B91C1C] line-through"
+                                  >
+                                    {seg.text}
+                                  </del>
+                                );
+                              }
+                              if (seg.type === "added") {
+                                return (
+                                  <ins
+                                    key={sIdx}
+                                    className="mx-0.5 rounded bg-emerald-100/90 px-1 font-semibold text-[#157347] no-underline"
+                                  >
+                                    {seg.text}
+                                  </ins>
+                                );
+                              }
+                              return (
+                                <span key={sIdx} className="text-[#475569]">
+                                  {seg.text}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -906,7 +954,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   <button
                     type="button"
                     onClick={handleInsertTimestamp}
-                    className="tnum inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-[#FAF9F7] px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75] transition hover:bg-[#ECEBE5]"
+                    className="tnum inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75] transition hover:bg-[#EEF2F6]"
                   >
                     <Clock className="h-3 w-3" />
                     + [{currentTimecode}] 현재 시점 삽입
@@ -923,7 +971,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       ? "요청자가 어느 장면의 무엇을 고쳐야 하는지 구체적으로 적어주세요 (4자 이상)"
                       : "승인 또는 수정 관련 메모를 입력하세요 (예: [00:08] 자막 숫자 확인)"
                   }
-                  className="w-full resize-none rounded-lg border hairline bg-[#FAF9F7] p-3 text-sm outline-none focus:border-[#0F3D75] focus:bg-white"
+                  className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-3 text-sm outline-none focus:border-[#0F3D75] focus:bg-white"
                 />
               </div>
 
@@ -951,7 +999,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   className={`h-10 cursor-pointer rounded-lg border transition ${
                     activePanel === "regen"
                       ? "border-[#111827] bg-[#111827] text-white"
-                      : "hairline-strong bg-[#FAF9F7] text-[#111827] hover:bg-[#ECEBE5]"
+                      : "hairline-strong bg-[#F8FAFC] text-[#111827] hover:bg-[#EEF2F6]"
                   }`}
                 >
                   부분 재생성 {activePanel === "regen" ? "▴" : "▾"}
@@ -988,7 +1036,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               )}
 
               {activePanel === "regen" && (
-                <div className="space-y-3 rounded-lg border hairline bg-[#FAF9F7] p-3.5 text-[13px]">
+                <div className="space-y-3 rounded-lg border hairline bg-[#F8FAFC] p-3.5 text-[13px]">
                   <div className="tnum flex flex-wrap items-center justify-between gap-1 font-bold">
                     <span>재생성 요소 선택</span>
                     <span className="text-xs text-[#4B5563]">
@@ -1030,7 +1078,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                             className={`tnum cursor-pointer rounded-md border px-2 py-1.5 text-xs font-semibold transition ${
                               selected
                                 ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                                : "hairline-strong bg-[#FAF9F7] text-[#374151] hover:border-[#0F3D75]/50"
+                                : "hairline-strong bg-[#F8FAFC] text-[#374151] hover:border-[#0F3D75]/50"
                             }`}
                           >
                             {cutNo}컷 ({c.startSec}~{c.endSec}s)
