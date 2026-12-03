@@ -3,30 +3,18 @@
 .env.local
 .env.*.local
 
-# Python / Backend
-__pycache__/
-*.py[cod]
-*$py.class
-.venv/
-venv/
-ENV/
-.pytest_cache/
-.ruff_cache/
-.mypy_cache/
-htmlcov/
-.coverage
-
-# Node / Frontend
+# Node / Next.js
 node_modules/
-frontend/.next/
-frontend/out/
-frontend/build/
+.next/
+out/
+build/
+.vercel
 npm-debug.log*
 pnpm-debug.log*
 yarn-debug.log*
 *.tsbuildinfo
 next-env.d.ts
-frontend/AGENTS.md
+AGENTS.md
 
 # Media / Temp artifacts
 tmp/
@@ -35,8 +23,8 @@ tmp/
 *.wav
 *.srt
 *.vtt
-!frontend/public/samples/tts/*.mp3
-!frontend/public/samples/tts/*.wav
+!public/samples/tts/*.mp3
+!public/samples/tts/*.wav
 
 # OS / IDE
 .DS_Store

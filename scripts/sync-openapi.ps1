@@ -1,9 +1,8 @@
-﻿# FastAPI OpenAPI 스펙을 프론트엔드 TypeScript 타입으로 자동 동기화
+﻿# Spring Boot (Springdoc OpenAPI) 스키마 -> Frontend TypeScript 타입 동기화
 param(
-    [string]$OpenApiUrl = "http://localhost:8000/openapi.json"
+  [string]$OpenApiUrl = "http://localhost:8080/v3/api-docs"
 )
 
-$outFile = Join-Path $PSScriptRoot "..\frontend\src\lib\api\schema.d.ts"
-Write-Host "Fetching OpenAPI schema from $OpenApiUrl ..."
-npx --prefix (Join-Path $PSScriptRoot "..\frontend") openapi-typescript $OpenApiUrl -o $outFile
-Write-Host "Updated $outFile"
+$ErrorActionPreference = "Stop"
+npx openapi-typescript $OpenApiUrl -o ./src/lib/api/schema.d.ts
+Write-Host "Synced OpenAPI types from $OpenApiUrl -> ./src/lib/api/schema.d.ts"
