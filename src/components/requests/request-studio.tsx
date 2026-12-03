@@ -186,6 +186,12 @@ export function RequestStudio({
     documents?: RequestDocument[];
     photos?: RequestPhoto[];
     skippedLocalPhotoCount?: number;
+    selectedFacts?: string[];
+    qaSelected?: Record<string, string[]>;
+    proposals?: ProposalVariant[];
+    selectedPropId?: string;
+    proposalsGenerated?: boolean;
+    step?: 1 | 2 | 3;
     savedAt: string;
   } | null>(null);
 
@@ -316,6 +322,14 @@ export function RequestStudio({
             dataUrl: safeDataUrl,
           });
         }
+        const persistableProposals: ProposalVariant[] = proposals.map((pr) => ({
+          ...pr,
+          scenes: pr.scenes.map((sc) => ({
+            ...sc,
+            imageUrl:
+              sc.imageUrl && !sc.imageUrl.startsWith("blob:") ? sc.imageUrl : undefined,
+          })),
+        }));
         window.localStorage.setItem(
           autoDraftKey,
           JSON.stringify({
@@ -335,6 +349,12 @@ export function RequestStudio({
             documents,
             photos: persistablePhotos,
             skippedLocalPhotoCount,
+            selectedFacts,
+            qaSelected,
+            proposals: persistableProposals,
+            selectedPropId,
+            proposalsGenerated,
+            step,
             savedAt,
           }),
         );
@@ -363,6 +383,12 @@ export function RequestStudio({
     showAiWatermark,
     documents,
     photos,
+    selectedFacts,
+    qaSelected,
+    proposals,
+    selectedPropId,
+    proposalsGenerated,
+    step,
   ]);
 
   // 브라우저 탭 닫기 이탈 방지 + 언마운트 시 ObjectURL & 음성 정리
@@ -1057,13 +1083,41 @@ export function RequestStudio({
                   if (Array.isArray(restorableDraft.photos)) {
                     setPhotos(restorableDraft.photos);
                   }
+                  if (Array.isArray(restorableDraft.selectedFacts)) {
+                    setSelectedFacts(restorableDraft.selectedFacts);
+                  }
+                  if (restorableDraft.qaSelected && typeof restorableDraft.qaSelected === "object") {
+                    setQaSelected(restorableDraft.qaSelected);
+                  }
+                  const hasRestoredProposals =
+                    Boolean(restorableDraft.proposalsGenerated) &&
+                    Array.isArray(restorableDraft.proposals) &&
+                    restorableDraft.proposals.length > 0;
+                  if (hasRestoredProposals && restorableDraft.proposals) {
+                    setProposals(restorableDraft.proposals);
+                    if (restorableDraft.selectedPropId) {
+                      setSelectedPropId(restorableDraft.selectedPropId);
+                    }
+                    setProposalsGenerated(true);
+                    setProposalsStale(false);
+                    if (restorableDraft.step === 2 || restorableDraft.step === 3) {
+                      setStep(restorableDraft.step);
+                    }
+                  } else if (restorableDraft.step === 2) {
+                    setStep(2);
+                  }
                   const skipped = restorableDraft.skippedLocalPhotoCount ?? 0;
                   setRestorableDraft(null);
-                  markDirty();
+                  setDirty(true);
+                  if (!hasRestoredProposals && proposalsGenerated) {
+                    setProposalsStale(true);
+                  }
                   showToast(
                     skipped > 0
                       ? `자동 저장된 작성본을 복구했어요. (직접 업로드한 로컬 사진 ${skipped}장은 보안상 다시 첨부해 주세요.)`
-                      : "자동 저장된 작성본을 복구했어요.",
+                      : hasRestoredProposals
+                        ? "자동 저장된 작성본과 3단계 시안 편집 내역을 복구했어요."
+                        : "자동 저장된 작성본을 복구했어요.",
                     { type: skipped > 0 ? "warning" : "success" },
                   );
                 }}
@@ -1559,7 +1613,10 @@ export function RequestStudio({
               </div>
 
               {fileError && (
-                <div className="rounded-lg bg-red-50 px-4 py-2.5 text-[13px] font-medium text-[#C81E1E]">
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-[13px] font-medium text-[#C81E1E]"
+                >
                   {fileError}
                 </div>
               )}

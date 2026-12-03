@@ -19,3 +19,12 @@ export const PORTAL_META = {
   phone: "041-635-6600",
   version: "v1.0",
 } as const;
+
+/** 대학 홈페이지 쇼츠 배포 URL 단일 생성 규칙 (미리보기·실제 저장 모두 동일 규칙 사용) */
+export function buildPublicShareUrl(publicationId: number): string {
+  return `https://ipsi.cnsu.ac.kr/shorts/v/${publicationId}`;
+}
+
+export function getNextPublicationId(publications: readonly { id: number }[]): number {
+  return Math.max(300, ...publications.map((p) => p.id)) + 1;
+}

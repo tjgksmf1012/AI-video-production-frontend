@@ -299,10 +299,11 @@ function AdminSettingsInner() {
   // Schedule Add/Edit/Delete states
   const [scName, setScName] = useState("");
   const [scDate, setScDate] = useState("");
-  const [pendingPastSchedule, setPendingPastSchedule] = useState<{
-    name: string;
-    date: string;
-  } | null>(null);
+  const [pendingPastSchedule, setPendingPastSchedule] = useState<
+    | { mode: "create"; name: string; date: string }
+    | { mode: "edit"; id: number; name: string; date: string }
+    | null
+  >(null);
   const [editingSchedule, setEditingSchedule] = useState<AdmissionSchedule | null>(null);
   const [editScName, setEditScName] = useState("");
   const [editScDate, setEditScDate] = useState("");
@@ -377,14 +378,26 @@ function AdminSettingsInner() {
 
   const handleSaveUser = async (e: FormEvent) => {
     e.preventDefault();
-    if (!uName.trim()) return;
+    setUserError(null);
+    if (!uName.trim()) {
+      setUserError("이름을 입력해 주세요.");
+      return;
+    }
     if (editingUser) {
       const ok = await updateUser(editingUser.id, { name: uName.trim(), dept: uDept, role: uRole });
       if (ok) setUserModalOpen(false);
       return;
     }
-    if (!uEmail.trim()) return;
-    const res = await addUser({ name: uName.trim(), dept: uDept, email: uEmail.trim(), role: uRole });
+    const normEmail = uEmail.trim().toLowerCase();
+    if (!normEmail) {
+      setUserError("교내 이메일을 입력해 주세요.");
+      return;
+    }
+    if (!/^[a-z0-9._%+-]+@cnsu\.ac\.kr$/.test(normEmail)) {
+      setUserError("충남도립대학교 교내 이메일(@cnsu.ac.kr) 형식만 등록할 수 있습니다.");
+      return;
+    }
+    const res = await addUser({ name: uName.trim(), dept: uDept, email: normEmail, role: uRole });
     if (!res.ok) {
       setUserError(res.error ?? "사용자를 추가할 수 없습니다.");
       return;
@@ -396,7 +409,7 @@ function AdminSettingsInner() {
     e.preventDefault();
     if (!scName.trim() || !scDate) return;
     if (scDate < todayKst) {
-      setPendingPastSchedule({ name: scName.trim(), date: scDate });
+      setPendingPastSchedule({ mode: "create", name: scName.trim(), date: scDate });
       return;
     }
     const ok = await addSchedule(scName.trim(), scDate);
@@ -409,6 +422,15 @@ function AdminSettingsInner() {
   const handleSaveEditSchedule = async (e: FormEvent) => {
     e.preventDefault();
     if (!editingSchedule || !editScName.trim() || !editScDate) return;
+    if (editScDate < todayKst) {
+      setPendingPastSchedule({
+        mode: "edit",
+        id: editingSchedule.id,
+        name: editScName.trim(),
+        date: editScDate,
+      });
+      return;
+    }
     const ok = await updateSchedule(editingSchedule.id, editScName.trim(), editScDate);
     if (ok) setEditingSchedule(null);
   };
@@ -968,7 +990,7 @@ function AdminSettingsInner() {
         onClose={() => setUserModalOpen(false)}
         title={editingUser ? "사용자 정보 수정" : "사용자 추가"}
       >
-        <form onSubmit={handleSaveUser} className="space-y-4 text-sm">
+        <form noValidate onSubmit={handleSaveUser} className="space-y-4 text-sm">
           <div>
             <label htmlFor="u-name" className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]">
               이름
@@ -977,7 +999,10 @@ function AdminSettingsInner() {
               id="u-name"
               required
               value={uName}
-              onChange={(e) => setUName(e.target.value)}
+              onChange={(e) => {
+                setUName(e.target.value);
+                if (userError) setUserError(null);
+              }}
               placeholder="이름"
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
             />
@@ -1033,7 +1058,10 @@ function AdminSettingsInner() {
             </Select>
           </div>
           {userError && (
-            <div className="rounded-lg bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]">
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]"
+            >
               {userError}
             </div>
           )}
@@ -1086,6 +1114,11 @@ function AdminSettingsInner() {
               onChange={(e) => setEditScDate(e.target.value)}
               className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
             />
+            {editScDate && editScDate < todayKst && (
+              <p className="mt-1 text-xs font-medium text-[#B45309]">
+                선택한 날짜가 오늘({todayKst})보다 이전입니다. 저장 시 확인 창이 표시됩니다.
+              </p>
+            )}
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -1198,19 +1231,32 @@ function AdminSettingsInner() {
         }}
       />
 
-      {/* Confirm Past Admission Schedule */}
+      {/* Confirm Past Admission Schedule (신규 등록 및 수정 공통) */}
       <ConfirmDialog
         open={Boolean(pendingPastSchedule)}
         onClose={() => setPendingPastSchedule(null)}
-        title="이미 지난 날짜입니다. 그대로 등록할까요?"
+        title={
+          pendingPastSchedule?.mode === "edit"
+            ? "이미 지난 날짜입니다. 그대로 수정할까요?"
+            : "이미 지난 날짜입니다. 그대로 등록할까요?"
+        }
         message={`‘${pendingPastSchedule?.name ?? ""}’의 기준일자(${pendingPastSchedule?.date ?? ""})가 오늘(${todayKst})보다 이전입니다. 연도 오타가 아닌지 확인 후 진행해 주세요.`}
-        confirmLabel="그대로 등록"
+        confirmLabel={pendingPastSchedule?.mode === "edit" ? "그대로 수정" : "그대로 등록"}
         onConfirm={async () => {
           if (pendingPastSchedule) {
-            const ok = await addSchedule(pendingPastSchedule.name, pendingPastSchedule.date);
-            if (ok) {
-              setScName("");
-              setScDate("");
+            if (pendingPastSchedule.mode === "create") {
+              const ok = await addSchedule(pendingPastSchedule.name, pendingPastSchedule.date);
+              if (ok) {
+                setScName("");
+                setScDate("");
+              }
+            } else {
+              const ok = await updateSchedule(
+                pendingPastSchedule.id,
+                pendingPastSchedule.name,
+                pendingPastSchedule.date,
+              );
+              if (ok) setEditingSchedule(null);
             }
           }
           setPendingPastSchedule(null);

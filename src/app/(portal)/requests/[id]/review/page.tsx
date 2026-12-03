@@ -27,6 +27,7 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
 import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
+import { copyToClipboard } from "@/lib/utils/clipboard";
 import {
   formatDurationTimecode,
   formatKrwApprox,
@@ -147,10 +148,28 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [activePanel, setActivePanel] = useState<"none" | "reject" | "regen">("none");
   const [selectedCutNos, setSelectedCutNos] = useState<number[]>([1]);
 
-  // Unsaved subtitle guard dialog
+  // Unsaved subtitle guard dialog & paid regen confirm dialog
   const [pendingAction, setPendingAction] = useState<
     null | { type: "approve" } | { type: "navigate"; href: string }
   >(null);
+  const [pendingRegen, setPendingRegen] = useState<null | {
+    target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE";
+    sceneNos?: number[];
+    label: string;
+    costUsd: number;
+  }>(null);
+
+  const CUE_MAX_CHARS = 60;
+  const subtitleValidationError = useMemo(() => {
+    for (let i = 0; i < editedCues.length; i++) {
+      const len = editedCues[i].text.trim().length;
+      if (len === 0) return `${i + 1}컷 자막 내용을 비워둘 수 없습니다.`;
+      if (len > CUE_MAX_CHARS) {
+        return `${i + 1}컷 자막은 최대 ${CUE_MAX_CHARS}자 이내로 입력해 주세요. (현재 ${len}자)`;
+      }
+    }
+    return null;
+  }, [editedCues]);
 
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -812,16 +831,31 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               {cuesDirty && canReview && isLatestVersion && (
                 <button
                   type="button"
+                  disabled={Boolean(subtitleValidationError)}
                   onClick={async () => {
-                    const ok = await updateSubtitlesLightweight(req.id, selectedVersion, editedCues);
-                    if (ok) setCuesDirty(false);
+                    if (subtitleValidationError) return;
+                    const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
+                    const ok = await updateSubtitlesLightweight(req.id, selectedVersion, normalized);
+                    if (ok) {
+                      setEditedCues(normalized);
+                      setCuesDirty(false);
+                    }
                   }}
-                  className="cursor-pointer rounded-lg bg-[#157347] px-3 py-1.5 text-[13px] font-semibold text-white hover:opacity-90"
+                  className="cursor-pointer rounded-lg bg-[#157347] px-3 py-1.5 text-[13px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   자막만 다시 입히기 (무료)
                 </button>
               )}
             </div>
+
+            {cuesDirty && subtitleValidationError && canReview && isLatestVersion && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-[#C81E1E]"
+              >
+                {subtitleValidationError}
+              </div>
+            )}
 
             <div className="space-y-2">
               {activeCues.map((c, idx) => {
@@ -880,42 +914,60 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     <label htmlFor={`cue-input-${c.index}`} className="sr-only">
                       {c.sceneLabel} 자막 내용
                     </label>
-                    <input
+                    <textarea
                       id={`cue-input-${c.index}`}
+                      rows={2}
                       value={c.text}
                       readOnly={!editable}
+                      aria-invalid={editable && (cueLen === 0 || cueLen > CUE_MAX_CHARS)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.preventDefault();
+                      }}
                       onChange={(e) => {
-                        const val = e.target.value;
+                        const val = e.target.value.replace(/\r?\n/g, " ");
                         setEditedCues((prev) =>
                           prev.map((item, i) => (i === idx ? { ...item, text: val } : item)),
                         );
                         setCuesDirty(true);
                       }}
-                      className={`mt-1 w-full rounded px-1.5 py-0.5 text-sm font-medium text-[#0F172A] outline-none ${
+                      className={`mt-1 w-full resize-none rounded px-1.5 py-1 text-sm leading-snug font-medium text-[#0F172A] outline-none ${
                         editable
-                          ? "bg-transparent focus:bg-white focus:ring-1 focus:ring-[#0F3D75]"
+                          ? cueLen === 0 || cueLen > CUE_MAX_CHARS
+                            ? "bg-red-50/50 ring-1 ring-[#C81E1E] focus:bg-white focus:ring-[#C81E1E]"
+                            : "bg-transparent focus:bg-white focus:ring-1 focus:ring-[#0F3D75]"
                           : "bg-transparent"
                       }`}
                     />
+                    {editable && (cueLen === 0 || cueLen > CUE_MAX_CHARS) && (
+                      <p role="alert" className="mt-1 text-[11px] font-medium text-[#C81E1E]">
+                        {cueLen === 0
+                          ? "자막 내용을 입력해 주세요."
+                          : `5초 컷 자막은 최대 ${CUE_MAX_CHARS}자 이내로 줄여 주세요.`}
+                      </p>
+                    )}
                     {diffSegments && prevText && (
-                      <div className="mt-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-xs leading-relaxed">
+                      <div className="mt-2 overflow-hidden rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-xs leading-relaxed">
                         {useTwoLine ? (
                           <div className="space-y-1">
-                            <div className="flex items-baseline gap-2">
+                            <div className="flex min-w-0 items-baseline gap-2">
                               <span className="shrink-0 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#B91C1C]">
                                 이전 v{prevVersionObj!.version}
                               </span>
-                              <del className="text-[#991B1B] line-through">{prevText}</del>
+                              <del className="min-w-0 flex-1 break-all text-[#991B1B] line-through">
+                                {prevText}
+                              </del>
                             </div>
-                            <div className="flex items-baseline gap-2">
+                            <div className="flex min-w-0 items-baseline gap-2">
                               <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#157347]">
                                 현재 v{selectedVersion}
                               </span>
-                              <span className="font-medium text-[#0F172A]">{c.text}</span>
+                              <span className="min-w-0 flex-1 break-all font-medium text-[#0F172A]">
+                                {c.text}
+                              </span>
                             </div>
                           </div>
                         ) : (
-                          <div>
+                          <div className="break-all">
                             <span className="mr-1.5 font-medium text-[#64748B]">
                               v{prevVersionObj!.version} 비교:
                             </span>
@@ -1131,7 +1183,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     <button
                       type="button"
                       disabled={selectedCutNos.length === 0 || selectedCutsOverBudget}
-                      onClick={() => handleRegen("CLIPS", selectedCutNos)}
+                      onClick={() =>
+                        setPendingRegen({
+                          target: "CLIPS",
+                          sceneNos: selectedCutNos,
+                          label: `선택한 ${selectedCutNos.length}개 컷 (${selectedCutNos.map((n) => `${n}컷`).join("·")}) 재생성`,
+                          costUsd: selectedCutsCost,
+                        })
+                      }
                       className="flex h-9 w-full cursor-pointer items-center justify-between rounded-lg bg-[#0F3D75] px-3 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-[#6B7280]"
                     >
                       <span>
@@ -1158,7 +1217,17 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                           key={opt.key}
                           type="button"
                           disabled={overBudget}
-                          onClick={() => handleRegen(opt.key)}
+                          onClick={() => {
+                            if (opt.cost === 0) {
+                              handleRegen(opt.key);
+                            } else {
+                              setPendingRegen({
+                                target: opt.key,
+                                label: opt.label,
+                                costUsd: opt.cost,
+                              });
+                            }
+                          }}
                           className="flex w-full cursor-pointer items-center justify-between rounded-lg bg-white px-3 py-2 font-medium hover:bg-[#111827] hover:text-white disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-[#9CA3AF]"
                         >
                           <span>{opt.label}</span>
@@ -1212,11 +1281,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       <button
                         type="button"
                         onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(latestPub.externalUrl!);
+                          const ok = await copyToClipboard(latestPub.externalUrl!);
+                          if (ok) {
                             showToast("홈페이지 배포 URL을 복사했어요.", { type: "success" });
-                          } catch {
-                            showToast(latestPub.externalUrl!, { type: "success" });
+                          } else {
+                            showToast(
+                              "자동 복사에 실패했습니다. 배포 관리 화면에서 URL을 직접 복사해 주세요.",
+                              { type: "warning" },
+                            );
                           }
                         }}
                         className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
@@ -1328,8 +1400,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         }
         secondaryLabel={pendingAction?.type === "approve" ? "수정 버리고 승인" : "수정 버리고 이동"}
         onConfirm={async () => {
-          const ok = await updateSubtitlesLightweight(req.id, selectedVersion, editedCues);
+          if (subtitleValidationError) {
+            showToast(subtitleValidationError, { type: "warning" });
+            setPendingAction(null);
+            return;
+          }
+          const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
+          const ok = await updateSubtitlesLightweight(req.id, selectedVersion, normalized);
           if (!ok) return;
+          setEditedCues(normalized);
           setCuesDirty(false);
           const act = pendingAction;
           setPendingAction(null);
@@ -1342,6 +1421,25 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           setPendingAction(null);
           if (act?.type === "approve") await executeApprove();
           else if (act?.type === "navigate") router.push(act.href);
+        }}
+      />
+
+      {/* Paid Regeneration Confirm Dialog (예상 추가 비용 및 버전 상승 고지) */}
+      <ConfirmDialog
+        open={Boolean(pendingRegen)}
+        onClose={() => setPendingRegen(null)}
+        title="유료 재생성을 실행할까요?"
+        message={
+          pendingRegen
+            ? `‘${pendingRegen.label}’ 실행 시 ${formatKrwApprox(pendingRegen.costUsd)} (${formatUsd(pendingRegen.costUsd)})의 예상 비용이 추가되며, 새 버전(v${req.currentVersion} → v${req.currentVersion + 1})이 생성됩니다.`
+            : ""
+        }
+        confirmLabel="재생성 시작"
+        onConfirm={async () => {
+          if (!pendingRegen) return;
+          const { target, sceneNos } = pendingRegen;
+          setPendingRegen(null);
+          await handleRegen(target, sceneNos);
         }}
       />
     </div>

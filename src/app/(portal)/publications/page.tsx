@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
+import { buildPublicShareUrl, getNextPublicationId } from "@/lib/config";
 import { useAppStore } from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
@@ -119,6 +120,7 @@ function PublicationsPageInner() {
       ? selectedReqId
       : (pendingList[0]?.id ?? null);
   const activeTarget = pendingList.find((r) => r.id === activeTargetId) ?? null;
+  const plannedExternalUrl = buildPublicShareUrl(getNextPublicationId(publications));
 
   if (currentUser?.role !== "ADMIN") {
     return (
@@ -353,7 +355,7 @@ function PublicationsPageInner() {
                 </div>
               </div>
               <div className="truncate rounded-md bg-white/80 px-2.5 py-1.5 font-mono text-[11px] text-[#475569] ring-1 ring-slate-900/5">
-                예정 URL: https://admission.cnsu.ac.kr/shorts/v{activeTarget.id}
+                예정 URL: {plannedExternalUrl}
               </div>
             </div>
           ) : (

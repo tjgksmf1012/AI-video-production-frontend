@@ -1,14 +1,15 @@
 import { http, HttpResponse } from "msw";
 
-const API_BASE = "http://localhost:8000/api/v1";
+const API_BASE = "http://localhost:8080/api/v1";
 
-/** C1 MSW 목 서버 핸들러 뼈대 (12/4 OpenAPI 확정 후 전체 시드 확장) */
+/** MSW 목 서버 핸들러 (Spring Boot API 규격 및 public/samples/tts/*.wav와 동기화) */
 export const handlers = [
   http.get(`${API_BASE}/meta/options`, () => {
     return HttpResponse.json({
       tts_voices: [
-        { code: "ko_female_bright", name: "서연 (여성 · 밝은 홍보 톤)", gender: "FEMALE", tone: "bright", sample_url: "/samples/tts/ko_female_bright.mp3" },
-        { code: "ko_male_trust", name: "민준 (남성 · 차분한 신뢰 톤)", gender: "MALE", tone: "calm", sample_url: "/samples/tts/ko_male_trust.mp3" },
+        { code: "ko_female_bright", name: "서연 (여성 · 밝은 홍보 톤)", gender: "FEMALE", tone: "bright", sample_url: "/samples/tts/ko_female_bright.wav" },
+        { code: "ko_male_trust", name: "민준 (남성 · 차분한 신뢰 톤)", gender: "MALE", tone: "calm", sample_url: "/samples/tts/ko_male_trust.wav" },
+        { code: "ko_female_calm", name: "지혜 (여성 · 차분한 안내 톤)", gender: "FEMALE", tone: "calm", sample_url: "/samples/tts/ko_female_calm.wav" },
       ],
       subtitle_styles: [
         { code: "clean_white", name: "기본 화이트 + 그림자", accent: "#FFFFFF" },

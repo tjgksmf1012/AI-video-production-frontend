@@ -67,7 +67,7 @@ import {
   type ClarifyResponse,
   type GenerateProposalsPayload,
 } from "@/lib/api";
-import { USE_MOCK_API } from "@/lib/config";
+import { buildPublicShareUrl, getNextPublicationId, USE_MOCK_API } from "@/lib/config";
 import { formatKstNow, getNowKstDateTimeLocal } from "@/lib/utils/date";
 import {
   calcOmniClipsCostUsd,
@@ -1103,8 +1103,9 @@ function createInitialPublications(requests: ContentRequestItem[]): PublicationR
   let pubId = 310;
 
   scheduled.forEach((r, idx) => {
+    const id = pubId--;
     records.push({
-      id: pubId--,
+      id,
       requestId: r.id,
       requestTitle: r.title,
       dept: r.dept,
@@ -1113,13 +1114,14 @@ function createInitialPublications(requests: ContentRequestItem[]): PublicationR
       scheduledAt: `2026-12-${String(12 + idx).padStart(2, "0")} 09:00`,
       publishedAt: null,
       status: "SCHEDULED",
-      externalUrl: `https://ipsi.cnsu.ac.kr/shorts/v/${pubId + 1}`,
+      externalUrl: buildPublicShareUrl(id),
     });
   });
 
   published.forEach((r, idx) => {
+    const id = pubId--;
     records.push({
-      id: pubId--,
+      id,
       requestId: r.id,
       requestTitle: r.title,
       dept: r.dept,
@@ -1128,7 +1130,7 @@ function createInitialPublications(requests: ContentRequestItem[]): PublicationR
       scheduledAt: null,
       publishedAt: `2026-12-0${Math.max(1, 3 - (idx % 3))} 15:${String(10 + idx * 5).padStart(2, "0")}`,
       status: "PUBLISHED",
-      externalUrl: `https://ipsi.cnsu.ac.kr/shorts/v/${pubId + 1}`,
+      externalUrl: buildPublicShareUrl(id),
     });
   });
 
@@ -2903,7 +2905,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       const now = formatKstNow();
-      const pubId = Math.max(300, ...publications.map((p) => p.id)) + 1;
+      const pubId = getNextPublicationId(publications);
       const nextPub: PublicationRecord = {
         id: pubId,
         requestId,
@@ -2914,7 +2916,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         scheduledAt: mode === "SCHEDULED" ? scheduledAt : null,
         publishedAt: mode === "IMMEDIATE" ? now : null,
         status: mode === "IMMEDIATE" ? "PUBLISHED" : "SCHEDULED",
-        externalUrl: `https://ipsi.cnsu.ac.kr/shorts/v/${pubId}`,
+        externalUrl: buildPublicShareUrl(pubId),
       };
       setPublications((prev) => [nextPub, ...prev]);
       setRequests((prev) =>
@@ -3034,6 +3036,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       const normEmail = u.email.trim().toLowerCase();
+      if (!/^[a-z0-9._%+-]+@cnsu\.ac\.kr$/.test(normEmail)) {
+        return {
+          ok: false,
+          error: "충남도립대학교 교내 이메일(@cnsu.ac.kr) 형식만 등록할 수 있습니다.",
+        };
+      }
       if (users.some((existing) => existing.email.toLowerCase() === normEmail)) {
         return { ok: false, error: "이미 등록된 이메일 주소입니다." };
       }

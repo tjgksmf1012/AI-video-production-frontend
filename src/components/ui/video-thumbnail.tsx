@@ -53,33 +53,19 @@ export function VideoThumbnail({
       }
     >
       {imageUrl ? (
-        isVertical && !verticalFrame && !compact ? (
-          /* 16:9 대형 카드 그리드 안에서 9:16 세로 쇼츠를 필러박스 시네마 프리뷰로 표현 (소형 compact는 object-cover 꽉 채움) */
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={imageUrl}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-md"
-            />
-            <div className="relative z-[1] mx-auto h-full aspect-[9/16] overflow-hidden shadow-lg ring-1 ring-white/20">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={imageUrl}
-                alt={dept ? `${dept} 세로형 영상 썸네일` : "세로형 영상 썸네일"}
-                className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-              />
-            </div>
-          </>
-        ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={imageUrl}
-            alt={dept ? `${dept} 영상 썸네일` : "영상 썸네일"}
-            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-          />
-        )
+        /* 대시보드·목록 모두 어두운 필러박스 없이 꽉 찬 포스터 크롭(object-cover)으로 표현하고, 9:16 여부는 상단 9:16 배지·메타로 명확히 전달 */
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={imageUrl}
+          alt={
+            dept
+              ? `${dept} ${isVertical ? "세로형 " : ""}영상 썸네일`
+              : isVertical
+                ? "세로형 영상 썸네일"
+                : "영상 썸네일"
+          }
+          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+        />
       ) : (
         /* 이미지 미지정 시 모던 슬라이드 스타일 프리뷰 */
         <div className="absolute inset-0 flex flex-col justify-between p-3 text-white">
