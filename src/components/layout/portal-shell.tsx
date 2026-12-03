@@ -57,6 +57,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
   } = useAppStore();
 
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [jobsOpen, setJobsOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [pwModalOpen, setPwModalOpen] = useState(false);
@@ -109,6 +110,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const [reloginError, setReloginError] = useState<string | null>(null);
   const [reloginSubmitting, setReloginSubmitting] = useState(false);
 
+  const jobsRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
 
@@ -132,11 +134,13 @@ export function PortalShell({ children }: { children: ReactNode }) {
         e.preventDefault();
         setCmdOpen((v) => !v);
       } else if (e.key === "Escape") {
+        setJobsOpen(false);
         setNotifOpen(false);
         setUserMenuOpen(false);
       }
     };
     const onClickOutside = (e: MouseEvent) => {
+      if (jobsRef.current && !jobsRef.current.contains(e.target as Node)) setJobsOpen(false);
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) setNotifOpen(false);
       if (userRef.current && !userRef.current.contains(e.target as Node)) setUserMenuOpen(false);
     };
@@ -345,14 +349,95 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 </kbd>
               </button>
 
-              {generatingList.length > 0 && (
+              {generatingList.length === 1 && (
                 <Link
                   href={`/requests/${generatingList[0].id}/progress`}
                   className="hidden h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#EEF2F6] px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#E2E8F0] xl:inline-flex"
                 >
                   <span className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" />
-                  <span className="tnum">만드는 중 {generatingList.length}</span>
+                  <span className="tnum">만드는 중 1</span>
                 </Link>
+              )}
+
+              {generatingList.length > 1 && (
+                <div ref={jobsRef} className="relative hidden shrink-0 xl:block">
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded={jobsOpen}
+                    onClick={() => {
+                      setNotifOpen(false);
+                      setUserMenuOpen(false);
+                      setJobsOpen((v) => !v);
+                    }}
+                    className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#EEF2F6] px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#E2E8F0]"
+                  >
+                    <span className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" />
+                    <span className="tnum">만드는 중 {generatingList.length}</span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 text-[#475569] transition-transform ${
+                        jobsOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                  {jobsOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="진행 중인 제작 작업 목록"
+                      className="radix-popover-content absolute right-0 mt-2 w-80 overflow-hidden rounded-xl border hairline bg-white shadow-xl"
+                    >
+                      <div className="flex items-center justify-between border-b hairline px-4 py-2.5">
+                        <span className="text-xs font-bold text-[#0F172A]">
+                          진행 중인 영상 제작 ({generatingList.length}건)
+                        </span>
+                        <Link
+                          href="/requests?status=GENERATING"
+                          onClick={() => setJobsOpen(false)}
+                          className="text-[11px] font-semibold text-[#0F3D75] hover:underline"
+                        >
+                          전체 보기
+                        </Link>
+                      </div>
+                      <div className="divide-y divide-hairline">
+                        {generatingList.map((job) => {
+                          const doneSteps = job.steps.filter((s) => s.status === "DONE").length;
+                          const pct = Math.round((doneSteps / Math.max(1, job.steps.length)) * 100);
+                          return (
+                            <Link
+                              key={job.id}
+                              href={`/requests/${job.id}/progress`}
+                              onClick={() => setJobsOpen(false)}
+                              className="block px-4 py-3 transition hover:bg-[#F8FAFC]"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-[13px] font-semibold text-[#0F172A]">
+                                  {job.title}
+                                </span>
+                                <span className="tnum shrink-0 text-[11px] font-semibold text-[#0F3D75]">
+                                  {pct}%
+                                </span>
+                              </div>
+                              <div className="mt-1 flex items-center justify-between text-[11px] text-[#64748B]">
+                                <span>
+                                  {job.dept} · {job.aspectRatio ?? "16:9"}
+                                </span>
+                                <span className="tnum">
+                                  {doneSteps}/{job.steps.length}단계
+                                </span>
+                              </div>
+                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
+                                <div
+                                  className="h-full rounded-full bg-[#0F3D75]"
+                                  style={{ width: `${Math.max(12, pct)}%` }}
+                                />
+                              </div>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               <div ref={notifRef} className="relative shrink-0">
@@ -362,6 +447,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                   aria-haspopup="dialog"
                   aria-expanded={notifOpen}
                   onClick={() => {
+                    setJobsOpen(false);
                     setUserMenuOpen(false);
                     setNotifOpen((v) => !v);
                   }}
@@ -428,6 +514,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                   aria-haspopup="menu"
                   aria-expanded={userMenuOpen}
                   onClick={() => {
+                    setJobsOpen(false);
                     setNotifOpen(false);
                     setUserMenuOpen((v) => !v);
                   }}

@@ -612,9 +612,18 @@ function RequestsPageInner() {
 
                     <div className="tnum flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5 text-xs text-[#4B5563]">
                       <span>
-                        {formatDurationTimecode(r.durationSec)} · v{r.currentVersion} ·{" "}
-                        <strong className="text-[#111827]">{formatKrwApprox(r.totalCostUsd)}</strong>{" "}
-                        <span className="text-[#6B7280]">({formatUsd(r.totalCostUsd)})</span>
+                        {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"} · v
+                        {r.currentVersion} ·{" "}
+                        {r.status === "DRAFT" || r.status === "CANCELED" || r.totalCostUsd <= 0 ? (
+                          <span className="text-[#94A3B8]">미산정</span>
+                        ) : (
+                          <>
+                            <strong className="text-[#111827]">
+                              {formatKrwApprox(r.totalCostUsd)}
+                            </strong>{" "}
+                            <span className="text-[#6B7280]">({formatUsd(r.totalCostUsd)})</span>
+                          </>
+                        )}
                       </span>
                       <div className="flex items-center gap-3">
                         <Link
@@ -650,9 +659,9 @@ function RequestsPageInner() {
             )}
           </div>
 
-          {/* Desktop Data Table (>= md) with Sticky Right Action Column */}
+          {/* Desktop Data Table (>= md, 반화면 768px 열 절단 없이 반응형 우선순위 적용) */}
           <div className="surface-panel hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+            <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#475569]">
                   {canSelectAny && (
@@ -675,10 +684,16 @@ function RequestsPageInner() {
                   )}
                   <th className="px-4 py-3.5 font-medium">제목</th>
                   <th className="px-4 py-3.5 font-medium whitespace-nowrap">학과 · 요청자</th>
-                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">길이</th>
+                  <th className="hidden px-4 py-3.5 font-medium whitespace-nowrap lg:table-cell">
+                    길이 · 비율
+                  </th>
                   <th className="px-4 py-3.5 font-medium whitespace-nowrap">상태</th>
-                  <th className="px-4 py-3.5 text-right font-medium whitespace-nowrap">추정 비용</th>
-                  <th className="px-4 py-3.5 text-right font-medium whitespace-nowrap">희망 배포일</th>
+                  <th className="hidden px-4 py-3.5 text-right font-medium whitespace-nowrap lg:table-cell">
+                    추정 비용
+                  </th>
+                  <th className="hidden px-4 py-3.5 text-right font-medium whitespace-nowrap xl:table-cell">
+                    희망 배포일
+                  </th>
                   <th className="sticky-action-col bg-[#F8FAFC] px-4 py-3.5 text-right font-medium whitespace-nowrap">
                     작업
                   </th>
@@ -697,6 +712,8 @@ function RequestsPageInner() {
                 ) : (
                   pageItems.map((r) => {
                     const deletable = canDeleteRequest(r, currentUser);
+                    const costPending =
+                      r.status === "DRAFT" || r.status === "CANCELED" || r.totalCostUsd <= 0;
                     return (
                       <tr key={r.id} className="group transition hover:bg-[#F8FAFC]">
                         {canSelectAny && (
@@ -736,28 +753,45 @@ function RequestsPageInner() {
                                 compact
                               />
                             </div>
-                            <span className="hover:underline">{r.title}</span>
+                            <div className="min-w-0">
+                              <span className="line-clamp-1 hover:underline">{r.title}</span>
+                              <div className="tnum mt-0.5 text-xs font-normal text-[#64748B] lg:hidden">
+                                {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"}{" "}
+                                · v{r.currentVersion}
+                              </div>
+                            </div>
                           </Link>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
                           {r.dept} · {r.requesterName}
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
+                        <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569] lg:table-cell">
                           {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"} · v
                           {r.currentVersion}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5">
                           <StatusBadge status={r.status} />
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-right">
-                          <div className="font-semibold text-[#0F172A]">
-                            {formatKrwApprox(r.totalCostUsd)}
-                          </div>
-                          <div className="text-[11px] text-[#64748B]">
-                            {formatUsd(r.totalCostUsd)}
-                          </div>
+                        <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-right lg:table-cell">
+                          {costPending ? (
+                            <span
+                              title="영상 생성 전 (비용 미발생)"
+                              className="text-xs font-medium text-[#94A3B8]"
+                            >
+                              —
+                            </span>
+                          ) : (
+                            <>
+                              <div className="font-semibold text-[#0F172A]">
+                                {formatKrwApprox(r.totalCostUsd)}
+                              </div>
+                              <div className="text-[11px] text-[#64748B]">
+                                {formatUsd(r.totalCostUsd)}
+                              </div>
+                            </>
+                          )}
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-right text-[13px] text-[#475569]">
+                        <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-right text-[13px] text-[#475569] xl:table-cell">
                           {r.desiredPublishDate}
                         </td>
                         <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">

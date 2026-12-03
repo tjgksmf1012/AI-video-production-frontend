@@ -557,16 +557,18 @@ function AdminSettingsInner() {
             ))}
           </div>
 
-          {/* Desktop Table with Sticky Right Action Column */}
+          {/* Desktop Table (반화면 768~1024px에서도 열 잘림 없이 깔끔하게 수용) */}
           <div className="surface-panel hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+            <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#475569]">
                   <th className="px-4 py-3.5 font-medium">이름 · 부서</th>
-                  <th className="px-4 py-3.5 font-medium">이메일</th>
+                  <th className="hidden px-4 py-3.5 font-medium xl:table-cell">이메일</th>
                   <th className="px-4 py-3.5 font-medium whitespace-nowrap">역할</th>
                   <th className="px-4 py-3.5 font-medium whitespace-nowrap">상태</th>
-                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">최근 로그인</th>
+                  <th className="hidden px-4 py-3.5 font-medium whitespace-nowrap lg:table-cell">
+                    최근 로그인
+                  </th>
                   <th className="sticky-action-col bg-[#F8FAFC] px-4 py-3.5 text-right font-medium whitespace-nowrap">
                     관리
                   </th>
@@ -578,8 +580,11 @@ function AdminSettingsInner() {
                     <td className="px-4 py-3.5">
                       <div className="font-semibold text-[#0F172A]">{u.name}</div>
                       <div className="text-xs text-[#64748B]">{u.dept}</div>
+                      <div className="mt-0.5 text-xs text-[#64748B] xl:hidden">{u.email}</div>
                     </td>
-                    <td className="px-4 py-3.5 text-[13px] text-[#475569]">{u.email}</td>
+                    <td className="hidden px-4 py-3.5 text-[13px] text-[#475569] xl:table-cell">
+                      {u.email}
+                    </td>
                     <td className="whitespace-nowrap px-4 py-3.5 text-[13px] font-medium">
                       {ROLE_LABEL[u.role]}
                     </td>
@@ -603,11 +608,11 @@ function AdminSettingsInner() {
                             : "비활성"}
                       </span>
                     </td>
-                    <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
+                    <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569] lg:table-cell">
                       {u.lastLoginAt}
                     </td>
                     <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
-                      <div className="inline-flex items-center gap-2">
+                      <div className="inline-flex items-center gap-1.5 lg:gap-2">
                         <button
                           type="button"
                           onClick={() => openEditUserModal(u)}
@@ -632,7 +637,8 @@ function AdminSettingsInner() {
                           className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6]"
                         >
                           <KeyRound className="h-3.5 w-3.5" />
-                          비밀번호 초기화
+                          <span className="hidden lg:inline">비밀번호 초기화</span>
+                          <span className="lg:hidden">초기화</span>
                         </button>
                         {u.id !== currentUser.id && u.status !== "LOCKED" && (
                           <button
@@ -644,7 +650,12 @@ function AdminSettingsInner() {
                                 : "border-[#157347]/30 bg-white text-[#157347] hover:bg-emerald-50"
                             }`}
                           >
-                            {u.status === "ACTIVE" ? "계정 비활성화" : "계정 활성화"}
+                            <span className="hidden lg:inline">
+                              {u.status === "ACTIVE" ? "계정 비활성화" : "계정 활성화"}
+                            </span>
+                            <span className="lg:hidden">
+                              {u.status === "ACTIVE" ? "비활성화" : "활성화"}
+                            </span>
                           </button>
                         )}
                       </div>

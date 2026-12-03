@@ -53,8 +53,8 @@ export function VideoThumbnail({
       }
     >
       {imageUrl ? (
-        isVertical && !verticalFrame ? (
-          /* 16:9 카드 그리드 안에서 9:16 세로 쇼츠를 필러박스 시네마 프리뷰로 표현 */
+        isVertical && !verticalFrame && !compact ? (
+          /* 16:9 대형 카드 그리드 안에서 9:16 세로 쇼츠를 필러박스 시네마 프리뷰로 표현 (소형 compact는 object-cover 꽉 채움) */
           <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img

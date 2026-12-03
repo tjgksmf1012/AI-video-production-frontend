@@ -5,7 +5,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   Download,
+  ExternalLink,
+  Link2,
   Maximize2,
   Pause,
   Pencil,
@@ -113,10 +116,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     currentUser,
     isMockMode,
     requests,
+    publications,
     policy,
     updateSubtitlesLightweight,
     submitReview,
     requestPartialRegen,
+    duplicateRequest,
     resolveVideoDownloadUrl,
     showToast,
   } = useAppStore();
@@ -610,28 +615,21 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
                 <div className="relative z-10 flex h-full w-full flex-col justify-between bg-gradient-to-t from-black/75 via-black/15 to-black/35 p-3 sm:p-5">
                   <div
-                    className={`flex gap-2 text-[11px] sm:text-xs ${
-                      aspectCode === "9:16"
-                        ? "flex-col items-stretch gap-1.5"
-                        : "items-start justify-between"
+                    className={`flex items-start gap-2 text-[11px] sm:text-xs ${
+                      !isLatestVersion ? "justify-between" : "justify-end"
                     }`}
                   >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {!isLatestVersion && (
-                        <span className="rounded-md bg-amber-500/85 px-2 py-0.5 font-semibold text-white">
-                          이전 버전 (v{selectedVersion})
-                        </span>
-                      )}
-                      <span className="rounded-md bg-black/65 px-2 py-0.5 font-medium text-white/95 backdrop-blur-xs">
-                        {activeCue?.sceneLabel}
+                    {!isLatestVersion && (
+                      <span className="shrink-0 rounded-md bg-amber-500/90 px-2 py-0.5 font-semibold text-white">
+                        이전 버전 (v{selectedVersion})
                       </span>
-                    </div>
+                    )}
                     {req.showAiWatermark && (
                       <span
                         className={
                           aspectCode === "9:16"
-                            ? "self-end break-keep rounded-md bg-black/70 px-2 py-0.5 text-right text-[10px] font-medium leading-tight text-white ring-1 ring-white/25 backdrop-blur-xs"
-                            : "max-w-[58%] truncate whitespace-nowrap rounded-md bg-black/70 px-2 py-0.5 font-medium text-white ring-1 ring-white/25 backdrop-blur-xs sm:max-w-none"
+                            ? "max-w-[88%] break-keep rounded-md bg-black/70 px-2 py-0.5 text-right text-[10px] font-medium leading-tight text-white ring-1 ring-white/25 backdrop-blur-xs"
+                            : "max-w-[65%] truncate whitespace-nowrap rounded-md bg-black/70 px-2 py-0.5 font-medium text-white ring-1 ring-white/25 backdrop-blur-xs sm:max-w-none"
                         }
                       >
                         {policy.aiWatermarkText || "AI 생성 영상"}
@@ -834,8 +832,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 const diffSegments =
                   isChangedFromPrev && prevText ? diffWords(prevText, c.text) : null;
                 const useTwoLine = diffSegments ? shouldUseTwoLineDiff(diffSegments) : false;
-                const recommendedLineChars = aspectCode === "9:16" ? 22 : 34;
+                const recommendedLineChars = aspectCode === "9:16" ? 28 : 34;
+                const warnLimitChars = aspectCode === "9:16" ? 34 : 42;
                 const cueLen = c.text.trim().length;
+                const cueLenColor =
+                  cueLen > warnLimitChars
+                    ? "font-semibold text-[#C81E1E]"
+                    : cueLen > recommendedLineChars
+                      ? "font-semibold text-[#B45309]"
+                      : "text-[#64748B]";
 
                 return (
                   <div
@@ -857,10 +862,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </span>
                       <div className="flex items-center gap-1.5">
                         <span
-                          className={`tnum text-[11px] font-medium ${
-                            cueLen > recommendedLineChars ? "text-[#B45309]" : "text-[#64748B]"
-                          }`}
-                          title={`권장 한 줄 길이 ${recommendedLineChars}자 (${aspectCode} 기준)`}
+                          className={`tnum text-[11px] font-medium ${cueLenColor}`}
+                          title={`권장 2줄 안전 길이 ${recommendedLineChars}자 (${aspectCode} 기준)`}
                         >
                           {cueLen}/{recommendedLineChars}자
                         </span>
@@ -1095,7 +1098,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     <div
                       role="group"
                       aria-label="재생성할 5초 컷 선택"
-                      className="grid grid-cols-3 gap-1.5"
+                      className={`grid gap-1.5 ${
+                        activeCues.length === 4 ? "grid-cols-2" : "grid-cols-3"
+                      }`}
                     >
                       {activeCues.map((c, idx) => {
                         const cutNo = idx + 1;
@@ -1172,24 +1177,137 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               )}
             </div>
           ) : (
-            <div className="border-t hairline pt-4 text-[13px] text-[#4B5563]">
-              읽기 전용 모드입니다.
-            </div>
+            (() => {
+              const latestPub = publications.find(
+                (p) => p.requestId === req.id && p.status !== "CANCELED",
+              );
+              const readonlyHeadline =
+                req.status === "PUBLISHED"
+                  ? "홈페이지 배포 완료 자산"
+                  : req.status === "PUBLISH_PENDING"
+                    ? "검수 승인 완료 · 배포 대기"
+                    : req.status === "PUBLISH_SCHEDULED"
+                      ? "배포 예약 완료"
+                      : req.status === "REJECTED"
+                        ? "반려됨 · 요청자 수정 대기"
+                        : "읽기 전용 열람 모드";
+              const readonlyDesc =
+                req.status === "PUBLISHED"
+                  ? "배포된 영상을 바로 재활용하거나 동일 설정으로 새 학과 영상을 복제할 수 있습니다."
+                  : req.status === "PUBLISH_PENDING" || req.status === "PUBLISH_SCHEDULED"
+                    ? "최종 검수가 끝난 영상입니다. 다운로드하거나 배포 관리에서 게시 상태를 확인할 수 있습니다."
+                    : req.status === "REJECTED"
+                      ? "반려 의견을 확인한 뒤 스튜디오에서 내용을 수정해 다시 생성해 주세요."
+                      : "검수 승인·반려는 검수자 또는 관리자 계정에서 진행할 수 있습니다.";
+
+              return (
+                <div className="surface-inset space-y-3.5 border-t hairline p-4 text-[13px]">
+                  <div className="space-y-1">
+                    <div className="font-bold text-[#0F172A]">{readonlyHeadline}</div>
+                    <p className="text-xs leading-relaxed text-[#475569]">{readonlyDesc}</p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {latestPub?.externalUrl && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(latestPub.externalUrl!);
+                            showToast("홈페이지 배포 URL을 복사했어요.", { type: "success" });
+                          } catch {
+                            showToast(latestPub.externalUrl!, { type: "success" });
+                          }
+                        }}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
+                      >
+                        <Link2 className="h-3.5 w-3.5" />
+                        홈페이지 URL 복사
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={downloading}
+                      onClick={handleDownload}
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {downloading ? "준비 중…" : "MP4 저장"}
+                    </button>
+
+                    {currentUser?.role !== "REVIEWER" && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const dup = await duplicateRequest(req.id);
+                          if (dup) {
+                            router.push(`/requests/${dup.id}/edit`);
+                          }
+                        }}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6]"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        이 설정으로 새 영상 복제
+                      </button>
+                    )}
+
+                    {(req.status === "PUBLISH_PENDING" || req.status === "PUBLISH_SCHEDULED") &&
+                      currentUser?.role === "ADMIN" && (
+                        <Link
+                          href="/publications"
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          배포 관리로 이동
+                        </Link>
+                      )}
+                  </div>
+                </div>
+              );
+            })()
           )}
 
-          {/* Review History */}
+          {/* Review History (Clickable [MM:SS] Timecode Chips) */}
           {req.reviews.length > 0 && (
             <div className="space-y-2 border-t hairline pt-4 text-[13px]">
-              <div className="font-bold text-[#4B5563]">검수 이력</div>
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[#475569]">검수 이력</span>
+                <span className="text-[11px] text-[#64748B]">타임코드 클릭 시 즉시 이동</span>
+              </div>
               {req.reviews.map((rv) => (
                 <div key={rv.id} className="surface-inset px-3.5 py-2.5">
-                  <div className="flex justify-between text-xs text-[#4B5563]">
+                  <div className="flex justify-between text-xs text-[#475569]">
                     <span>
                       v{rv.version} · {rv.reviewerName}
                     </span>
                     <span className="tnum">{rv.createdAt}</span>
                   </div>
-                  <div className="mt-1 whitespace-pre-wrap text-[#111827]">{rv.comment}</div>
+                  <div className="mt-1 whitespace-pre-wrap leading-relaxed text-[#0F172A]">
+                    {rv.comment.split(/(\[\d{2}:\d{2}\])/g).map((part, pIdx) => {
+                      const match = /^\[(\d{2}):(\d{2})\]$/.exec(part);
+                      if (!match) return <span key={pIdx}>{part}</span>;
+                      const targetSec = Math.min(
+                        totalSec,
+                        Math.max(0, Number(match[1]) * 60 + Number(match[2])),
+                      );
+                      return (
+                        <button
+                          key={pIdx}
+                          type="button"
+                          onClick={() => {
+                            setCurrentSec(targetSec);
+                            if (videoRef.current) videoRef.current.currentTime = targetSec;
+                          }}
+                          title={`${part} 시점으로 플레이어 이동`}
+                          className="tnum mx-0.5 inline-flex cursor-pointer items-center gap-0.5 rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75] hover:text-white"
+                        >
+                          <Clock className="h-3 w-3" />
+                          {part}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ))}
             </div>

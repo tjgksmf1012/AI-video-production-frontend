@@ -2152,12 +2152,16 @@ export function RequestStudio({
                               verticalFrame={aspectRatio === "9:16"}
                               compact
                             />
-                            <span className="tnum absolute top-1 left-1 z-10 rounded bg-black/65 px-1 py-0.2 text-[10px] font-semibold text-white/95">
-                              {sc.timeRangeLabel ?? `컷${sc.sceneNo}`}
+                            <span className="tnum absolute top-1 left-1 z-10 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold text-white/95">
+                              {aspectRatio === "9:16"
+                                ? `컷${sc.sceneNo}`
+                                : (sc.timeRangeLabel ?? `컷${sc.sceneNo}`)}
                             </span>
-                            <span className="absolute bottom-1 left-1 z-10 max-w-[90%] truncate rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                              {mapped ? mapped.name : sc.label}
-                            </span>
+                            {aspectRatio !== "9:16" && (
+                              <span className="absolute bottom-1 left-1 z-10 max-w-[90%] truncate rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                                {mapped ? mapped.name : sc.label}
+                              </span>
+                            )}
                           </div>
                         );
                       })}
@@ -2197,9 +2201,11 @@ export function RequestStudio({
 
               <div
                 className={`grid grid-cols-1 gap-4 ${
-                  activeProposal.scenes.length === 4
-                    ? "sm:grid-cols-2"
-                    : "sm:grid-cols-2 lg:grid-cols-3"
+                  aspectRatio === "9:16"
+                    ? "lg:grid-cols-2"
+                    : activeProposal.scenes.length === 4
+                      ? "sm:grid-cols-2"
+                      : "sm:grid-cols-2 lg:grid-cols-3"
                 }`}
               >
                 {activeProposal.scenes.map((sc, sIdx) => {
@@ -2213,137 +2219,73 @@ export function RequestStudio({
                   const rangeBadge =
                     sc.timeRangeLabel ??
                     `00:${String(cutStart).padStart(2, "0")}~00:${String(cutEnd).padStart(2, "0")}`;
+                  const isVerticalCut = aspectRatio === "9:16";
 
                   return (
                     <div
                       key={sc.sceneNo}
-                      className="surface-inset flex flex-col justify-between space-y-3 p-4 text-sm"
+                      className="surface-inset flex flex-col justify-between gap-3 p-4 text-sm"
                     >
-                      <div className="space-y-3">
-                        <div className="relative overflow-hidden rounded-lg bg-[#0B0F17]">
-                          <div className={aspectRatio === "9:16" ? "mx-auto max-w-[165px]" : "w-full"}>
-                            <VideoThumbnail
-                              seed={sc.sceneNo + 10}
-                              baseColor={mapped ? mapped.color : sc.bg}
-                              imageUrl={imgSrc}
-                              durationSec={sc.durationSec ?? OMNI_CUT_SEC}
-                              aspectRatio={aspectRatio}
-                              verticalFrame={aspectRatio === "9:16"}
-                              compact
-                            />
-                          </div>
-                          <span className="tnum absolute top-2.5 left-2.5 z-10 rounded bg-black/65 px-2 py-0.5 text-xs font-semibold text-white">
-                            컷 {sc.sceneNo} · {rangeBadge}
+                      {/* Clean Card Header — Keeps media 100% unobstructed */}
+                      <div className="flex items-center justify-between gap-2 border-b hairline pb-2.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="tnum shrink-0 rounded-md bg-[#0F3D75]/10 px-2 py-0.5 text-xs font-bold text-[#0F3D75]">
+                            컷 {sc.sceneNo}
                           </span>
-                          <span className="absolute bottom-2.5 left-2.5 z-10 max-w-[85%] truncate rounded bg-black/70 px-2 py-0.5 text-xs font-medium text-white">
-                            {mapped ? `참조 사진: ${mapped.name}` : sc.label}
+                          <span className="tnum truncate text-xs font-medium text-[#64748B]">
+                            {rangeBadge}
+                          </span>
+                        </div>
+                        <span className="tnum shrink-0 text-xs font-medium text-[#475569]">
+                          {sceneChars}자 · 약 {sceneSec}초
+                        </span>
+                      </div>
+
+                      <div
+                        className={
+                          isVerticalCut
+                            ? "flex flex-col gap-3.5 sm:flex-row sm:items-start"
+                            : "space-y-3"
+                        }
+                      >
+                        {/* Media Preview: Zero dead black sidebars on 9:16 */}
+                        <div
+                          className={
+                            isVerticalCut
+                              ? "relative mx-auto w-28 shrink-0 overflow-hidden rounded-lg bg-[#0B0F17] shadow-xs ring-1 ring-slate-900/10 sm:mx-0 sm:w-32"
+                              : "relative overflow-hidden rounded-lg bg-[#0B0F17]"
+                          }
+                        >
+                          <VideoThumbnail
+                            seed={sc.sceneNo + 10}
+                            baseColor={mapped ? mapped.color : sc.bg}
+                            imageUrl={imgSrc}
+                            durationSec={sc.durationSec ?? OMNI_CUT_SEC}
+                            aspectRatio={aspectRatio}
+                            verticalFrame={isVerticalCut}
+                            compact
+                          />
+                          <span
+                            title={mapped ? `참조 사진: ${mapped.name}` : sc.label}
+                            className="absolute right-1.5 bottom-1.5 left-1.5 z-10 truncate rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs"
+                          >
+                            {mapped ? mapped.name : sc.label}
                           </span>
                         </div>
 
-                        <div>
-                          <div className="mb-1 flex items-center justify-between text-xs">
+                        {/* Cut Controls: Script + Reference Photo + Collapsible English Prompt */}
+                        <div className="min-w-0 flex-1 space-y-3">
+                          <div>
                             <label
                               htmlFor={`scene-narration-${sc.sceneNo}`}
-                              className="font-semibold text-[#4B5563]"
+                              className="mb-1 block text-xs font-semibold text-[#475569]"
                             >
                               컷 {sc.sceneNo} 한국어 대본·자막
                             </label>
-                            <span className="tnum text-[#6B7280]">
-                              {sceneChars}자 · 약 {sceneSec}초
-                            </span>
-                          </div>
-                          <textarea
-                            id={`scene-narration-${sc.sceneNo}`}
-                            rows={2}
-                            value={sc.narrationKo}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setProposals((prev) =>
-                                prev.map((p) =>
-                                  p.id !== activeProposal.id
-                                    ? p
-                                    : {
-                                        ...p,
-                                        scenes: p.scenes.map((item, i) =>
-                                          i === sIdx ? { ...item, narrationKo: val } : item,
-                                        ),
-                                      },
-                                ),
-                              );
-                              if (!dirty) setDirty(true);
-                            }}
-                            className="w-full resize-none rounded-lg border hairline bg-white p-2.5 text-[13px] leading-relaxed outline-none focus:border-[#0F3D75]"
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor={`scene-photo-${sc.sceneNo}`}
-                            className="mb-1 block text-xs font-semibold text-[#4B5563]"
-                          >
-                            컷 {sc.sceneNo} 참조 사진 (Omni I2V)
-                          </label>
-                          <Select
-                            id={`scene-photo-${sc.sceneNo}`}
-                            compact
-                            wrapperClassName="w-full"
-                            value={sc.photoId ?? ""}
-                            onChange={(e) => {
-                              const pid = e.target.value || null;
-                              setProposals((prev) =>
-                                prev.map((p) =>
-                                  p.id !== activeProposal.id
-                                    ? p
-                                    : {
-                                        ...p,
-                                        scenes: p.scenes.map((item, i) =>
-                                          i === sIdx ? { ...item, photoId: pid } : item,
-                                        ),
-                                      },
-                                ),
-                              );
-                              if (!dirty) setDirty(true);
-                            }}
-                          >
-                            <option value="">AI 키프레임 자동 생성</option>
-                            {photos.map((ph) => (
-                              <option key={ph.id} value={ph.id}>
-                                학교 사진: {ph.name}
-                              </option>
-                            ))}
-                          </Select>
-                        </div>
-                      </div>
-
-                      {/* Collapsible English Visual Prompt for Gemini Omni 1.2 Flash */}
-                      <div className="border-t hairline pt-2.5">
-                        <button
-                          type="button"
-                          aria-expanded={promptOpen}
-                          onClick={() =>
-                            setOpenPromptScenes((prev) => ({
-                              ...prev,
-                              [sc.sceneNo]: !prev[sc.sceneNo],
-                            }))
-                          }
-                          className="flex w-full cursor-pointer items-center justify-between text-xs font-semibold text-[#4B5563] hover:text-[#0F3D75]"
-                        >
-                          <span>영문 영상 프롬프트 (Omni 5s)</span>
-                          <ChevronDown
-                            className={`h-3.5 w-3.5 transition-transform ${
-                              promptOpen ? "rotate-180" : ""
-                            }`}
-                          />
-                        </button>
-                        {promptOpen && (
-                          <div className="mt-2 space-y-1.5">
-                            <label htmlFor={`scene-prompt-${sc.sceneNo}`} className="sr-only">
-                              컷 {sc.sceneNo} 영문 영상 프롬프트
-                            </label>
                             <textarea
-                              id={`scene-prompt-${sc.sceneNo}`}
-                              rows={3}
-                              value={sc.visualPromptEn ?? ""}
+                              id={`scene-narration-${sc.sceneNo}`}
+                              rows={isVerticalCut ? 3 : 2}
+                              value={sc.narrationKo}
                               onChange={(e) => {
                                 const val = e.target.value;
                                 setProposals((prev) =>
@@ -2353,25 +2295,114 @@ export function RequestStudio({
                                       : {
                                           ...p,
                                           scenes: p.scenes.map((item, i) =>
-                                            i === sIdx ? { ...item, visualPromptEn: val } : item,
+                                            i === sIdx ? { ...item, narrationKo: val } : item,
                                           ),
                                         },
                                   ),
                                 );
                                 if (!dirty) setDirty(true);
                               }}
-                              placeholder="English cinematic prompt for Gemini Omni 1.2 Flash (5s cut)"
-                              className="w-full resize-none rounded-lg border hairline bg-white p-2 font-mono text-[11px] leading-relaxed text-[#374151] outline-none focus:border-[#0F3D75]"
+                              className="w-full resize-none rounded-lg border hairline bg-white p-2.5 text-[13px] leading-relaxed outline-none focus:border-[#0F3D75]"
                             />
-                            <p className="text-[11px] leading-snug text-[#6B7280]">
-                              한글 깨짐·음악 끊김 방지를 위해{" "}
-                              <code className="rounded bg-white px-1 text-[10px]">
-                                no music, no text
-                              </code>{" "}
-                              조건이 자동 유지됩니다.
-                            </p>
                           </div>
-                        )}
+
+                          <div>
+                            <label
+                              htmlFor={`scene-photo-${sc.sceneNo}`}
+                              className="mb-1 block text-xs font-semibold text-[#475569]"
+                            >
+                              참조 사진 (Omni I2V)
+                            </label>
+                            <Select
+                              id={`scene-photo-${sc.sceneNo}`}
+                              compact
+                              wrapperClassName="w-full"
+                              value={sc.photoId ?? ""}
+                              onChange={(e) => {
+                                const pid = e.target.value || null;
+                                setProposals((prev) =>
+                                  prev.map((p) =>
+                                    p.id !== activeProposal.id
+                                      ? p
+                                      : {
+                                          ...p,
+                                          scenes: p.scenes.map((item, i) =>
+                                            i === sIdx ? { ...item, photoId: pid } : item,
+                                          ),
+                                        },
+                                  ),
+                                );
+                                if (!dirty) setDirty(true);
+                              }}
+                            >
+                              <option value="">AI 키프레임 자동 생성</option>
+                              {photos.map((ph) => (
+                                <option key={ph.id} value={ph.id}>
+                                  학교 사진: {ph.name}
+                                </option>
+                              ))}
+                            </Select>
+                          </div>
+
+                          {/* Collapsible English Visual Prompt for Gemini Omni 1.2 Flash */}
+                          <div className="border-t hairline pt-2.5">
+                            <button
+                              type="button"
+                              aria-expanded={promptOpen}
+                              onClick={() =>
+                                setOpenPromptScenes((prev) => ({
+                                  ...prev,
+                                  [sc.sceneNo]: !prev[sc.sceneNo],
+                                }))
+                              }
+                              className="flex w-full cursor-pointer items-center justify-between text-xs font-semibold text-[#475569] hover:text-[#0F3D75]"
+                            >
+                              <span>영문 영상 프롬프트 (Omni 5s)</span>
+                              <ChevronDown
+                                className={`h-3.5 w-3.5 transition-transform ${
+                                  promptOpen ? "rotate-180" : ""
+                                }`}
+                              />
+                            </button>
+                            {promptOpen && (
+                              <div className="mt-2 space-y-1.5">
+                                <label htmlFor={`scene-prompt-${sc.sceneNo}`} className="sr-only">
+                                  컷 {sc.sceneNo} 영문 영상 프롬프트
+                                </label>
+                                <textarea
+                                  id={`scene-prompt-${sc.sceneNo}`}
+                                  rows={3}
+                                  value={sc.visualPromptEn ?? ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setProposals((prev) =>
+                                      prev.map((p) =>
+                                        p.id !== activeProposal.id
+                                          ? p
+                                          : {
+                                              ...p,
+                                              scenes: p.scenes.map((item, i) =>
+                                                i === sIdx ? { ...item, visualPromptEn: val } : item,
+                                              ),
+                                            },
+                                      ),
+                                    );
+                                    if (!dirty) setDirty(true);
+                                  }}
+                                  placeholder="English cinematic prompt for Gemini Omni 1.2 Flash (5s cut)"
+                                  className="w-full resize-none rounded-lg border hairline bg-white p-2 font-mono text-[11px] leading-relaxed text-[#374151] outline-none focus:border-[#0F3D75]"
+                                />
+                                <p className="text-[11px] leading-snug text-[#64748B]">
+                                  한글 깨짐·음악 끊김 방지를 위해{" "}
+                                  <code className="rounded bg-white px-1 text-[10px]">
+                                    no music, no text
+                                  </code>{" "}
+                                  조건이 자동 유지됩니다.
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </div>
                   );

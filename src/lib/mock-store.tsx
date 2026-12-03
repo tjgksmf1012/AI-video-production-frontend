@@ -692,7 +692,7 @@ function createInitialRequests(): ContentRequestItem[] {
           reviewerName: "이민호",
           decision: "REJECTED",
           reasonCode: "SUBTITLE_SYNC",
-          comment: "3번 자막 날짜 오타(9월 9일 → 9월 8일) 수정 부탁드립니다.",
+          comment: "[00:10] 3번 자막 날짜 오타(9월 9일 → 9월 8일) 수정 부탁드립니다.",
           createdAt: "2026-12-02 15:10",
         },
       ],

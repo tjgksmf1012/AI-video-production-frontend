@@ -8,6 +8,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
+import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import { useAppStore } from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
@@ -117,6 +118,7 @@ function PublicationsPageInner() {
     selectedReqId && pendingList.some((r) => r.id === selectedReqId)
       ? selectedReqId
       : (pendingList[0]?.id ?? null);
+  const activeTarget = pendingList.find((r) => r.id === activeTargetId) ?? null;
 
   if (currentUser?.role !== "ADMIN") {
     return (
@@ -319,7 +321,46 @@ function PublicationsPageInner() {
 
         {/* Publish Action Box (Single Primary CTA Hierarchy) */}
         <div className="surface-panel space-y-5 p-6 text-sm lg:col-span-5">
-          <div className="text-base font-bold text-[#111827]">배포 설정</div>
+          <div className="text-base font-bold text-[#0F172A]">배포 설정</div>
+
+          {/* Selected Publish Target Confirmation Card (오배포 방지) */}
+          {activeTarget ? (
+            <div className="space-y-2.5 rounded-xl border border-[#0F3D75]/20 bg-[#0F3D75]/[0.04] p-3.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#0F3D75]">
+                <span>선택된 배포 대상</span>
+                <span className="tnum rounded bg-white px-1.5 py-0.5 text-[#0F3D75] ring-1 ring-[#0F3D75]/15">
+                  v{activeTarget.currentVersion} · {activeTarget.aspectRatio ?? "16:9"}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="w-16 shrink-0 overflow-hidden rounded-md">
+                  <VideoThumbnail
+                    seed={activeTarget.id}
+                    baseColor={activeTarget.thumbColor}
+                    imageUrl={activeTarget.thumbImageUrl}
+                    durationSec={activeTarget.durationSec}
+                    aspectRatio={activeTarget.aspectRatio}
+                    compact
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="line-clamp-1 font-semibold text-[#0F172A]">
+                    {activeTarget.title}
+                  </div>
+                  <div className="tnum mt-0.5 text-xs text-[#475569]">
+                    {activeTarget.dept} · {formatDurationTimecode(activeTarget.durationSec)}
+                  </div>
+                </div>
+              </div>
+              <div className="truncate rounded-md bg-white/80 px-2.5 py-1.5 font-mono text-[11px] text-[#475569] ring-1 ring-slate-900/5">
+                예정 URL: https://admission.cnsu.ac.kr/shorts/v{activeTarget.id}
+              </div>
+            </div>
+          ) : (
+            <div className="surface-inset px-3.5 py-3 text-xs text-[#64748B]">
+              좌측 배포 대기 목록에서 게시할 영상을 선택해 주세요.
+            </div>
+          )}
 
           <div className="space-y-2">
             <div className="text-[13px] font-semibold text-[#4B5563]">채널</div>

@@ -391,7 +391,11 @@ export default function DashboardPage() {
                   durationSec={r.durationSec}
                   version={r.currentVersion}
                   dept={r.dept}
-                  titlePreview={r.title}
+                  titlePreview={
+                    r.purpose.trim()
+                      ? r.purpose.trim()
+                      : `${r.aspectRatio ?? "16:9"} · ${r.resolution ?? "720p"}`
+                  }
                   aspectRatio={r.aspectRatio}
                 />
                 <div className="flex flex-1 flex-col justify-between gap-3 p-4">
