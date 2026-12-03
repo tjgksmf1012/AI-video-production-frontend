@@ -1,7 +1,15 @@
 /**
- * 실사용 기본값은 false(프로덕션 모드).
- * 개발자 테스트 목적일 때만 NEXT_PUBLIC_DEMO_MODE=true로 활성화합니다.
+ * 포털 런타임 환경 설정
+ * - NEXT_PUBLIC_API_BASE_URL: Spring Boot REST API 기본 주소 (기본 http://localhost:8080/api/v1)
+ * - NEXT_PUBLIC_USE_MOCK: "false"로 지정하면 실제 Spring Boot 백엔드로 통신, 그 외에는 단독 미리보기 스토어 동작
+ * - NEXT_PUBLIC_DEMO_MODE: 개발자 빠른 로그인 버튼 노출 여부 (실서비스 기본 false)
  */
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080/api/v1"
+).replace(/\/+$/, "");
+
+export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK !== "false";
+
 export const IS_DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 
 export const PORTAL_META = {

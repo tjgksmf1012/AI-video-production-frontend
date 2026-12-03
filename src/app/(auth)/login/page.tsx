@@ -14,16 +14,18 @@ import type { UserRole } from "@/types/domain";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { hydrated, currentUser, login, quickLoginAsRole, showToast } = useAppStore();
+  const { hydrated, currentUser, login, quickLoginAsRole, requestPasswordReset } = useAppStore();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [remember, setRemember] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
+  const [resetSubmitting, setResetSubmitting] = useState(false);
 
   useEffect(() => {
     document.title = "로그인 | 충남도립대학교 입시 홍보영상 포털";
@@ -41,15 +43,21 @@ export default function LoginPage() {
     }
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
-    const res = login(email, password, remember);
-    if (!res.ok) {
-      setError(res.error ?? "로그인에 실패했습니다.");
-      return;
+    setSubmitting(true);
+    try {
+      const res = await login(email, password, remember);
+      if (!res.ok) {
+        setError(res.error ?? "로그인에 실패했습니다.");
+        return;
+      }
+      router.push("/");
+    } finally {
+      setSubmitting(false);
     }
-    router.push("/");
   };
 
   const handleQuick = (role: UserRole) => {
@@ -57,12 +65,19 @@ export default function LoginPage() {
     router.push("/");
   };
 
-  const handleReset = (e: FormEvent) => {
+  const handleReset = async (e: FormEvent) => {
     e.preventDefault();
-    if (!resetEmail.trim()) return;
-    setResetOpen(false);
-    setResetEmail("");
-    showToast("입학홍보처 관리자에게 비밀번호 초기화 요청을 전달했어요.", { type: "success" });
+    if (!resetEmail.trim() || resetSubmitting) return;
+    setResetSubmitting(true);
+    try {
+      const res = await requestPasswordReset(resetEmail);
+      if (res.ok) {
+        setResetOpen(false);
+        setResetEmail("");
+      }
+    } finally {
+      setResetSubmitting(false);
+    }
   };
 
   return (
@@ -247,9 +262,10 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-[15px] font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.99]"
+              disabled={submitting}
+              className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-[15px] font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              로그인
+              {submitting ? "로그인 중…" : "로그인"}
             </button>
           </form>
 
@@ -331,9 +347,10 @@ export default function LoginPage() {
             </button>
             <button
               type="submit"
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
+              disabled={resetSubmitting}
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-60"
             >
-              요청하기
+              {resetSubmitting ? "전송 중…" : "요청하기"}
             </button>
           </div>
         </form>

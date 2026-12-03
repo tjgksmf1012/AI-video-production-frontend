@@ -30,11 +30,12 @@
 | 항목 | 규약 | 비고 |
 | --- | --- | --- |
 | **Base Path** | `/api/v1` (로컬 기본 포트 `8080`) | 프론트 환경변수 `NEXT_PUBLIC_API_BASE_URL`로 주입 |
-| **JSON 네이밍** | **camelCase** (`desiredPublishDate`, `totalCostUsd`) | Jackson 기본 설정 그대로 사용 (프론트 `src/types/domain.ts`와 1:1 일치) |
+| **JSON 네이밍** | **camelCase** (`desiredPublishDate`, `totalCostUsd`) | Jackson 기본 설정 그대로 사용 (프론트 `src/types/domain.ts`, `src/lib/api/types.ts`와 1:1 일치) |
+| **목록 응답 호환** | `T[]` 또는 Spring Data `Page<T>` (`{ content: T[] }`) 또는 `{ items: T[] }` | 프론트 `unwrapListResponse`가 3가지 포맷을 모두 자동 언래핑 |
 | **날짜/시각 포맷** | ISO-8601 KST 또는 `YYYY-MM-DD` / `YYYY-MM-DD HH:mm` | `Asia/Seoul` 기준 |
-| **CORS 허용 Origin** | `http://localhost:3000`, Vercel 프로덕션 도메인, `https://*.vercel.app` | **`allowCredentials(true)` 필수**, 허용 메서드 `GET,POST,PUT,PATCH,DELETE,OPTIONS`, 헤더 `Authorization,Content-Type` |
-| **세션 만료 응답** | 미인증 / 토큰 만료 시 **HTTP `401 Unauthorized`** 반환 | 프론트 `apiFetch`가 401 수신 시 자동으로 재로그인 모달 표시 |
-| **에러 응답 형식** | `{ "code": "BUDGET_EXCEEDED", "message": "요청당 비용 상한을 초과했습니다." }` | Spring `ProblemDetail` 또는 공통 에러 DTO 통일 |
+| **CORS 허용 Origin** | `http://localhost:3000`, `https://admission-shorts-studio.vercel.app`, `https://*.vercel.app` | **`allowCredentials(true)` 필수**, 허용 메서드 `GET,POST,PUT,PATCH,DELETE,OPTIONS`, 헤더 `Authorization,Content-Type` |
+| **세션 만료 응답** | 미인증 / 토큰 만료 시 **HTTP `401 Unauthorized`** 반환 | 프론트 `apiFetch`가 401 수신 시 자동으로 재로그인 모달 표시 (잠긴 계정은 `423` 또는 `code: "ACCOUNT_LOCKED"`) |
+| **에러 응답 형식** | `{ "code": "BUDGET_EXCEEDED", "message": "요청당 비용 상한을 초과했습니다." }` | Spring `ProblemDetail` (`detail`/`title`) 또는 `{ code, message, fieldErrors }` 모두 자동 파싱 |
 
 ### 1.3 인증 · 보안 요구사항 (Spring Security)
 - **비밀번호 저장**: `BCryptPasswordEncoder` 해시 저장
@@ -99,13 +100,13 @@
 | `POST` | `/requests` | REQUESTER, ADMIN | 요청 생성(`DRAFT` / `PROPOSAL_READY` / `QUEUED`). `title`, `dept`, `purpose`, `durationSec(15|20|30)`, `scriptMode`, `scriptText`, `ttsVoice`, `subtitleStyle`, `showAiWatermark`, `desiredPublishDate` |
 | `PUT` | `/requests/{id}` | 본인(DRAFT/PROPOSAL_READY/REJECTED), ADMIN | 요청 수정 및 반려 건 재제출 |
 | `POST` | `/requests/{id}/duplicate` | REQUESTER, ADMIN | 기존 요청을 복제해 새 `DRAFT` 생성 후 반환 |
-| `POST` | `/requests/{id}/documents` | 본인, ADMIN | 참고 문서(`PDF/DOCX/HWP/HWPX/TXT`, ≤15MB) 업로드 → `{ id, name, sizeLabel, facts: string[] }` |
+| `POST` | `/requests/{id}/documents` | 본인, ADMIN | `multipart/form-data` (필드명 **`file`**, `PDF/DOCX/HWP/HWPX/TXT`, ≤15MB) → `{ id, name, sizeLabel, facts: string[] }` |
 | `DELETE` | `/requests/{id}/documents/{docId}` | 본인, ADMIN | 첨부 문서 삭제 (`204`) |
-| `POST` | `/uploads/presign` | REQUESTER, ADMIN | 사진 업로드용 S3 Presigned PUT URL 발급 (`JPG/PNG/WebP`, ≤10MB, 최대 6장) |
-| `POST` | `/requests/{id}/clarify` | 본인, ADMIN | AI 기획 보충 질문 생성 (첨부 문서 팩트 + 선택형 칩 최대 3문항) |
-| `POST` | `/requests/{id}/proposals` | 본인, ADMIN | 3가지 콘셉트 시안(A/B/C 대본 + 키프레임 이미지 URL) 생성 → `status = PROPOSAL_READY` |
-| `PATCH` | `/requests/{id}/proposals/{proposalId}` | 본인, ADMIN | 컷별 대본 수정 · 사용자 사진(`photoId`) 매핑 |
-| `POST` | `/requests/{id}/proposals/{proposalId}/select` | 본인, ADMIN | 최종 시안 확정 → `status = QUEUED`, 파이프라인 잡 등록 |
+| `POST` | `/uploads/presign` | REQUESTER, ADMIN | Req: `{ fileName, contentType, sizeBytes }` → Res: `{ uploadUrl, publicUrl, fileKey?, headers? }` (프론트가 `uploadUrl`로 직접 `PUT`) |
+| `POST` | `/requests/{id}/clarify` | 본인, ADMIN | Req: `{ title, dept, purpose, durationSec, documentIds }` → Res: `{ extractedSummary?, extractedFacts?, questions: [{ id, question, mode, maxSelect, hint, chips }] }` |
+| `POST` | `/requests/{id}/proposals` | 본인, ADMIN | Req: `{ title, dept, purpose, durationSec, scriptMode, scriptText, selectedFacts, clarifyAnswers }` → Res: `{ status: "PROPOSAL_READY", proposals: ProposalVariant[], generationCostUsd? }` |
+| `PATCH` | `/requests/{id}/proposals/{proposalId}` | 본인, ADMIN | Req: `{ scenes: [{ sceneNo, narrationKo, photoId }] }` — 컷별 대본 수정 · 사용자 사진 매핑 |
+| `POST` | `/requests/{id}/proposals/{proposalId}/select` | 본인, ADMIN | 최종 시안 확정 → `ContentRequestItem` 반환 (`status = QUEUED`, 파이프라인 잡 등록) |
 
 ### 3.4 제작 현황 · 자동 생성 규칙 (S04)
 | Method | Endpoint | 권한 | 설명 |
@@ -114,7 +115,8 @@
 | `GET` | `/requests/{id}` | 본인 / REVIEWER / ADMIN | 요청 단건 상세 (단계·버전·자막·검수이력 포함, **REQUESTER 타인 요청 403 차단 필수**) |
 | `DELETE` | `/requests/bulk` | 본인(삭제가능상태), ADMIN | Req: `{ ids: number[] }` — `GENERATING`, `PUBLISH_SCHEDULED`, `PUBLISHED`는 삭제 차단 |
 | `POST` | `/requests/{id}/cancel` | 본인, ADMIN | `QUEUED` 상태 요청 취소 → `CANCELED` |
-| `GET` / `POST` / `PUT` / `DELETE` | `/triggers`, `/triggers/{id}` | ADMIN | 입시일정 기준 `D-n` 자동 생성 규칙 CRUD 및 ON/OFF 토글 |
+| `GET` / `POST` / `PUT` / `DELETE` | `/triggers`, `/triggers/{id}` | ADMIN | 입시일정 기준 `D-n` 자동 생성 규칙 CRUD |
+| `PATCH` | `/triggers/{id}/toggle` | ADMIN | Req: `{ active: boolean }` → 자동 생성 규칙 ON/OFF 토글 |
 
 ### 3.5 진행 현황 · 파이프라인 추적 (S05)
 | Method | Endpoint | 권한 | 설명 |
@@ -128,7 +130,7 @@
 | `PATCH` | `/requests/{id}/versions/{version}/subtitles` | REVIEWER, ADMIN | 자막 오타 수정 후 `$0` 경량 재합성 (`cues: SubtitleCue[]`) |
 | `POST` | `/requests/{id}/review` | REVIEWER, ADMIN | Req: `{ decision: "APPROVED" | "REJECTED", reasonCode?, comment? }` → 승인 시 `PUBLISH_PENDING`, 반려 시 `REJECTED` |
 | `POST` | `/requests/{id}/regenerate` | REVIEWER, ADMIN | Req: `{ target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE", comment? }` → 비용 상한 체크 후 `QUEUED` |
-| `GET` | `/requests/{id}/versions/{version}/download` | 본인 / REVIEWER / ADMIN | 최종 MP4 Presigned Download URL 또는 파일 스트림 |
+| `GET` | `/requests/{id}/versions/{version}/download` | 본인 / REVIEWER / ADMIN | Res: `{ downloadUrl: string, filename?: string }` — 최종 MP4 Presigned Download URL |
 
 ### 3.7 배포 관리 (S07)
 | Method | Endpoint | 권한 | 설명 |
@@ -140,7 +142,8 @@
 ### 3.8 시스템 설정 (S08)
 | Method | Endpoint | 권한 | 설명 |
 | --- | --- | --- | --- |
-| `GET` / `POST` / `PATCH` | `/admin/users`, `/admin/users/{id}` | ADMIN | 사용자 목록·등록·수정·활성/비활성 토글 |
+| `GET` / `POST` / `PATCH` | `/admin/users`, `/admin/users/{id}` | ADMIN | 사용자 목록·등록·정보 수정 |
+| `PATCH` | `/admin/users/{id}/status` | ADMIN | Req: `{ status: "ACTIVE" \| "INACTIVE" }` — 계정 활성/비활성 전환 |
 | `POST` | `/admin/users/{id}/unlock` | ADMIN | 5회 실패 잠금 해제 |
 | `POST` | `/admin/users/{id}/reset-password` | ADMIN | 1회용 임시 비밀번호 발급 (응답에 1회만 반환 + `mustChangePassword=true`) |
 | `GET` / `POST` / `PUT` / `DELETE` | `/admin/schedules`, `/admin/schedules/{id}` | ADMIN | 입시 일정 마스터 CRUD (연결된 자동 트리거가 있으면 삭제 차단) |
@@ -167,4 +170,7 @@
 | **2단계 (AI 제작 & 검수)** | S3 Presigned 업로드 + `/documents`, `/clarify`, `/proposals` + 5단계 파이프라인 워커 + `/progress`, `/review` | 3단계 스마트 제작 → 5초 폴링 → 검수실 실제 MP4 재생·승인 연동 |
 | **3단계 (배포 & 운영)** | `/publications` (즉시/예약) + `/triggers` 스케줄러 + `/admin/*` + 감사 로그 | 홈페이지 URL 발행, 예산 경고, 계정 잠금 해제 등 전 기능 완성 |
 
-> 프론트엔드에서 실서버로 전환할 때는 환경변수 `NEXT_PUBLIC_API_BASE_URL`만 Spring Boot 서버 주소(예: `https://api.cnsu-shorts.kr/api/v1`)로 지정하고 `NEXT_PUBLIC_USE_MOCK=false`로 변경하면 됩니다.
+> **프론트엔드 실서버 연동 방법 (하드코딩 0건 전환)**  
+> 프론트엔드 저장소의 [`src/lib/api/`](../src/lib/api/) 모듈(`client.ts`, `types.ts`, `auth.ts`, `requests.ts`, `publications.ts`, `admin.ts`)에 위 모든 엔드포인트 호출 코드가 이미 구현되어 있습니다.  
+> - 기본값(`NEXT_PUBLIC_USE_MOCK=true`): Vercel 미리보기·시연용 단독 모드  
+> - 실서버 연동(`NEXT_PUBLIC_USE_MOCK=false` + `NEXT_PUBLIC_API_BASE_URL=http://localhost:8080/api/v1` 또는 운영 API 주소): 하드코딩 더미 데이터 없이 100% 실제 Spring Boot API 요청/응답으로 즉시 작동합니다.

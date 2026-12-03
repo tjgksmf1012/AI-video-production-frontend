@@ -26,20 +26,37 @@ import { PIPELINE_STEPS, TTS_VOICES } from "@/types/domain";
 
 export default function RequestProgressPage() {
   const params = useParams<{ id: string }>();
-  const { currentUser, requests, policy, advanceRequestStep, retryFailedJob } = useAppStore();
+  const { currentUser, isMockMode, requests, policy, refreshRequest, advanceRequestStep, retryFailedJob } =
+    useAppStore();
   const [logsOpen, setLogsOpen] = useState(false);
   const [playingVoice, setPlayingVoice] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
+  const numericId = Number(params.id);
   const req = requests.find((r) => String(r.id) === params.id);
+  const [fetching, setFetching] = useState(!isMockMode && !req && Number.isFinite(numericId));
   const reqId = req?.id;
   const isRunning = req?.status === "GENERATING" || req?.status === "QUEUED";
 
-  // 5초 주기 자동 폴링 (reqId / isRunning 변화 시에만 타이머 재설정)
+  // 실서버 모드에서 직접 URL 진입 시 단건 최신 데이터 로드
+  useEffect(() => {
+    if (isMockMode || !Number.isFinite(numericId)) return;
+    let active = true;
+    (async () => {
+      await refreshRequest(numericId);
+      if (active) setFetching(false);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isMockMode, numericId, refreshRequest]);
+
+  // 5초 주기 자동 폴링 (실서버 모드: GET /requests/{id}/progress, 시연 모드: 단계 진행)
   useEffect(() => {
     if (!reqId || !isRunning) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        advanceRequestStep(reqId);
+        void advanceRequestStep(reqId);
       }
     }, 5000);
     return () => window.clearInterval(timer);
@@ -48,6 +65,16 @@ export default function RequestProgressPage() {
   useEffect(() => {
     return () => stopVoicePreview();
   }, []);
+
+  if (fetching) {
+    return (
+      <div className="space-y-4">
+        <div className="h-12 animate-pulse rounded-xl bg-white/80" />
+        <div className="h-44 animate-pulse rounded-xl bg-white/80" />
+        <div className="h-80 animate-pulse rounded-xl bg-white/80" />
+      </div>
+    );
+  }
 
   if (!req) {
     return (
@@ -171,11 +198,20 @@ export default function RequestProgressPage() {
           {req.status === "FAILED" && currentUser?.role === "ADMIN" && (
             <button
               type="button"
-              onClick={() => retryFailedJob(req.id)}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 font-semibold text-white hover:bg-[#0A2E5C]"
+              disabled={retrying}
+              onClick={async () => {
+                if (retrying) return;
+                setRetrying(true);
+                try {
+                  await retryFailedJob(req.id);
+                } finally {
+                  setRetrying(false);
+                }
+              }}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-60"
             >
-              <RefreshCw className="h-4 w-4" />
-              실패 단계 재시도
+              <RefreshCw className={`h-4 w-4 ${retrying ? "animate-spin" : ""}`} />
+              {retrying ? "재시도 요청 중…" : "실패 단계 재시도"}
             </button>
           )}
           {(req.status === "DRAFT" || req.status === "REJECTED") && canEditThis && (

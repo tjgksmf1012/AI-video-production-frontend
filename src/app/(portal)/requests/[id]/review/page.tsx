@@ -42,8 +42,31 @@ import {
 
 export default function RequestReviewPage() {
   const params = useParams<{ id: string }>();
-  const { currentUser, requests } = useAppStore();
+  const { currentUser, isMockMode, requests, refreshRequest } = useAppStore();
+  const numericId = Number(params.id);
   const req = requests.find((r) => String(r.id) === params.id);
+  const [fetching, setFetching] = useState(!isMockMode && !req && Number.isFinite(numericId));
+
+  useEffect(() => {
+    if (isMockMode || !Number.isFinite(numericId)) return;
+    let active = true;
+    (async () => {
+      await refreshRequest(numericId);
+      if (active) setFetching(false);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isMockMode, numericId, refreshRequest]);
+
+  if (fetching) {
+    return (
+      <div className="space-y-4">
+        <div className="h-12 animate-pulse rounded-xl bg-white/80" />
+        <div className="h-96 animate-pulse rounded-xl bg-white/80" />
+      </div>
+    );
+  }
 
   if (!req) {
     return (
@@ -83,11 +106,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const router = useRouter();
   const {
     currentUser,
+    isMockMode,
     requests,
     policy,
     updateSubtitlesLightweight,
     submitReview,
     requestPartialRegen,
+    resolveVideoDownloadUrl,
     showToast,
   } = useAppStore();
 
@@ -292,8 +317,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     });
   };
 
-  const executeApprove = () => {
-    submitReview(req.id, "APPROVED", undefined, comment);
+  const executeApprove = async () => {
+    const ok = await submitReview(req.id, "APPROVED", undefined, comment);
+    if (!ok) return;
     if (currentUser?.role === "ADMIN") {
       router.push("/publications");
     } else if (fallbackNextQueueItem) {
@@ -308,7 +334,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       setPendingAction({ type: "approve" });
       return;
     }
-    executeApprove();
+    void executeApprove();
   };
 
   const safeNavigate = (href: string) => {
@@ -319,7 +345,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     router.push(href);
   };
 
-  const handleReject = () => {
+  const handleReject = async () => {
     if (!reasonCode) {
       showToast("반려 사유를 선택해 주세요.", { type: "warning" });
       return;
@@ -330,7 +356,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       });
       return;
     }
-    submitReview(req.id, "REJECTED", reasonCode, comment.trim());
+    const ok = await submitReview(req.id, "REJECTED", reasonCode, comment.trim());
+    if (!ok) return;
     setActivePanel("none");
     if (currentUser?.role === "REVIEWER" && fallbackNextQueueItem) {
       router.push(`/requests/${fallbackNextQueueItem.id}/review`);
@@ -339,8 +366,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
-  const handleRegen = (target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE") => {
-    const res = requestPartialRegen(req.id, target, comment);
+  const handleRegen = async (target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE") => {
+    const res = await requestPartialRegen(req.id, target, comment);
     if (!res.ok) return;
     setActivePanel("none");
     router.push(`/requests/${req.id}/progress`);
@@ -350,16 +377,30 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     if (downloading) return;
     setDownloading(true);
     try {
+      let resolvedUrl = activeVersionObj?.videoUrl ?? null;
+      if (!isMockMode && !resolvedUrl) {
+        const linkRes = await resolveVideoDownloadUrl(req.id, selectedVersion);
+        if (!linkRes.ok) {
+          showToast(linkRes.error, { type: "error" });
+          return;
+        }
+        resolvedUrl = linkRes.downloadUrl;
+      }
       const res = await downloadVideoAsset({
         title: req.title,
         dept: req.dept,
         durationSec: req.durationSec,
         version: selectedVersion,
-        videoUrl: activeVersionObj?.videoUrl,
+        videoUrl: resolvedUrl,
         thumbColor: req.thumbColor,
         cues: activeCues,
+        allowClientFallback: isMockMode,
       });
       showToast(`‘${res.filename}’ (${res.format}) 다운로드를 시작했어요.`, { type: "success" });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "영상 다운로드에 실패했습니다.", {
+        type: "error",
+      });
     } finally {
       setDownloading(false);
     }
@@ -716,9 +757,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               {cuesDirty && canReview && isLatestVersion && (
                 <button
                   type="button"
-                  onClick={() => {
-                    updateSubtitlesLightweight(req.id, selectedVersion, editedCues);
-                    setCuesDirty(false);
+                  onClick={async () => {
+                    const ok = await updateSubtitlesLightweight(req.id, selectedVersion, editedCues);
+                    if (ok) setCuesDirty(false);
                   }}
                   className="cursor-pointer rounded-lg bg-[#157347] px-3 py-1.5 text-[13px] font-semibold text-white hover:opacity-90"
                 >
@@ -984,19 +1025,20 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             : "수정 자막 반영 후 이동"
         }
         secondaryLabel={pendingAction?.type === "approve" ? "수정 버리고 승인" : "수정 버리고 이동"}
-        onConfirm={() => {
-          updateSubtitlesLightweight(req.id, selectedVersion, editedCues);
+        onConfirm={async () => {
+          const ok = await updateSubtitlesLightweight(req.id, selectedVersion, editedCues);
+          if (!ok) return;
           setCuesDirty(false);
           const act = pendingAction;
           setPendingAction(null);
-          if (act?.type === "approve") executeApprove();
+          if (act?.type === "approve") await executeApprove();
           else if (act?.type === "navigate") router.push(act.href);
         }}
-        onSecondary={() => {
+        onSecondary={async () => {
           setCuesDirty(false);
           const act = pendingAction;
           setPendingAction(null);
-          if (act?.type === "approve") executeApprove();
+          if (act?.type === "approve") await executeApprove();
           else if (act?.type === "navigate") router.push(act.href);
         }}
       />

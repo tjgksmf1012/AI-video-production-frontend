@@ -57,10 +57,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const [confirmPw, setConfirmPw] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSubmitting, setPwSubmitting] = useState(false);
 
   // 401 세션 만료 재로그인 폼 상태
   const [reloginPw, setReloginPw] = useState("");
   const [reloginError, setReloginError] = useState<string | null>(null);
+  const [reloginSubmitting, setReloginSubmitting] = useState(false);
 
   const notifRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
@@ -168,34 +170,46 @@ export function PortalShell({ children }: { children: ReactNode }) {
       : []),
   ];
 
-  const handlePasswordSubmit = (e: FormEvent) => {
+  const handlePasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (pwSubmitting) return;
     setPwError(null);
     if (newPw !== confirmPw) {
       setPwError("새 비밀번호와 확인 비밀번호가 일치하지 않습니다.");
       return;
     }
-    const res = changePassword(curPw, newPw);
-    if (!res.ok) {
-      setPwError(res.error ?? "비밀번호를 변경할 수 없습니다.");
-      return;
+    setPwSubmitting(true);
+    try {
+      const res = await changePassword(curPw, newPw);
+      if (!res.ok) {
+        setPwError(res.error ?? "비밀번호를 변경할 수 없습니다.");
+        return;
+      }
+      setCurPw("");
+      setNewPw("");
+      setConfirmPw("");
+      setPwModalOpen(false);
+    } finally {
+      setPwSubmitting(false);
     }
-    setCurPw("");
-    setNewPw("");
-    setConfirmPw("");
-    setPwModalOpen(false);
   };
 
-  const handleReloginSubmit = (e: FormEvent) => {
+  const handleReloginSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (reloginSubmitting) return;
     setReloginError(null);
-    const res = login(currentUser.email, reloginPw, true);
-    if (!res.ok) {
-      setReloginError(res.error ?? "비밀번호를 다시 확인해 주세요.");
-      return;
+    setReloginSubmitting(true);
+    try {
+      const res = await login(currentUser.email, reloginPw, true);
+      if (!res.ok) {
+        setReloginError(res.error ?? "비밀번호를 다시 확인해 주세요.");
+        return;
+      }
+      setReloginPw("");
+      clearSessionExpired();
+    } finally {
+      setReloginSubmitting(false);
     }
-    setReloginPw("");
-    clearSessionExpired();
   };
 
   return (
@@ -403,10 +417,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
                           setUserMenuOpen(false);
                           setNotifOpen(false);
-                          logout();
+                          await logout();
                           router.push("/login");
                         }}
                         className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left font-medium text-[#C81E1E] hover:bg-red-50"
@@ -589,9 +603,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
             )}
             <button
               type="submit"
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
+              disabled={pwSubmitting}
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-60"
             >
-              비밀번호 저장
+              {pwSubmitting ? "저장 중…" : "비밀번호 저장"}
             </button>
           </div>
         </form>
@@ -634,8 +649,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
-              onClick={() => {
-                logout();
+              onClick={async () => {
+                await logout();
                 router.push("/login");
               }}
               className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
@@ -644,9 +659,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
             </button>
             <button
               type="submit"
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white"
+              disabled={reloginSubmitting}
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white disabled:opacity-60"
             >
-              세션 연장
+              {reloginSubmitting ? "확인 중…" : "세션 연장"}
             </button>
           </div>
         </form>

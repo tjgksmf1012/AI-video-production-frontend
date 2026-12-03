@@ -36,25 +36,32 @@ function PolicyForm({
   onSave,
 }: {
   policy: SystemPolicy;
-  onSave: (next: SystemPolicy) => void;
+  onSave: (next: SystemPolicy) => Promise<boolean>;
 }) {
   const [costLimit, setCostLimit] = useState(policy.costLimitUsd);
   const [monthlyBudget, setMonthlyBudget] = useState(policy.monthlyBudgetUsd);
   const [wmEnabled, setWmEnabled] = useState(policy.aiWatermarkEnabled);
   const [wmEnforced, setWmEnforced] = useState(policy.enforceAiWatermark);
   const [wmText, setWmText] = useState(policy.aiWatermarkText);
+  const [saving, setSaving] = useState(false);
 
   return (
     <form
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
-        onSave({
-          costLimitUsd: costLimit,
-          monthlyBudgetUsd: monthlyBudget,
-          aiWatermarkEnabled: wmEnforced ? true : wmEnabled,
-          enforceAiWatermark: wmEnforced,
-          aiWatermarkText: wmText,
-        });
+        if (saving) return;
+        setSaving(true);
+        try {
+          await onSave({
+            costLimitUsd: costLimit,
+            monthlyBudgetUsd: monthlyBudget,
+            aiWatermarkEnabled: wmEnforced ? true : wmEnabled,
+            enforceAiWatermark: wmEnforced,
+            aiWatermarkText: wmText,
+          });
+        } finally {
+          setSaving(false);
+        }
       }}
       className="surface-panel space-y-5 p-6 text-sm"
     >
@@ -172,9 +179,10 @@ function PolicyForm({
 
       <button
         type="submit"
-        className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
+        disabled={saving}
+        className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-60"
       >
-        정책 저장
+        {saving ? "저장 중…" : "정책 저장"}
       </button>
     </form>
   );
@@ -306,16 +314,16 @@ function AdminSettingsInner() {
     setUserModalOpen(true);
   };
 
-  const handleSaveUser = (e: FormEvent) => {
+  const handleSaveUser = async (e: FormEvent) => {
     e.preventDefault();
     if (!uName.trim()) return;
     if (editingUser) {
-      updateUser(editingUser.id, { name: uName.trim(), dept: uDept, role: uRole });
-      setUserModalOpen(false);
+      const ok = await updateUser(editingUser.id, { name: uName.trim(), dept: uDept, role: uRole });
+      if (ok) setUserModalOpen(false);
       return;
     }
     if (!uEmail.trim()) return;
-    const res = addUser({ name: uName.trim(), dept: uDept, email: uEmail.trim(), role: uRole });
+    const res = await addUser({ name: uName.trim(), dept: uDept, email: uEmail.trim(), role: uRole });
     if (!res.ok) {
       setUserError(res.error ?? "사용자를 추가할 수 없습니다.");
       return;
@@ -323,19 +331,21 @@ function AdminSettingsInner() {
     setUserModalOpen(false);
   };
 
-  const handleCreateSchedule = (e: FormEvent) => {
+  const handleCreateSchedule = async (e: FormEvent) => {
     e.preventDefault();
     if (!scName.trim() || !scDate) return;
-    addSchedule(scName.trim(), scDate);
-    setScName("");
-    setScDate("");
+    const ok = await addSchedule(scName.trim(), scDate);
+    if (ok) {
+      setScName("");
+      setScDate("");
+    }
   };
 
-  const handleSaveEditSchedule = (e: FormEvent) => {
+  const handleSaveEditSchedule = async (e: FormEvent) => {
     e.preventDefault();
     if (!editingSchedule || !editScName.trim() || !editScDate) return;
-    updateSchedule(editingSchedule.id, editScName.trim(), editScDate);
-    setEditingSchedule(null);
+    const ok = await updateSchedule(editingSchedule.id, editScName.trim(), editScDate);
+    if (ok) setEditingSchedule(null);
   };
 
   const handleExportAuditCsv = () => {
@@ -1007,9 +1017,9 @@ function AdminSettingsInner() {
         message={`${pendingResetUser?.name ?? ""} (${pendingResetUser?.email ?? ""}) 계정의 기존 비밀번호를 무효화하고 1회용 임시 비밀번호를 새로 발급합니다.`}
         confirmLabel="임시 비밀번호 발급"
         danger
-        onConfirm={() => {
+        onConfirm={async () => {
           if (pendingResetUser) {
-            const res = resetUserPassword(pendingResetUser.id);
+            const res = await resetUserPassword(pendingResetUser.id);
             if (res) {
               setTempPwCopied(false);
               setIssuedTempPassword(res);
@@ -1086,8 +1096,8 @@ function AdminSettingsInner() {
         }
         confirmLabel={pendingToggleUser?.status === "ACTIVE" ? "계정 비활성화" : "계정 활성화"}
         danger={pendingToggleUser?.status === "ACTIVE"}
-        onConfirm={() => {
-          if (pendingToggleUser) toggleUserActive(pendingToggleUser.id);
+        onConfirm={async () => {
+          if (pendingToggleUser) await toggleUserActive(pendingToggleUser.id);
           setPendingToggleUser(null);
         }}
       />
@@ -1100,8 +1110,8 @@ function AdminSettingsInner() {
         message={`‘${pendingDeleteSchedule?.name ?? ""}’ (${pendingDeleteSchedule?.baseDate ?? ""}) 일정을 삭제합니다. 연결된 자동 생성 규칙이 있으면 삭제가 차단됩니다.`}
         confirmLabel="일정 삭제"
         danger
-        onConfirm={() => {
-          if (pendingDeleteSchedule) deleteSchedule(pendingDeleteSchedule.id);
+        onConfirm={async () => {
+          if (pendingDeleteSchedule) await deleteSchedule(pendingDeleteSchedule.id);
           setPendingDeleteSchedule(null);
         }}
       />

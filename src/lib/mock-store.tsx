@@ -11,6 +11,63 @@ import {
 } from "react";
 import { toast as sonnerToast } from "sonner";
 
+import {
+  ApiError,
+  cancelPublicationApi,
+  cancelRequestApi,
+  changePasswordApi,
+  createPublicationApi,
+  createRequestApi,
+  createScheduleApi,
+  createTriggerApi,
+  createUserApi,
+  deleteRequestDocumentApi,
+  deleteRequestsBulkApi,
+  deleteScheduleApi,
+  deleteTriggerApi,
+  duplicateRequestApi,
+  extractErrorMessage,
+  generateClarifyQuestionsApi,
+  generateProposalsApi,
+  getMeApi,
+  getPolicyApi,
+  getRequestApi,
+  getRequestProgressApi,
+  getVideoDownloadUrlApi,
+  listAuditLogsApi,
+  listNotificationsApi,
+  listPublicationsApi,
+  listRequestsApi,
+  listSchedulesApi,
+  listTriggersApi,
+  listUsersApi,
+  loginApi,
+  logoutApi,
+  markAllNotificationsReadApi,
+  markNotificationReadApi,
+  requestPartialRegenApi,
+  requestPasswordResetApi,
+  resetUserPasswordApi,
+  retryFailedRequestApi,
+  selectProposalApi,
+  submitReviewApi,
+  toggleTriggerApi,
+  toggleUserStatusApi,
+  unlockUserApi,
+  updatePolicyApi,
+  updateProposalApi,
+  updateRequestApi,
+  updateScheduleApi,
+  updateSubtitlesApi,
+  updateTriggerApi,
+  updateUserApi,
+  uploadPhotoAssetApi,
+  uploadRequestDocumentApi,
+  type ClarifyRequestPayload,
+  type ClarifyResponse,
+  type GenerateProposalsPayload,
+} from "@/lib/api";
+import { USE_MOCK_API } from "@/lib/config";
 import { formatKstNow, getNowKstDateTimeLocal } from "@/lib/utils/date";
 import {
   CAMPUS_PHOTO_LIBRARY,
@@ -22,6 +79,7 @@ import {
   type ContentRequestItem,
   type NotificationItem,
   type PipelineStep,
+  type ProposalScene,
   type ProposalVariant,
   type PublicationRecord,
   type RejectReasonCode,
@@ -1136,8 +1194,28 @@ function loadPersistedState(): PersistedState | null {
   }
 }
 
+export interface RequestUpsertInput {
+  id?: number;
+  title: string;
+  dept: string;
+  purpose: string;
+  durationSec: VideoDurationSec;
+  scriptMode: ScriptMode;
+  scriptText: string;
+  ttsVoice: string;
+  subtitleStyle: SubtitleStyleCode;
+  showAiWatermark: boolean;
+  desiredPublishDate: string;
+  documents: RequestDocument[];
+  photos: RequestPhoto[];
+  proposals: ProposalVariant[];
+  selectedProposalId: string | null;
+  status: RequestStatus;
+}
+
 interface AppStoreValue {
   hydrated: boolean;
+  isMockMode: boolean;
   currentUser: UserSummary | null;
   sessionExpired: boolean;
   clearSessionExpired: () => void;
@@ -1160,82 +1238,98 @@ interface AppStoreValue {
     email: string,
     password: string,
     remember?: boolean,
-  ) => { ok: boolean; error?: string; locked?: boolean };
+  ) => Promise<{ ok: boolean; error?: string; locked?: boolean }>;
   quickLoginAsRole: (role: UserRole) => void;
+  requestPasswordReset: (email: string) => Promise<{ ok: boolean; error?: string }>;
   changePassword: (
     currentPassword: string,
     newPassword: string,
-  ) => { ok: boolean; error?: string };
-  logout: () => void;
+  ) => Promise<{ ok: boolean; error?: string }>;
+  logout: () => Promise<void>;
 
-  // Requests
-  createOrUpdateRequest: (input: {
-    id?: number;
-    title: string;
-    dept: string;
-    purpose: string;
-    durationSec: VideoDurationSec;
-    scriptMode: ScriptMode;
-    scriptText: string;
-    ttsVoice: string;
-    subtitleStyle: SubtitleStyleCode;
-    showAiWatermark: boolean;
-    desiredPublishDate: string;
-    documents: RequestDocument[];
-    photos: RequestPhoto[];
-    proposals: ProposalVariant[];
-    selectedProposalId: string | null;
-    status: RequestStatus;
-  }) => { ok: true; item: ContentRequestItem } | { ok: false; error: string };
-  duplicateRequest: (id: number) => ContentRequestItem | null;
-  deleteRequestsBulk: (ids: number[]) => void;
-  cancelRequest: (id: number) => void;
-  advanceRequestStep: (id: number) => void;
-  retryFailedJob: (id: number) => void;
-  updateSubtitlesLightweight: (id: number, version: number, cues: SubtitleCue[]) => void;
+  // Requests & 3-Step Smart Studio
+  refreshRequest: (id: number) => Promise<ContentRequestItem | null>;
+  createOrUpdateRequest: (
+    input: RequestUpsertInput,
+  ) => Promise<{ ok: true; item: ContentRequestItem } | { ok: false; error: string }>;
+  uploadDocument: (
+    requestId: number,
+    file: File,
+  ) => Promise<{ ok: true; doc: RequestDocument } | { ok: false; error: string }>;
+  deleteDocument: (requestId: number, docId: string) => Promise<boolean>;
+  uploadPhoto: (
+    file: File,
+  ) => Promise<{ ok: true; publicUrl: string } | { ok: false; error: string }>;
+  fetchClarifyQuestions: (
+    requestId: number,
+    payload: ClarifyRequestPayload,
+  ) => Promise<{ ok: true; data: ClarifyResponse } | { ok: false; error: string }>;
+  generateProposalsForRequest: (
+    requestId: number,
+    payload: GenerateProposalsPayload,
+  ) => Promise<
+    { ok: true; proposals: ProposalVariant[]; generationCostUsd?: number } | { ok: false; error: string }
+  >;
+  saveProposalEdits: (
+    requestId: number,
+    proposalId: string,
+    scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "photoId">[],
+  ) => Promise<boolean>;
+  duplicateRequest: (id: number) => Promise<ContentRequestItem | null>;
+  deleteRequestsBulk: (ids: number[]) => Promise<void>;
+  cancelRequest: (id: number) => Promise<void>;
+  advanceRequestStep: (id: number) => Promise<void>;
+  retryFailedJob: (id: number) => Promise<void>;
+  updateSubtitlesLightweight: (id: number, version: number, cues: SubtitleCue[]) => Promise<boolean>;
   submitReview: (
     id: number,
     decision: "APPROVED" | "REJECTED",
     reasonCode?: RejectReasonCode,
     comment?: string,
-  ) => void;
+  ) => Promise<boolean>;
   requestPartialRegen: (
     id: number,
     target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
     comment: string,
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
+  resolveVideoDownloadUrl: (
+    id: number,
+    version: number,
+  ) => Promise<{ ok: true; downloadUrl: string | null; filename?: string } | { ok: false; error: string }>;
 
   // Triggers
-  toggleTrigger: (id: number) => void;
-  addTrigger: (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => void;
-  updateTrigger: (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => void;
-  deleteTrigger: (id: number) => void;
+  toggleTrigger: (id: number) => Promise<void>;
+  addTrigger: (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => Promise<boolean>;
+  updateTrigger: (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => Promise<boolean>;
+  deleteTrigger: (id: number) => Promise<void>;
 
   // Publications
   publishRequest: (
     requestId: number,
     mode: "IMMEDIATE" | "SCHEDULED",
     scheduledAt: string | null,
-  ) => { ok: boolean; error?: string };
-  cancelPublication: (pubId: number) => void;
+  ) => Promise<{ ok: boolean; error?: string }>;
+  cancelPublication: (pubId: number) => Promise<void>;
 
   // Notifications
-  markNotificationRead: (id: number) => void;
-  markAllNotificationsRead: () => void;
+  markNotificationRead: (id: number) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
 
   // Admin
-  addUser: (u: { name: string; dept: string; email: string; role: UserRole }) => {
+  addUser: (u: { name: string; dept: string; email: string; role: UserRole }) => Promise<{
     ok: boolean;
     error?: string;
-  };
-  updateUser: (id: number, patch: { name: string; dept: string; role: UserRole }) => void;
-  unlockUser: (id: number) => void;
-  resetUserPassword: (id: number) => { tempPassword: string; name: string; email: string } | null;
-  toggleUserActive: (id: number) => void;
-  addSchedule: (name: string, baseDate: string) => void;
-  updateSchedule: (id: number, name: string, baseDate: string) => void;
-  deleteSchedule: (id: number) => { ok: boolean; error?: string };
-  updatePolicy: (next: SystemPolicy) => void;
+  }>;
+  updateUser: (id: number, patch: { name: string; dept: string; role: UserRole }) => Promise<boolean>;
+  unlockUser: (id: number) => Promise<void>;
+  resetUserPassword: (
+    id: number,
+  ) => Promise<{ tempPassword: string; name: string; email: string } | null>;
+  toggleUserActive: (id: number) => Promise<void>;
+  addSchedule: (name: string, baseDate: string) => Promise<boolean>;
+  updateSchedule: (id: number, name: string, baseDate: string) => Promise<boolean>;
+  deleteSchedule: (id: number) => Promise<{ ok: boolean; error?: string }>;
+  updatePolicy: (next: SystemPolicy) => Promise<boolean>;
 }
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
@@ -1243,23 +1337,92 @@ const AppStoreContext = createContext<AppStoreValue | null>(null);
 const INITIAL_REQUESTS_SEED = createInitialRequests();
 const INITIAL_PUBLICATIONS_SEED = createInitialPublications(INITIAL_REQUESTS_SEED);
 
+function stripTransientPhotoUrls(photos: RequestPhoto[]): RequestPhoto[] {
+  return photos.map((p) => {
+    if (p.dataUrl && p.dataUrl.startsWith("blob:")) {
+      const rest = { ...p };
+      delete rest.dataUrl;
+      return rest;
+    }
+    return p;
+  });
+}
+
 export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [users, setUsers] = useState<UserSummary[]>(INITIAL_USERS);
-  const [passwordHashes, setPasswordHashes] =
-    useState<Record<string, string>>(INITIAL_PASSWORD_HASHES);
+  // 실서버 모드(USE_MOCK_API=false)에서는 하드코딩 시드를 일절 초기 상태에 넣지 않음
+  const [users, setUsers] = useState<UserSummary[]>(USE_MOCK_API ? INITIAL_USERS : []);
+  const [passwordHashes, setPasswordHashes] = useState<Record<string, string>>(
+    USE_MOCK_API ? INITIAL_PASSWORD_HASHES : {},
+  );
   const [currentUser, setCurrentUser] = useState<UserSummary | null>(null);
-  const [requests, setRequests] = useState<ContentRequestItem[]>(INITIAL_REQUESTS_SEED);
-  const [schedules, setSchedules] = useState<AdmissionSchedule[]>(INITIAL_SCHEDULES);
-  const [triggers, setTriggers] = useState<AutoTrigger[]>(INITIAL_TRIGGERS);
-  const [publications, setPublications] = useState<PublicationRecord[]>(INITIAL_PUBLICATIONS_SEED);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [requests, setRequests] = useState<ContentRequestItem[]>(
+    USE_MOCK_API ? INITIAL_REQUESTS_SEED : [],
+  );
+  const [schedules, setSchedules] = useState<AdmissionSchedule[]>(
+    USE_MOCK_API ? INITIAL_SCHEDULES : [],
+  );
+  const [triggers, setTriggers] = useState<AutoTrigger[]>(USE_MOCK_API ? INITIAL_TRIGGERS : []);
+  const [publications, setPublications] = useState<PublicationRecord[]>(
+    USE_MOCK_API ? INITIAL_PUBLICATIONS_SEED : [],
+  );
+  const [notifications, setNotifications] = useState<NotificationItem[]>(
+    USE_MOCK_API ? INITIAL_NOTIFICATIONS : [],
+  );
   const [policy, setPolicy] = useState<SystemPolicy>(INITIAL_POLICY);
-  const [audits, setAudits] = useState<AuditLogItem[]>(INITIAL_AUDITS);
+  const [audits, setAudits] = useState<AuditLogItem[]>(USE_MOCK_API ? INITIAL_AUDITS : []);
 
-  // 클라이언트 마운트 시 영속 저장소 및 로그인 세션 복원
+  /** 실백엔드 연동 시 로그인 직후/새로고침 시 필요한 도메인 데이터를 병렬 조회 (미구현 단계 API는 안전 스킵) */
+  const hydrateFromServer = useCallback(async (user: UserSummary) => {
+    const baseTasks = [
+      listRequestsApi(),
+      listNotificationsApi(),
+      listSchedulesApi(),
+      getPolicyApi(),
+    ] as const;
+
+    const [reqRes, notifRes, schedRes, policyRes] = await Promise.allSettled(baseTasks);
+    if (reqRes.status === "fulfilled") setRequests(reqRes.value);
+    if (notifRes.status === "fulfilled") setNotifications(notifRes.value);
+    if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
+    if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
+
+    if (user.role === "ADMIN") {
+      const [trigRes, pubRes, usersRes, auditRes] = await Promise.allSettled([
+        listTriggersApi(),
+        listPublicationsApi(),
+        listUsersApi(),
+        listAuditLogsApi(),
+      ]);
+      if (trigRes.status === "fulfilled") setTriggers(trigRes.value);
+      if (pubRes.status === "fulfilled") setPublications(pubRes.value);
+      if (usersRes.status === "fulfilled") setUsers(usersRes.value);
+      if (auditRes.status === "fulfilled") setAudits(auditRes.value);
+    }
+  }, []);
+
+  // 클라이언트 마운트 시 세션 및 데이터 복원 (모드 자동 분기)
   useEffect(() => {
+    if (!USE_MOCK_API) {
+      let cancelled = false;
+      (async () => {
+        try {
+          const me = await getMeApi();
+          if (cancelled) return;
+          setCurrentUser(me);
+          await hydrateFromServer(me);
+        } catch {
+          if (!cancelled) setCurrentUser(null);
+        } finally {
+          if (!cancelled) setHydrated(true);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const raf = window.requestAnimationFrame(() => {
       const saved = loadPersistedState();
       const activeUsers = saved ? saved.users : INITIAL_USERS;
@@ -1293,18 +1456,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setHydrated(true);
     });
     return () => window.cancelAnimationFrame(raf);
-  }, []);
+  }, [hydrateFromServer]);
 
-  // API 401 세션 만료 커스텀 이벤트 수신 (실백엔드 연동 대비)
+  // API 401 세션 만료 커스텀 이벤트 수신
   useEffect(() => {
     const onExpired = () => setSessionExpired(true);
     window.addEventListener("cnsu:session-expired", onExpired);
     return () => window.removeEventListener("cnsu:session-expired", onExpired);
   }, []);
 
-  // 상태 변경 시 localStorage 영속 저장 (대용량 이미지 및 평문 비밀번호 제외)
+  // 단독 시연 모드(USE_MOCK_API=true)에서만 localStorage 영속 저장
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !USE_MOCK_API) return;
     try {
       const payload: PersistedState = {
         users,
@@ -1356,6 +1519,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const appendAudit = useCallback(
     (action: string, target: string) => {
+      if (!USE_MOCK_API) return;
       setAudits((prev) => [
         {
           id: Date.now() + Math.floor(Math.random() * 1000),
@@ -1370,8 +1534,33 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser],
   );
 
+  const upsertRequestInState = useCallback((item: ContentRequestItem) => {
+    setRequests((prev) => {
+      const exists = prev.some((r) => r.id === item.id);
+      return exists ? prev.map((r) => (r.id === item.id ? item : r)) : [item, ...prev];
+    });
+  }, []);
+
   const login = useCallback(
-    (email: string, password: string, remember = true) => {
+    async (email: string, password: string, remember = true) => {
+      if (!USE_MOCK_API) {
+        try {
+          const res = await loginApi({ email: email.trim(), password, remember });
+          setCurrentUser(res.user);
+          setSessionExpired(false);
+          await hydrateFromServer(res.user);
+          return { ok: true };
+        } catch (err) {
+          const locked =
+            err instanceof ApiError && (err.status === 423 || err.code === "ACCOUNT_LOCKED");
+          return {
+            ok: false,
+            locked,
+            error: extractErrorMessage(err, "이메일 또는 비밀번호를 다시 확인해 주세요."),
+          };
+        }
+      }
+
       const normEmail = email.trim().toLowerCase();
       const found = users.find((u) => u.email.toLowerCase() === normEmail);
       if (!found) {
@@ -1431,12 +1620,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
       return { ok: true };
     },
-    [users, passwordHashes],
+    [users, passwordHashes, hydrateFromServer],
   );
 
   const quickLoginAsRole = useCallback(
     (role: UserRole) => {
+      if (!USE_MOCK_API) return;
       const target = users.find((u) => u.role === role && u.status === "ACTIVE") ?? users[0];
+      if (!target) return;
       setCurrentUser(target);
       try {
         window.sessionStorage.setItem(STORAGE_AUTH_SESSION, String(target.id));
@@ -1452,15 +1643,32 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [users, showToast],
   );
 
-  const changePassword = useCallback(
-    (currentPassword: string, newPassword: string) => {
-      if (!currentUser) return { ok: false, error: "로그인 상태를 확인할 수 없습니다." };
-      const normEmail = currentUser.email.toLowerCase();
-      const expectedHash =
-        passwordHashes[normEmail] ?? hashLocalCredential(normEmail, "cnsu2027!");
-      if (hashLocalCredential(normEmail, currentPassword) !== expectedHash) {
-        return { ok: false, error: "현재 비밀번호가 일치하지 않습니다." };
+  const requestPasswordReset = useCallback(
+    async (email: string) => {
+      const cleanEmail = email.trim();
+      if (!cleanEmail) return { ok: false, error: "이메일 주소를 입력해 주세요." };
+
+      if (!USE_MOCK_API) {
+        try {
+          await requestPasswordResetApi(cleanEmail);
+          showToast("입학홍보처 관리자에게 비밀번호 초기화 요청을 전달했어요.", { type: "success" });
+          return { ok: true };
+        } catch (err) {
+          const msg = extractErrorMessage(err, "비밀번호 초기화 요청에 실패했습니다.");
+          showToast(msg, { type: "error" });
+          return { ok: false, error: msg };
+        }
       }
+
+      showToast("입학홍보처 관리자에게 비밀번호 초기화 요청을 전달했어요.", { type: "success" });
+      return { ok: true };
+    },
+    [showToast],
+  );
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!currentUser) return { ok: false, error: "로그인 상태를 확인할 수 없습니다." };
       if (newPassword.length < 8) {
         return { ok: false, error: "새 비밀번호는 8자 이상으로 입력해 주세요." };
       }
@@ -1469,6 +1677,30 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
       if (newPassword === currentPassword) {
         return { ok: false, error: "기존 비밀번호와 다른 새 비밀번호를 입력해 주세요." };
+      }
+
+      if (!USE_MOCK_API) {
+        try {
+          await changePasswordApi({ currentPassword, newPassword });
+          setCurrentUser((prev) => (prev ? { ...prev, mustChangePassword: false } : prev));
+          setUsers((prev) =>
+            prev.map((u) => (u.id === currentUser.id ? { ...u, mustChangePassword: false } : u)),
+          );
+          showToast("비밀번호가 안전하게 변경되었습니다.", { type: "success" });
+          return { ok: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: extractErrorMessage(err, "비밀번호 변경에 실패했습니다."),
+          };
+        }
+      }
+
+      const normEmail = currentUser.email.toLowerCase();
+      const expectedHash =
+        passwordHashes[normEmail] ?? hashLocalCredential(normEmail, "cnsu2027!");
+      if (hashLocalCredential(normEmail, currentPassword) !== expectedHash) {
+        return { ok: false, error: "현재 비밀번호가 일치하지 않습니다." };
       }
 
       const nextHash = hashLocalCredential(normEmail, newPassword);
@@ -1484,7 +1716,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, passwordHashes, appendAudit, showToast],
   );
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    if (!USE_MOCK_API) {
+      await logoutApi().catch(() => {});
+      setCurrentUser(null);
+      setSessionExpired(false);
+      setRequests([]);
+      setUsers([]);
+      setSchedules([]);
+      setTriggers([]);
+      setPublications([]);
+      setNotifications([]);
+      setAudits([]);
+      return;
+    }
+
     setCurrentUser(null);
     setSessionExpired(false);
     try {
@@ -1495,10 +1741,64 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshRequest = useCallback(
+    async (id: number): Promise<ContentRequestItem | null> => {
+      if (!USE_MOCK_API) {
+        try {
+          const item = await getRequestApi(id);
+          upsertRequestInState(item);
+          return item;
+        } catch {
+          return null;
+        }
+      }
+      return requests.find((r) => r.id === id) ?? null;
+    },
+    [requests, upsertRequestInState],
+  );
+
   const createOrUpdateRequest: AppStoreValue["createOrUpdateRequest"] = useCallback(
-    (input) => {
+    async (input) => {
       if (currentUser?.role === "REVIEWER") {
         return { ok: false, error: "검수자 계정은 영상을 생성하거나 수정할 수 없습니다." };
+      }
+
+      if (!USE_MOCK_API) {
+        try {
+          const payload = {
+            title: input.title.trim(),
+            dept: input.dept,
+            purpose: input.purpose,
+            durationSec: input.durationSec,
+            scriptMode: input.scriptMode,
+            scriptText: input.scriptText,
+            ttsVoice: input.ttsVoice,
+            subtitleStyle: input.subtitleStyle,
+            showAiWatermark: policy.enforceAiWatermark ? true : input.showAiWatermark,
+            desiredPublishDate: input.desiredPublishDate,
+            documents: input.documents,
+            photos: stripTransientPhotoUrls(input.photos),
+            proposals: input.proposals,
+            selectedProposalId: input.selectedProposalId,
+            status: input.status === "GENERATING" ? ("QUEUED" as RequestStatus) : input.status,
+          };
+
+          let saved = input.id
+            ? await updateRequestApi(input.id, payload)
+            : await createRequestApi(payload);
+
+          if (input.status === "GENERATING" && input.selectedProposalId) {
+            saved = await selectProposalApi(saved.id, input.selectedProposalId);
+          }
+
+          upsertRequestInState(saved);
+          return { ok: true, item: saved };
+        } catch (err) {
+          return {
+            ok: false,
+            error: extractErrorMessage(err, "영상 요청 저장에 실패했습니다."),
+          };
+        }
       }
 
       const now = formatKstNow();
@@ -1639,15 +1939,162 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       );
       return { ok: true, item };
     },
-    [currentUser, requests, policy, appendAudit],
+    [currentUser, requests, policy, appendAudit, upsertRequestInState],
+  );
+
+  const uploadDocument: AppStoreValue["uploadDocument"] = useCallback(async (requestId, file) => {
+    if (!USE_MOCK_API) {
+      try {
+        const doc = await uploadRequestDocumentApi(requestId, file);
+        return { ok: true, doc };
+      } catch (err) {
+        return {
+          ok: false,
+          error: extractErrorMessage(err, "참고 문서 업로드 및 정보 추출에 실패했습니다."),
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      doc: {
+        id: `doc-${Date.now()}-${Math.random()}`,
+        name: file.name,
+        sizeLabel: `${Math.max(0.1, file.size / (1024 * 1024)).toFixed(1)}MB`,
+        facts: [
+          `${file.name.replace(/\.[^.]+$/, "")} 주요 일정 반영`,
+          "전액장학금 · 공립대 등록금 혜택",
+        ],
+      },
+    };
+  }, []);
+
+  const deleteDocument: AppStoreValue["deleteDocument"] = useCallback(
+    async (requestId, docId) => {
+      if (!USE_MOCK_API) {
+        try {
+          await deleteRequestDocumentApi(requestId, docId);
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "첨부 문서 삭제에 실패했습니다."), { type: "error" });
+          return false;
+        }
+      }
+      return true;
+    },
+    [showToast],
+  );
+
+  const uploadPhoto: AppStoreValue["uploadPhoto"] = useCallback(async (file) => {
+    if (!USE_MOCK_API) {
+      try {
+        const res = await uploadPhotoAssetApi(file);
+        return { ok: true, publicUrl: res.publicUrl };
+      } catch (err) {
+        return {
+          ok: false,
+          error: extractErrorMessage(err, "사진 업로드에 실패했습니다."),
+        };
+      }
+    }
+    return { ok: true, publicUrl: URL.createObjectURL(file) };
+  }, []);
+
+  const fetchClarifyQuestions: AppStoreValue["fetchClarifyQuestions"] = useCallback(
+    async (requestId, payload) => {
+      if (!USE_MOCK_API) {
+        try {
+          const data = await generateClarifyQuestionsApi(requestId, payload);
+          return { ok: true, data };
+        } catch (err) {
+          return {
+            ok: false,
+            error: extractErrorMessage(err, "AI 보충 질문을 불러오지 못했습니다."),
+          };
+        }
+      }
+      return {
+        ok: true,
+        data: {
+          questions: [],
+        },
+      };
+    },
+    [],
+  );
+
+  const generateProposalsForRequest: AppStoreValue["generateProposalsForRequest"] = useCallback(
+    async (requestId, payload) => {
+      if (!USE_MOCK_API) {
+        try {
+          const res = await generateProposalsApi(requestId, payload);
+          return {
+            ok: true,
+            proposals: res.proposals,
+            generationCostUsd: res.generationCostUsd,
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: extractErrorMessage(err, "AI 3안 시안 생성에 실패했습니다."),
+          };
+        }
+      }
+
+      const generated = buildSmartProposals({
+        title: payload.title,
+        dept: payload.dept,
+        purpose: payload.purpose,
+        durationSec: payload.durationSec,
+        scriptMode: payload.scriptMode,
+        scriptText: payload.scriptText,
+        selectedFacts: payload.selectedFacts,
+        qaSelected: payload.clarifyAnswers,
+      });
+      return { ok: true, proposals: generated, generationCostUsd: 0.03 };
+    },
+    [],
+  );
+
+  const saveProposalEdits: AppStoreValue["saveProposalEdits"] = useCallback(
+    async (requestId, proposalId, scenes) => {
+      if (!USE_MOCK_API) {
+        try {
+          await updateProposalApi(requestId, proposalId, { scenes });
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "시안 수정 내용 저장에 실패했습니다."), {
+            type: "error",
+          });
+          return false;
+        }
+      }
+      return true;
+    },
+    [showToast],
   );
 
   const duplicateRequest = useCallback(
-    (id: number): ContentRequestItem | null => {
+    async (id: number): Promise<ContentRequestItem | null> => {
       if (!currentUser || currentUser.role === "REVIEWER") {
         showToast("검수자 계정은 요청을 복제할 수 없습니다.", { type: "warning" });
         return null;
       }
+
+      if (!USE_MOCK_API) {
+        try {
+          const cloned = await duplicateRequestApi(id);
+          upsertRequestInState(cloned);
+          showToast("기존 요청을 복제했습니다. 날짜와 문구만 수정해 바로 제작할 수 있어요.", {
+            type: "success",
+          });
+          return cloned;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "요청 복제에 실패했습니다."), { type: "error" });
+          return null;
+        }
+      }
+
       const src = requests.find((r) => r.id === id);
       if (!src) return null;
       const now = formatKstNow();
@@ -1689,11 +2136,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       });
       return cloned;
     },
-    [currentUser, requests, appendAudit, showToast],
+    [currentUser, requests, appendAudit, showToast, upsertRequestInState],
   );
 
   const deleteRequestsBulk = useCallback(
-    (ids: number[]) => {
+    async (ids: number[]) => {
       const deletableIds = ids.filter((id) => {
         const req = requests.find((r) => r.id === id);
         return req ? canDeleteRequest(req, currentUser) : false;
@@ -1704,6 +2151,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         });
         return;
       }
+
+      if (!USE_MOCK_API) {
+        try {
+          await deleteRequestsBulkApi(deletableIds);
+          setRequests((prev) => prev.filter((r) => !deletableIds.includes(r.id)));
+          showToast(`${deletableIds.length}건을 삭제했어요.`, { type: "success" });
+        } catch (err) {
+          showToast(extractErrorMessage(err, "선택한 요청 삭제에 실패했습니다."), {
+            type: "error",
+          });
+        }
+        return;
+      }
+
       const backup = requests;
       setRequests((prev) => prev.filter((r) => !deletableIds.includes(r.id)));
       appendAudit("요청 일괄 삭제", `${deletableIds.length}건`);
@@ -1719,7 +2180,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const cancelRequest = useCallback(
-    (id: number) => {
+    async (id: number) => {
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await cancelRequestApi(id);
+          if (updated) {
+            upsertRequestInState(updated);
+          } else {
+            const now = formatKstNow();
+            setRequests((prev) =>
+              prev.map((r) => (r.id === id ? { ...r, status: "CANCELED", updatedAt: now } : r)),
+            );
+          }
+          showToast("대기 중인 요청을 취소했어요.", { type: "success" });
+        } catch (err) {
+          showToast(extractErrorMessage(err, "요청 취소에 실패했습니다."), { type: "error" });
+        }
+        return;
+      }
+
       const prevRequests = requests;
       const now = formatKstNow();
       setRequests((prev) =>
@@ -1733,41 +2212,90 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [requests, showToast],
+    [requests, showToast, upsertRequestInState],
   );
 
-  const advanceRequestStep = useCallback((id: number) => {
-    const now = formatKstNow();
-    setRequests((prev) =>
-      prev.map((r) => {
-        if (r.id !== id) return r;
-        const runIdx = r.steps.findIndex((s) => s.status === "RUNNING" || s.status === "PENDING");
-        if (runIdx === -1) return r;
-        const nextIdx = runIdx + 1;
-        if (nextIdx >= 5) {
+  const advanceRequestStep = useCallback(
+    async (id: number) => {
+      if (!USE_MOCK_API) {
+        try {
+          const prog = await getRequestProgressApi(id);
+          setRequests((prev) =>
+            prev.map((r) =>
+              r.id === id
+                ? {
+                    ...r,
+                    status: prog.status,
+                    totalCostUsd: prog.totalCostUsd,
+                    currentVersion: prog.currentVersion ?? r.currentVersion,
+                    steps: prog.steps,
+                    updatedAt: prog.updatedAt ?? r.updatedAt,
+                  }
+                : r,
+            ),
+          );
+          if (prog.status !== "QUEUED" && prog.status !== "GENERATING") {
+            const full = await getRequestApi(id).catch(() => null);
+            if (full) upsertRequestInState(full);
+          }
+        } catch {
+          // 폴링 일시 실패 시 다음 주기에 재시도
+        }
+        return;
+      }
+
+      const now = formatKstNow();
+      setRequests((prev) =>
+        prev.map((r) => {
+          if (r.id !== id) return r;
+          const runIdx = r.steps.findIndex((s) => s.status === "RUNNING" || s.status === "PENDING");
+          if (runIdx === -1) return r;
+          const nextIdx = runIdx + 1;
+          if (nextIdx >= 5) {
+            return {
+              ...r,
+              status: "REVIEW_PENDING",
+              steps: makeSteps(5, r.durationSec),
+              updatedAt: now,
+            };
+          }
           return {
             ...r,
-            status: "REVIEW_PENDING",
-            steps: makeSteps(5, r.durationSec),
+            status: "GENERATING",
+            steps: makeSteps(nextIdx, r.durationSec),
             updatedAt: now,
           };
-        }
-        return {
-          ...r,
-          status: "GENERATING",
-          steps: makeSteps(nextIdx, r.durationSec),
-          updatedAt: now,
-        };
-      }),
-    );
-  }, []);
+        }),
+      );
+    },
+    [upsertRequestInState],
+  );
 
   const retryFailedJob = useCallback(
-    (id: number) => {
+    async (id: number) => {
       if (currentUser?.role !== "ADMIN") {
         showToast("관리자만 실패 작업을 재시도할 수 있습니다.", { type: "warning" });
         return;
       }
+
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await retryFailedRequestApi(id);
+          if (updated) {
+            upsertRequestInState(updated);
+          } else {
+            const full = await getRequestApi(id).catch(() => null);
+            if (full) upsertRequestInState(full);
+          }
+          showToast("실패한 단계부터 다시 시작했어요.", { type: "success" });
+        } catch (err) {
+          showToast(extractErrorMessage(err, "실패 단계 재시도에 실패했습니다."), {
+            type: "error",
+          });
+        }
+        return;
+      }
+
       const now = formatKstNow();
       setRequests((prev) =>
         prev.map((r) => {
@@ -1785,11 +2313,40 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       appendAudit("실패 작업 재시도", `요청 #${id}`);
       showToast("실패한 단계부터 다시 시작했어요.", { type: "success" });
     },
-    [currentUser, appendAudit, showToast],
+    [currentUser, appendAudit, showToast, upsertRequestInState],
   );
 
   const updateSubtitlesLightweight = useCallback(
-    (id: number, version: number, cues: SubtitleCue[]) => {
+    async (id: number, version: number, cues: SubtitleCue[]) => {
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await updateSubtitlesApi(id, version, cues);
+          if (updated) {
+            upsertRequestInState(updated);
+          } else {
+            const now = formatKstNow();
+            setRequests((prev) =>
+              prev.map((r) =>
+                r.id === id
+                  ? {
+                      ...r,
+                      updatedAt: now,
+                      versions: r.versions.map((v) =>
+                        v.version === version ? { ...v, cues } : v,
+                      ),
+                    }
+                  : r,
+              ),
+            );
+          }
+          showToast("자막만 다시 입혔어요. (추가 비용 0원)", { type: "success" });
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "자막 재합성에 실패했습니다."), { type: "error" });
+          return false;
+        }
+      }
+
       const now = formatKstNow();
       setRequests((prev) =>
         prev.map((r) => {
@@ -1802,17 +2359,40 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         }),
       );
       showToast("자막만 다시 입혔어요. (추가 비용 0원)", { type: "success" });
+      return true;
     },
-    [showToast],
+    [showToast, upsertRequestInState],
   );
 
   const submitReview = useCallback(
-    (
+    async (
       id: number,
       decision: "APPROVED" | "REJECTED",
       reasonCode?: RejectReasonCode,
       comment = "",
     ) => {
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await submitReviewApi(id, { decision, reasonCode, comment });
+          if (updated) {
+            upsertRequestInState(updated);
+          } else {
+            const full = await getRequestApi(id).catch(() => null);
+            if (full) upsertRequestInState(full);
+          }
+          showToast(
+            decision === "APPROVED"
+              ? "검수 승인 완료! 배포 대기 목록으로 전달했어요."
+              : "수정 요청을 보냈어요. 요청자가 수정 후 다시 제출합니다.",
+            { type: decision === "APPROVED" ? "success" : "warning" },
+          );
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "검수 처리에 실패했습니다."), { type: "error" });
+          return false;
+        }
+      }
+
       const target = requests.find((r) => r.id === id);
       const now = formatKstNow();
       setRequests((prev) =>
@@ -1848,12 +2428,32 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           : "수정 요청을 보냈어요. 요청자가 수정 후 다시 제출합니다.",
         { type: decision === "APPROVED" ? "success" : "warning" },
       );
+      return true;
     },
-    [requests, currentUser, appendAudit, showToast],
+    [requests, currentUser, appendAudit, showToast, upsertRequestInState],
   );
 
   const requestPartialRegen = useCallback(
-    (id: number, target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE", comment: string) => {
+    async (id: number, target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE", comment: string) => {
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await requestPartialRegenApi(id, { target, comment });
+          if (updated) {
+            upsertRequestInState(updated);
+          } else {
+            const full = await getRequestApi(id).catch(() => null);
+            if (full) upsertRequestInState(full);
+          }
+          const targetKo = PIPELINE_STEPS.find((p) => p.key === target)?.short ?? target;
+          showToast(`${targetKo} 단계부터 다시 만들고 있어요.`, { type: "success" });
+          return { ok: true };
+        } catch (err) {
+          const msg = extractErrorMessage(err, "부분 재생성 요청에 실패했습니다.");
+          showToast(msg, { type: "error" });
+          return { ok: false, error: msg };
+        }
+      }
+
       const req = requests.find((r) => r.id === id);
       if (!req) return { ok: false, error: "요청을 찾을 수 없습니다." };
 
@@ -1916,12 +2516,41 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       showToast(`${targetKo} 단계부터 v${nextVer}로 다시 만들고 있어요.`, { type: "success" });
       return { ok: true };
     },
-    [requests, policy, currentUser, appendAudit, showToast],
+    [requests, policy, currentUser, appendAudit, showToast, upsertRequestInState],
+  );
+
+  const resolveVideoDownloadUrl: AppStoreValue["resolveVideoDownloadUrl"] = useCallback(
+    async (id, version) => {
+      if (!USE_MOCK_API) {
+        try {
+          const res = await getVideoDownloadUrlApi(id, version);
+          return { ok: true, downloadUrl: res.downloadUrl, filename: res.filename };
+        } catch (err) {
+          return {
+            ok: false,
+            error: extractErrorMessage(err, "영상 다운로드 링크를 발급받지 못했습니다."),
+          };
+        }
+      }
+      return { ok: true, downloadUrl: null };
+    },
+    [],
   );
 
   const toggleTrigger = useCallback(
-    (id: number) => {
+    async (id: number) => {
       const target = triggers.find((t) => t.id === id);
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await toggleTriggerApi(id, !(target?.active ?? false));
+          setTriggers((prev) => prev.map((t) => (t.id === id ? updated : t)));
+          showToast("자동 생성 규칙 상태를 변경했어요.", { type: "success" });
+        } catch (err) {
+          showToast(extractErrorMessage(err, "규칙 상태 변경에 실패했습니다."), { type: "error" });
+        }
+        return;
+      }
+
       setTriggers((prev) => prev.map((t) => (t.id === id ? { ...t, active: !t.active } : t)));
       if (target) {
         appendAudit(target.active ? "자동 생성 규칙 비활성화" : "자동 생성 규칙 활성화", target.name);
@@ -1932,25 +2561,68 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const addTrigger = useCallback(
-    (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
+    async (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
+      if (!USE_MOCK_API) {
+        try {
+          const created = await createTriggerApi(t);
+          setTriggers((prev) => [created, ...prev]);
+          showToast("자동 생성 규칙을 추가했어요.", { type: "success" });
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "자동 생성 규칙 등록에 실패했습니다."), {
+            type: "error",
+          });
+          return false;
+        }
+      }
+
       setTriggers((prev) => [{ ...t, id: Date.now(), lastTriggeredAt: null }, ...prev]);
       appendAudit("자동 생성 규칙 등록", t.name);
       showToast("자동 생성 규칙을 추가했어요.", { type: "success" });
+      return true;
     },
     [appendAudit, showToast],
   );
 
   const updateTrigger = useCallback(
-    (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
+    async (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await updateTriggerApi(id, patch);
+          setTriggers((prev) => prev.map((t) => (t.id === id ? updated : t)));
+          showToast("자동 생성 규칙을 수정했어요.", { type: "success" });
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "자동 생성 규칙 수정에 실패했습니다."), {
+            type: "error",
+          });
+          return false;
+        }
+      }
+
       setTriggers((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
       appendAudit("자동 생성 규칙 수정", patch.name);
       showToast("자동 생성 규칙을 수정했어요.", { type: "success" });
+      return true;
     },
     [appendAudit, showToast],
   );
 
   const deleteTrigger = useCallback(
-    (id: number) => {
+    async (id: number) => {
+      if (!USE_MOCK_API) {
+        try {
+          await deleteTriggerApi(id);
+          setTriggers((prev) => prev.filter((t) => t.id !== id));
+          showToast("자동 생성 규칙을 삭제했어요.", { type: "success" });
+        } catch (err) {
+          showToast(extractErrorMessage(err, "자동 생성 규칙 삭제에 실패했습니다."), {
+            type: "error",
+          });
+        }
+        return;
+      }
+
       const target = triggers.find((t) => t.id === id);
       const backup = triggers;
       setTriggers((prev) => prev.filter((t) => t.id !== id));
@@ -1967,20 +2639,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const publishRequest = useCallback(
-    (requestId: number, mode: "IMMEDIATE" | "SCHEDULED", scheduledAt: string | null) => {
+    async (requestId: number, mode: "IMMEDIATE" | "SCHEDULED", scheduledAt: string | null) => {
       if (currentUser?.role !== "ADMIN") {
         return { ok: false, error: "관리자만 배포할 수 있습니다." };
-      }
-      const req = requests.find((r) => r.id === requestId);
-      if (!req) return { ok: false, error: "배포 대상 영상을 찾을 수 없습니다." };
-      if (req.status !== "PUBLISH_PENDING") {
-        return { ok: false, error: "이미 배포 완료되었거나 예약된 영상입니다." };
-      }
-      const alreadyScheduled = publications.some(
-        (p) => p.requestId === requestId && p.status === "SCHEDULED",
-      );
-      if (alreadyScheduled) {
-        return { ok: false, error: "이미 예약 배포가 등록된 영상입니다." };
       }
 
       if (mode === "SCHEDULED") {
@@ -1991,6 +2652,47 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (scheduledAt <= nowStr) {
           return { ok: false, error: "예약 배포 일시는 현재 시각 이후로 설정해야 합니다." };
         }
+      }
+
+      if (!USE_MOCK_API) {
+        try {
+          const created = await createPublicationApi({ requestId, mode, scheduledAt });
+          setPublications((prev) => [created, ...prev]);
+          const now = formatKstNow();
+          setRequests((prev) =>
+            prev.map((r) =>
+              r.id === requestId
+                ? {
+                    ...r,
+                    status: mode === "IMMEDIATE" ? "PUBLISHED" : "PUBLISH_SCHEDULED",
+                    updatedAt: now,
+                  }
+                : r,
+            ),
+          );
+          showToast(
+            mode === "IMMEDIATE" ? "홈페이지 게시용 URL을 발행했어요." : "예약 배포를 등록했어요.",
+            { type: "success" },
+          );
+          return { ok: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: extractErrorMessage(err, "배포 요청 처리에 실패했습니다."),
+          };
+        }
+      }
+
+      const req = requests.find((r) => r.id === requestId);
+      if (!req) return { ok: false, error: "배포 대상 영상을 찾을 수 없습니다." };
+      if (req.status !== "PUBLISH_PENDING") {
+        return { ok: false, error: "이미 배포 완료되었거나 예약된 영상입니다." };
+      }
+      const alreadyScheduled = publications.some(
+        (p) => p.requestId === requestId && p.status === "SCHEDULED",
+      );
+      if (alreadyScheduled) {
+        return { ok: false, error: "이미 예약 배포가 등록된 영상입니다." };
       }
 
       const now = formatKstNow();
@@ -2030,8 +2732,34 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const cancelPublication = useCallback(
-    (pubId: number) => {
+    async (pubId: number) => {
       const target = publications.find((p) => p.id === pubId);
+
+      if (!USE_MOCK_API) {
+        try {
+          await cancelPublicationApi(pubId);
+          const now = formatKstNow();
+          setPublications((prev) =>
+            prev.map((p) => (p.id === pubId ? { ...p, status: "CANCELED" } : p)),
+          );
+          if (target) {
+            setRequests((prev) =>
+              prev.map((r) =>
+                r.id === target.requestId && r.status === "PUBLISH_SCHEDULED"
+                  ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
+                  : r,
+              ),
+            );
+          }
+          showToast("예약 배포를 취소했어요. 다시 배포 대기 목록에서 설정할 수 있습니다.", {
+            type: "success",
+          });
+        } catch (err) {
+          showToast(extractErrorMessage(err, "예약 배포 취소에 실패했습니다."), { type: "error" });
+        }
+        return;
+      }
+
       const backupPubs = publications;
       const backupReqs = requests;
       const now = formatKstNow();
@@ -2061,16 +2789,43 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [publications, requests, appendAudit, showToast],
   );
 
-  const markNotificationRead = useCallback((id: number) => {
+  const markNotificationRead = useCallback(async (id: number) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    if (!USE_MOCK_API) {
+      await markNotificationReadApi(id).catch(() => {});
+    }
   }, []);
 
-  const markAllNotificationsRead = useCallback(() => {
+  const markAllNotificationsRead = useCallback(async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (!USE_MOCK_API) {
+      await markAllNotificationsReadApi().catch(() => {});
+    }
   }, []);
 
   const addUser = useCallback(
-    (u: { name: string; dept: string; email: string; role: UserRole }) => {
+    async (u: { name: string; dept: string; email: string; role: UserRole }) => {
+      if (!USE_MOCK_API) {
+        try {
+          const created = await createUserApi({
+            name: u.name.trim(),
+            dept: u.dept,
+            email: u.email.trim().toLowerCase(),
+            role: u.role,
+          });
+          setUsers((prev) => [...prev, created]);
+          showToast("사용자를 추가했어요. 초기 비밀번호가 교내 메일로 안내됩니다.", {
+            type: "success",
+          });
+          return { ok: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: extractErrorMessage(err, "사용자 추가에 실패했습니다."),
+          };
+        }
+      }
+
       const normEmail = u.email.trim().toLowerCase();
       if (users.some((existing) => existing.email.toLowerCase() === normEmail)) {
         return { ok: false, error: "이미 등록된 이메일 주소입니다." };
@@ -2099,19 +2854,48 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const updateUser = useCallback(
-    (id: number, patch: { name: string; dept: string; role: UserRole }) => {
+    async (id: number, patch: { name: string; dept: string; role: UserRole }) => {
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await updateUserApi(id, patch);
+          setUsers((prev) => prev.map((u) => (u.id === id ? updated : u)));
+          if (currentUser?.id === id) setCurrentUser(updated);
+          showToast("사용자 정보를 수정했어요.", { type: "success" });
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "사용자 정보 수정에 실패했습니다."), { type: "error" });
+          return false;
+        }
+      }
+
       setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...patch } : u)));
       if (currentUser?.id === id) {
         setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
       }
       appendAudit("사용자 정보 수정", `${patch.name} (${patch.dept})`);
       showToast("사용자 정보를 수정했어요.", { type: "success" });
+      return true;
     },
     [currentUser, appendAudit, showToast],
   );
 
   const unlockUser = useCallback(
-    (id: number) => {
+    async (id: number) => {
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await unlockUserApi(id);
+          setUsers((prev) =>
+            prev.map((u) =>
+              u.id === id ? (updated ?? { ...u, status: "ACTIVE", failedLoginCount: 0 }) : u,
+            ),
+          );
+          showToast("계정 잠금을 해제했어요.", { type: "success" });
+        } catch (err) {
+          showToast(extractErrorMessage(err, "계정 잠금 해제에 실패했습니다."), { type: "error" });
+        }
+        return;
+      }
+
       const target = users.find((u) => u.id === id);
       setUsers((prev) =>
         prev.map((u) => (u.id === id ? { ...u, status: "ACTIVE", failedLoginCount: 0 } : u)),
@@ -2123,7 +2907,31 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const resetUserPassword = useCallback(
-    (id: number) => {
+    async (id: number) => {
+      if (!USE_MOCK_API) {
+        try {
+          const res = await resetUserPasswordApi(id);
+          setUsers((prev) =>
+            prev.map((u) =>
+              u.id === id
+                ? {
+                    ...u,
+                    failedLoginCount: 0,
+                    mustChangePassword: true,
+                    status: u.status === "LOCKED" ? "ACTIVE" : u.status,
+                  }
+                : u,
+            ),
+          );
+          return res;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "임시 비밀번호 발급에 실패했습니다."), {
+            type: "error",
+          });
+          return null;
+        }
+      }
+
       const target = users.find((u) => u.id === id);
       if (!target) return null;
       const rand = Math.floor(1000 + Math.random() * 9000);
@@ -2148,13 +2956,28 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       appendAudit("임시 비밀번호 발급", target.email);
       return { tempPassword, name: target.name, email: target.email };
     },
-    [users, appendAudit],
+    [users, appendAudit, showToast],
   );
 
   const toggleUserActive = useCallback(
-    (id: number) => {
+    async (id: number) => {
       const target = users.find((u) => u.id === id);
       const nextStatus = target?.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await toggleUserStatusApi(id, nextStatus);
+          setUsers((prev) => prev.map((u) => (u.id === id ? updated : u)));
+          showToast(
+            nextStatus === "INACTIVE" ? "계정을 비활성화했어요." : "계정을 활성화했어요.",
+            { type: nextStatus === "INACTIVE" ? "warning" : "success" },
+          );
+        } catch (err) {
+          showToast(extractErrorMessage(err, "계정 상태 변경에 실패했습니다."), { type: "error" });
+        }
+        return;
+      }
+
       setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, status: nextStatus } : u)));
       appendAudit(
         nextStatus === "INACTIVE" ? "계정 비활성화" : "계정 활성화",
@@ -2169,25 +2992,64 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const addSchedule = useCallback(
-    (name: string, baseDate: string) => {
+    async (name: string, baseDate: string) => {
+      if (!USE_MOCK_API) {
+        try {
+          const created = await createScheduleApi({ name, baseDate });
+          setSchedules((prev) => [...prev, created]);
+          showToast("입시 일정을 등록했어요.", { type: "success" });
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "입시 일정 등록에 실패했습니다."), { type: "error" });
+          return false;
+        }
+      }
+
       setSchedules((prev) => [...prev, { id: Date.now(), name, baseDate }]);
       appendAudit("입시 일정 등록", `${name} (${baseDate})`);
       showToast("입시 일정을 등록했어요.", { type: "success" });
+      return true;
     },
     [appendAudit, showToast],
   );
 
   const updateSchedule = useCallback(
-    (id: number, name: string, baseDate: string) => {
+    async (id: number, name: string, baseDate: string) => {
+      if (!USE_MOCK_API) {
+        try {
+          const updated = await updateScheduleApi(id, { name, baseDate });
+          setSchedules((prev) => prev.map((s) => (s.id === id ? updated : s)));
+          showToast("입시 일정을 수정했어요.", { type: "success" });
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "입시 일정 수정에 실패했습니다."), { type: "error" });
+          return false;
+        }
+      }
+
       setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, name, baseDate } : s)));
       appendAudit("입시 일정 수정", `${name} (${baseDate})`);
       showToast("입시 일정을 수정했어요.", { type: "success" });
+      return true;
     },
     [appendAudit, showToast],
   );
 
   const deleteSchedule = useCallback(
-    (id: number) => {
+    async (id: number) => {
+      if (!USE_MOCK_API) {
+        try {
+          await deleteScheduleApi(id);
+          setSchedules((prev) => prev.filter((s) => s.id !== id));
+          showToast("입시 일정을 삭제했어요.", { type: "success" });
+          return { ok: true };
+        } catch (err) {
+          const msg = extractErrorMessage(err, "입시 일정 삭제에 실패했습니다.");
+          showToast(msg, { type: "warning" });
+          return { ok: false, error: msg };
+        }
+      }
+
       const linkedAll = triggers.filter((t) => t.scheduleId === id);
       if (linkedAll.length > 0) {
         const msg = `이 일정에 연결된 자동 생성 규칙이 ${linkedAll.length}건(활성/비활성 포함) 있어 삭제할 수 없습니다. 먼저 규칙을 수정하거나 삭제해 주세요.`;
@@ -2204,13 +3066,26 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const updatePolicy = useCallback(
-    (next: SystemPolicy) => {
+    async (next: SystemPolicy) => {
+      if (!USE_MOCK_API) {
+        try {
+          const saved = await updatePolicyApi(next);
+          setPolicy(saved);
+          showToast("운영 정책을 저장했어요.", { type: "success" });
+          return true;
+        } catch (err) {
+          showToast(extractErrorMessage(err, "운영 정책 저장에 실패했습니다."), { type: "error" });
+          return false;
+        }
+      }
+
       setPolicy(next);
       appendAudit(
         "운영 정책 저장",
         `상한 $${next.costLimitUsd.toFixed(2)} · 월 $${next.monthlyBudgetUsd.toFixed(2)}`,
       );
       showToast("운영 정책을 저장했어요.", { type: "success" });
+      return true;
     },
     [appendAudit, showToast],
   );
@@ -2218,6 +3093,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   // 역할·소유권 기반 알림 필터링
   const scopedNotifications = useMemo(() => {
     if (!currentUser) return [];
+    if (!USE_MOCK_API) return notifications;
     return notifications.filter((n) => {
       if (n.audienceRoles && !n.audienceRoles.includes(currentUser.role)) return false;
       if (currentUser.role === "REQUESTER" && n.targetUserId && n.targetUserId !== currentUser.id) {
@@ -2230,6 +3106,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppStoreValue>(
     () => ({
       hydrated,
+      isMockMode: USE_MOCK_API,
       currentUser,
       sessionExpired,
       clearSessionExpired,
@@ -2245,9 +3122,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       showToast,
       login,
       quickLoginAsRole,
+      requestPasswordReset,
       changePassword,
       logout,
+      refreshRequest,
       createOrUpdateRequest,
+      uploadDocument,
+      deleteDocument,
+      uploadPhoto,
+      fetchClarifyQuestions,
+      generateProposalsForRequest,
+      saveProposalEdits,
       duplicateRequest,
       deleteRequestsBulk,
       cancelRequest,
@@ -2256,6 +3141,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updateSubtitlesLightweight,
       submitReview,
       requestPartialRegen,
+      resolveVideoDownloadUrl,
       toggleTrigger,
       addTrigger,
       updateTrigger,
@@ -2291,9 +3177,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       showToast,
       login,
       quickLoginAsRole,
+      requestPasswordReset,
       changePassword,
       logout,
+      refreshRequest,
       createOrUpdateRequest,
+      uploadDocument,
+      deleteDocument,
+      uploadPhoto,
+      fetchClarifyQuestions,
+      generateProposalsForRequest,
+      saveProposalEdits,
       duplicateRequest,
       deleteRequestsBulk,
       cancelRequest,
@@ -2302,6 +3196,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updateSubtitlesLightweight,
       submitReview,
       requestPartialRegen,
+      resolveVideoDownloadUrl,
       toggleTrigger,
       addTrigger,
       updateTrigger,

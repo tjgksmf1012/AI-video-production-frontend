@@ -37,8 +37,16 @@ function defaultFutureDateTimeLocal(): string {
 function PublicationsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { currentUser, requests, publications, publishRequest, cancelPublication, showToast } =
-    useAppStore();
+  const {
+    currentUser,
+    isMockMode,
+    requests,
+    publications,
+    publishRequest,
+    cancelPublication,
+    resolveVideoDownloadUrl,
+    showToast,
+  } = useAppStore();
 
   const pendingList = useMemo(
     () => requests.filter((r) => r.status === "PUBLISH_PENDING"),
@@ -49,6 +57,7 @@ function PublicationsPageInner() {
   const [mode, setMode] = useState<"IMMEDIATE" | "SCHEDULED">("IMMEDIATE");
   const [scheduledAt, setScheduledAt] = useState(defaultFutureDateTimeLocal);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [pendingCancelPub, setPendingCancelPub] = useState<PublicationRecord | null>(null);
@@ -148,16 +157,31 @@ function PublicationsPageInner() {
     try {
       const req = requests.find((r) => r.id === requestId);
       const latestVer = req?.versions[req.versions.length - 1];
+      const version = req?.currentVersion ?? 1;
+      let resolvedUrl = latestVer?.videoUrl ?? null;
+      if (!isMockMode && !resolvedUrl) {
+        const linkRes = await resolveVideoDownloadUrl(requestId, version);
+        if (!linkRes.ok) {
+          showToast(linkRes.error, { type: "error" });
+          return;
+        }
+        resolvedUrl = linkRes.downloadUrl;
+      }
       const res = await downloadVideoAsset({
         title: req?.title ?? fallbackTitle,
         dept: req?.dept ?? fallbackDept,
         durationSec: req?.durationSec ?? 20,
-        version: req?.currentVersion ?? 1,
-        videoUrl: latestVer?.videoUrl,
+        version,
+        videoUrl: resolvedUrl,
         thumbColor: req?.thumbColor,
         cues: latestVer?.cues,
+        allowClientFallback: isMockMode,
       });
       showToast(`‘${res.filename}’ (${res.format}) 다운로드를 시작했어요.`, { type: "success" });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "영상 다운로드에 실패했습니다.", {
+        type: "error",
+      });
     } finally {
       setDownloadingKey(null);
     }
@@ -180,16 +204,21 @@ function PublicationsPageInner() {
     showToast("배포 이력 CSV를 다운로드했어요.", { type: "success" });
   };
 
-  const handlePublish = () => {
-    if (!activeTargetId) return;
+  const handlePublish = async () => {
+    if (!activeTargetId || publishing) return;
     setPublishError(null);
-    const res = publishRequest(
-      activeTargetId,
-      mode,
-      mode === "SCHEDULED" ? scheduledAt.replace("T", " ") : null,
-    );
-    if (!res.ok) {
-      setPublishError(res.error ?? "배포를 처리할 수 없습니다.");
+    setPublishing(true);
+    try {
+      const res = await publishRequest(
+        activeTargetId,
+        mode,
+        mode === "SCHEDULED" ? scheduledAt.replace("T", " ") : null,
+      );
+      if (!res.ok) {
+        setPublishError(res.error ?? "배포를 처리할 수 없습니다.");
+      }
+    } finally {
+      setPublishing(false);
     }
   };
 
@@ -380,11 +409,15 @@ function PublicationsPageInner() {
 
           <button
             type="button"
-            disabled={!activeTargetId}
+            disabled={!activeTargetId || publishing}
             onClick={handlePublish}
             className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {mode === "IMMEDIATE" ? "URL 발행 · 즉시 배포" : "예약 배포 등록"}
+            {publishing
+              ? "처리 중…"
+              : mode === "IMMEDIATE"
+                ? "URL 발행 · 즉시 배포"
+                : "예약 배포 등록"}
           </button>
         </div>
       </div>
@@ -658,8 +691,8 @@ function PublicationsPageInner() {
         message={`‘${pendingCancelPub?.requestTitle ?? ""}’의 예약 배포(${pendingCancelPub?.scheduledAt ?? ""})를 취소하고 배포 대기 상태로 되돌립니다.`}
         confirmLabel="예약 취소"
         danger
-        onConfirm={() => {
-          if (pendingCancelPub) cancelPublication(pendingCancelPub.id);
+        onConfirm={async () => {
+          if (pendingCancelPub) await cancelPublication(pendingCancelPub.id);
           setPendingCancelPub(null);
         }}
       />

@@ -22,6 +22,7 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
+import type { ClarifyQuestionDto } from "@/lib/api";
 import { buildSmartProposals, canEditRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import {
@@ -132,13 +133,30 @@ export function RequestStudio({
   initialStep?: 1 | 2 | 3;
 }) {
   const router = useRouter();
-  const { createOrUpdateRequest, currentUser, policy, showToast } = useAppStore();
+  const {
+    isMockMode,
+    createOrUpdateRequest,
+    uploadDocument,
+    deleteDocument,
+    uploadPhoto,
+    fetchClarifyQuestions,
+    generateProposalsForRequest,
+    saveProposalEdits,
+    currentUser,
+    policy,
+    showToast,
+  } = useAppStore();
 
+  const [draftRequestId, setDraftRequestId] = useState<number | undefined>(existing?.id);
   const autoDraftKey = `cnsu_studio_autodraft_${existing?.id ?? "new"}`;
 
   const [step, setStep] = useState<1 | 2 | 3>(existing ? initialStep : 1);
   const [dirty, setDirty] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [loadingClarify, setLoadingClarify] = useState(false);
+  const [generatingProposals, setGeneratingProposals] = useState(false);
   const [autoSavedAt, setAutoSavedAt] = useState<string | null>(null);
   const [restorableDraft, setRestorableDraft] = useState<{
     title: string;
@@ -186,24 +204,34 @@ export function RequestStudio({
   const [fileError, setFileError] = useState<string | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<RequestPhoto | null>(null);
 
-  // Step 2 clarify state
+  // Step 2 clarify state (실서버 모드에서는 /requests/{id}/clarify 응답으로 동적 채움)
+  const [clarifyQuestions, setClarifyQuestions] = useState<ClarifyQuestionDto[]>(() =>
+    isMockMode ? CLARIFY_QUESTIONS.map((q) => ({ ...q, chips: [...q.chips] })) : [],
+  );
+  const [extraExtractedFacts, setExtraExtractedFacts] = useState<string[]>([]);
   const [selectedFacts, setSelectedFacts] = useState<string[]>(
     () => existing?.documents?.flatMap((d) => d.facts.slice(0, 2)) ?? [],
   );
-  const [qaSelected, setQaSelected] = useState<Record<string, string[]>>({
-    q1: ["등록금 0원 (전액장학금)"],
-    q2: ["신뢰감 있는 공식 안내"],
-    q3: ["입학처 홈페이지 확인"],
-  });
-
-  // Step 3 proposals state
-  const [proposals, setProposals] = useState<ProposalVariant[]>(() =>
-    existing?.proposals?.length
-      ? existing.proposals
-      : buildSmartProposals({ title: existing?.title ?? "", dept, purpose: existing?.purpose ?? "" }),
+  const [qaSelected, setQaSelected] = useState<Record<string, string[]>>(
+    (): Record<string, string[]> =>
+      isMockMode
+        ? {
+            q1: ["등록금 0원 (전액장학금)"],
+            q2: ["신뢰감 있는 공식 안내"],
+            q3: ["입학처 홈페이지 확인"],
+          }
+        : {},
   );
+
+  // Step 3 proposals state (실서버 모드에서는 하드코딩 없이 /requests/{id}/proposals 응답 사용)
+  const [proposals, setProposals] = useState<ProposalVariant[]>(() => {
+    if (existing?.proposals?.length) return existing.proposals;
+    return isMockMode
+      ? buildSmartProposals({ title: existing?.title ?? "", dept, purpose: existing?.purpose ?? "" })
+      : [];
+  });
   const [selectedPropId, setSelectedPropId] = useState<string>(
-    existing?.selectedProposalId ?? "prop-a",
+    existing?.selectedProposalId ?? existing?.proposals?.[0]?.id ?? "prop-a",
   );
 
   const docInputRef = useRef<HTMLInputElement>(null);
@@ -336,13 +364,43 @@ export function RequestStudio({
     applyPresetImmediately(idx);
   };
 
-  const handleDocFiles = (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  /** 실서버 모드에서 문서/질문/시안 API 호출 전에 서버 DRAFT ID를 1회 확보 */
+  const ensureServerDraftId = async (): Promise<number | null> => {
+    if (isMockMode) return draftRequestId ?? 0;
+    if (draftRequestId) return draftRequestId;
+    const res = await createOrUpdateRequest({
+      title: title.trim() || "작성 중인 입시 홍보영상",
+      dept,
+      purpose,
+      durationSec,
+      scriptMode,
+      scriptText,
+      ttsVoice,
+      subtitleStyle,
+      showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
+      desiredPublishDate,
+      documents,
+      photos,
+      proposals,
+      selectedProposalId: null,
+      status: "DRAFT",
+    });
+    if (!res.ok) {
+      showToast(res.error, { type: "error" });
+      return null;
+    }
+    setDraftRequestId(res.item.id);
+    return res.item.id;
+  };
+
+  const handleDocFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0 || uploadingDoc) return;
     setFileError(null);
     const allowed = [".pdf", ".docx", ".hwp", ".hwpx", ".txt", ".md"];
-    const next: RequestDocument[] = [];
+    const validFiles: File[] = [];
+
     for (const f of Array.from(files)) {
-      if (documents.length + next.length >= 3) {
+      if (documents.length + validFiles.length >= 3) {
         setFileError("참고 문서는 최대 3개까지 올릴 수 있어요.");
         break;
       }
@@ -355,33 +413,48 @@ export function RequestStudio({
         setFileError("문서는 파일당 15MB 이하만 가능해요.");
         continue;
       }
-      const extracted = [
-        `${f.name.replace(/\.[^.]+$/, "")} 주요 일정 반영`,
-        "전액장학금 · 공립대 등록금 혜택",
-      ];
-      next.push({
-        id: `doc-${Date.now()}-${Math.random()}`,
-        name: f.name,
-        sizeLabel: `${Math.max(0.1, f.size / (1024 * 1024)).toFixed(1)}MB`,
-        facts: extracted,
-      });
+      validFiles.push(f);
     }
-    if (next.length) {
-      setDocuments((prev) => [...prev, ...next]);
-      setSelectedFacts((prev) => Array.from(new Set([...prev, ...next.flatMap((d) => d.facts)])));
-      markDirty();
-      showToast(`참고 문서 ${next.length}건에서 핵심 정보를 추출했어요.`, { type: "success" });
+
+    if (validFiles.length === 0) return;
+
+    setUploadingDoc(true);
+    try {
+      const serverReqId = await ensureServerDraftId();
+      if (serverReqId === null) return;
+
+      const uploaded: RequestDocument[] = [];
+      for (const f of validFiles) {
+        const res = await uploadDocument(serverReqId, f);
+        if (!res.ok) {
+          setFileError(res.error);
+          continue;
+        }
+        uploaded.push(res.doc);
+      }
+
+      if (uploaded.length > 0) {
+        setDocuments((prev) => [...prev, ...uploaded]);
+        setSelectedFacts((prev) =>
+          Array.from(new Set([...prev, ...uploaded.flatMap((d) => d.facts)])),
+        );
+        markDirty();
+        showToast(`참고 문서 ${uploaded.length}건에서 핵심 정보를 추출했어요.`, { type: "success" });
+      }
+    } finally {
+      setUploadingDoc(false);
     }
   };
 
-  /** Base64 대신 URL.createObjectURL 사용 → localStorage 5MB 용량 폭발 원천 차단 */
-  const handlePhotoFiles = (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  /** 시연 모드: URL.createObjectURL / 실서버 모드: POST /uploads/presign → S3 PUT */
+  const handlePhotoFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0 || uploadingPhoto) return;
     setFileError(null);
     const allowed = ["image/jpeg", "image/png", "image/webp"];
-    const added: RequestPhoto[] = [];
+    const validFiles: File[] = [];
+
     for (const f of Array.from(files)) {
-      if (photos.length + added.length >= 6) {
+      if (photos.length + validFiles.length >= 6) {
         setFileError("사진은 최대 6장까지 올릴 수 있어요.");
         break;
       }
@@ -393,20 +466,41 @@ export function RequestStudio({
         setFileError("사진은 장당 10MB 이하만 가능해요.");
         continue;
       }
-      const objectUrl = URL.createObjectURL(f);
-      objectUrlsRef.current.push(objectUrl);
-      added.push({
-        id: `ph-${Date.now()}-${Math.random()}`,
-        name: f.name,
-        color: PHOTO_COLORS[(photos.length + added.length) % PHOTO_COLORS.length],
-        dataUrl: objectUrl,
-        role: "I2V_REF",
-      });
+      validFiles.push(f);
     }
-    if (added.length > 0) {
-      setPhotos((prev) => [...prev, ...added].slice(0, 6));
-      markDirty();
-      showToast(`사진 ${added.length}장을 추가했어요.`, { type: "success" });
+
+    if (validFiles.length === 0) return;
+
+    setUploadingPhoto(true);
+    try {
+      const added: RequestPhoto[] = [];
+      for (const f of validFiles) {
+        const res = await uploadPhoto(f);
+        if (!res.ok) {
+          setFileError(res.error);
+          continue;
+        }
+        if (res.publicUrl.startsWith("blob:")) {
+          objectUrlsRef.current.push(res.publicUrl);
+        }
+        added.push({
+          id: `ph-${Date.now()}-${Math.random()}`,
+          name: f.name,
+          color: PHOTO_COLORS[(photos.length + added.length) % PHOTO_COLORS.length],
+          ...(res.publicUrl.startsWith("blob:")
+            ? { dataUrl: res.publicUrl }
+            : { imageUrl: res.publicUrl }),
+          role: "I2V_REF",
+        });
+      }
+
+      if (added.length > 0) {
+        setPhotos((prev) => [...prev, ...added].slice(0, 6));
+        markDirty();
+        showToast(`사진 ${added.length}장을 추가했어요.`, { type: "success" });
+      }
+    } finally {
+      setUploadingPhoto(false);
     }
   };
 
@@ -467,7 +561,9 @@ export function RequestStudio({
   const estVideoCost = +(durationSec * 0.084).toFixed(2);
   const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
   const activeProposal = proposals.find((p) => p.id === selectedPropId) ?? proposals[0];
-  const allDocFacts = Array.from(new Set(documents.flatMap((d) => d.facts)));
+  const allDocFacts = Array.from(
+    new Set([...documents.flatMap((d) => d.facts), ...extraExtractedFacts]),
+  );
   const lastRejection = existing?.reviews.find((r) => r.decision === "REJECTED");
   const lastRejectReasonLabel = lastRejection?.reasonCode
     ? REJECT_REASONS.find((r) => r.code === lastRejection.reasonCode)?.label
@@ -515,49 +611,100 @@ export function RequestStudio({
     return true;
   };
 
-  const goGenerateProposals = () => {
+  const goGenerateProposals = async () => {
+    if (generatingProposals) return;
     if (!validateStep1()) return;
-    const generated = buildSmartProposals({
-      title: title.trim(),
-      dept,
-      purpose: purpose.trim(),
-      durationSec,
-      scriptMode,
-      scriptText,
-      selectedFacts,
-      qaSelected,
-    });
-    setProposals(generated);
-    setSelectedPropId(generated[0].id);
-    setProposalsGenerated(true);
-    setProposalsStale(false);
-    setStep(3);
-    showToast(`입력 내용을 반영해 3가지 시안을 만들었어요. (${formatKrwApprox(estProposalCost)})`, {
-      type: "success",
-    });
+
+    setGeneratingProposals(true);
+    try {
+      const serverReqId = await ensureServerDraftId();
+      if (serverReqId === null) return;
+
+      const res = await generateProposalsForRequest(serverReqId, {
+        title: title.trim(),
+        dept,
+        purpose: purpose.trim(),
+        durationSec,
+        scriptMode,
+        scriptText,
+        selectedFacts,
+        clarifyAnswers: qaSelected,
+      });
+      if (!res.ok) {
+        showToast(res.error, { type: "error" });
+        return;
+      }
+      if (res.proposals.length === 0) {
+        showToast("생성된 시안이 없습니다. 잠시 후 다시 시도해 주세요.", { type: "warning" });
+        return;
+      }
+      setProposals(res.proposals);
+      setSelectedPropId(res.proposals[0].id);
+      setProposalsGenerated(true);
+      setProposalsStale(false);
+      setStep(3);
+      const costText = formatKrwApprox(res.generationCostUsd ?? estProposalCost);
+      showToast(`입력 내용을 반영해 ${res.proposals.length}가지 시안을 만들었어요. (${costText})`, {
+        type: "success",
+      });
+    } finally {
+      setGeneratingProposals(false);
+    }
   };
 
-  const goToStep = (target: 1 | 2 | 3) => {
+  const goToStep = async (target: 1 | 2 | 3) => {
     if (target === 1) {
       setStep(1);
       return;
     }
     if (!validateStep1()) return;
-    if (target === 3 && (!proposalsGenerated || proposalsStale)) {
-      goGenerateProposals();
+
+    if (target === 2) {
+      if (!isMockMode) {
+        if (loadingClarify) return;
+        setLoadingClarify(true);
+        try {
+          const serverReqId = await ensureServerDraftId();
+          if (serverReqId === null) return;
+          const res = await fetchClarifyQuestions(serverReqId, {
+            title: title.trim(),
+            dept,
+            purpose: purpose.trim(),
+            durationSec,
+            documentIds: documents.map((d) => d.id),
+          });
+          if (!res.ok) {
+            showToast(res.error, { type: "error" });
+            return;
+          }
+          setClarifyQuestions(res.data.questions);
+          if (res.data.extractedFacts?.length) {
+            setExtraExtractedFacts(res.data.extractedFacts);
+            setSelectedFacts((prev) => Array.from(new Set([...prev, ...res.data.extractedFacts!])));
+          }
+        } finally {
+          setLoadingClarify(false);
+        }
+      }
+      setStep(2);
+      return;
+    }
+
+    if (target === 3 && (!proposalsGenerated || proposalsStale || proposals.length === 0)) {
+      await goGenerateProposals();
       return;
     }
     setStep(target);
   };
 
-  const handleSaveDraft = (redirectTo = "/requests") => {
+  const handleSaveDraft = async (redirectTo = "/requests") => {
     if (!title.trim()) {
       setValidationError("임시저장하려면 영상 제목을 입력해 주세요.");
       setStep(1);
       return;
     }
-    const res = createOrUpdateRequest({
-      id: existing?.id,
+    const res = await createOrUpdateRequest({
+      id: draftRequestId,
       title: title.trim(),
       dept,
       purpose,
@@ -578,15 +725,20 @@ export function RequestStudio({
       showToast(res.error, { type: "error" });
       return;
     }
+    setDraftRequestId(res.item.id);
     clearAutoDraft();
     setDirty(false);
     showToast(step === 3 ? "시안 선택 상태로 저장했어요." : "임시저장했어요.", { type: "success" });
     router.push(redirectTo);
   };
 
-  const handleFinalSubmit = () => {
+  const handleFinalSubmit = async () => {
     if (submitting) return;
     if (!validateStep1()) return;
+    if (!activeProposal) {
+      setValidationError("먼저 3단계 시안을 생성하고 선택해 주세요.");
+      return;
+    }
     if (activeProposalOverLimit) {
       setValidationError(
         `3단계 장면 대본 합계(${activeProposalTotalChars}자)가 ${durationSec}초 영상 최대 ${limits.hardMax}자를 초과했습니다. 장면 대본을 조금 줄여주세요.`,
@@ -595,33 +747,49 @@ export function RequestStudio({
     }
 
     setSubmitting(true);
-    const res = createOrUpdateRequest({
-      id: existing?.id,
-      title: title.trim(),
-      dept,
-      purpose,
-      durationSec,
-      scriptMode,
-      scriptText,
-      ttsVoice,
-      subtitleStyle,
-      showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
-      desiredPublishDate,
-      documents,
-      photos,
-      proposals,
-      selectedProposalId: selectedPropId,
-      status: "GENERATING",
-    });
-    if (!res.ok) {
+    try {
+      if (!isMockMode && draftRequestId) {
+        await saveProposalEdits(
+          draftRequestId,
+          activeProposal.id,
+          activeProposal.scenes.map((sc) => ({
+            sceneNo: sc.sceneNo,
+            narrationKo: sc.narrationKo,
+            photoId: sc.photoId,
+          })),
+        );
+      }
+
+      const res = await createOrUpdateRequest({
+        id: draftRequestId,
+        title: title.trim(),
+        dept,
+        purpose,
+        durationSec,
+        scriptMode,
+        scriptText,
+        ttsVoice,
+        subtitleStyle,
+        showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
+        desiredPublishDate,
+        documents,
+        photos,
+        proposals,
+        selectedProposalId: activeProposal.id,
+        status: "GENERATING",
+      });
+      if (!res.ok) {
+        showToast(res.error, { type: "error" });
+        return;
+      }
+      setDraftRequestId(res.item.id);
+      clearAutoDraft();
+      setDirty(false);
+      showToast("영상 제작을 시작했어요.", { type: "success" });
+      router.push(`/requests/${res.item.id}/progress`);
+    } finally {
       setSubmitting(false);
-      showToast(res.error, { type: "error" });
-      return;
     }
-    clearAutoDraft();
-    setDirty(false);
-    showToast("영상 제작을 시작했어요.", { type: "success" });
-    router.push(`/requests/${res.item.id}/progress`);
   };
 
   const handleLeave = () => {
@@ -1054,7 +1222,11 @@ export function RequestStudio({
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
+                            if (!isMockMode && draftRequestId) {
+                              const ok = await deleteDocument(draftRequestId, d.id);
+                              if (!ok) return;
+                            }
                             setDocuments((prev) => prev.filter((item) => item.id !== d.id));
                             markDirty();
                           }}
@@ -1068,14 +1240,19 @@ export function RequestStudio({
                     {documents.length < 3 && (
                       <button
                         type="button"
+                        disabled={uploadingDoc}
                         onClick={() => docInputRef.current?.click()}
-                        className={`w-full cursor-pointer rounded-lg border border-dashed py-5 text-[13px] font-medium transition ${
+                        className={`w-full cursor-pointer rounded-lg border border-dashed py-5 text-[13px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                           docDragging
                             ? "border-[#0F3D75] bg-white text-[#0F3D75]"
                             : "hairline-strong text-[#4B5563] hover:bg-[#F8F8F5]"
                         }`}
                       >
-                        {docDragging ? "여기에 문서를 놓으세요" : "+ 문서 올리기 또는 끌어다 놓기"}
+                        {uploadingDoc
+                          ? "문서 업로드 및 핵심 정보 추출 중…"
+                          : docDragging
+                            ? "여기에 문서를 놓으세요"
+                            : "+ 문서 올리기 또는 끌어다 놓기"}
                       </button>
                     )}
                   </div>
@@ -1207,16 +1384,19 @@ export function RequestStudio({
                     {photos.length < 6 && (
                       <button
                         type="button"
+                        disabled={uploadingPhoto}
                         onClick={() => photoInputRef.current?.click()}
                         aria-label="사진 파일 올리기 또는 끌어다 놓기"
-                        className={`flex aspect-video cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed text-xs font-medium transition ${
+                        className={`flex aspect-video cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                           photoDragging
                             ? "border-[#0F3D75] bg-white text-[#0F3D75]"
                             : "hairline-strong text-[#4B5563] hover:bg-[#F8F8F5]"
                         }`}
                       >
                         <span className="text-base leading-none">+</span>
-                        <span>{photoDragging ? "여기에 놓기" : "올리기"}</span>
+                        <span>
+                          {uploadingPhoto ? "업로드 중…" : photoDragging ? "여기에 놓기" : "올리기"}
+                        </span>
                       </button>
                     )}
                   </div>
@@ -1233,17 +1413,19 @@ export function RequestStudio({
               <div className="flex flex-wrap items-center justify-between gap-3 border-t hairline pt-5 text-sm">
                 <button
                   type="button"
+                  disabled={loadingClarify || generatingProposals}
                   onClick={() => goToStep(2)}
-                  className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#ECEBE5]"
+                  className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#ECEBE5] disabled:cursor-wait disabled:opacity-60"
                 >
-                  AI 질문으로 구체화 (선택)
+                  {loadingClarify ? "AI 질문 생성 중…" : "AI 질문으로 구체화 (선택)"}
                 </button>
                 <button
                   type="button"
+                  disabled={generatingProposals || loadingClarify}
                   onClick={goGenerateProposals}
-                  className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98]"
+                  className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] disabled:cursor-wait disabled:opacity-60"
                 >
-                  3가지 시안 만들기 →
+                  {generatingProposals ? "3가지 시안 생성 중…" : "3가지 시안 만들기 →"}
                 </button>
               </div>
             </div>
@@ -1529,62 +1711,68 @@ export function RequestStudio({
             )}
 
             <div className="space-y-4">
-              {CLARIFY_QUESTIONS.map((q) => {
-                const picked = qaSelected[q.id] ?? [];
-                return (
-                  <div key={q.id} className="surface-panel space-y-3 p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-[15px] font-bold text-[#111827]">{q.question}</div>
-                      <span className="rounded-md bg-[#F8F8F5] px-2 py-0.5 text-xs font-medium text-[#6B7280]">
-                        {q.hint}
-                      </span>
+              {clarifyQuestions.length === 0 ? (
+                <div className="surface-panel p-8 text-center text-sm text-[#4B5563]">
+                  추가로 필요한 보충 질문이 없습니다. 바로 3가지 시안을 만들어 보세요.
+                </div>
+              ) : (
+                clarifyQuestions.map((q) => {
+                  const picked = qaSelected[q.id] ?? [];
+                  return (
+                    <div key={q.id} className="surface-panel space-y-3 p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[15px] font-bold text-[#111827]">{q.question}</div>
+                        <span className="rounded-md bg-[#F8F8F5] px-2 py-0.5 text-xs font-medium text-[#6B7280]">
+                          {q.hint}
+                        </span>
+                      </div>
+                      <div
+                        role={q.mode === "single" ? "radiogroup" : "group"}
+                        aria-label={q.question}
+                        className="flex flex-wrap gap-2 text-[13px]"
+                      >
+                        {q.chips.map((chip) => {
+                          const on = picked.includes(chip);
+                          return (
+                            <button
+                              key={chip}
+                              type="button"
+                              role={q.mode === "single" ? "radio" : undefined}
+                              aria-checked={q.mode === "single" ? on : undefined}
+                              aria-pressed={q.mode === "multi" ? on : undefined}
+                              onClick={() => {
+                                setQaSelected((prev) => {
+                                  if (q.mode === "single") {
+                                    return { ...prev, [q.id]: [chip] };
+                                  }
+                                  if (on) {
+                                    return { ...prev, [q.id]: picked.filter((x) => x !== chip) };
+                                  }
+                                  if (picked.length >= q.maxSelect) {
+                                    showToast(`최대 ${q.maxSelect}개까지 선택할 수 있어요.`, {
+                                      type: "warning",
+                                    });
+                                    return prev;
+                                  }
+                                  return { ...prev, [q.id]: [...picked, chip] };
+                                });
+                                markDirty();
+                              }}
+                              className={`cursor-pointer rounded-lg border px-3.5 py-2 font-semibold transition ${
+                                on
+                                  ? "border-[#0F3D75] bg-[#0F3D75] text-white"
+                                  : "hairline-strong bg-white text-[#111827] hover:bg-[#ECEBE5]"
+                              }`}
+                            >
+                              {chip}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div
-                      role={q.mode === "single" ? "radiogroup" : "group"}
-                      aria-label={q.question}
-                      className="flex flex-wrap gap-2 text-[13px]"
-                    >
-                      {q.chips.map((chip) => {
-                        const on = picked.includes(chip);
-                        return (
-                          <button
-                            key={chip}
-                            type="button"
-                            role={q.mode === "single" ? "radio" : undefined}
-                            aria-checked={q.mode === "single" ? on : undefined}
-                            aria-pressed={q.mode === "multi" ? on : undefined}
-                            onClick={() => {
-                              setQaSelected((prev) => {
-                                if (q.mode === "single") {
-                                  return { ...prev, [q.id]: [chip] };
-                                }
-                                if (on) {
-                                  return { ...prev, [q.id]: picked.filter((x) => x !== chip) };
-                                }
-                                if (picked.length >= q.maxSelect) {
-                                  showToast(`최대 ${q.maxSelect}개까지 선택할 수 있어요.`, {
-                                    type: "warning",
-                                  });
-                                  return prev;
-                                }
-                                return { ...prev, [q.id]: [...picked, chip] };
-                              });
-                              markDirty();
-                            }}
-                            className={`cursor-pointer rounded-lg border px-3.5 py-2 font-semibold transition ${
-                              on
-                                ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                                : "hairline-strong bg-white text-[#111827] hover:bg-[#ECEBE5]"
-                            }`}
-                          >
-                            {chip}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
 
             <div className="flex justify-between pt-2 text-sm">
@@ -1597,10 +1785,11 @@ export function RequestStudio({
               </button>
               <button
                 type="button"
+                disabled={generatingProposals}
                 onClick={goGenerateProposals}
-                className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C]"
+                className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-wait disabled:opacity-60"
               >
-                3가지 시안 만들기 →
+                {generatingProposals ? "3가지 시안 생성 중…" : "3가지 시안 만들기 →"}
               </button>
             </div>
           </div>

@@ -1,0 +1,219 @@
+import type {
+  ContentRequestItem,
+  ProposalScene,
+  ProposalVariant,
+  RejectReasonCode,
+  RequestDocument,
+  RequestPhoto,
+  RequestStatus,
+  ScriptMode,
+  StepState,
+  SubtitleStyleCode,
+  UserRole,
+  UserSummary,
+  VideoDurationSec,
+} from "@/types/domain";
+
+/**
+ * Spring Data Page<T>, 커스텀 { items: T[] }, 순수 배열 T[] 응답을 모두 호환하는 목록 타입
+ */
+export interface SpringPageResponse<T> {
+  content: T[];
+  totalElements?: number;
+  totalPages?: number;
+  number?: number;
+  size?: number;
+}
+
+export interface ItemsResponse<T> {
+  items: T[];
+  total?: number;
+}
+
+export type ListApiResponse<T> = T[] | SpringPageResponse<T> | ItemsResponse<T>;
+
+export function unwrapListResponse<T>(res: ListApiResponse<T> | null | undefined): T[] {
+  if (!res) return [];
+  if (Array.isArray(res)) return res;
+  if ("content" in res && Array.isArray(res.content)) return res.content;
+  if ("items" in res && Array.isArray(res.items)) return res.items;
+  return [];
+}
+
+// ---------- Auth ----------
+export interface LoginPayload {
+  email: string;
+  password: string;
+  remember?: boolean;
+}
+
+export interface LoginResponse {
+  user: UserSummary;
+  accessToken?: string;
+}
+
+export interface ChangePasswordPayload {
+  currentPassword: string;
+  newPassword: string;
+}
+
+// ---------- Dashboard ----------
+export interface DashboardSummaryResponse {
+  generating: number;
+  reviewPending: number;
+  publishPending: number;
+  published: number;
+  failed: number;
+  monthlySpentUsd: number;
+  monthlyBudgetUsd: number;
+  recentRequests?: ContentRequestItem[];
+}
+
+// ---------- Requests & 3-Step Smart Studio ----------
+export interface RequestListQuery {
+  q?: string;
+  dept?: string;
+  status?: RequestStatus | "ALL";
+  sort?: "latest" | "date" | "cost";
+  page?: number;
+  size?: number;
+}
+
+export interface RequestUpsertPayload {
+  title: string;
+  dept: string;
+  purpose: string;
+  durationSec: VideoDurationSec;
+  scriptMode: ScriptMode;
+  scriptText: string;
+  ttsVoice: string;
+  subtitleStyle: SubtitleStyleCode;
+  showAiWatermark: boolean;
+  desiredPublishDate: string;
+  documents: RequestDocument[];
+  photos: RequestPhoto[];
+  proposals: ProposalVariant[];
+  selectedProposalId: string | null;
+  status: RequestStatus;
+}
+
+export interface PresignPhotoPayload {
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
+export interface PresignPhotoResponse {
+  uploadUrl: string;
+  publicUrl: string;
+  fileKey?: string;
+  headers?: Record<string, string>;
+}
+
+export interface ClarifyQuestionDto {
+  id: string;
+  question: string;
+  mode: "single" | "multi";
+  maxSelect: number;
+  hint: string;
+  chips: string[];
+}
+
+export interface ClarifyRequestPayload {
+  title: string;
+  dept: string;
+  purpose: string;
+  durationSec: VideoDurationSec;
+  documentIds: string[];
+}
+
+export interface ClarifyResponse {
+  extractedSummary?: string;
+  extractedFacts?: string[];
+  questions: ClarifyQuestionDto[];
+}
+
+export interface GenerateProposalsPayload {
+  title: string;
+  dept: string;
+  purpose: string;
+  durationSec: VideoDurationSec;
+  scriptMode: ScriptMode;
+  scriptText: string;
+  selectedFacts: string[];
+  clarifyAnswers: Record<string, string[]>;
+}
+
+export interface GenerateProposalsResponse {
+  status: RequestStatus;
+  proposals: ProposalVariant[];
+  generationCostUsd?: number;
+}
+
+export interface UpdateProposalPayload {
+  scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "photoId">[];
+}
+
+export interface RequestProgressResponse {
+  id: number;
+  status: RequestStatus;
+  totalCostUsd: number;
+  currentVersion?: number;
+  updatedAt?: string;
+  steps: StepState[];
+}
+
+export interface SubmitReviewPayload {
+  decision: "APPROVED" | "REJECTED";
+  reasonCode?: RejectReasonCode;
+  comment?: string;
+}
+
+export interface PartialRegenPayload {
+  target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE";
+  comment?: string;
+}
+
+export interface DownloadUrlResponse {
+  downloadUrl: string;
+  filename?: string;
+}
+
+// ---------- Publications ----------
+export interface PublicationListQuery {
+  q?: string;
+  page?: number;
+  size?: number;
+}
+
+export interface CreatePublicationPayload {
+  requestId: number;
+  mode: "IMMEDIATE" | "SCHEDULED";
+  scheduledAt: string | null;
+}
+
+// ---------- Admin ----------
+export interface CreateUserPayload {
+  name: string;
+  dept: string;
+  email: string;
+  role: UserRole;
+}
+
+export interface UpdateUserPayload {
+  name: string;
+  dept: string;
+  role: UserRole;
+}
+
+export interface TempPasswordResponse {
+  tempPassword: string;
+  name: string;
+  email: string;
+}
+
+export interface AuditListQuery {
+  q?: string;
+  page?: number;
+  size?: number;
+}

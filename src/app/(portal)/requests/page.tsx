@@ -178,8 +178,8 @@ function RequestsPageInner() {
     updateParams({ status: null, dept: null, q: null, page: "1" });
   };
 
-  const handleDuplicate = (id: number) => {
-    const cloned = duplicateRequest(id);
+  const handleDuplicate = async (id: number) => {
+    const cloned = await duplicateRequest(id);
     if (cloned) {
       router.push(`/requests/${cloned.id}/edit`);
     }
@@ -240,7 +240,7 @@ function RequestsPageInner() {
     setTriggerModalOpen(true);
   };
 
-  const handleSaveTrigger = (e: FormEvent) => {
+  const handleSaveTrigger = async (e: FormEvent) => {
     e.preventDefault();
     if (!trigName.trim()) {
       setTrigError("규칙명을 입력해 주세요.");
@@ -260,12 +260,12 @@ function RequestsPageInner() {
         ? (triggers.find((x) => x.id === editingTriggerId)?.active ?? true)
         : true,
     };
-    if (editingTriggerId) {
-      updateTrigger(editingTriggerId, payload);
-    } else {
-      addTrigger(payload);
+    const ok = editingTriggerId
+      ? await updateTrigger(editingTriggerId, payload)
+      : await addTrigger(payload);
+    if (ok) {
+      setTriggerModalOpen(false);
     }
-    setTriggerModalOpen(false);
   };
 
   const selectedSchedule = schedules.find((s) => s.id === trigScheduleId);
@@ -1062,8 +1062,8 @@ function RequestsPageInner() {
         }
         confirmLabel="삭제"
         danger
-        onConfirm={() => {
-          deleteRequestsBulk(Array.from(selectedIds));
+        onConfirm={async () => {
+          await deleteRequestsBulk(Array.from(selectedIds));
           setSelectedIdsForScope(new Set());
           setBulkDeleteConfirm(false);
         }}
@@ -1077,8 +1077,8 @@ function RequestsPageInner() {
         message={`‘${pendingDeleteTrigger?.name ?? ""}’ 규칙을 삭제하면 예정일에 홍보영상이 자동 생성되지 않습니다.`}
         confirmLabel="규칙 삭제"
         danger
-        onConfirm={() => {
-          if (pendingDeleteTrigger) deleteTrigger(pendingDeleteTrigger.id);
+        onConfirm={async () => {
+          if (pendingDeleteTrigger) await deleteTrigger(pendingDeleteTrigger.id);
           setPendingDeleteTrigger(null);
         }}
       />

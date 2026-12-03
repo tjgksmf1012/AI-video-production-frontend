@@ -28,10 +28,13 @@ export async function downloadVideoAsset(opts: {
   videoUrl?: string | null;
   thumbColor?: string;
   cues?: SubtitleCue[];
+  /** false(실서버 모드)일 때 서버 MP4 다운로드 실패 시 가짜 캔버스 폴백을 금지하고 예외 반환 */
+  allowClientFallback?: boolean;
 }): Promise<{ filename: string; format: string }> {
   const baseName = sanitizeFilename(
     `${opts.title}${opts.version ? `_v${opts.version}` : ""}`,
   );
+  const allowFallback = opts.allowClientFallback ?? true;
 
   // 1) 실제 서버 영상 URL이 있는 경우
   if (opts.videoUrl && /^https?:\/\/|^\//.test(opts.videoUrl)) {
@@ -44,8 +47,12 @@ export async function downloadVideoAsset(opts: {
         return { filename, format: "MP4" };
       }
     } catch {
-      // fallback to local preview export below
+      // fallback handled below
     }
+  }
+
+  if (!allowFallback) {
+    throw new Error("서버에서 생성된 최종 MP4 파일을 내려받을 수 없습니다. 잠시 후 다시 시도해 주세요.");
   }
 
   // 2) 브라우저 캔버스 기반 실제 재생 가능한 16:9 프리뷰 비디오 생성
