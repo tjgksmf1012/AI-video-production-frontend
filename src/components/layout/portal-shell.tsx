@@ -15,7 +15,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import { CommandPalette } from "@/components/layout/command-palette";
+import { CommandPalette, getSmartRequestRoute } from "@/components/layout/command-palette";
 import { CnsuLogo } from "@/components/ui/cnsu-logo";
 import { Modal } from "@/components/ui/modal";
 import { ScrollToTopButton } from "@/components/ui/scroll-to-top";
@@ -54,6 +54,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     changePassword,
     login,
     logout,
+    showToast,
   } = useAppStore();
 
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -113,6 +114,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const jobsRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
+  const manualLogoutRef = useRef(false);
 
   const isFocusStudio =
     pathname === "/requests/new" || /^\/requests\/[^/]+\/edit$/.test(pathname);
@@ -124,9 +126,24 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (hydrated && !currentUser) {
-      router.replace("/login");
+      if (manualLogoutRef.current) {
+        manualLogoutRef.current = false;
+        router.replace("/login");
+        return;
+      }
+      const currentFull =
+        typeof window !== "undefined"
+          ? `${window.location.pathname}${window.location.search}`
+          : pathname;
+      const isSafeNext =
+        Boolean(currentFull) &&
+        currentFull !== "/" &&
+        currentFull.startsWith("/") &&
+        !currentFull.startsWith("//") &&
+        !currentFull.startsWith("/login");
+      router.replace(isSafeNext ? `/login?next=${encodeURIComponent(currentFull)}` : "/login");
     }
-  }, [hydrated, currentUser, router]);
+  }, [hydrated, currentUser, pathname, router]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -491,6 +508,20 @@ export function PortalShell({ children }: { children: ReactNode }) {
                             onClick={() => {
                               markNotificationRead(n.id);
                               setNotifOpen(false);
+                              const reqMatch = /^\/requests\/(\d+)(\/|$)/.exec(n.targetUrl);
+                              if (reqMatch) {
+                                const targetId = Number(reqMatch[1]);
+                                const targetReq = requests.find((r) => r.id === targetId);
+                                if (!targetReq) {
+                                  showToast("삭제되었거나 찾을 수 없는 요청입니다.", {
+                                    type: "warning",
+                                  });
+                                  router.push("/requests");
+                                  return;
+                                }
+                                router.push(getSmartRequestRoute(targetReq, currentUser.role));
+                                return;
+                              }
                               router.push(n.targetUrl);
                             }}
                             className={cn(
@@ -622,6 +653,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                         type="button"
                         role="menuitem"
                         onClick={async () => {
+                          manualLogoutRef.current = true;
                           setUserMenuOpen(false);
                           setNotifOpen(false);
                           await logout();
@@ -856,7 +888,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
             />
           </div>
           {reloginError && (
-            <div className="rounded-lg bg-red-50 px-3.5 py-2 text-[13px] text-[#C81E1E]">
+            <div
+              role="alert"
+              className="rounded-lg bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]"
+            >
               {reloginError}
             </div>
           )}
@@ -864,6 +899,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={async () => {
+                manualLogoutRef.current = true;
                 await logout();
                 router.push("/login");
               }}

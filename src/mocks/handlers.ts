@@ -9,7 +9,7 @@ export const handlers = [
       tts_voices: [
         { code: "ko_female_bright", name: "서연 (여성 · 밝은 홍보 톤)", gender: "FEMALE", tone: "bright", sample_url: "/samples/tts/ko_female_bright.wav" },
         { code: "ko_male_trust", name: "민준 (남성 · 차분한 신뢰 톤)", gender: "MALE", tone: "calm", sample_url: "/samples/tts/ko_male_trust.wav" },
-        { code: "ko_female_calm", name: "지혜 (여성 · 차분한 안내 톤)", gender: "FEMALE", tone: "calm", sample_url: "/samples/tts/ko_female_calm.wav" },
+        { code: "ko_female_anchor", name: "지우 (여성 · 아나운서 톤)", gender: "FEMALE", tone: "anchor", sample_url: "/samples/tts/ko_female_anchor.wav" },
       ],
       subtitle_styles: [
         { code: "clean_white", name: "기본 화이트 + 그림자", accent: "#FFFFFF" },

@@ -255,7 +255,8 @@ function RequestsPageInner() {
       return;
     }
     if (isTrigOffsetInvalid) {
-      setTrigError("D-일수는 0~90 사이의 정수만 입력할 수 있습니다.");
+      setTrigError(null);
+      document.getElementById("trig-offset")?.focus();
       return;
     }
     const payload = {
@@ -1085,7 +1086,10 @@ function RequestsPageInner() {
           </div>
 
           {trigError && (
-            <div className="rounded-lg bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]">
+            <div
+              role="alert"
+              className="rounded-lg bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]"
+            >
               {trigError}
             </div>
           )}

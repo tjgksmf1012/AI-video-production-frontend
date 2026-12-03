@@ -40,6 +40,14 @@ const SAMPLE_PREVIEW_CUTS = [
   },
 ] as const;
 
+function getSafeNextPath(): string {
+  if (typeof window === "undefined") return "/";
+  const raw = new URLSearchParams(window.location.search).get("next");
+  if (!raw) return "/";
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/login")) return "/";
+  return raw;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const { hydrated, currentUser, login, quickLoginAsRole, requestPasswordReset } = useAppStore();
@@ -69,7 +77,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (hydrated && currentUser) {
-      router.replace("/");
+      router.replace(getSafeNextPath());
     }
   }, [hydrated, currentUser, router]);
 
@@ -122,7 +130,7 @@ export default function LoginPage() {
         setError(res.error ?? "교내 이메일 또는 비밀번호를 다시 확인해 주세요.");
         return;
       }
-      router.push("/");
+      router.push(getSafeNextPath());
     } finally {
       setSubmitting(false);
     }
@@ -130,7 +138,7 @@ export default function LoginPage() {
 
   const handleQuick = (role: UserRole) => {
     quickLoginAsRole(role);
-    router.push("/");
+    router.push(getSafeNextPath());
   };
 
   const handleReset = async (e: FormEvent) => {

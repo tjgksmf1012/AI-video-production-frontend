@@ -376,6 +376,16 @@ function AdminSettingsInner() {
     setUserModalOpen(true);
   };
 
+  const activeAdminCount = users.filter((u) => u.role === "ADMIN" && u.status === "ACTIVE").length;
+  const isEditingSelf = Boolean(editingUser && editingUser.id === currentUser.id);
+  const isEditingLastAdmin = Boolean(
+    editingUser &&
+      editingUser.role === "ADMIN" &&
+      editingUser.status === "ACTIVE" &&
+      activeAdminCount <= 1,
+  );
+  const isRoleLocked = isEditingSelf || isEditingLastAdmin;
+
   const handleSaveUser = async (e: FormEvent) => {
     e.preventDefault();
     setUserError(null);
@@ -384,7 +394,19 @@ function AdminSettingsInner() {
       return;
     }
     if (editingUser) {
-      const ok = await updateUser(editingUser.id, { name: uName.trim(), dept: uDept, role: uRole });
+      if (isEditingSelf && uRole !== editingUser.role) {
+        setUserError("본인 계정의 역할은 변경할 수 없습니다.");
+        return;
+      }
+      if (isEditingLastAdmin && uRole !== "ADMIN") {
+        setUserError("최소 1명의 활성 관리자가 필요합니다.");
+        return;
+      }
+      const ok = await updateUser(editingUser.id, {
+        name: uName.trim(),
+        dept: uDept,
+        role: isRoleLocked ? editingUser.role : uRole,
+      });
       if (ok) setUserModalOpen(false);
       return;
     }
@@ -662,24 +684,26 @@ function AdminSettingsInner() {
                           <span className="hidden lg:inline">비밀번호 초기화</span>
                           <span className="lg:hidden">초기화</span>
                         </button>
-                        {u.id !== currentUser.id && u.status !== "LOCKED" && (
-                          <button
-                            type="button"
-                            onClick={() => setPendingToggleUser(u)}
-                            className={`inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 font-medium transition ${
-                              u.status === "ACTIVE"
-                                ? "border-red-200 bg-white text-[#C81E1E] hover:bg-red-50"
-                                : "border-[#157347]/30 bg-white text-[#157347] hover:bg-emerald-50"
-                            }`}
-                          >
-                            <span className="hidden lg:inline">
-                              {u.status === "ACTIVE" ? "계정 비활성화" : "계정 활성화"}
-                            </span>
-                            <span className="lg:hidden">
-                              {u.status === "ACTIVE" ? "비활성화" : "활성화"}
-                            </span>
-                          </button>
-                        )}
+                        {u.id !== currentUser.id &&
+                          u.status !== "LOCKED" &&
+                          !(u.role === "ADMIN" && u.status === "ACTIVE" && activeAdminCount <= 1) && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingToggleUser(u)}
+                              className={`inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 font-medium transition ${
+                                u.status === "ACTIVE"
+                                  ? "border-red-200 bg-white text-[#C81E1E] hover:bg-red-50"
+                                  : "border-[#157347]/30 bg-white text-[#157347] hover:bg-emerald-50"
+                              }`}
+                            >
+                              <span className="hidden lg:inline">
+                                {u.status === "ACTIVE" ? "계정 비활성화" : "계정 활성화"}
+                              </span>
+                              <span className="lg:hidden">
+                                {u.status === "ACTIVE" ? "비활성화" : "활성화"}
+                              </span>
+                            </button>
+                          )}
                       </div>
                     </td>
                   </tr>
@@ -1049,13 +1073,24 @@ function AdminSettingsInner() {
             <Select
               id="u-role"
               wrapperClassName="w-full"
+              disabled={isRoleLocked}
               value={uRole}
-              onChange={(e) => setURole(e.target.value as UserRole)}
+              onChange={(e) => {
+                setURole(e.target.value as UserRole);
+                setUserError(null);
+              }}
             >
               <option value="REQUESTER">요청자</option>
               <option value="REVIEWER">검수자</option>
               <option value="ADMIN">관리자</option>
             </Select>
+            {isRoleLocked && (
+              <p className="mt-1 text-xs text-[#64748B]">
+                {isEditingSelf
+                  ? "본인 계정의 역할은 보안상 직접 변경할 수 없습니다."
+                  : "포털에 활성 관리자가 최소 1명 이상 필요해 역할을 변경할 수 없습니다."}
+              </p>
+            )}
           </div>
           {userError && (
             <div

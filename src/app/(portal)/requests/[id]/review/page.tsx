@@ -18,7 +18,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StatusBadge } from "@/components/requests/status-badge";
@@ -113,6 +113,7 @@ export default function RequestReviewPage() {
 
 function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const router = useRouter();
+  const pathname = usePathname();
   const {
     currentUser,
     isMockMode,
@@ -128,19 +129,22 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   } = useAppStore();
 
   const latestVersionObj = req.versions[req.versions.length - 1];
-  const [selectedVersion, setSelectedVersion] = useState<number>(
-    latestVersionObj?.version ?? req.currentVersion,
-  );
+  const latestVersionNum = latestVersionObj?.version ?? req.currentVersion;
+  const latestCues = useMemo(() => latestVersionObj?.cues ?? [], [latestVersionObj]);
+  const [selectedVersion, setSelectedVersion] = useState<number>(latestVersionNum);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<0.75 | 1 | 1.25 | 1.5>(1);
   const [currentSec, setCurrentSec] = useState(0);
-  const [editedCues, setEditedCues] = useState<SubtitleCue[]>(
-    latestVersionObj?.cues ?? [],
-  );
-  const [cuesDirty, setCuesDirty] = useState(false);
+  const [editedCues, setEditedCues] = useState<SubtitleCue[]>(latestCues);
   const [infoOpen, setInfoOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
+
+  // 원본 자막과 실제 텍스트 비교로 파생 (원래대로 되돌리면 자동으로 dirty 해제)
+  const cuesDirty = useMemo(() => {
+    if (editedCues.length !== latestCues.length) return true;
+    return editedCues.some((c, i) => c.text.trim() !== (latestCues[i]?.text ?? "").trim());
+  }, [editedCues, latestCues]);
 
   const [comment, setComment] = useState("");
   const [reasonCode, setReasonCode] = useState<RejectReasonCode | "">("");
@@ -289,6 +293,36 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [totalSec, togglePlay]);
+
+  // 미저장 자막 보호: 브라우저 닫기/새로고침 + 전역 GNB 링크 클릭 가로채기
+  useEffect(() => {
+    if (!cuesDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const onDocClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
+      const rawHref = anchor.getAttribute("href");
+      if (!rawHref || !rawHref.startsWith("/") || rawHref.startsWith("//") || rawHref === pathname) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setPendingAction({ type: "navigate", href: rawHref });
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onDocClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onDocClick, true);
+    };
+  }, [cuesDirty, pathname]);
 
   const canReview =
     (currentUser?.role === "REVIEWER" || currentUser?.role === "ADMIN") &&
@@ -648,7 +682,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         className={
                           aspectCode === "9:16"
                             ? "max-w-[88%] break-keep rounded-md bg-black/70 px-2 py-0.5 text-right text-[10px] font-medium leading-tight text-white ring-1 ring-white/25 backdrop-blur-xs"
-                            : "max-w-[65%] truncate whitespace-nowrap rounded-md bg-black/70 px-2 py-0.5 font-medium text-white ring-1 ring-white/25 backdrop-blur-xs sm:max-w-none"
+                            : "max-w-[85%] break-keep rounded-md bg-black/70 px-2 py-0.5 text-right text-[11px] font-medium leading-tight text-white ring-1 ring-white/25 backdrop-blur-xs sm:max-w-none sm:text-xs"
                         }
                       >
                         {policy.aiWatermarkText || "AI 생성 영상"}
@@ -835,10 +869,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   onClick={async () => {
                     if (subtitleValidationError) return;
                     const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
-                    const ok = await updateSubtitlesLightweight(req.id, selectedVersion, normalized);
+                    const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized);
                     if (ok) {
                       setEditedCues(normalized);
-                      setCuesDirty(false);
                     }
                   }}
                   className="cursor-pointer rounded-lg bg-[#157347] px-3 py-1.5 text-[13px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
@@ -847,6 +880,21 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </button>
               )}
             </div>
+
+            {cuesDirty && canReview && !isLatestVersion && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-[#92400E]">
+                <span>
+                  최신 버전(v{latestVersionNum})에 저장되지 않은 자막 수정 내용이 보관 중입니다.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleVersionSwitch(latestVersionNum)}
+                  className="cursor-pointer font-semibold text-[#0F3D75] underline"
+                >
+                  v{latestVersionNum}로 돌아가기
+                </button>
+              </div>
+            )}
 
             {cuesDirty && subtitleValidationError && canReview && isLatestVersion && (
               <div
@@ -928,7 +976,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         setEditedCues((prev) =>
                           prev.map((item, i) => (i === idx ? { ...item, text: val } : item)),
                         );
-                        setCuesDirty(true);
                       }}
                       className={`mt-1 w-full resize-none rounded px-1.5 py-1 text-sm leading-snug font-medium text-[#0F172A] outline-none ${
                         editable
@@ -1406,17 +1453,17 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             return;
           }
           const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
-          const ok = await updateSubtitlesLightweight(req.id, selectedVersion, normalized);
+          // 항상 최신 버전(latestVersionNum)에만 저장해 과거 버전(v1) 덮어쓰기 원천 차단
+          const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized);
           if (!ok) return;
           setEditedCues(normalized);
-          setCuesDirty(false);
           const act = pendingAction;
           setPendingAction(null);
           if (act?.type === "approve") await executeApprove();
           else if (act?.type === "navigate") router.push(act.href);
         }}
         onSecondary={async () => {
-          setCuesDirty(false);
+          setEditedCues(latestCues);
           const act = pendingAction;
           setPendingAction(null);
           if (act?.type === "approve") await executeApprove();

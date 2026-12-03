@@ -18,15 +18,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 
+import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import type { ClarifyQuestionDto } from "@/lib/api";
-import { buildSmartProposals, canEditRequest, useAppStore } from "@/lib/mock-store";
+import { buildSmartProposals, canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import {
+  addDays,
   EXCHANGE_RATE_LABEL,
   formatKrwApprox,
   formatKstTimeOnly,
@@ -128,12 +130,7 @@ const CLARIFY_QUESTIONS = [
 const PHOTO_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#4A3F35"];
 
 function defaultPublishDate(): string {
-  const today = getTodayKstStr();
-  const [y, m, d] = today.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + 7));
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(
-    dt.getUTCDate(),
-  ).padStart(2, "0")}`;
+  return addDays(getTodayKstStr(), 7);
 }
 
 export function RequestStudio({
@@ -146,6 +143,7 @@ export function RequestStudio({
   const router = useRouter();
   const {
     isMockMode,
+    requests,
     createOrUpdateRequest,
     uploadDocument,
     deleteDocument,
@@ -164,6 +162,7 @@ export function RequestStudio({
   const [step, setStep] = useState<1 | 2 | 3>(existing ? initialStep : 1);
   const [dirty, setDirty] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [loadingClarify, setLoadingClarify] = useState(false);
@@ -275,22 +274,103 @@ export function RequestStudio({
   const docInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const objectUrlsRef = useRef<string[]>([]);
+  const duplicateAppliedRef = useRef(false);
 
-  // 복구 가능한 자동 임시저장본 확인 (신규 작성 진입 시)
+  // /requests/new?duplicate={id} 직접 URL 진입 시 기존 요청 내용 사전 채움
   useEffect(() => {
-    if (existing) return;
+    if (existing || !currentUser || duplicateAppliedRef.current) return;
+    if (typeof window === "undefined") return;
+    const dupParam = new URLSearchParams(window.location.search).get("duplicate");
+    if (!dupParam) return;
+    const dupId = Number(dupParam);
+    if (!Number.isInteger(dupId) || dupId <= 0) return;
+    const src = requests.find((r) => r.id === dupId);
+    if (!src) return;
+    duplicateAppliedRef.current = true;
+    if (!canViewRequest(src, currentUser)) {
+      showToast("복제할 요청에 접근할 권한이 없습니다.", { type: "warning" });
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const today = getTodayKstStr();
+      const safeDate =
+        src.desiredPublishDate && src.desiredPublishDate >= today
+          ? src.desiredPublishDate
+          : addDays(today, 7);
+      setTitle(`${src.title} (복사본)`);
+      setDept(src.dept);
+      setPurpose(src.purpose);
+      setDurationSec(src.durationSec);
+      setResolution(src.resolution ?? "720p");
+      setAspectRatio(src.aspectRatio ?? "16:9");
+      setBgmPreset(src.bgmPreset ?? "campus_bright");
+      setScriptMode(src.scriptMode);
+      setScriptText(src.scriptText);
+      setTtsVoice(src.ttsVoice);
+      setSubtitleStyle(src.subtitleStyle);
+      setShowAiWatermark(policy.enforceAiWatermark ? true : src.showAiWatermark);
+      setDesiredPublishDate(safeDate);
+      setDocuments(src.documents.map((d) => ({ ...d, facts: [...d.facts] })));
+      setPhotos(src.photos.map((p) => ({ ...p })));
+      setSelectedFacts(Array.from(new Set(src.documents.flatMap((d) => d.facts.slice(0, 2)))));
+      setProposals([]);
+      setProposalsGenerated(false);
+      setProposalsStale(false);
+      setRestorableDraft(null);
+      setDirty(true);
+      showToast("기존 요청 내용을 불러왔어요. 날짜와 문구만 수정해 바로 제작할 수 있어요.", {
+        type: "success",
+      });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [existing, currentUser, requests, policy.enforceAiWatermark, showToast]);
+
+  // 복구 가능한 자동 임시저장본 확인 (신규 작성 및 수정 모드 모두 지원)
+  useEffect(() => {
+    if (
+      !existing &&
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).has("duplicate")
+    ) {
+      return;
+    }
     const raf = window.requestAnimationFrame(() => {
       try {
         const raw = window.localStorage.getItem(autoDraftKey);
         if (!raw) return;
         const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed.title !== "string") return;
+
+        if (existing) {
+          const differsFromExisting =
+            parsed.title !== existing.title ||
+            parsed.dept !== existing.dept ||
+            parsed.purpose !== existing.purpose ||
+            parsed.durationSec !== existing.durationSec ||
+            (parsed.resolution && parsed.resolution !== (existing.resolution ?? "720p")) ||
+            (parsed.aspectRatio && parsed.aspectRatio !== (existing.aspectRatio ?? "16:9")) ||
+            (parsed.bgmPreset && parsed.bgmPreset !== (existing.bgmPreset ?? "campus_bright")) ||
+            parsed.scriptMode !== existing.scriptMode ||
+            parsed.scriptText !== existing.scriptText ||
+            (parsed.ttsVoice && parsed.ttsVoice !== existing.ttsVoice) ||
+            (parsed.subtitleStyle && parsed.subtitleStyle !== existing.subtitleStyle) ||
+            (parsed.desiredPublishDate &&
+              parsed.desiredPublishDate !== existing.desiredPublishDate) ||
+            (parsed.selectedPropId &&
+              parsed.selectedPropId !== (existing.selectedProposalId ?? "")) ||
+            (Array.isArray(parsed.proposals) &&
+              JSON.stringify(parsed.proposals) !== JSON.stringify(existing.proposals));
+          if (differsFromExisting) {
+            setRestorableDraft(parsed);
+          }
+          return;
+        }
+
         if (
-          parsed &&
-          typeof parsed.title === "string" &&
-          (parsed.title.trim() ||
-            parsed.purpose?.trim() ||
-            (Array.isArray(parsed.documents) && parsed.documents.length > 0) ||
-            (Array.isArray(parsed.photos) && parsed.photos.length > 0))
+          parsed.title.trim() ||
+          parsed.purpose?.trim() ||
+          (Array.isArray(parsed.documents) && parsed.documents.length > 0) ||
+          (Array.isArray(parsed.photos) && parsed.photos.length > 0)
         ) {
           setRestorableDraft(parsed);
         }
@@ -413,21 +493,53 @@ export function RequestStudio({
     (!existing || canEditRequest(existing, currentUser));
 
   if (!hasAccess) {
+    const canViewExisting = Boolean(existing && currentUser && canViewRequest(existing, currentUser));
+    const smartTarget =
+      canViewExisting && existing && currentUser
+        ? getSmartRequestRoute(existing, currentUser.role)
+        : null;
+    const showRescueCta = Boolean(
+      smartTarget && existing && !smartTarget.startsWith(`/requests/${existing.id}/edit`),
+    );
+    const rescueLabel = smartTarget?.endsWith("/review")
+      ? "검수실 · 완성 영상 보기"
+      : smartTarget?.endsWith("/progress")
+        ? "진행 현황 보기"
+        : "요청 상세 보기";
+
     return (
       <div className="min-h-screen bg-[#F6F8FA] px-6 py-20">
         <div className="surface-panel mx-auto max-w-md space-y-4 p-10 text-center">
-          <h1 className="text-lg font-bold text-[#111827]">접근 권한이 없습니다</h1>
+          <h1 className="text-lg font-bold text-[#111827]">
+            {showRescueCta ? "이미 제작·검수가 진행 중인 요청입니다" : "접근 권한이 없습니다"}
+          </h1>
           <p className="text-sm text-[#4B5563]">
             {currentUser?.role === "REVIEWER"
               ? "검수자 계정은 영상을 생성하거나 수정할 수 없습니다."
-              : "이 요청을 수정할 권한이 없거나 이미 제작·배포가 진행된 상태입니다."}
+              : showRescueCta
+                ? "이 요청은 현재 편집할 수 없는 단계입니다. 아래 버튼으로 진행 현황이나 완성 영상을 바로 확인해 보세요."
+                : "이 요청을 수정할 권한이 없거나 이미 제작·배포가 진행된 상태입니다."}
           </p>
-          <Link
-            href="/requests"
-            className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
-          >
-            제작 현황으로 이동
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {showRescueCta && smartTarget && (
+              <Link
+                href={smartTarget}
+                className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+              >
+                {rescueLabel}
+              </Link>
+            )}
+            <Link
+              href="/requests"
+              className={
+                showRescueCta
+                  ? "inline-flex h-10 items-center rounded-lg border hairline-strong bg-white px-5 text-sm font-semibold text-[#111827] hover:bg-[#F8FAFC]"
+                  : "inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+              }
+            >
+              제작 현황으로 이동
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -684,12 +796,22 @@ export function RequestStudio({
     ? REJECT_REASONS.find((r) => r.code === lastRejection.reasonCode)?.label
     : null;
 
-  // Step 3 전체 장면 글자수 합계 계산
+  // Step 3 전체 장면 글자수 합계 및 빈 컷 대본 검증
   const activeProposalTotalChars = activeProposal
     ? activeProposal.scenes.reduce((sum, sc) => sum + sc.narrationKo.trim().length, 0)
     : 0;
   const activeProposalEstSec = +(activeProposalTotalChars / 5.2).toFixed(1);
   const activeProposalOverLimit = activeProposalTotalChars > limits.hardMax;
+  const emptyCutIndex = activeProposal
+    ? activeProposal.scenes.findIndex((sc) => sc.narrationKo.trim().length === 0)
+    : -1;
+  const hasEmptyCut = emptyCutIndex >= 0;
+  const step3SubmitBlocked = submitting || activeProposalOverLimit || hasEmptyCut;
+  const step3SubmitDisabledReason = hasEmptyCut
+    ? `컷 ${emptyCutIndex + 1}의 대본이 비어 있습니다. 모든 컷의 대본을 입력해 주세요.`
+    : activeProposalOverLimit
+      ? `대본 합계(${activeProposalTotalChars}자)를 ${limits.hardMax}자 이하로 줄여주세요.`
+      : undefined;
 
   // 1번 업로드/공용 사진 → 우측 실시간 프리뷰 배경 반영
   const primaryPreviewPhoto = photos[0]?.dataUrl || photos[0]?.imageUrl || null;
@@ -818,48 +940,60 @@ export function RequestStudio({
   };
 
   const handleSaveDraft = async (redirectTo = "/requests") => {
+    if (savingDraft || submitting) return;
     if (!title.trim()) {
       setValidationError("임시저장하려면 영상 제목을 입력해 주세요.");
       setStep(1);
       return;
     }
-    const res = await createOrUpdateRequest({
-      id: draftRequestId,
-      title: title.trim(),
-      dept,
-      purpose,
-      durationSec,
-      resolution,
-      aspectRatio,
-      bgmPreset,
-      scriptMode,
-      scriptText,
-      ttsVoice,
-      subtitleStyle,
-      showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
-      desiredPublishDate,
-      documents,
-      photos,
-      proposals,
-      selectedProposalId: step === 3 ? selectedPropId : null,
-      status: step === 3 ? "PROPOSAL_READY" : "DRAFT",
-    });
-    if (!res.ok) {
-      showToast(res.error, { type: "error" });
-      return;
+    setSavingDraft(true);
+    try {
+      const res = await createOrUpdateRequest({
+        id: draftRequestId,
+        title: title.trim(),
+        dept,
+        purpose,
+        durationSec,
+        resolution,
+        aspectRatio,
+        bgmPreset,
+        scriptMode,
+        scriptText,
+        ttsVoice,
+        subtitleStyle,
+        showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
+        desiredPublishDate,
+        documents,
+        photos,
+        proposals,
+        selectedProposalId: step === 3 ? selectedPropId : null,
+        status: step === 3 ? "PROPOSAL_READY" : "DRAFT",
+      });
+      if (!res.ok) {
+        showToast(res.error, { type: "error" });
+        return;
+      }
+      setDraftRequestId(res.item.id);
+      clearAutoDraft();
+      setDirty(false);
+      showToast(step === 3 ? "시안 선택 상태로 저장했어요." : "임시저장했어요.", { type: "success" });
+      router.push(redirectTo);
+    } finally {
+      setSavingDraft(false);
     }
-    setDraftRequestId(res.item.id);
-    clearAutoDraft();
-    setDirty(false);
-    showToast(step === 3 ? "시안 선택 상태로 저장했어요." : "임시저장했어요.", { type: "success" });
-    router.push(redirectTo);
   };
 
   const handleFinalSubmit = async () => {
-    if (submitting) return;
+    if (submitting || savingDraft) return;
     if (!validateStep1()) return;
     if (!activeProposal) {
       setValidationError("먼저 3단계 시안을 생성하고 선택해 주세요.");
+      return;
+    }
+    if (hasEmptyCut) {
+      setValidationError(
+        `컷 ${emptyCutIndex + 1}의 대본이 비어 있습니다. 모든 컷의 대본을 입력해 주세요.`,
+      );
       return;
     }
     if (activeProposalOverLimit) {
@@ -1002,20 +1136,17 @@ export function RequestStudio({
             )}
             <button
               type="button"
+              disabled={savingDraft || submitting}
               onClick={() => handleSaveDraft()}
-              className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] sm:px-4"
+              className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
             >
-              임시저장
+              {savingDraft ? "저장 중…" : "임시저장"}
             </button>
             {step === 3 && (
               <button
                 type="button"
-                disabled={submitting || activeProposalOverLimit}
-                title={
-                  activeProposalOverLimit
-                    ? `대본 합계(${activeProposalTotalChars}자)를 ${limits.hardMax}자 이하로 줄여주세요.`
-                    : undefined
-                }
+                disabled={step3SubmitBlocked}
+                title={step3SubmitDisabledReason}
                 onClick={handleFinalSubmit}
                 className="hidden h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-50 md:inline-flex md:items-center"
               >
@@ -2343,6 +2474,7 @@ export function RequestStudio({
                               id={`scene-narration-${sc.sceneNo}`}
                               rows={isVerticalCut ? 3 : 2}
                               value={sc.narrationKo}
+                              aria-invalid={sceneChars === 0}
                               onChange={(e) => {
                                 const val = e.target.value;
                                 setProposals((prev) =>
@@ -2358,9 +2490,22 @@ export function RequestStudio({
                                   ),
                                 );
                                 if (!dirty) setDirty(true);
+                                if (validationError) setValidationError(null);
                               }}
-                              className="w-full resize-none rounded-lg border hairline bg-white p-2.5 text-[13px] leading-relaxed outline-none focus:border-[#0F3D75]"
+                              className={`w-full resize-none rounded-lg border p-2.5 text-[13px] leading-relaxed outline-none focus:border-[#0F3D75] ${
+                                sceneChars === 0
+                                  ? "border-[#C81E1E] bg-red-50/40"
+                                  : "hairline bg-white"
+                              }`}
                             />
+                            {sceneChars === 0 && (
+                              <p
+                                role="alert"
+                                className="mt-1 text-xs font-medium text-[#C81E1E]"
+                              >
+                                컷 {sc.sceneNo} 대본을 입력해 주세요. 빈 대본은 영상 생성에 사용할 수 없습니다.
+                              </p>
+                            )}
                           </div>
 
                           <div>
@@ -2482,7 +2627,8 @@ export function RequestStudio({
                   </span>
                   <button
                     type="button"
-                    disabled={submitting || activeProposalOverLimit}
+                    disabled={step3SubmitBlocked}
+                    title={step3SubmitDisabledReason}
                     onClick={handleFinalSubmit}
                     className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -2500,36 +2646,40 @@ export function RequestStudio({
         {step === 1 && (
           <button
             type="button"
+            disabled={generatingProposals || loadingClarify}
             onClick={goGenerateProposals}
-            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white"
+            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
-            3가지 시안 만들기 →
+            {generatingProposals ? "시안 생성 중…" : "3가지 시안 만들기 →"}
           </button>
         )}
         {step === 2 && (
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              disabled={generatingProposals || loadingClarify}
               onClick={() => setStep(1)}
-              className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white text-sm font-semibold"
+              className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
               ← 이전
             </button>
             <button
               type="button"
+              disabled={generatingProposals || loadingClarify}
               onClick={goGenerateProposals}
-              className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white"
+              className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
-              3가지 시안 만들기
+              {generatingProposals ? "시안 생성 중…" : "3가지 시안 만들기"}
             </button>
           </div>
         )}
         {step === 3 && (
           <button
             type="button"
-            disabled={submitting || activeProposalOverLimit}
+            disabled={step3SubmitBlocked}
+            title={step3SubmitDisabledReason}
             onClick={handleFinalSubmit}
-            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:opacity-50"
+            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting ? "요청 중…" : `영상 만들기 (${formatKrwApprox(estVideoCost)})`}
           </button>

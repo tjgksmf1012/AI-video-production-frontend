@@ -30,18 +30,26 @@ export default function DashboardPage() {
   }, [requests, currentUser]);
 
   const counts = useMemo(() => {
-    const generating = visibleRequests.filter(
-      (r) => r.status === "GENERATING" || r.status === "QUEUED",
-    ).length;
+    const generating = visibleRequests.filter((r) => r.status === "GENERATING").length;
+    const queued = visibleRequests.filter((r) => r.status === "QUEUED").length;
     const review = visibleRequests.filter((r) => r.status === "REVIEW_PENDING").length;
     const rejected = visibleRequests.filter((r) => r.status === "REJECTED").length;
     const failed = visibleRequests.filter((r) => r.status === "FAILED").length;
-    const publishPending = visibleRequests.filter(
-      (r) => r.status === "PUBLISH_PENDING" || r.status === "PUBLISH_SCHEDULED",
-    ).length;
+    const publishPending = visibleRequests.filter((r) => r.status === "PUBLISH_PENDING").length;
+    const publishScheduled = visibleRequests.filter((r) => r.status === "PUBLISH_SCHEDULED").length;
     const published = visibleRequests.filter((r) => r.status === "PUBLISHED").length;
     const monthlyCost = requests.reduce((sum, r) => sum + r.totalCostUsd, 0);
-    return { generating, review, rejected, failed, publishPending, published, monthlyCost };
+    return {
+      generating,
+      queued,
+      review,
+      rejected,
+      failed,
+      publishPending,
+      publishScheduled,
+      published,
+      monthlyCost,
+    };
   }, [visibleRequests, requests]);
 
   const sortedSchedules = useMemo(() => {
@@ -135,6 +143,7 @@ export default function DashboardPage() {
                 {
                   status: "GENERATING" as const,
                   label: "만드는 중",
+                  sublabel: counts.queued > 0 ? `대기열 ${counts.queued}건` : null,
                   dot: "#0F3D75",
                   count: counts.generating,
                   href: "/requests?status=GENERATING",
@@ -142,6 +151,7 @@ export default function DashboardPage() {
                 {
                   status: "REVIEW_PENDING" as const,
                   label: "검수 대기",
+                  sublabel: null,
                   dot: "#B45309",
                   count: counts.review,
                   href: "/requests?status=REVIEW_PENDING",
@@ -149,6 +159,7 @@ export default function DashboardPage() {
                 {
                   status: "PUBLISH_PENDING" as const,
                   label: "배포 대기",
+                  sublabel: counts.publishScheduled > 0 ? `예약 ${counts.publishScheduled}건` : null,
                   dot: "#0D9488",
                   count: counts.publishPending,
                   href: "/requests?status=PUBLISH_PENDING",
@@ -156,6 +167,7 @@ export default function DashboardPage() {
                 {
                   status: "PUBLISHED" as const,
                   label: "배포 완료",
+                  sublabel: null,
                   dot: "#157347",
                   count: counts.published,
                   href: "/requests?status=PUBLISHED",
@@ -182,6 +194,11 @@ export default function DashboardPage() {
                     </span>
                     <span className="text-[13px] text-[#64748B]">건</span>
                   </div>
+                  {m.sublabel && (
+                    <span className="tnum mt-1 text-[11px] font-medium text-[#64748B]">
+                      {m.sublabel}
+                    </span>
+                  )}
                 </Link>
               ))}
             </div>

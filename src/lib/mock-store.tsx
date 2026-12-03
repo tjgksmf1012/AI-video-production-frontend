@@ -68,7 +68,7 @@ import {
   type GenerateProposalsPayload,
 } from "@/lib/api";
 import { buildPublicShareUrl, getNextPublicationId, USE_MOCK_API } from "@/lib/config";
-import { formatKstNow, getNowKstDateTimeLocal } from "@/lib/utils/date";
+import { addDays, formatKstNow, getNowKstDateTimeLocal, getTodayKstStr } from "@/lib/utils/date";
 import {
   calcOmniClipsCostUsd,
   CAMPUS_PHOTO_LIBRARY,
@@ -2262,6 +2262,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const src = requests.find((r) => r.id === id);
       if (!src) return null;
       const now = formatKstNow();
+      const todayKst = getTodayKstStr();
+      const nextPublishDate =
+        src.desiredPublishDate && src.desiredPublishDate >= todayKst
+          ? src.desiredPublishDate
+          : addDays(todayKst, 7);
       const nextId = Math.max(100, ...requests.map((r) => r.id)) + 1;
       const cloned: ContentRequestItem = {
         ...src,
@@ -2272,10 +2277,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         status: "DRAFT",
         currentVersion: 1,
         totalCostUsd: 0,
+        desiredPublishDate: nextPublishDate,
         createdAt: now,
         updatedAt: now,
+        documents: src.documents.map((d) => ({ ...d, facts: [...d.facts] })),
+        photos: src.photos.map((p) => ({ ...p })),
+        proposals: [],
         selectedProposalId: null,
-        steps: makeSteps(0, src.durationSec),
+        steps: makeSteps(0, src.durationSec, undefined, src.resolution ?? "720p"),
         versions: [
           {
             version: 1,
@@ -2415,18 +2424,28 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           const runIdx = r.steps.findIndex((s) => s.status === "RUNNING" || s.status === "PENDING");
           if (runIdx === -1) return r;
           const nextIdx = runIdx + 1;
+          const targetIdx = nextIdx >= 5 ? 5 : nextIdx;
+          const rebuilt = makeSteps(targetIdx, r.durationSec, undefined, r.resolution ?? "720p");
+          const mergedSteps = rebuilt.map((st, idx) => {
+            const prevStep = r.steps[idx];
+            if (!prevStep) return st;
+            if (idx <= targetIdx) {
+              return { ...st, attempts: Math.max(st.attempts, prevStep.attempts) };
+            }
+            return { ...st, attempts: prevStep.attempts };
+          });
           if (nextIdx >= 5) {
             return {
               ...r,
               status: "REVIEW_PENDING",
-              steps: makeSteps(5, r.durationSec),
+              steps: mergedSteps,
               updatedAt: now,
             };
           }
           return {
             ...r,
             status: "GENERATING",
-            steps: makeSteps(nextIdx, r.durationSec),
+            steps: mergedSteps,
             updatedAt: now,
           };
         }),
@@ -3070,6 +3089,24 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const updateUser = useCallback(
     async (id: number, patch: { name: string; dept: string; role: UserRole }) => {
+      const target = users.find((u) => u.id === id);
+      if (target) {
+        if (currentUser?.id === id && patch.role !== target.role) {
+          showToast("본인 계정의 역할은 변경할 수 없습니다.", { type: "warning" });
+          return false;
+        }
+        const activeAdmins = users.filter((u) => u.role === "ADMIN" && u.status === "ACTIVE");
+        if (
+          target.role === "ADMIN" &&
+          target.status === "ACTIVE" &&
+          patch.role !== "ADMIN" &&
+          activeAdmins.length <= 1
+        ) {
+          showToast("최소 1명의 활성 관리자가 필요합니다.", { type: "warning" });
+          return false;
+        }
+      }
+
       if (!USE_MOCK_API) {
         try {
           const updated = await updateUserApi(id, patch);
@@ -3091,7 +3128,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       showToast("사용자 정보를 수정했어요.", { type: "success" });
       return true;
     },
-    [currentUser, appendAudit, showToast],
+    [currentUser, users, appendAudit, showToast],
   );
 
   const unlockUser = useCallback(
@@ -3178,6 +3215,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     async (id: number) => {
       const target = users.find((u) => u.id === id);
       const nextStatus = target?.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+      if (target && nextStatus === "INACTIVE") {
+        if (currentUser?.id === id) {
+          showToast("본인 계정은 비활성화할 수 없습니다.", { type: "warning" });
+          return;
+        }
+        const activeAdmins = users.filter((u) => u.role === "ADMIN" && u.status === "ACTIVE");
+        if (target.role === "ADMIN" && activeAdmins.length <= 1) {
+          showToast("최소 1명의 활성 관리자가 필요합니다.", { type: "warning" });
+          return;
+        }
+      }
 
       if (!USE_MOCK_API) {
         try {
@@ -3203,7 +3251,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         { type: nextStatus === "INACTIVE" ? "warning" : "success" },
       );
     },
-    [users, appendAudit, showToast],
+    [currentUser, users, appendAudit, showToast],
   );
 
   const addSchedule = useCallback(
