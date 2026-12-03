@@ -5,6 +5,7 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 interface InfoTipProps {
   text: string;
   align?: "left" | "right";
+  side?: "top" | "bottom";
 }
 
 /**
@@ -13,7 +14,7 @@ interface InfoTipProps {
  * - Portal + collisionPadding으로 화면 경계 잘림 자동 회피
  * - ESC 닫기 및 키보드 Tab/Enter/Space 완벽 지원
  */
-export function InfoTip({ text, align = "left" }: InfoTipProps) {
+export function InfoTip({ text, align = "left", side = "top" }: InfoTipProps) {
   return (
     <PopoverPrimitive.Root>
       <PopoverPrimitive.Trigger asChild>
@@ -33,7 +34,7 @@ export function InfoTip({ text, align = "left" }: InfoTipProps) {
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
-          side="top"
+          side={side}
           align={align === "right" ? "end" : "start"}
           sideOffset={8}
           collisionPadding={12}

@@ -64,7 +64,7 @@ export function Modal({
             if (preventClose) e.preventDefault();
           }}
           className={cn(
-            "radix-dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border hairline bg-white shadow-2xl outline-none",
+            "radix-dialog-content fixed inset-0 z-50 m-auto flex h-fit max-h-[90vh] w-[calc(100vw-2rem)] flex-col rounded-2xl border hairline bg-white shadow-2xl outline-none",
             maxWidthClass,
           )}
         >

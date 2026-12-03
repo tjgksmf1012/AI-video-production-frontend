@@ -263,6 +263,7 @@ export default function LoginPage() {
               <h2 className="text-2xl font-bold tracking-tight text-[#0F172A]">로그인</h2>
               <InfoTip
                 align="right"
+                side="bottom"
                 text="발급받은 교내 계정으로 로그인합니다. 비밀번호 5회 연속 실패 시 보안상 자동 잠금되며 입학홍보처 관리자가 해제할 수 있습니다."
               />
             </div>

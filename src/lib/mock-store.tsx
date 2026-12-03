@@ -447,8 +447,19 @@ export function buildCuesForRequest(opts: {
     "CUT 06 · 충남도립대 엔딩",
   ];
 
+  const withWaGwa = (word: string): string => {
+    const trimmed = word.trim();
+    if (!trimmed) return "과";
+    const lastCode = trimmed.charCodeAt(trimmed.length - 1);
+    if (lastCode >= 0xac00 && lastCode <= 0xd7a3) {
+      const jong = (lastCode - 0xac00) % 28;
+      return `${trimmed}${jong === 0 ? "와" : "과"}`;
+    }
+    return `${trimmed}와`;
+  };
+
   const fallbackTexts = [
-    `${dept}과 함께하는 미래! ${title}`,
+    `${withWaGwa(dept)} 함께하는 미래! ${title}`,
     purpose.slice(0, 46) || "전국 최초 전액장학금과 실무 중심 교육으로 꿈을 키웁니다.",
     withV1Typo
       ? `${title} — 9월 9일부터 원서접수가 시작됩니다.`

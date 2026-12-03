@@ -179,6 +179,13 @@ export function RequestStudio({
     bgmPreset?: BgmPresetCode;
     scriptMode: ScriptMode;
     scriptText: string;
+    ttsVoice?: string;
+    subtitleStyle?: SubtitleStyleCode;
+    desiredPublishDate?: string;
+    showAiWatermark?: boolean;
+    documents?: RequestDocument[];
+    photos?: RequestPhoto[];
+    skippedLocalPhotoCount?: number;
     savedAt: string;
   } | null>(null);
 
@@ -271,7 +278,14 @@ export function RequestStudio({
         const raw = window.localStorage.getItem(autoDraftKey);
         if (!raw) return;
         const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed.title === "string" && (parsed.title.trim() || parsed.purpose?.trim())) {
+        if (
+          parsed &&
+          typeof parsed.title === "string" &&
+          (parsed.title.trim() ||
+            parsed.purpose?.trim() ||
+            (Array.isArray(parsed.documents) && parsed.documents.length > 0) ||
+            (Array.isArray(parsed.photos) && parsed.photos.length > 0))
+        ) {
           setRestorableDraft(parsed);
         }
       } catch {
@@ -287,6 +301,21 @@ export function RequestStudio({
     const timer = window.setTimeout(() => {
       try {
         const savedAt = formatKstTimeOnly();
+        const persistablePhotos: RequestPhoto[] = [];
+        let skippedLocalPhotoCount = 0;
+        for (const p of photos) {
+          const safeImageUrl = p.imageUrl && !p.imageUrl.startsWith("blob:") ? p.imageUrl : undefined;
+          const safeDataUrl = p.dataUrl && !p.dataUrl.startsWith("blob:") ? p.dataUrl : undefined;
+          if (!safeImageUrl && !safeDataUrl && p.dataUrl?.startsWith("blob:")) {
+            skippedLocalPhotoCount += 1;
+            continue;
+          }
+          persistablePhotos.push({
+            ...p,
+            imageUrl: safeImageUrl,
+            dataUrl: safeDataUrl,
+          });
+        }
         window.localStorage.setItem(
           autoDraftKey,
           JSON.stringify({
@@ -299,6 +328,13 @@ export function RequestStudio({
             bgmPreset,
             scriptMode,
             scriptText,
+            ttsVoice,
+            subtitleStyle,
+            desiredPublishDate,
+            showAiWatermark,
+            documents,
+            photos: persistablePhotos,
+            skippedLocalPhotoCount,
             savedAt,
           }),
         );
@@ -321,6 +357,12 @@ export function RequestStudio({
     bgmPreset,
     scriptMode,
     scriptText,
+    ttsVoice,
+    subtitleStyle,
+    desiredPublishDate,
+    showAiWatermark,
+    documents,
+    photos,
   ]);
 
   // 브라우저 탭 닫기 이탈 방지 + 언마운트 시 ObjectURL & 음성 정리
@@ -992,9 +1034,38 @@ export function RequestStudio({
                   if (restorableDraft.bgmPreset) setBgmPreset(restorableDraft.bgmPreset);
                   setScriptMode(restorableDraft.scriptMode);
                   setScriptText(restorableDraft.scriptText);
+                  if (restorableDraft.ttsVoice) setTtsVoice(restorableDraft.ttsVoice);
+                  if (restorableDraft.subtitleStyle) {
+                    setSubtitleStyle(restorableDraft.subtitleStyle);
+                  }
+                  if (restorableDraft.desiredPublishDate) {
+                    setDesiredPublishDate(restorableDraft.desiredPublishDate);
+                  }
+                  if (typeof restorableDraft.showAiWatermark === "boolean") {
+                    setShowAiWatermark(
+                      policy.enforceAiWatermark ? true : restorableDraft.showAiWatermark,
+                    );
+                  }
+                  if (Array.isArray(restorableDraft.documents)) {
+                    setDocuments(restorableDraft.documents);
+                    setSelectedFacts(
+                      Array.from(
+                        new Set(restorableDraft.documents.flatMap((d) => d.facts.slice(0, 2))),
+                      ),
+                    );
+                  }
+                  if (Array.isArray(restorableDraft.photos)) {
+                    setPhotos(restorableDraft.photos);
+                  }
+                  const skipped = restorableDraft.skippedLocalPhotoCount ?? 0;
                   setRestorableDraft(null);
-                  setDirty(true);
-                  showToast("자동 저장된 작성본을 복구했어요.", { type: "success" });
+                  markDirty();
+                  showToast(
+                    skipped > 0
+                      ? `자동 저장된 작성본을 복구했어요. (직접 업로드한 로컬 사진 ${skipped}장은 보안상 다시 첨부해 주세요.)`
+                      : "자동 저장된 작성본을 복구했어요.",
+                    { type: skipped > 0 ? "warning" : "success" },
+                  );
                 }}
                 className="h-8 cursor-pointer rounded-lg bg-[#0F3D75] px-3 font-semibold text-white"
               >
@@ -1354,7 +1425,7 @@ export function RequestStudio({
                       <ImageIcon className="h-4 w-4 text-[#4B5563]" />
                       <span className="text-[15px] font-bold text-[#111827]">사진</span>
                       <span className="tnum text-[13px] text-[#6B7280]">{photos.length}/6</span>
-                      <InfoTip text="실제 캠퍼스·실습실 사진을 최대 6장 끌어다 놓거나 공용 사진함에서 고를 수 있어요. 1번 사진은 우측 16:9 미리보기에 바로 반영됩니다." />
+                      <InfoTip text="실제 캠퍼스·실습실 사진을 최대 6장 끌어다 놓거나 공용 사진함에서 고를 수 있어요. 1번 사진은 우측 미리보기에 바로 반영됩니다." />
                     </div>
                     <div className="flex items-center gap-2 text-[13px]">
                       <button
@@ -2021,7 +2092,12 @@ export function RequestStudio({
             >
               {proposals.map((pr, pIdx) => {
                 const selected = pr.id === selectedPropId;
-                const stripCols = pr.scenes.length === 4 ? "grid-cols-2" : "grid-cols-3";
+                const stripCols =
+                  pr.scenes.length === 4
+                    ? aspectRatio === "9:16"
+                      ? "grid-cols-4"
+                      : "grid-cols-2"
+                    : "grid-cols-3";
                 return (
                   <div
                     key={pr.id}
@@ -2073,6 +2149,7 @@ export function RequestStudio({
                               imageUrl={imgSrc}
                               durationSec={OMNI_CUT_SEC}
                               aspectRatio={aspectRatio}
+                              verticalFrame={aspectRatio === "9:16"}
                               compact
                             />
                             <span className="tnum absolute top-1 left-1 z-10 rounded bg-black/65 px-1 py-0.2 text-[10px] font-semibold text-white/95">

@@ -47,6 +47,7 @@ function PolicyForm({
 
   const costLimit = Number(costLimitText);
   const monthlyBudget = Number(monthlyBudgetText);
+  const effectiveWmEnabled = wmEnforced ? true : wmEnabled;
   const costLimitErr =
     costLimitText.trim() === "" || !Number.isFinite(costLimit) || costLimit < 2 || costLimit > 50
       ? "요청당 상한은 $2 ~ $50 사이로 입력해 주세요."
@@ -58,7 +59,17 @@ function PolicyForm({
     monthlyBudget > 2000
       ? "월 예산은 $20 ~ $2,000 사이로 입력해 주세요."
       : null;
-  const hasValidationErr = Boolean(costLimitErr || monthlyBudgetErr);
+  const crossBudgetErr =
+    !costLimitErr && !monthlyBudgetErr && costLimit > monthlyBudget
+      ? "요청당 상한은 월 전체 예산보다 클 수 없습니다."
+      : null;
+  const wmTextErr =
+    effectiveWmEnabled && !wmText.trim()
+      ? "AI 기본법 표기가 켜져 있을 때는 표기 문구를 반드시 입력해 주세요."
+      : null;
+  const hasValidationErr = Boolean(
+    costLimitErr || monthlyBudgetErr || crossBudgetErr || wmTextErr,
+  );
 
   return (
     <form
@@ -71,9 +82,9 @@ function PolicyForm({
           await onSave({
             costLimitUsd: costLimit,
             monthlyBudgetUsd: monthlyBudget,
-            aiWatermarkEnabled: wmEnforced ? true : wmEnabled,
+            aiWatermarkEnabled: effectiveWmEnabled,
             enforceAiWatermark: wmEnforced,
-            aiWatermarkText: wmText,
+            aiWatermarkText: wmText.trim(),
           });
         } finally {
           setSaving(false);
@@ -99,15 +110,15 @@ function PolicyForm({
             min={2}
             max={50}
             value={costLimitText}
-            aria-invalid={Boolean(costLimitErr)}
+            aria-invalid={Boolean(costLimitErr || crossBudgetErr)}
             onChange={(e) => setCostLimitText(e.target.value)}
             className={`tnum h-10 w-full rounded-lg border px-3.5 outline-none focus:border-[#0F3D75] ${
-              costLimitErr ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong bg-white"
+              costLimitErr || crossBudgetErr ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong bg-white"
             }`}
           />
-          {costLimitErr ? (
+          {costLimitErr || crossBudgetErr ? (
             <p role="alert" className="mt-1 text-xs font-medium text-[#C81E1E]">
-              {costLimitErr}
+              {costLimitErr ?? crossBudgetErr}
             </p>
           ) : (
             <p className="tnum mt-1 text-xs text-[#64748B]">
@@ -205,9 +216,18 @@ function PolicyForm({
           <input
             id="policy-wm-text"
             value={wmText}
+            aria-invalid={Boolean(wmTextErr)}
             onChange={(e) => setWmText(e.target.value)}
-            className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+            placeholder="예: 본 영상은 AI 기술을 활용하여 제작되었습니다"
+            className={`h-10 w-full rounded-lg border px-3.5 outline-none focus:border-[#0F3D75] ${
+              wmTextErr ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong bg-white"
+            }`}
           />
+          {wmTextErr && (
+            <p role="alert" className="mt-1 text-xs font-medium text-[#C81E1E]">
+              {wmTextErr}
+            </p>
+          )}
         </div>
       </div>
 

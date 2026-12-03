@@ -219,6 +219,14 @@ export function PortalShell({ children }: { children: ReactNode }) {
     e.preventDefault();
     if (pwSubmitting) return;
     setPwError(null);
+    if (!curPw.trim()) {
+      setPwError("현재 비밀번호를 입력해 주세요.");
+      return;
+    }
+    if (newPw.length < 8) {
+      setPwError("새 비밀번호는 8자 이상으로 입력해 주세요.");
+      return;
+    }
     if (newPw !== confirmPw) {
       setPwError("새 비밀번호와 확인 비밀번호가 일치하지 않습니다.");
       return;
@@ -243,6 +251,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
     e.preventDefault();
     if (reloginSubmitting) return;
     setReloginError(null);
+    if (!reloginPw.trim()) {
+      setReloginError("비밀번호를 입력해 주세요.");
+      return;
+    }
     setReloginSubmitting(true);
     try {
       const res = await login(currentUser.email, reloginPw, true);
@@ -623,7 +635,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
             : "영문과 숫자·특수문자를 조합해 8자 이상으로 설정해 주세요."
         }
       >
-        <form onSubmit={handlePasswordSubmit} className="space-y-4 text-sm">
+        <form noValidate onSubmit={handlePasswordSubmit} className="space-y-4 text-sm">
           <div>
             <label
               htmlFor="pw-current"
@@ -637,7 +649,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 type={showPw ? "text" : "password"}
                 required
                 value={curPw}
-                onChange={(e) => setCurPw(e.target.value)}
+                onChange={(e) => {
+                  setCurPw(e.target.value);
+                  if (pwError) setPwError(null);
+                }}
                 placeholder="현재 비밀번호 입력"
                 className="h-10 w-full rounded-lg border hairline-strong pr-10 pl-3.5 outline-none focus:border-[#0F3D75]"
               />
@@ -664,7 +679,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
               required
               minLength={8}
               value={newPw}
-              onChange={(e) => setNewPw(e.target.value)}
+              onChange={(e) => {
+                setNewPw(e.target.value);
+                if (pwError) setPwError(null);
+              }}
               placeholder="영문 + 숫자·특수문자 8자 이상"
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
             />
@@ -682,7 +700,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
               required
               minLength={8}
               value={confirmPw}
-              onChange={(e) => setConfirmPw(e.target.value)}
+              onChange={(e) => {
+                setConfirmPw(e.target.value);
+                if (pwError) setPwError(null);
+              }}
               placeholder="새 비밀번호 다시 입력"
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
             />
@@ -726,7 +747,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
         title="로그인 세션이 만료되었습니다"
         description="작업 중인 내용을 잃지 않도록 비밀번호를 다시 입력해 세션을 연장해 주세요."
       >
-        <form onSubmit={handleReloginSubmit} className="space-y-4 text-sm">
+        <form noValidate onSubmit={handleReloginSubmit} className="space-y-4 text-sm">
           <div className="surface-inset px-3.5 py-2.5 text-[13px] text-[#4B5563]">
             계정: <strong className="text-[#111827]">{currentUser.email}</strong>
           </div>
@@ -775,7 +796,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
       </Modal>
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
-      <ScrollToTopButton />
+      <ScrollToTopButton offsetBottomClass={isFocusStudio ? "bottom-24 md:bottom-6" : "bottom-6"} />
       <ToastViewport />
     </div>
   );

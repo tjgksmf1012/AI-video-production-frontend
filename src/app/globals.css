@@ -40,10 +40,6 @@ html[data-ui-scale="compact"] {
   font-size: 13.75px;
 }
 
-html[data-ui-scale="standard"] {
-  font-size: 15.5px;
-}
-
 html[data-ui-scale="large"] {
   font-size: 17px;
 }

@@ -593,6 +593,7 @@ function RequestsPageInner() {
                               baseColor={r.thumbColor}
                               imageUrl={r.thumbImageUrl}
                               durationSec={r.durationSec}
+                              aspectRatio={r.aspectRatio}
                               compact
                             />
                           </div>

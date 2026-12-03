@@ -138,6 +138,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
   const [comment, setComment] = useState("");
   const [reasonCode, setReasonCode] = useState<RejectReasonCode | "">("");
+  const [rejectError, setRejectError] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<"none" | "reject" | "regen">("none");
   const [selectedCutNos, setSelectedCutNos] = useState<number[]>([1]);
 
@@ -353,15 +354,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
   const handleReject = async () => {
     if (!reasonCode) {
-      showToast("반려 사유를 선택해 주세요.", { type: "warning" });
+      setRejectError("반려 사유를 선택해 주세요.");
       return;
     }
     if (comment.trim().length < 4) {
-      showToast("요청자가 수정할 내용을 알 수 있도록 검수 의견을 4자 이상 입력해 주세요.", {
-        type: "warning",
-      });
+      setRejectError("요청자가 수정할 내용을 알 수 있도록 검수 의견을 4자 이상 입력해 주세요.");
+      commentTextareaRef.current?.focus();
       return;
     }
+    setRejectError(null);
     const ok = await submitReview(req.id, "REJECTED", reasonCode, comment.trim());
     if (!ok) return;
     setActivePanel("none");
@@ -608,7 +609,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 )}
 
                 <div className="relative z-10 flex h-full w-full flex-col justify-between bg-gradient-to-t from-black/75 via-black/15 to-black/35 p-3 sm:p-5">
-                  <div className="flex items-start justify-between gap-2 text-[11px] sm:text-xs">
+                  <div
+                    className={`flex gap-2 text-[11px] sm:text-xs ${
+                      aspectCode === "9:16"
+                        ? "flex-col items-stretch gap-1.5"
+                        : "items-start justify-between"
+                    }`}
+                  >
                     <div className="flex flex-wrap items-center gap-1.5">
                       {!isLatestVersion && (
                         <span className="rounded-md bg-amber-500/85 px-2 py-0.5 font-semibold text-white">
@@ -620,7 +627,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </span>
                     </div>
                     {req.showAiWatermark && (
-                      <span className="max-w-[58%] truncate whitespace-nowrap rounded-md bg-black/70 px-2 py-0.5 font-medium text-white ring-1 ring-white/25 backdrop-blur-xs sm:max-w-none">
+                      <span
+                        className={
+                          aspectCode === "9:16"
+                            ? "self-end break-keep rounded-md bg-black/70 px-2 py-0.5 text-right text-[10px] font-medium leading-tight text-white ring-1 ring-white/25 backdrop-blur-xs"
+                            : "max-w-[58%] truncate whitespace-nowrap rounded-md bg-black/70 px-2 py-0.5 font-medium text-white ring-1 ring-white/25 backdrop-blur-xs sm:max-w-none"
+                        }
+                      >
                         {policy.aiWatermarkText || "AI 생성 영상"}
                       </span>
                     )}
@@ -965,20 +978,31 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   id="review-comment"
                   rows={2}
                   value={comment}
-                  onChange={(e) => setComment(e.target.value)}
+                  aria-invalid={Boolean(rejectError && comment.trim().length < 4)}
+                  onChange={(e) => {
+                    setComment(e.target.value);
+                    if (rejectError) setRejectError(null);
+                  }}
                   placeholder={
                     activePanel === "reject"
                       ? "요청자가 어느 장면의 무엇을 고쳐야 하는지 구체적으로 적어주세요 (4자 이상)"
                       : "승인 또는 수정 관련 메모를 입력하세요 (예: [00:08] 자막 숫자 확인)"
                   }
-                  className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-3 text-sm outline-none focus:border-[#0F3D75] focus:bg-white"
+                  className={`w-full resize-none rounded-lg border p-3 text-sm outline-none focus:border-[#0F3D75] focus:bg-white ${
+                    rejectError && comment.trim().length < 4
+                      ? "border-[#C81E1E] bg-red-50/40"
+                      : "hairline bg-[#F8FAFC]"
+                  }`}
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 font-semibold">
                 <button
                   type="button"
-                  onClick={() => setActivePanel((p) => (p === "reject" ? "none" : "reject"))}
+                  onClick={() => {
+                    setRejectError(null);
+                    setActivePanel((p) => (p === "reject" ? "none" : "reject"));
+                  }}
                   className={`h-10 cursor-pointer rounded-lg border transition ${
                     activePanel === "reject"
                       ? "border-[#C81E1E] bg-[#C81E1E] text-white"
@@ -989,13 +1013,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setRejectError(null);
                     setActivePanel((p) => {
                       if (p === "regen") return "none";
                       setSelectedCutNos([activeCueIdx + 1]);
                       return "regen";
-                    })
-                  }
+                    });
+                  }}
                   className={`h-10 cursor-pointer rounded-lg border transition ${
                     activePanel === "regen"
                       ? "border-[#111827] bg-[#111827] text-white"
@@ -1015,7 +1040,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     id="reject-reason"
                     wrapperClassName="w-full"
                     value={reasonCode}
-                    onChange={(e) => setReasonCode(e.target.value as RejectReasonCode)}
+                    aria-invalid={Boolean(rejectError && !reasonCode)}
+                    onChange={(e) => {
+                      setReasonCode(e.target.value as RejectReasonCode);
+                      if (rejectError) setRejectError(null);
+                    }}
                     className="border-red-200"
                   >
                     <option value="">반려 사유 선택 (필수)</option>
@@ -1025,6 +1054,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </option>
                     ))}
                   </Select>
+                  {rejectError && (
+                    <p
+                      role="alert"
+                      className="rounded-md bg-white/90 px-2.5 py-1.5 text-xs font-medium text-[#C81E1E] ring-1 ring-red-200"
+                    >
+                      {rejectError}
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={handleReject}
