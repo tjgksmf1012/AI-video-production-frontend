@@ -31,40 +31,47 @@ export type RejectReasonCode =
   | "OTHER";
 
 /**
- * Gemini Omni 1.2 Flash 2026.11 기준 공식 초당 API 단가 (USD)
- * - 360p 시안/프리뷰: $0.023 / 초
- * - 720p 표준 확정: $0.070 / 초
- * - 1080p 고화질 업스케일 확정: $0.104 / 초
- * - Gemini 3.5 Flash-Lite 기획/영문 프롬프트 분할: 약 $0.005 / 요청
+ * 영상 AI(12/4 확정: Kling 울트라+ 영상·립싱크 통합) 기준 예상 초당 API 단가 (USD)
+ * - 720p 표준: $0.084 / 초 (Kling 3.0 Standard 오디오 Off 조사 기준, 30초 약 $2.52)
+ * - 1080p 고화질: $0.118 / 초 (고화질 추정 단가, 실제 학교 지원 결제 확정 시 조정)
+ * - 기획/장면 분할 LLM (Claude Pro / ChatGPT): 약 $0.01 / 요청
  */
-export const OMNI_RATES_USD_PER_SEC = {
+export const VIDEO_AI_RATES_USD_PER_SEC = {
   preview360p: 0.023,
-  "720p": 0.07,
-  "1080p": 0.104,
+  "720p": 0.084,
+  "1080p": 0.118,
 } as const;
 
-export const OMNI_CUT_SEC = 5;
-export const OMNI_COMMON_PROMPT_SUFFIX =
-  "Warm golden-hour sunlight, natural cinematic color grading, realistic live-action, shallow depth of field, soft ambient sound only, no music, no text, no logos, no captions, no watermark.";
+export const OMNI_RATES_USD_PER_SEC = VIDEO_AI_RATES_USD_PER_SEC;
 
-/** 영상 총 길이(15/20/30초)를 5초 단위 병렬 생성 컷 수(3/4/6컷)로 변환 */
+export const VIDEO_CUT_SEC = 5;
+export const OMNI_CUT_SEC = VIDEO_CUT_SEC;
+
+/** 12/3 비교 테스트 반영: 대학생 교복 오출력 및 화면 속 한글 깨짐 방지 공통 영문 프롬프트 */
+export const VIDEO_COMMON_PROMPT_SUFFIX =
+  "Korean university campus, college students in casual clothes, no school uniforms, warm golden-hour sunlight, natural cinematic color grading, realistic live-action, shallow depth of field, soft ambient sound only, no music, no text on screen, no logos, no captions, no watermark.";
+export const OMNI_COMMON_PROMPT_SUFFIX = VIDEO_COMMON_PROMPT_SUFFIX;
+
+/** 영상 총 길이(15/20/30초)를 5초 단위 장면 컷 수(3/4/6컷)로 변환 */
 export function getCutCountForDuration(durationSec: VideoDurationSec): 3 | 4 | 6 {
   if (durationSec === 15) return 3;
   if (durationSec === 20) return 4;
   return 6;
 }
 
-/** Gemini Omni 1.2 Flash 기준 최종 클립 생성 비용(USD) 계산 */
-export function calcOmniClipsCostUsd(
+/** 확정 영상 AI(Kling 기준) 최종 클립 생성 예상 비용(USD) 계산 */
+export function calcVideoClipsCostUsd(
   durationSec: number,
   resolution: VideoResolution = "720p",
 ): number {
-  return +(durationSec * OMNI_RATES_USD_PER_SEC[resolution]).toFixed(2);
+  return +(durationSec * VIDEO_AI_RATES_USD_PER_SEC[resolution]).toFixed(2);
 }
 
-/** 360p 시안 클립 프리뷰 비용(USD) 계산 */
+export const calcOmniClipsCostUsd = calcVideoClipsCostUsd;
+
+/** 저해상도 시안 프리뷰 추정 비용(USD) 계산 */
 export function calcOmniPreview360pCostUsd(durationSec: number): number {
-  return +(durationSec * OMNI_RATES_USD_PER_SEC.preview360p).toFixed(2);
+  return +(durationSec * VIDEO_AI_RATES_USD_PER_SEC.preview360p).toFixed(2);
 }
 
 export const VIDEO_RESOLUTIONS: {
@@ -73,8 +80,8 @@ export const VIDEO_RESOLUTIONS: {
   ratePerSecUsd: number;
   desc: string;
 }[] = [
-  { code: "720p", label: "720p 표준 (추천)", ratePerSecUsd: 0.07, desc: "$0.070/초 · 가성비 최적" },
-  { code: "1080p", label: "1080p 고화질", ratePerSecUsd: 0.104, desc: "$0.104/초 · 선명한 업스케일" },
+  { code: "720p", label: "720p 표준 (추천)", ratePerSecUsd: 0.084, desc: "약 $0.084/초 · Kling 표준" },
+  { code: "1080p", label: "1080p 고화질", ratePerSecUsd: 0.118, desc: "약 $0.118/초 · 고화질 추정" },
 ];
 
 export const ASPECT_RATIOS: { code: AspectRatioCode; label: string; short: string }[] = [
@@ -113,9 +120,9 @@ export const ROLE_LABEL: Record<UserRole, string> = {
 };
 
 export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }[] = [
-  { key: "SCRIPT", label: "1. 컷 분할 · 영문 프롬프트", short: "대본·프롬프트" },
-  { key: "TTS", label: "2. 한국어 음성 합성", short: "음성" },
-  { key: "CLIPS", label: "3. Omni 5초 컷 병렬 생성", short: "영상 클립" },
+  { key: "SCRIPT", label: "1. 장면 분할 · 영문 프롬프트", short: "대본·프롬프트" },
+  { key: "TTS", label: "2. 한국어 음성 · 립싱크 준비", short: "음성" },
+  { key: "CLIPS", label: "3. Kling 영상 · 립싱크 생성", short: "영상·립싱크" },
   { key: "SUBTITLE", label: "4. 한글 자막 타임코드 정렬", short: "자막" },
   { key: "COMPOSE", label: "5. FFmpeg 조립 · 통 BGM 합성", short: "최종 합성" },
 ];

@@ -1,5 +1,6 @@
 import { Play } from "lucide-react";
 
+import { resolveMediaUrl } from "@/lib/config";
 import { formatDurationTimecode } from "@/lib/utils/date";
 import type { AspectRatioCode } from "@/types/domain";
 
@@ -36,6 +37,7 @@ export function VideoThumbnail({
   aspectRatio = "16:9",
   verticalFrame = false,
 }: VideoThumbnailProps) {
+  const resolvedImageUrl = resolveMediaUrl(imageUrl);
   const timeText = formatDurationTimecode(durationSec);
   const variant = seed % 3;
   const isVertical = aspectRatio === "9:16";
@@ -45,18 +47,18 @@ export function VideoThumbnail({
     <div
       className={`relative ${aspectClass} w-full overflow-hidden bg-[#0B0F17] select-none`}
       style={
-        imageUrl
+        resolvedImageUrl
           ? undefined
           : {
               background: `linear-gradient(135deg, ${baseColor} 0%, #0B0F17 100%)`,
             }
       }
     >
-      {imageUrl ? (
+      {resolvedImageUrl ? (
         /* 대시보드·목록 모두 어두운 필러박스 없이 꽉 찬 포스터 크롭(object-cover)으로 표현하고, 9:16 여부는 상단 9:16 배지·메타로 명확히 전달 */
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={imageUrl}
+          src={resolvedImageUrl}
           alt={
             dept
               ? `${dept} ${isVertical ? "세로형 " : ""}영상 썸네일`

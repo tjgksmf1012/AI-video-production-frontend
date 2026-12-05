@@ -20,6 +20,34 @@ export const PORTAL_META = {
   version: "v1.0",
 } as const;
 
+/**
+ * 백엔드가 로컬 파일 경로(`/files/...`, `/api/...`)를 반환하더라도 프론트 호스트(`localhost:3000`)가 아닌
+ * 백엔드 오리진(`http://localhost:8080`) 기준으로 안전하게 재생·표시할 수 있도록 보정합니다.
+ */
+export function resolveMediaUrl(url?: string | null): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("/samples/")
+  ) {
+    return trimmed;
+  }
+  if (trimmed.startsWith("/")) {
+    try {
+      const origin = new URL(API_BASE_URL).origin;
+      return `${origin}${trimmed}`;
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
+
 /** 대학 홈페이지 쇼츠 배포 URL 단일 생성 규칙 (미리보기·실제 저장 모두 동일 규칙 사용) */
 export function buildPublicShareUrl(publicationId: number): string {
   return `https://ipsi.cnsu.ac.kr/shorts/v/${publicationId}`;

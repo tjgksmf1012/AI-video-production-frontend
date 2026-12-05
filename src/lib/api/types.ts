@@ -186,7 +186,7 @@ export interface SubmitReviewPayload {
 
 /**
  * 부분 재생성 요청:
- * - target === "CLIPS" 이고 sceneNos(예: [2, 5])가 주어지면 해당 5초 컷들만 Gemini Omni 1.2 Flash로 단독 재생성 후 FFmpeg 재합성
+ * - target === "CLIPS" 이고 sceneNos(예: [2, 5])가 주어지면 해당 컷들만 Kling(울트라+)으로 단독 재생성 후 FFmpeg 재합성
  * - sceneNos가 비어 있으면 전체 컷 재생성
  */
 export interface PartialRegenPayload {

@@ -122,7 +122,7 @@ const CAMPUS_IMAGES = CAMPUS_PHOTO_LIBRARY.map((p) => p.imageUrl);
 const STEP_KO_NAME: Record<PipelineStep, string> = {
   SCRIPT: "컷 분할 · 영문 프롬프트",
   TTS: "한국어 음성 합성",
-  CLIPS: "Omni 5초 컷 병렬 생성",
+  CLIPS: "Kling 영상 · 립싱크 생성",
   SUBTITLE: "한글 자막 정렬",
   COMPOSE: "FFmpeg · 통 BGM 합성",
 };
@@ -153,10 +153,10 @@ function makeSteps(
   const cutCount = getCutCountForDuration(durationSec);
   const clipCost = calcOmniClipsCostUsd(durationSec, resolution);
   const previews: Record<PipelineStep, string> = {
-    SCRIPT: `Gemini 3.5 Flash-Lite · 5초 × ${cutCount}컷 한글 대본 및 영문 프롬프트 분할 완료`,
-    TTS: `한국어 안내 내레이션 합성 완료 · 약 ${(durationSec - 0.6).toFixed(1)}초`,
-    CLIPS: `Gemini Omni 1.2 Flash · 5초 × ${cutCount}컷 (${resolution}) 비동기 병렬 생성 완료`,
-    SUBTITLE: "컷별 타임코드 기반 한글 자막 자동 정렬 완료 (±0.15초)",
+    SCRIPT: `기획 LLM(Claude/GPT) · 5초 × ${cutCount}컷 한글 대본 및 영문 프롬프트 분할 완료`,
+    TTS: `한국어 안내 내레이션 합성 및 립싱크 입력 음성 준비 완료 · 약 ${(durationSec - 0.6).toFixed(1)}초`,
+    CLIPS: `Kling(울트라+) · 5초 × ${cutCount}컷 (${resolution}) 영상 · 립싱크 비동기 생성 완료`,
+    SUBTITLE: "장면별 타임코드 기반 한글 자막 자동 정렬 완료 (±0.15초)",
     COMPOSE: `FFmpeg 0.3초 디졸브(xfade) · ${durationSec}초 통 BGM · 선명한 한글 자막 합성 완료`,
   };
   return keys.map((step, i) => {
@@ -167,9 +167,9 @@ function makeSteps(
         status: "FAILED",
         attempts: 2,
         costUsd: step === "CLIPS" ? +(clipCost / cutCount).toFixed(2) : 0,
-        log: `${ko} 단계 일부 5초 컷 응답 시간 초과 (1회 자동 재시도 실패)`,
+        log: `${ko} 단계 일부 컷 응답 시간 초과 (1회 자동 재시도 실패)`,
         error:
-          "Gemini Omni Interactions API 일부 컷 폴링 응답이 지연되었습니다. 실패 단계 재시도 시 미완료 컷만 이어서 생성합니다.",
+          "Kling 비동기 생성 API 일부 작업 폴링 응답이 지연되었습니다. 실패 단계 재시도 시 미완료 컷만 이어서 생성합니다.",
       };
     }
     if (i < activeIdx) {
@@ -177,7 +177,7 @@ function makeSteps(
         step,
         status: "DONE",
         attempts: 1,
-        costUsd: step === "CLIPS" ? clipCost : step === "SCRIPT" ? 0.005 : 0,
+        costUsd: step === "CLIPS" ? clipCost : step === "SCRIPT" ? 0.01 : 0,
         durationSec: step === "CLIPS" ? 32 : 4,
         log: `${ko} 완료`,
         previewText: previews[step],
@@ -192,7 +192,7 @@ function makeSteps(
         log: `${ko} 진행 중…`,
         previewText:
           step === "CLIPS"
-            ? `5초 × ${cutCount}컷 병렬 렌더링 폴링 중 (interaction_id 추적)`
+            ? `Kling 영상 · 립싱크 ${cutCount}컷 비동기 생성 폴링 중 (작업 ID 추적)`
             : undefined,
       };
     }
@@ -257,8 +257,8 @@ function formatCutRange(idx: number): string {
 }
 
 /**
- * Gemini 3.5 Flash-Lite 기획 분할 결과를 시뮬레이션 (단독 시연 모드 전용):
- * 영상 총 길이(15s→3컷, 20s→4컷, 30s→6컷)에 맞춰 정확히 5초 단위 N컷(한글 대본 + 영문 Omni 프롬프트)을 생성합니다.
+ * 기획 LLM(Claude Pro / ChatGPT) 장면 분할 결과를 시뮬레이션 (단독 시연 모드 전용):
+ * 영상 총 길이(15s→3컷, 20s→4컷, 30s→6컷)에 맞춰 5초 단위 N컷(한글 대본 + 영문 Kling 프롬프트)을 생성합니다.
  */
 export function buildSmartProposals(params: {
   title: string;
@@ -1315,13 +1315,33 @@ function loadPersistedState(): PersistedState | null {
       }
     }
 
+    const migrateLegacyCopy = (text?: string): string | undefined => {
+      if (!text) return text;
+      return text
+        .replace(/Gemini 3\.5 Flash-Lite/g, "기획 LLM(Claude/GPT)")
+        .replace(/Gemini Omni 1\.2 Flash/g, "Kling(울트라+)")
+        .replace(/Gemini Omni Interactions API/g, "Kling 비동기 생성 API")
+        .replace(/Omni 5초 컷 병렬 생성/g, "Kling 영상 · 립싱크 생성");
+    };
+    const migratedRequests = parsed.requests.map((r) => ({
+      ...r,
+      steps: Array.isArray(r.steps)
+        ? r.steps.map((st) => ({
+            ...st,
+            log: migrateLegacyCopy(st.log) ?? st.log,
+            previewText: migrateLegacyCopy(st.previewText),
+            error: migrateLegacyCopy(st.error),
+          }))
+        : r.steps,
+    }));
+
     return {
       users: restoredUsers,
       passwordHashes: parsed.passwordHashes ?? INITIAL_PASSWORD_HASHES,
-      requests: parsed.requests,
+      requests: migratedRequests,
       schedules: parsed.schedules ?? INITIAL_SCHEDULES,
       triggers: parsed.triggers ?? INITIAL_TRIGGERS,
-      publications: parsed.publications ?? createInitialPublications(parsed.requests),
+      publications: parsed.publications ?? createInitialPublications(migratedRequests),
       notifications: parsed.notifications ?? INITIAL_NOTIFICATIONS,
       policy: { ...INITIAL_POLICY, ...(parsed.policy ?? {}) },
       audits: parsed.audits ?? INITIAL_AUDITS,

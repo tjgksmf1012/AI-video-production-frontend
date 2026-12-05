@@ -25,6 +25,7 @@ import { StatusBadge } from "@/components/requests/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
+import { resolveMediaUrl } from "@/lib/config";
 import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { copyToClipboard } from "@/lib/utils/clipboard";
@@ -179,8 +180,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
-
-  const totalSec = req.durationSec;
+  const [mediaDurationSec, setMediaDurationSec] = useState<number | null>(null);
 
   // 검수 대기열 (연속 처리를 위한 큐)
   const reviewQueue = useMemo(
@@ -195,6 +195,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
   const activeVersionObj =
     req.versions.find((v) => v.version === selectedVersion) ?? latestVersionObj;
+  const resolvedVideoUrl = resolveMediaUrl(activeVersionObj?.videoUrl);
+  const resolvedThumbUrl = resolveMediaUrl(req.thumbImageUrl);
+  const totalSec =
+    mediaDurationSec && Number.isFinite(mediaDurationSec) && mediaDurationSec > 0
+      ? mediaDurationSec
+      : req.durationSec;
+
   const prevVersionObj = useMemo(() => {
     const idx = req.versions.findIndex((v) => v.version === selectedVersion);
     return idx > 0 ? req.versions[idx - 1] : null;
@@ -205,7 +212,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const togglePlay = useCallback(() => {
     setPlaying((prev) => {
       const next = !prev;
-      if (!activeVersionObj?.videoUrl) {
+      if (!resolvedVideoUrl) {
         if (next && !muted) {
           const v = TTS_VOICES.find((x) => x.code === req.ttsVoice) ?? TTS_VOICES[0];
           playVoicePreview(v.code, v.name);
@@ -218,12 +225,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       }
       return next;
     });
-  }, [activeVersionObj?.videoUrl, muted, req.ttsVoice]);
+  }, [resolvedVideoUrl, muted, req.ttsVoice]);
 
   // 재생 타이머 (실제 <video> 없을 때 배속 반영 시뮬레이션 + 오디오 연동)
   useEffect(() => {
     if (!playing) return;
-    if (videoRef.current && activeVersionObj?.videoUrl) {
+    if (videoRef.current && resolvedVideoUrl) {
       videoRef.current.playbackRate = playbackRate;
       videoRef.current.muted = muted;
       videoRef.current.play().catch(() => {});
@@ -242,7 +249,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       });
     }, tickMs);
     return () => window.clearInterval(t);
-  }, [playing, playbackRate, muted, totalSec, activeVersionObj?.videoUrl]);
+  }, [playing, playbackRate, muted, totalSec, resolvedVideoUrl]);
 
   useEffect(() => {
     return () => stopVoicePreview();
@@ -366,6 +373,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       videoRef.current.currentTime = 0;
     }
     setSelectedVersion(version);
+    setMediaDurationSec(null);
     setCurrentSec(0);
     setPlaying(false);
   };
@@ -461,14 +469,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     if (downloading) return;
     setDownloading(true);
     try {
-      let resolvedUrl = activeVersionObj?.videoUrl ?? null;
+      let resolvedUrl = resolveMediaUrl(activeVersionObj?.videoUrl);
       if (!isMockMode && !resolvedUrl) {
         const linkRes = await resolveVideoDownloadUrl(req.id, selectedVersion);
         if (!linkRes.ok) {
           showToast(linkRes.error, { type: "error" });
           return;
         }
-        resolvedUrl = linkRes.downloadUrl;
+        resolvedUrl = resolveMediaUrl(linkRes.downloadUrl);
       }
       const res = await downloadVideoAsset({
         title: req.title,
@@ -662,19 +670,27 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   background: `linear-gradient(135deg, ${req.thumbColor} 0%, #0A0F18 75%)`,
                 }}
               >
-                {activeVersionObj?.videoUrl ? (
+                {resolvedVideoUrl ? (
                   <video
                     ref={videoRef}
-                    src={activeVersionObj.videoUrl}
+                    src={resolvedVideoUrl}
+                    playsInline
+                    preload="metadata"
+                    onLoadedMetadata={(e) => {
+                      const dur = e.currentTarget.duration;
+                      if (Number.isFinite(dur) && dur > 0) {
+                        setMediaDurationSec(+dur.toFixed(1));
+                      }
+                    }}
                     onTimeUpdate={(e) => setCurrentSec(e.currentTarget.currentTime)}
                     onEnded={() => setPlaying(false)}
                     className="absolute inset-0 h-full w-full object-cover"
                   />
                 ) : (
-                  req.thumbImageUrl && (
+                  resolvedThumbUrl && (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
-                      src={req.thumbImageUrl}
+                      src={resolvedThumbUrl}
                       alt=""
                       aria-hidden="true"
                       className="absolute inset-0 h-full w-full object-cover"
@@ -851,7 +867,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   <strong className="text-[#111827]">목적:</strong> {req.purpose}
                 </div>
                 <div>
-                  <strong className="text-[#111827]">사양 · 통 BGM:</strong> Omni {resCode} ·{" "}
+                  <strong className="text-[#111827]">사양 · 통 BGM:</strong> Kling {resCode} ·{" "}
                   {aspectCode} · {bgmLabel}
                 </div>
                 <div>
@@ -1199,11 +1215,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     </span>
                   </div>
 
-                  {/* Cut-level 5s Selective Regeneration (Gemini Omni 1.2 Flash Advantage) */}
+                  {/* Cut-level Selective Regeneration (Kling) */}
                   <div className="space-y-2.5 rounded-lg border border-[#0F3D75]/20 bg-white p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-[#0F3D75]">
-                        특정 5초 컷만 골라 재생성 (Omni {resCode})
+                        특정 컷만 골라 재생성 (Kling {resCode})
                       </span>
                       <InfoTip
                         align="right"

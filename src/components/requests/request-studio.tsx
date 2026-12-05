@@ -39,16 +39,15 @@ import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
 import {
   ASPECT_RATIOS,
   BGM_PRESETS,
-  calcOmniClipsCostUsd,
-  calcOmniPreview360pCostUsd,
+  calcVideoClipsCostUsd,
   CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
   getCutCountForDuration,
-  OMNI_CUT_SEC,
   REJECT_REASONS,
   SCRIPT_CHAR_LIMITS,
   SUBTITLE_STYLES,
   TTS_VOICES,
+  VIDEO_CUT_SEC,
   VIDEO_RESOLUTIONS,
   type AspectRatioCode,
   type BgmPresetCode,
@@ -822,9 +821,8 @@ export function RequestStudio({
   const charLen = scriptText.trim().length;
   const estSec = +(charLen / 5.2).toFixed(1);
   const estProposalCost = 0.01;
-  const estPreview360pCost = calcOmniPreview360pCostUsd(durationSec);
-  const estSingleCutCost = calcOmniClipsCostUsd(OMNI_CUT_SEC, resolution);
-  const estVideoCost = calcOmniClipsCostUsd(durationSec, resolution);
+  const estSingleCutCost = calcVideoClipsCostUsd(VIDEO_CUT_SEC, resolution);
+  const estVideoCost = calcVideoClipsCostUsd(durationSec, resolution);
   const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
   const activeProposal = proposals.find((p) => p.id === selectedPropId) ?? proposals[0];
   const allDocFacts = Array.from(
@@ -1093,7 +1091,9 @@ export function RequestStudio({
       setDraftRequestId(res.item.id);
       clearAutoDraft();
       setDirty(false);
-      showToast(`Gemini Omni 5초×${cutCount}컷 병렬 제작을 시작했어요.`, { type: "success" });
+      showToast(`Kling(울트라+) ${durationSec}초(${cutCount}컷) 영상·립싱크 제작을 시작했어요.`, {
+        type: "success",
+      });
       navigatingAway = true;
       router.push(`/requests/${res.item.id}/progress`);
     } finally {
@@ -1926,7 +1926,7 @@ export function RequestStudio({
                     <span className="font-medium text-[#475569]">화질</span>
                     <InfoTip
                       align="right"
-                      text="Gemini Omni 1.2 Flash 공식 단가 기준 720p는 $0.070/초(가성비 최적), 1080p는 $0.104/초입니다."
+                      text="Kling(울트라+) 예상 단가 기준 720p는 약 $0.084/초(표준), 1080p는 약 $0.118/초(고화질 추정)이며 실제 결제 단가에 따라 변동될 수 있습니다."
                     />
                   </div>
                   <div className="inline-flex rounded-lg bg-[#EEF2F6] p-0.5">
@@ -1980,7 +1980,7 @@ export function RequestStudio({
                     </label>
                     <InfoTip
                       align="right"
-                      text="5초 컷마다 음악이 끊기지 않도록 Omni 클립은 무음(현장음)으로 뽑고, FFmpeg 합성 시 전체 길이에 맞춰 통 BGM을 자연스럽게 깔아줍니다."
+                      text="장면마다 음악이 끊기지 않도록 영상 클립은 현장음 위주로 생성하고, FFmpeg 합성 시 전체 길이에 맞춰 통 BGM을 자연스럽게 믹싱합니다."
                     />
                   </div>
                   <Select
@@ -2122,14 +2122,14 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                {/* KRW-First Cost Breakdown (Gemini Omni 1.2 Flash) */}
+                {/* KRW-First Cost Breakdown (Kling Ultra+) */}
                 <div className="space-y-1.5 pt-3.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <span className="font-semibold text-[#4B5563]">총 예상 비용</span>
                       <InfoTip
                         align="right"
-                        text={`Gemini 3.5 Flash-Lite 3안 기획(${formatUsd(estProposalCost)}) 후 최종 1개만 Omni ${resolution}(5초×${cutCount}컷)로 병렬 생성합니다. 360p 프리뷰 시 ${formatUsd(estPreview360pCost)}, 완성 후 특정 1컷(5초)만 재생성 시 ${formatKrwApprox(estSingleCutCost)}(${formatUsd(estSingleCutCost)})만 듭니다. (${EXCHANGE_RATE_LABEL})`}
+                        text={`기획 LLM으로 3안을 먼저 구성(${formatUsd(estProposalCost)})한 뒤, 선택한 1안만 Kling ${resolution}(${durationSec}초)로 영상·립싱크 생성합니다. 완성 후 특정 1컷만 재생성 시 약 ${formatKrwApprox(estSingleCutCost)}(${formatUsd(estSingleCutCost)}) 예상. (${EXCHANGE_RATE_LABEL})`}
                       />
                     </div>
                     <span className="tnum text-base font-bold text-[#0F3D75]">
@@ -2138,7 +2138,7 @@ export function RequestStudio({
                   </div>
                   <div className="tnum flex justify-between text-xs text-[#6B7280]">
                     <span>
-                      기획 {formatUsd(estProposalCost)} + Omni({resolution}) {formatUsd(estVideoCost)}
+                      기획 {formatUsd(estProposalCost)} + Kling({resolution}) {formatUsd(estVideoCost)}
                     </span>
                     <span>총 {formatUsd(estTotalCost)}</span>
                   </div>
@@ -2287,17 +2287,17 @@ export function RequestStudio({
           </div>
         )}
 
-        {/* STEP 3: 3-PROPOSAL STORYBOARD SELECTION (5s × N-cut Gemini Omni Architecture) */}
+        {/* STEP 3: 3-PROPOSAL STORYBOARD SELECTION (Kling Ultra+ Scene Architecture) */}
         {step === 3 && activeProposal && (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-xl font-bold tracking-tight">시안 선택</h2>
                 <span className="tnum rounded-full bg-[#0F3D75]/10 px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
-                  {durationSec}초 = 5초 × {activeProposal.scenes.length}컷 병렬 구성 · {resolution} ·{" "}
+                  {durationSec}초 = 5초 × {activeProposal.scenes.length}컷 구성 · {resolution} ·{" "}
                   {aspectRatio}
                 </span>
-                <InfoTip text="Gemini 3.5 Flash-Lite로 3가지 5초 단위 콘티를 먼저 기획(약 15원)한 뒤, 선택한 1안만 Gemini Omni 1.2 Flash로 병렬 생성합니다. 완성 후에도 특정 5초 컷만 골라 저렴하게 재생성할 수 있습니다." />
+                <InfoTip text="기획 LLM으로 3가지 장면 콘티를 먼저 비교(약 15원)한 뒤, 선택한 1안만 Kling(울트라+)으로 영상·립싱크 생성합니다. 완성 후에도 특정 컷만 골라 다시 생성할 수 있습니다." />
               </div>
               <button
                 type="button"
@@ -2395,7 +2395,7 @@ export function RequestStudio({
                               seed={pIdx * 6 + sc.sceneNo}
                               baseColor={mapped ? mapped.color : sc.bg}
                               imageUrl={imgSrc}
-                              durationSec={OMNI_CUT_SEC}
+                              durationSec={VIDEO_CUT_SEC}
                               aspectRatio={aspectRatio}
                               verticalFrame={aspectRatio === "9:16"}
                               compact
@@ -2441,7 +2441,7 @@ export function RequestStudio({
                   </span>
                 </div>
                 <span className="tnum text-[13px] font-semibold text-[#4B5563]">
-                  Omni {resolution} 렌더링{" "}
+                  Kling {resolution} 렌더링{" "}
                   <strong className="text-[#0F3D75]">{formatKrwApprox(estVideoCost)}</strong> (
                   {formatUsd(estVideoCost)})
                 </span>
@@ -2462,8 +2462,8 @@ export function RequestStudio({
                   const sceneChars = sc.narrationKo.trim().length;
                   const sceneSec = +(sceneChars / 5.2).toFixed(1);
                   const promptOpen = Boolean(openPromptScenes[sc.sceneNo]);
-                  const cutStart = (sc.sceneNo - 1) * OMNI_CUT_SEC;
-                  const cutEnd = sc.sceneNo * OMNI_CUT_SEC;
+                  const cutStart = (sc.sceneNo - 1) * VIDEO_CUT_SEC;
+                  const cutEnd = sc.sceneNo * VIDEO_CUT_SEC;
                   const rangeBadge =
                     sc.timeRangeLabel ??
                     `00:${String(cutStart).padStart(2, "0")}~00:${String(cutEnd).padStart(2, "0")}`;
@@ -2508,7 +2508,7 @@ export function RequestStudio({
                             seed={sc.sceneNo + 10}
                             baseColor={mapped ? mapped.color : sc.bg}
                             imageUrl={imgSrc}
-                            durationSec={sc.durationSec ?? OMNI_CUT_SEC}
+                            durationSec={sc.durationSec ?? VIDEO_CUT_SEC}
                             aspectRatio={aspectRatio}
                             verticalFrame={isVerticalCut}
                             compact
@@ -2573,7 +2573,7 @@ export function RequestStudio({
                               htmlFor={`scene-photo-${sc.sceneNo}`}
                               className="mb-1 block text-xs font-semibold text-[#475569]"
                             >
-                              참조 사진 (Omni I2V)
+                              참조 사진 (Kling I2V)
                             </label>
                             <Select
                               id={`scene-photo-${sc.sceneNo}`}
@@ -2606,7 +2606,7 @@ export function RequestStudio({
                             </Select>
                           </div>
 
-                          {/* Collapsible English Visual Prompt for Gemini Omni 1.2 Flash */}
+                          {/* Collapsible English Visual Prompt for Kling */}
                           <div className="border-t hairline pt-2.5">
                             <button
                               type="button"
@@ -2619,7 +2619,7 @@ export function RequestStudio({
                               }
                               className="flex w-full cursor-pointer items-center justify-between text-xs font-semibold text-[#475569] hover:text-[#0F3D75]"
                             >
-                              <span>영문 영상 프롬프트 (Omni 5s)</span>
+                              <span>영문 영상 프롬프트 (Kling)</span>
                               <ChevronDown
                                 className={`h-3.5 w-3.5 transition-transform ${
                                   promptOpen ? "rotate-180" : ""
@@ -2651,13 +2651,13 @@ export function RequestStudio({
                                     );
                                     if (!dirty) setDirty(true);
                                   }}
-                                  placeholder="English cinematic prompt for Gemini Omni 1.2 Flash (5s cut)"
+                                  placeholder="English cinematic prompt for Kling Ultra+ (scene cut)"
                                   className="w-full resize-none rounded-lg border hairline bg-white p-2 font-mono text-[11px] leading-relaxed text-[#374151] outline-none focus:border-[#0F3D75]"
                                 />
                                 <p className="text-[11px] leading-snug text-[#64748B]">
-                                  한글 깨짐·음악 끊김 방지를 위해{" "}
+                                  대학생 교복 오출력·한글 깨짐 방지를 위해{" "}
                                   <code className="rounded bg-white px-1 text-[10px]">
-                                    no music, no text
+                                    no school uniforms, no text on screen
                                   </code>{" "}
                                   조건이 자동 유지됩니다.
                                 </p>
