@@ -42,15 +42,11 @@ export const VIDEO_AI_RATES_USD_PER_SEC = {
   "1080p": 0.118,
 } as const;
 
-export const OMNI_RATES_USD_PER_SEC = VIDEO_AI_RATES_USD_PER_SEC;
-
 export const VIDEO_CUT_SEC = 5;
-export const OMNI_CUT_SEC = VIDEO_CUT_SEC;
 
 /** 12/3 비교 테스트 반영: 대학생 교복 오출력 및 화면 속 한글 깨짐 방지 공통 영문 프롬프트 */
 export const VIDEO_COMMON_PROMPT_SUFFIX =
   "Korean university campus, college students in casual clothes, no school uniforms, warm golden-hour sunlight, natural cinematic color grading, realistic live-action, shallow depth of field, soft ambient sound only, no music, no text on screen, no logos, no captions, no watermark.";
-export const OMNI_COMMON_PROMPT_SUFFIX = VIDEO_COMMON_PROMPT_SUFFIX;
 
 /** 영상 총 길이(15/20/30초)를 5초 단위 장면 컷 수(3/4/6컷)로 변환 */
 export function getCutCountForDuration(durationSec: VideoDurationSec): 3 | 4 | 6 {
@@ -67,21 +63,14 @@ export function calcVideoClipsCostUsd(
   return +(durationSec * VIDEO_AI_RATES_USD_PER_SEC[resolution]).toFixed(2);
 }
 
-export const calcOmniClipsCostUsd = calcVideoClipsCostUsd;
-
-/** 저해상도 시안 프리뷰 추정 비용(USD) 계산 */
-export function calcOmniPreview360pCostUsd(durationSec: number): number {
-  return +(durationSec * VIDEO_AI_RATES_USD_PER_SEC.preview360p).toFixed(2);
-}
-
 export const VIDEO_RESOLUTIONS: {
   code: VideoResolution;
   label: string;
   ratePerSecUsd: number;
   desc: string;
 }[] = [
-  { code: "720p", label: "720p 표준 (추천)", ratePerSecUsd: 0.084, desc: "약 $0.084/초 · Kling 표준" },
-  { code: "1080p", label: "1080p 고화질", ratePerSecUsd: 0.118, desc: "약 $0.118/초 · 고화질 추정" },
+  { code: "720p", label: "일반 화질 (추천)", ratePerSecUsd: 0.084, desc: "720p · 약 $0.084/초" },
+  { code: "1080p", label: "고화질 (큰 화면용)", ratePerSecUsd: 0.118, desc: "1080p · 약 $0.118/초" },
 ];
 
 export const ASPECT_RATIOS: { code: AspectRatioCode; label: string; short: string }[] = [
@@ -90,10 +79,10 @@ export const ASPECT_RATIOS: { code: AspectRatioCode; label: string; short: strin
 ];
 
 export const BGM_PRESETS: { code: BgmPresetCode; label: string }[] = [
-  { code: "campus_bright", label: "밝은 캠퍼스 팝 (통 BGM)" },
-  { code: "acoustic_calm", label: "차분한 어쿠스틱 (신뢰 톤)" },
-  { code: "trendy_beat", label: "경쾌한 숏폼 비트" },
-  { code: "none", label: "배경음악 없음 (내레이션만)" },
+  { code: "campus_bright", label: "밝은 캠퍼스 배경음악" },
+  { code: "acoustic_calm", label: "차분한 어쿠스틱" },
+  { code: "trendy_beat", label: "경쾌한 숏폼 음악" },
+  { code: "none", label: "배경음악 없음" },
 ];
 
 export const REQUEST_STATUS_META: Record<
@@ -120,11 +109,11 @@ export const ROLE_LABEL: Record<UserRole, string> = {
 };
 
 export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }[] = [
-  { key: "SCRIPT", label: "1. 장면 분할 · 영문 프롬프트", short: "대본·프롬프트" },
-  { key: "TTS", label: "2. 한국어 음성 · 립싱크 준비", short: "음성" },
-  { key: "CLIPS", label: "3. Kling 영상 · 립싱크 생성", short: "영상·립싱크" },
-  { key: "SUBTITLE", label: "4. 한글 자막 타임코드 정렬", short: "자막" },
-  { key: "COMPOSE", label: "5. FFmpeg 조립 · 통 BGM 합성", short: "최종 합성" },
+  { key: "SCRIPT", label: "1. 장면별 대본 나누기", short: "기획" },
+  { key: "TTS", label: "2. 안내 목소리 녹음", short: "음성" },
+  { key: "CLIPS", label: "3. AI 장면 영상 만들기", short: "영상" },
+  { key: "SUBTITLE", label: "4. 한글 자막 시간 맞추기", short: "자막" },
+  { key: "COMPOSE", label: "5. 배경음악·자막 하나로 합치기", short: "완성" },
 ];
 
 export const SCRIPT_CHAR_LIMITS: Record<
@@ -158,6 +147,7 @@ export const REJECT_REASONS: { code: RejectReasonCode; label: string }[] = [
 
 export const CNSU_DEPARTMENTS = [
   "입학홍보처",
+  "홍보전략팀",
   "컴퓨터공학과",
   "자치행정학과",
   "경찰행정학과",
@@ -301,6 +291,7 @@ export interface StepState {
   durationSec?: number;
   log: string;
   previewText?: string;
+  audioPreviewUrl?: string | null;
   error?: string;
 }
 

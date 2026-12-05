@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Modal } from "@/components/ui/modal";
 
@@ -13,8 +13,9 @@ interface ConfirmDialogProps {
   secondaryLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
-  onConfirm: () => void;
-  onSecondary?: () => void;
+  onConfirm: () => void | Promise<void>;
+  onSecondary?: () => void | Promise<void>;
+  returnFocusSelector?: string;
 }
 
 export function ConfirmDialog({
@@ -28,38 +29,61 @@ export function ConfirmDialog({
   danger = false,
   onConfirm,
   onSecondary,
+  returnFocusSelector,
 }: ConfirmDialogProps) {
+  const [pending, setPending] = useState(false);
+
+  const runAction = async (fn: () => void | Promise<void>) => {
+    if (pending) return;
+    setPending(true);
+    try {
+      await fn();
+    } finally {
+      setPending(false);
+    }
+  };
+
   return (
-    <Modal open={open} onClose={onClose} title={title} maxWidthClass="max-w-md">
+    <Modal
+      open={open}
+      onClose={pending ? () => {} : onClose}
+      title={title}
+      maxWidthClass="max-w-md"
+      preventClose={pending}
+      returnFocusSelector={returnFocusSelector}
+    >
       <div className="space-y-5">
-        <div className="text-sm leading-relaxed text-[#4B5563]">{message}</div>
+        <div className="text-sm leading-relaxed text-[#475569]">{message}</div>
         <div className="flex flex-wrap justify-end gap-2 pt-1 text-sm">
           <button
             type="button"
+            disabled={pending}
             onClick={onClose}
-            className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 font-semibold text-[#111827] hover:bg-[#F8FAFC]"
+            className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 font-semibold text-[#111827] hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {cancelLabel}
           </button>
           {secondaryLabel && onSecondary && (
             <button
               type="button"
-              onClick={onSecondary}
-              className="h-10 cursor-pointer rounded-lg border border-[#0F3D75] bg-white px-4 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5"
+              disabled={pending}
+              onClick={() => void runAction(onSecondary)}
+              className="h-10 cursor-pointer rounded-lg border border-[#0F3D75] bg-white px-4 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {secondaryLabel}
             </button>
           )}
           <button
             type="button"
-            onClick={onConfirm}
-            className={`h-10 cursor-pointer rounded-lg px-5 font-semibold text-white ${
+            disabled={pending}
+            onClick={() => void runAction(onConfirm)}
+            className={`h-10 cursor-pointer rounded-lg px-5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 ${
               danger
                 ? "bg-[#C81E1E] hover:bg-[#A61717]"
                 : "bg-[#0F3D75] hover:bg-[#0A2E5C]"
             }`}
           >
-            {confirmLabel}
+            {pending ? "처리 중…" : confirmLabel}
           </button>
         </div>
       </div>

@@ -13,27 +13,36 @@ function EditRequestContent() {
   const { requests, isMockMode, refreshRequest } = useAppStore();
 
   const numericId = Number(params.id);
+  const isValidId = Number.isInteger(numericId) && numericId > 0;
   const req = requests.find((r) => String(r.id) === params.id);
-  const [fetching, setFetching] = useState(!isMockMode && !req && Number.isFinite(numericId));
+  const [fetching, setFetching] = useState(!isMockMode && !req && isValidId);
 
+  // 실서버 모드에서는 캐시된 항목이 있어도 최신 반려 사유·버전 동기화를 위해 마운트 시 항상 조회
   useEffect(() => {
-    if (isMockMode || req || !Number.isFinite(numericId)) return;
+    if (isMockMode || !isValidId) return;
+    const controller = new AbortController();
     let active = true;
     (async () => {
-      await refreshRequest(numericId);
+      await refreshRequest(numericId, controller.signal);
       if (active) setFetching(false);
     })();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [isMockMode, req, numericId, refreshRequest]);
+  }, [isMockMode, isValidId, numericId, refreshRequest]);
 
   const stepParam = Number(searchParams.get("step"));
   const initialStep: 1 | 2 | 3 = stepParam === 3 ? 3 : stepParam === 2 ? 2 : 1;
 
   if (fetching) {
     return (
-      <div className="mx-auto max-w-[1440px] space-y-4 px-6 py-8">
+      <div
+        role="status"
+        aria-busy="true"
+        className="mx-auto max-w-[1440px] space-y-4 px-6 py-8"
+      >
+        <span className="sr-only">요청 정보를 불러오는 중입니다.</span>
         <div className="h-12 animate-pulse rounded-xl bg-white/80" />
         <div className="h-80 animate-pulse rounded-xl bg-white/80" />
       </div>
@@ -42,11 +51,14 @@ function EditRequestContent() {
 
   if (!req) {
     return (
-      <div className="mx-auto max-w-md py-20 text-center text-sm">
-        <div className="font-bold">요청을 찾을 수 없어요.</div>
+      <div className="mx-auto max-w-md px-6 py-20 text-center text-sm">
+        <h1 className="text-lg font-bold text-[#0F172A]">요청을 찾을 수 없습니다</h1>
+        <p className="mt-2 text-sm text-[#475569]">
+          삭제되었거나 존재하지 않는 영상 요청입니다.
+        </p>
         <Link
           href="/requests"
-          className="mt-3 inline-block text-sm font-semibold text-[#0F3D75] underline"
+          className="mt-4 inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
         >
           목록으로 돌아가기
         </Link>
@@ -61,7 +73,12 @@ export default function EditRequestPage() {
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-[1440px] space-y-4 px-6 py-8">
+        <div
+          role="status"
+          aria-busy="true"
+          className="mx-auto max-w-[1440px] space-y-4 px-6 py-8"
+        >
+          <span className="sr-only">화면을 불러오는 중입니다.</span>
           <div className="h-12 animate-pulse rounded-xl bg-white/80" />
           <div className="h-80 animate-pulse rounded-xl bg-white/80" />
         </div>

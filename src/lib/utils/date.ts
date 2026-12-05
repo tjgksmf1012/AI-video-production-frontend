@@ -6,27 +6,31 @@
 export const USD_TO_KRW = 1400;
 export const EXCHANGE_RATE_LABEL = "추정 환율 1$=1,400원 기준";
 
+const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+const KST_DATETIME_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
 /** 현재 시각 기준 KST YYYY-MM-DD */
 export function getTodayKstStr(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  return KST_DATE_FORMATTER.format(new Date());
 }
 
 /** 현재 시각 기준 KST YYYY-MM-DDTHH:mm (datetime-local min 용) */
 export function getNowKstDateTimeLocal(): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date());
+  const parts = KST_DATETIME_FORMATTER.formatToParts(new Date());
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
   const hour = get("hour") === "24" ? "00" : get("hour");
   return `${get("year")}-${get("month")}-${get("day")}T${hour}:${get("minute")}`;
@@ -42,8 +46,13 @@ export function formatKstTimeOnly(): string {
   return getNowKstDateTimeLocal().slice(11, 16);
 }
 
+/** 현재 월 기준 KST YYYY-MM */
+export function getCurrentKstMonthStr(): string {
+  return getTodayKstStr().slice(0, 7);
+}
+
 function parseDateParts(dateStr: string): [number, number, number] | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim());
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((dateStr ?? "").trim());
   if (!match) return null;
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
@@ -89,41 +98,77 @@ export function formatDDay(dateStr: string): string {
 }
 
 /** 일관된 달러 표기 ($0.00 / 극소 금액 $0.003 등 3자리) */
-export function formatUsd(amount: number): string {
-  if (amount > 0 && amount < 0.01) {
-    return `$${amount.toFixed(3)}`;
+export function formatUsd(amount: number | null | undefined): string {
+  const n = Number(amount ?? 0);
+  const safe = Number.isFinite(n) ? n : 0;
+  if (safe > 0 && safe < 0.01) {
+    return `$${safe.toFixed(3)}`;
   }
-  return `$${amount.toFixed(2)}`;
+  return `$${safe.toFixed(2)}`;
 }
 
 /** 원화 환산 수치 (0원은 0원, 100원 미만 소액은 10원 단위, 이상은 100원 단위 반올림) */
-export function usdToKrwRounded(usd: number): number {
-  if (usd <= 0) return 0;
-  const raw = usd * USD_TO_KRW;
+export function usdToKrwRounded(usd: number | null | undefined): number {
+  const n = Number(usd ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const raw = n * USD_TO_KRW;
   if (raw < 100) return Math.max(10, Math.round(raw / 10) * 10);
   return Math.round(raw / 100) * 100;
 }
 
 /** 원화 우선 표기: 약 2,400원 / 0원 */
-export function formatKrwApprox(usd: number): string {
+export function formatKrwApprox(usd: number | null | undefined): string {
   const krw = usdToKrwRounded(usd);
   if (krw === 0) return "0원";
   return `약 ${krw.toLocaleString("ko-KR")}원`;
 }
 
 /** 원화 우선 + 달러 보조 표기: 약 2,400원 ($1.69) */
-export function formatKrwWithUsd(usd: number): string {
-  if (usd <= 0) return "무료 ($0.00)";
-  return `${formatKrwApprox(usd)} (${formatUsd(usd)})`;
+export function formatKrwWithUsd(usd: number | null | undefined): string {
+  const n = Number(usd ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return "무료 ($0.00)";
+  return `${formatKrwApprox(n)} (${formatUsd(n)})`;
 }
 
-export function formatUsdWithKrw(usd: number): string {
+export function formatUsdWithKrw(usd: number | null | undefined): string {
   return formatKrwWithUsd(usd);
 }
 
-/** 초(15/20/30)를 일관된 00:20 형식으로 포맷 */
+/** 초(15/20/30 또는 소수점)를 일관된 00:20 형식으로 포맷 */
 export function formatDurationTimecode(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
+  const safe = Number.isFinite(sec) && sec > 0 ? sec : 0;
+  const m = Math.floor(safe / 60);
+  const s = Math.floor(safe % 60);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+/** 소수점 1자리 타임코드(00:19.8) 포맷 — 검수실 플레이어용 */
+export function formatPreciseTimecode(sec: number): string {
+  const safe = Number.isFinite(sec) && sec > 0 ? sec : 0;
+  const totalTenths = Math.floor(safe * 10 + 1e-6);
+  const tenths = totalTenths % 10;
+  const totalWholeSec = Math.floor(totalTenths / 10);
+  const m = Math.floor(totalWholeSec / 60);
+  const s = totalWholeSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${tenths}`;
+}
+
+/** 카드/리스트용 간결한 날짜 표기 (오늘 HH:mm / MM.DD / YYYY.MM.DD) */
+export function formatShortDate(dateTimeStr: string): string {
+  if (!dateTimeStr) return "-";
+  const today = getTodayKstStr();
+  if (dateTimeStr.startsWith(today)) {
+    const time = dateTimeStr.slice(11, 16);
+    return time ? `오늘 ${time}` : "오늘";
+  }
+  const y = dateTimeStr.slice(0, 4);
+  const md = dateTimeStr.slice(5, 10).replace("-", ".");
+  if (!md) return dateTimeStr;
+  return y === today.slice(0, 4) ? md : `${y}.${md}`;
+}
+
+/** 연도 포함 일정 표기 (2026.12.10) */
+export function formatScheduleDate(dateStr: string): string {
+  if (!dateStr) return "-";
+  return dateStr.slice(0, 10).replace(/-/g, ".");
 }

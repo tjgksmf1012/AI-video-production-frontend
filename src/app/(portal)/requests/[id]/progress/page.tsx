@@ -22,7 +22,7 @@ import { IS_DEMO_MODE } from "@/lib/config";
 import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { formatKrwApprox, formatKrwWithUsd, formatUsd } from "@/lib/utils/date";
-import { PIPELINE_STEPS, TTS_VOICES } from "@/types/domain";
+import { PIPELINE_STEPS, TTS_VOICES, type PipelineStep, type StepState } from "@/types/domain";
 
 export default function RequestProgressPage() {
   const params = useParams<{ id: string }>();
@@ -31,35 +31,56 @@ export default function RequestProgressPage() {
   const [logsOpen, setLogsOpen] = useState(false);
   const [playingVoice, setPlayingVoice] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [pollError, setPollError] = useState<string | null>(null);
 
   const numericId = Number(params.id);
+  const isValidId = Number.isInteger(numericId) && numericId > 0;
   const req = requests.find((r) => String(r.id) === params.id);
-  const [fetching, setFetching] = useState(!isMockMode && !req && Number.isFinite(numericId));
+  const [fetching, setFetching] = useState(!isMockMode && !req && isValidId);
   const reqId = req?.id;
   const isRunning = req?.status === "GENERATING" || req?.status === "QUEUED";
 
-  // 실서버 모드에서 직접 URL 진입 시 단건 최신 데이터 로드
+  // 실서버 모드에서 단건 최신 데이터 로드 (언마운트 시 AbortController 취소)
   useEffect(() => {
-    if (isMockMode || !Number.isFinite(numericId)) return;
+    if (isMockMode || !isValidId) return;
+    const controller = new AbortController();
     let active = true;
     (async () => {
-      await refreshRequest(numericId);
+      await refreshRequest(numericId, controller.signal);
       if (active) setFetching(false);
     })();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [isMockMode, numericId, refreshRequest]);
+  }, [isMockMode, isValidId, numericId, refreshRequest]);
 
-  // 5초 주기 자동 폴링 (실서버 모드: GET /requests/{id}/progress, 시연 모드: 단계 진행)
+  // 5초 주기 자동 폴링 (401/403/404 또는 완료 응답 시 즉시 중단)
   useEffect(() => {
     if (!reqId || !isRunning) return;
+    let stopped = false;
+    let activeCtrl: AbortController | null = null;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void advanceRequestStep(reqId);
-      }
+      if (stopped || document.visibilityState !== "visible") return;
+      activeCtrl?.abort();
+      activeCtrl = new AbortController();
+      void advanceRequestStep(reqId, activeCtrl.signal).then((res) => {
+        if (res?.stopPolling) {
+          stopped = true;
+          window.clearInterval(timer);
+          if (res.status === 404) {
+            setPollError("진행 상태 조회 API를 찾을 수 없어 자동 갱신을 중단했습니다.");
+          } else if (res.status === 403) {
+            setPollError("이 요청의 진행 상태를 조회할 권한이 없습니다.");
+          }
+        }
+      });
     }, 5000);
-    return () => window.clearInterval(timer);
+    return () => {
+      stopped = true;
+      activeCtrl?.abort();
+      window.clearInterval(timer);
+    };
   }, [reqId, isRunning, advanceRequestStep]);
 
   useEffect(() => {
@@ -68,7 +89,8 @@ export default function RequestProgressPage() {
 
   if (fetching) {
     return (
-      <div className="space-y-4">
+      <div role="status" aria-busy="true" className="space-y-4">
+        <span className="sr-only">제작 진행 현황을 불러오는 중입니다.</span>
         <div className="h-12 animate-pulse rounded-xl bg-white/80" />
         <div className="h-44 animate-pulse rounded-xl bg-white/80" />
         <div className="h-80 animate-pulse rounded-xl bg-white/80" />
@@ -79,10 +101,13 @@ export default function RequestProgressPage() {
   if (!req) {
     return (
       <div className="surface-panel p-12 text-center text-base">
-        <div className="font-bold text-[#111827]">요청을 찾을 수 없어요.</div>
+        <h1 className="text-lg font-bold text-[#111827]">요청을 찾을 수 없습니다</h1>
+        <p className="mt-2 text-sm text-[#475569]">
+          삭제되었거나 존재하지 않는 영상 요청입니다.
+        </p>
         <Link
           href="/requests"
-          className="mt-3 inline-block text-sm font-semibold text-[#0F3D75] underline"
+          className="mt-4 inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
         >
           제작 현황으로 이동
         </Link>
@@ -93,8 +118,8 @@ export default function RequestProgressPage() {
   if (!canViewRequest(req, currentUser)) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
-        <div className="text-lg font-bold text-[#111827]">열람 권한이 없습니다</div>
-        <p className="text-sm text-[#4B5563]">
+        <h1 className="text-lg font-bold text-[#111827]">열람 권한이 없습니다</h1>
+        <p className="text-sm text-[#475569]">
           요청자 계정은 본인이 등록한 영상 요청의 진행 현황만 확인할 수 있습니다.
         </p>
         <Link
@@ -107,12 +132,16 @@ export default function RequestProgressPage() {
     );
   }
 
-  const runningStep = req.steps.find((s) => s.status === "RUNNING");
-  const failedStep = req.steps.find((s) => s.status === "FAILED");
-  const doneCount = req.steps.filter((s) => s.status === "DONE").length;
+  const safeSteps: StepState[] = Array.isArray(req.steps) ? req.steps : [];
+  const stepByKey = new Map<PipelineStep, StepState>(safeSteps.map((s) => [s.step, s]));
+  const runningStep = safeSteps.find((s) => s.status === "RUNNING");
+  const failedStep = safeSteps.find((s) => s.status === "FAILED");
+  const ttsStep = stepByKey.get("TTS");
+  const doneCount = safeSteps.filter((s) => s.status === "DONE").length;
   const estRemainingSec = isRunning ? Math.max(10, (5 - doneCount) * 28) : 0;
   const progressPct = Math.round((doneCount / 5) * 100);
   const canEditThis = canEditRequest(req, currentUser);
+  const overCostLimit = req.totalCostUsd > policy.costLimitUsd;
 
   const isCompletedVideo =
     req.status === "REVIEW_PENDING" ||
@@ -121,27 +150,27 @@ export default function RequestProgressPage() {
     req.status === "PUBLISHED";
 
   let statusHeadline = "영상 제작이 완료되었습니다";
-  let statusSubcopy = "최종 MP4와 자막 합성이 끝났습니다. 검수실에서 영상을 확인하세요.";
+  let statusSubcopy = "최종 영상과 자막 합성이 끝났습니다. 검수실에서 영상을 확인해 주세요.";
   if (req.status === "FAILED" || failedStep) {
     const failedLabel =
       PIPELINE_STEPS.find((p) => p.key === failedStep?.step)?.label ?? "영상 제작";
     statusHeadline = `${failedLabel} 단계에서 중단되었습니다`;
     statusSubcopy =
-      failedStep?.error ?? "외부 엔진 응답 지연으로 중단되었습니다. 관리자 재시도가 필요합니다.";
+      failedStep?.error ?? "서버 응답 지연으로 중단되었습니다. 관리자 재시도가 필요합니다.";
   } else if (req.status === "QUEUED") {
     statusHeadline = "제작 대기열에 등록되었습니다";
-    statusSubcopy = "순차적으로 AI 제작 파이프라인이 시작됩니다.";
+    statusSubcopy = "순차적으로 자동 영상 제작이 시작됩니다.";
   } else if (req.status === "GENERATING" || runningStep) {
     const runningLabel =
       PIPELINE_STEPS.find((p) => p.key === runningStep?.step)?.label ?? "영상 제작";
     statusHeadline = `${runningLabel} 진행 중`;
-    statusSubcopy = "단계가 끝날 때마다 중간 결과물(대본·음성)을 먼저 확인할 수 있습니다.";
+    statusSubcopy = "단계가 끝날 때마다 대본과 음성을 먼저 미리 확인할 수 있습니다.";
   } else if (req.status === "DRAFT") {
     statusHeadline = "작성 중인 초안입니다";
-    statusSubcopy = "제작 요청을 완료하면 5단계 AI 영상 파이프라인이 시작됩니다.";
+    statusSubcopy = "제작 요청을 완료하면 5단계 자동 영상 제작이 시작됩니다.";
   } else if (req.status === "PROPOSAL_READY") {
     statusHeadline = "AI 시안 3안이 준비되어 선택을 기다리고 있습니다";
-    statusSubcopy = "마음에 드는 시안을 선택하면 최종 영상 렌더링이 시작됩니다.";
+    statusSubcopy = "마음에 드는 시안을 선택하면 최종 영상 제작이 시작됩니다.";
   } else if (req.status === "CANCELED") {
     statusHeadline = "취소된 요청입니다";
     statusSubcopy = "요청이 취소되어 더 이상 제작이 진행되지 않습니다.";
@@ -158,6 +187,7 @@ export default function RequestProgressPage() {
     }
     const v = TTS_VOICES.find((x) => x.code === req.ttsVoice) ?? TTS_VOICES[0];
     playVoicePreview(v.code, v.name, {
+      audioUrl: ttsStep?.audioPreviewUrl ?? null,
       onStart: () => setPlayingVoice(true),
       onEnd: () => setPlayingVoice(false),
     });
@@ -165,20 +195,20 @@ export default function RequestProgressPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header (min-h 고정으로 폴링 상태 전환 시 스크롤 점프 방지 — BUG-08 수정) */}
+      {/* Header */}
       <div className="flex min-h-[64px] flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-[13px] text-[#475569]">
+          <div className="flex items-center gap-2 text-[0.8125rem] text-[#475569]">
             <Link href="/requests" className="hover:text-[#0F172A]">
               제작 현황
             </Link>
-            <span>/</span>
+            <span aria-hidden="true">/</span>
             <span className="tnum">#{req.id}</span>
           </div>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0F172A]">{req.title}</h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
+        <div className="flex flex-wrap items-center gap-2.5 text-[0.8125rem]">
           <span className="tnum rounded-lg bg-[#EEF2F6] px-3.5 py-2 font-semibold text-[#0F172A]">
             추정 비용 {formatKrwApprox(req.totalCostUsd)}{" "}
             <span className="font-normal text-[#475569]">
@@ -188,19 +218,24 @@ export default function RequestProgressPage() {
           {IS_DEMO_MODE && isRunning && (
             <button
               type="button"
-              onClick={() => advanceRequestStep(req.id)}
+              onClick={() => void advanceRequestStep(req.id)}
               className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 font-semibold hover:bg-[#EEF2F6]"
             >
-              <FastForward className="h-4 w-4 text-[#0F3D75]" />
+              <FastForward className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
               다음 단계 (개발)
             </button>
           )}
           {req.status === "FAILED" && currentUser?.role === "ADMIN" && (
             <button
               type="button"
-              disabled={retrying}
+              disabled={retrying || overCostLimit}
+              title={
+                overCostLimit
+                  ? `요청당 비용 상한(${formatUsd(policy.costLimitUsd)}) 초과로 재시도할 수 없습니다.`
+                  : undefined
+              }
               onClick={async () => {
-                if (retrying) return;
+                if (retrying || overCostLimit) return;
                 setRetrying(true);
                 try {
                   await retryFailedJob(req.id);
@@ -208,10 +243,17 @@ export default function RequestProgressPage() {
                   setRetrying(false);
                 }
               }}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-60"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <RefreshCw className={`h-4 w-4 ${retrying ? "animate-spin" : ""}`} />
-              {retrying ? "재시도 요청 중…" : "실패 단계 재시도"}
+              <RefreshCw
+                aria-hidden="true"
+                className={`h-4 w-4 ${retrying ? "animate-spin" : ""}`}
+              />
+              {overCostLimit
+                ? "상한 초과 (재시도 불가)"
+                : retrying
+                  ? "재시도 요청 중…"
+                  : "실패 단계 재시도"}
             </button>
           )}
           {(req.status === "DRAFT" || req.status === "REJECTED") && canEditThis && (
@@ -219,7 +261,10 @@ export default function RequestProgressPage() {
               href={`/requests/${req.id}/edit`}
               className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
             >
-              {req.status === "REJECTED" ? "수정 · 재제출 →" : "이어서 작성하기 →"}
+              {req.status === "REJECTED" ? "수정 · 재제출" : "이어서 작성하기"}{" "}
+              <span aria-hidden="true" className="ml-1">
+                →
+              </span>
             </Link>
           )}
           {req.status === "PROPOSAL_READY" && canEditThis && (
@@ -227,7 +272,10 @@ export default function RequestProgressPage() {
               href={`/requests/${req.id}/edit?step=3`}
               className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
             >
-              시안 선택하기 →
+              시안 선택하기{" "}
+              <span aria-hidden="true" className="ml-1">
+                →
+              </span>
             </Link>
           )}
           {isCompletedVideo && (
@@ -235,31 +283,44 @@ export default function RequestProgressPage() {
               href={`/requests/${req.id}/review`}
               className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
             >
-              검수실에서 보기 →
+              검수실에서 보기{" "}
+              <span aria-hidden="true" className="ml-1">
+                →
+              </span>
             </Link>
           )}
         </div>
       </div>
 
-      {/* Live Status Summary + Connected Horizontal 5-Step Stepper (min-h 고정으로 레이아웃 시프트 방지) */}
+      {pollError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-[#92400E]"
+        >
+          {pollError}
+        </div>
+      )}
+
+      {/* Live Status Summary + Connected Horizontal 5-Step Stepper */}
       <div className="surface-panel space-y-6 p-6 [overflow-anchor:none]">
         <div className="flex min-h-[82px] flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
+          <div className="space-y-1.5" aria-live="polite" role="status">
             <div className="flex flex-wrap items-center gap-2.5">
               <StatusBadge status={req.status} extra={`${doneCount}/5`} />
               {isRunning && (
-                <span className="tnum text-[13px] text-[#4B5563]">
+                <span className="tnum text-[0.8125rem] text-[#475569]">
                   · 약 {estRemainingSec}초 남음
                 </span>
               )}
             </div>
             <div className="text-lg font-bold text-[#111827]">{statusHeadline}</div>
-            <p className="text-[13px] text-[#4B5563]">{statusSubcopy}</p>
+            <p className="text-[0.8125rem] text-[#475569]">{statusSubcopy}</p>
           </div>
-          {isRunning && (
-            <div className="flex items-center gap-2 text-[13px] text-[#4B5563]">
+          {isRunning && !pollError && (
+            <div className="flex items-center gap-2 text-[0.8125rem] text-[#475569]">
               <span>5초 자동 갱신</span>
               <InfoTip
+                label="진행 상태 자동 갱신"
                 align="right"
                 text="다른 화면으로 이동해도 상단 바에서 진행 상태를 확인할 수 있습니다. 단계 실패 시 1회 자동 재시도 후 관리자에게 알림이 발송됩니다."
               />
@@ -267,7 +328,7 @@ export default function RequestProgressPage() {
           )}
         </div>
 
-        {/* Connected Horizontal 5-Step Stepper */}
+        {/* Connected Horizontal 5-Step Stepper (모바일에서도 1줄 유지) */}
         <div
           role="progressbar"
           aria-label="영상 제작 5단계 진행률"
@@ -278,7 +339,7 @@ export default function RequestProgressPage() {
         >
           <div
             aria-hidden="true"
-            className="absolute top-5 right-6 left-6 h-0.5 bg-[#E5E7EB]"
+            className="absolute top-5 right-6 left-6 h-0.5 bg-[#E2E8F0]"
           />
           <div
             aria-hidden="true"
@@ -287,7 +348,7 @@ export default function RequestProgressPage() {
           />
           <ol className="relative grid grid-cols-5 gap-2">
             {PIPELINE_STEPS.map((meta, idx) => {
-              const st = req.steps[idx];
+              const st = stepByKey.get(meta.key);
               const isDone = st?.status === "DONE";
               const isRun = st?.status === "RUNNING";
               const isFail = st?.status === "FAILED";
@@ -301,28 +362,28 @@ export default function RequestProgressPage() {
                           ? "border-[#0F3D75] bg-[#0F3D75] text-white shadow-xs"
                           : isDone
                             ? "border-[#157347] bg-[#157347] text-white"
-                            : "border-[#D1D5DB] bg-white text-[#6B7280]"
+                            : "border-[#94A3B8] bg-white text-[#475569]"
                     }`}
                   >
                     {isFail ? (
-                      <AlertCircle className="h-4 w-4" />
+                      <AlertCircle className="h-4 w-4" aria-hidden="true" />
                     ) : isRun ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     ) : isDone ? (
-                      <CheckCircle2 className="h-4 w-4" />
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                     ) : (
                       <span className="tnum">{idx + 1}</span>
                     )}
                   </div>
                   <span
-                    className={`mt-2 text-xs font-semibold ${
+                    className={`mt-2 whitespace-nowrap text-xs font-semibold ${
                       isFail
-                        ? "text-[#C81E1E]"
+                        ? "text-[#991B1B]"
                         : isRun
                           ? "text-[#0F3D75]"
                           : isDone
                             ? "text-[#111827]"
-                            : "text-[#6B7280]"
+                            : "text-[#475569]"
                     }`}
                   >
                     {meta.short}
@@ -334,21 +395,24 @@ export default function RequestProgressPage() {
         </div>
       </div>
 
-      {/* Vercel / GitHub Actions-Style Vertical Pipeline Timeline */}
+      {/* Vertical Pipeline Timeline */}
       <section className="surface-panel overflow-hidden">
         <div className="flex items-center justify-between border-b hairline px-6 py-4">
-          <div className="flex items-center gap-2 text-base font-bold text-[#111827]">
-            <span>제작 단계별 진행 내역</span>
-            <InfoTip text="완료된 단계의 대본과 음성은 전체 영상이 끝나기 전에도 각 단계 안에서 바로 미리 확인할 수 있습니다." />
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-bold text-[#111827]">제작 단계별 진행 내역</h2>
+            <InfoTip
+              label="제작 단계별 진행 내역"
+              text="완료된 단계의 대본과 음성은 전체 영상이 끝나기 전에도 각 단계 안에서 바로 미리 확인할 수 있습니다."
+            />
           </div>
-          <span className="tnum text-xs font-semibold text-[#4B5563]">
+          <span className="tnum text-xs font-semibold text-[#475569]">
             {doneCount} / 5 완료
           </span>
         </div>
 
         <ol className="divide-y divide-hairline">
           {PIPELINE_STEPS.map((meta, idx) => {
-            const st = req.steps[idx];
+            const st = stepByKey.get(meta.key);
             const isDone = st?.status === "DONE";
             const isRun = st?.status === "RUNNING";
             const isFail = st?.status === "FAILED";
@@ -369,70 +433,72 @@ export default function RequestProgressPage() {
                   <div className="flex min-w-0 items-start gap-3.5">
                     <div className="mt-0.5 shrink-0">
                       {isFail ? (
-                        <AlertCircle className="h-5 w-5 text-[#C81E1E]" />
+                        <AlertCircle className="h-5 w-5 text-[#C81E1E]" aria-hidden="true" />
                       ) : isRun ? (
-                        <Loader2 className="h-5 w-5 animate-spin text-[#0F3D75]" />
+                        <Loader2 className="h-5 w-5 animate-spin text-[#0F3D75]" aria-hidden="true" />
                       ) : isDone ? (
-                        <CheckCircle2 className="h-5 w-5 text-[#157347]" />
+                        <CheckCircle2 className="h-5 w-5 text-[#157347]" aria-hidden="true" />
                       ) : (
-                        <Circle className="h-5 w-5 text-[#CBD5E1]" />
+                        <Circle className="h-5 w-5 text-[#64748B]" aria-hidden="true" />
                       )}
                     </div>
 
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="tnum text-xs font-bold text-[#6B7280]">
+                        <span className="tnum text-xs font-bold text-[#475569]">
                           STEP {idx + 1}
                         </span>
-                        <span className="text-[15px] font-bold text-[#111827]">{meta.label}</span>
+                        <span className="text-[0.9375rem] font-bold text-[#111827]">{meta.label}</span>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          className={`rounded-full px-2 py-0.5 text-xs font-bold ${
                             isFail
-                              ? "bg-[#FEE2E2] text-[#B91C1C]"
+                              ? "bg-[#FEE2E2] text-[#991B1B]"
                               : isRun
                                 ? "bg-[#EBF2FB] text-[#0F3D75]"
                                 : isDone
-                                  ? "bg-[#E7F5EE] text-[#157347]"
-                                  : "bg-[#F3F4F6] text-[#6B7280]"
+                                  ? "bg-[#E7F5EE] text-[#065F46]"
+                                  : "bg-[#F1F5F9] text-[#475569]"
                           }`}
                         >
                           {statusText}
                         </span>
                       </div>
 
-                      <p
-                        className={`text-[13px] leading-relaxed ${
-                          isFail ? "font-medium text-[#B91C1C]" : "text-[#4B5563]"
-                        }`}
-                      >
-                        {st?.error ?? st?.log ?? "대기 중"}
-                      </p>
+                      {/* 완료 단계에서 결과 요약이 있을 때는 중복 로그 줄을 생략해 정보 밀도 최적화 */}
+                      {(!isDone || !st?.previewText) && (
+                        <p
+                          className={`text-[0.8125rem] leading-relaxed ${
+                            isFail ? "font-medium text-[#991B1B]" : "text-[#475569]"
+                          }`}
+                        >
+                          {st?.error ?? st?.log ?? "대기 중"}
+                        </p>
+                      )}
 
-                      {/* Inline Intermediate Preview Output */}
                       {isDone && st?.previewText && (
-                        <div className="surface-inset mt-2 flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 text-[13px]">
+                        <div className="surface-inset mt-1 flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 text-[0.8125rem]">
                           <div className="text-[#111827]">
-                            <span className="mr-2 font-bold text-[#0F3D75]">결과</span>
+                            <span className="mr-2 font-bold text-[#0F3D75]">완료</span>
                             {st.previewText}
                           </div>
-                          {st.step === "TTS" && (
+                          {meta.key === "TTS" && (
                             <button
                               type="button"
                               onClick={handleVoiceToggle}
-                              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                              className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition ${
                                 playingVoice
                                   ? "bg-[#0F3D75] text-white"
-                                  : "bg-white text-[#0F3D75] ring-1 ring-[#0F3D75]/25 hover:bg-[#0F3D75]/10"
+                                  : "bg-white text-[#0F3D75] ring-1 ring-[#0F3D75]/30 hover:bg-[#0F3D75]/10"
                               }`}
                             >
                               {playingVoice ? (
                                 <>
-                                  <Square className="h-3 w-3 fill-current" />
+                                  <Square className="h-3 w-3 fill-current" aria-hidden="true" />
                                   <span>재생 중 · 정지</span>
                                 </>
                               ) : (
                                 <>
-                                  <Play className="h-3 w-3" />
+                                  <Play className="h-3 w-3" aria-hidden="true" />
                                   <span>음성 미리듣기</span>
                                 </>
                               )}
@@ -444,15 +510,22 @@ export default function RequestProgressPage() {
                   </div>
 
                   {/* Right Metadata: Duration & KRW-first Cost */}
-                  <div className="tnum flex shrink-0 items-center gap-3 pl-8 text-xs text-[#4B5563] sm:flex-col sm:items-end sm:gap-1 sm:pl-0">
+                  <div className="tnum flex shrink-0 items-center gap-3 pl-8 text-xs text-[#475569] sm:flex-col sm:items-end sm:gap-1 sm:pl-0">
                     <span className="font-semibold text-[#111827]">
-                      {st && (isDone || isFail)
-                        ? st.costUsd > 0
-                          ? formatKrwWithUsd(st.costUsd)
-                          : "무료"
-                        : "—"}
+                      {st && (isDone || isFail) ? (
+                        st.costUsd > 0 ? (
+                          formatKrwWithUsd(st.costUsd)
+                        ) : (
+                          "무료"
+                        )
+                      ) : (
+                        <>
+                          <span aria-hidden="true">—</span>
+                          <span className="sr-only">미산정</span>
+                        </>
+                      )}
                     </span>
-                    <span className="text-[#6B7280]">
+                    <span className="text-[#475569]">
                       {st?.durationSec ? `소요 ${st.durationSec}초` : isRun ? "실행 중" : ""}
                       {st && st.attempts > 0 ? ` · 시도 ${st.attempts}회` : ""}
                     </span>
@@ -466,18 +539,24 @@ export default function RequestProgressPage() {
 
       {/* Collapsible Raw Step Execution Log */}
       <section className="surface-panel overflow-hidden">
-        <button
-          type="button"
-          aria-expanded={logsOpen}
-          onClick={() => setLogsOpen((v) => !v)}
-          className="flex w-full cursor-pointer items-center justify-between px-6 py-4 text-sm font-bold text-[#111827] hover:bg-[#F8FAFC]"
-        >
-          <span>상세 처리 로그</span>
-          {logsOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-        </button>
+        <h2>
+          <button
+            type="button"
+            aria-expanded={logsOpen}
+            onClick={() => setLogsOpen((v) => !v)}
+            className="flex w-full cursor-pointer items-center justify-between px-6 py-4 text-sm font-bold text-[#111827] hover:bg-[#F8FAFC]"
+          >
+            <span>상세 처리 로그</span>
+            {logsOpen ? (
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        </h2>
         {logsOpen && (
-          <div className="divide-y divide-hairline border-t hairline px-6 py-2.5 text-[13px]">
-            {req.steps.map((s) => {
+          <div className="divide-y divide-hairline border-t hairline px-6 py-2.5 text-[0.8125rem]">
+            {safeSteps.map((s) => {
               const meta = PIPELINE_STEPS.find((p) => p.key === s.step);
               const stLabel =
                 s.status === "DONE"
@@ -490,10 +569,10 @@ export default function RequestProgressPage() {
               return (
                 <div key={s.step} className="flex flex-wrap justify-between gap-2 py-2.5">
                   <span>
-                    <strong className="text-[#111827]">{meta?.label}</strong> · {stLabel} (시도{" "}
-                    {s.attempts}회) — {s.error ?? s.log}
+                    <strong className="text-[#111827]">{meta?.label ?? s.step}</strong> · {stLabel}{" "}
+                    (시도 {s.attempts}회) — {s.error ?? s.log}
                   </span>
-                  <span className="tnum text-[#4B5563]">
+                  <span className="tnum text-[#475569]">
                     {s.costUsd > 0 ? formatKrwWithUsd(s.costUsd) : "무료"}
                   </span>
                 </div>

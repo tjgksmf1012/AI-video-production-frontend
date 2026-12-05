@@ -1,16 +1,16 @@
 /**
  * 포털 런타임 환경 설정
  * - NEXT_PUBLIC_API_BASE_URL: Spring Boot REST API 기본 주소 (기본 http://localhost:8080/api/v1)
- * - NEXT_PUBLIC_USE_MOCK: "false"로 지정하면 실제 Spring Boot 백엔드로 통신, 그 외에는 단독 미리보기 스토어 동작
+ * - NEXT_PUBLIC_USE_MOCK: "true"를 명시할 때만 로컬 목업 스토어 동작 (기본값 false — Fail-Closed 실서버 연동)
  * - NEXT_PUBLIC_DEMO_MODE: 개발자 빠른 로그인 버튼 노출 여부 (실서비스 기본 false)
  */
 export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080/api/v1"
 ).replace(/\/+$/, "");
 
-export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK !== "false";
+export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
-export const IS_DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+export const IS_DEMO_MODE = USE_MOCK_API && process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 
 export const PORTAL_META = {
   universityName: "충남도립대학교",
@@ -20,32 +20,84 @@ export const PORTAL_META = {
   version: "v1.0",
 } as const;
 
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
 /**
- * 백엔드가 로컬 파일 경로(`/files/...`, `/api/...`)를 반환하더라도 프론트 호스트(`localhost:3000`)가 아닌
- * 백엔드 오리진(`http://localhost:8080`) 기준으로 안전하게 재생·표시할 수 있도록 보정합니다.
+ * Open Redirect 방어용 내부 경로 화이트리스트 검증.
+ * - 단일 선행 `/`로 시작하고 `//`, `/\`, 제어문자, 프로토콜 전환이 없는 동일 오리진 상대 경로만 허용합니다.
+ */
+export function sanitizeInternalPath(raw?: string | null, fallback = "/"): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return fallback;
+  }
+  if (CONTROL_AND_BIDI_RE.test(trimmed) || trimmed.includes("\\")) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(trimmed, "https://cnsu.internal");
+    if (parsed.origin !== "https://cnsu.internal") return fallback;
+    if (!parsed.pathname.startsWith("/") || parsed.pathname.startsWith("//")) return fallback;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * 업로드 파일명에서 BiDi 스푸핑 제어문자·경로 구분자를 제거합니다.
+ */
+export function sanitizeFileName(raw: string, fallback = "unnamed"): string {
+  const cleaned = raw
+    .replace(CONTROL_AND_BIDI_RE, "")
+    .replace(/[\\/:*?"<>|]+/g, "_")
+    .trim();
+  return cleaned || fallback;
+}
+
+/**
+ * 백엔드가 반환한 미디어(영상·이미지) URL을 안전하게 정규화합니다.
+ * - `javascript:`, `vbscript:`, `data:image/svg+xml`, `//evil.com`, `/\evil.com` 등 위험 스킴은 차단(null)합니다.
+ * - 백엔드 상대 경로(`/files/...`, `/api/...`)는 API_BASE_URL 오리진 기준으로 보정합니다.
  */
 export function resolveMediaUrl(url?: string | null): string | null {
   if (!url) return null;
   const trimmed = url.trim();
-  if (!trimmed) return null;
-  if (
-    trimmed.startsWith("http://") ||
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("blob:") ||
-    trimmed.startsWith("data:") ||
-    trimmed.startsWith("/samples/")
-  ) {
+  if (!trimmed || CONTROL_AND_BIDI_RE.test(trimmed)) return null;
+
+  if (trimmed.startsWith("/samples/")) {
+    return sanitizeInternalPath(trimmed, "") || null;
+  }
+  if (trimmed.startsWith("blob:")) {
     return trimmed;
   }
+  if (trimmed.startsWith("data:")) {
+    return SAFE_DATA_IMAGE_RE.test(trimmed) ? trimmed : null;
+  }
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.includes("\\")) {
+    return null;
+  }
   if (trimmed.startsWith("/")) {
+    const safePath = sanitizeInternalPath(trimmed, "");
+    if (!safePath) return null;
     try {
       const origin = new URL(API_BASE_URL).origin;
-      return `${origin}${trimmed}`;
+      return `${origin}${safePath}`;
     } catch {
-      return trimmed;
+      return safePath;
     }
   }
-  return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** 대학 홈페이지 쇼츠 배포 URL 단일 생성 규칙 (미리보기·실제 저장 모두 동일 규칙 사용) */

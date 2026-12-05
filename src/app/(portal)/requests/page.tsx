@@ -3,7 +3,7 @@
 import { Copy, Download, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { StatusBadge } from "@/components/requests/status-badge";
@@ -18,6 +18,7 @@ import {
   formatDurationTimecode,
   formatKrwApprox,
   formatUsd,
+  getTodayKstStr,
   subtractDays,
   usdToKrwRounded,
 } from "@/lib/utils/date";
@@ -37,10 +38,10 @@ function RequestsPageInner() {
   const searchParams = useSearchParams();
   const {
     currentUser,
+    isMockMode,
     requests,
     schedules,
     triggers,
-    duplicateRequest,
     deleteRequestsBulk,
     cancelRequest,
     toggleTrigger,
@@ -69,12 +70,31 @@ function RequestsPageInner() {
     : 10) as 10 | 20 | 50;
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
 
-  // 250ms 디바운스 로컬 검색 입력 (한글 IME 조합 안정성)
+  const listTabRef = useRef<HTMLButtonElement>(null);
+  const triggersTabRef = useRef<HTMLButtonElement>(null);
+
+  // 250ms 디바운스 로컬 검색 입력 + 외부 GNB 내비게이션(urlQuery 변경) 동기화
+  const [prevUrlQuery, setPrevUrlQuery] = useState(urlQuery);
   const [searchInput, setSearchInput] = useState(urlQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(urlQuery);
 
+  if (prevUrlQuery !== urlQuery) {
+    setPrevUrlQuery(urlQuery);
+    setSearchInput(urlQuery);
+    setDebouncedQuery(urlQuery);
+  }
+
+  // 선택 상태: 페이지·필터·정렬·페이지크기 변경 시 완전 초기화
+  const selectionScopeKey = `${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${sortBy}|${page}|${pageSize}`;
+  const [selectionState, setSelectionState] = useState<{
+    scopeKey: string;
+    ids: number[];
+  }>({ scopeKey: selectionScopeKey, ids: [] });
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+
   const updateParams = useCallback(
     (patch: Record<string, string | null>) => {
+      setSelectionState({ scopeKey: "", ids: [] });
       const base =
         typeof window !== "undefined" ? window.location.search : searchParams.toString();
       const next = new URLSearchParams(base);
@@ -87,20 +107,18 @@ function RequestsPageInner() {
       }
       const qs = next.toString();
       const nextUrl = qs ? `/requests?${qs}` : "/requests";
-      if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", nextUrl);
-      } else {
-        router.replace(nextUrl, { scroll: false });
-      }
+      router.replace(nextUrl, { scroll: false });
     },
     [router, searchParams],
   );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setDebouncedQuery(searchInput);
-      if (searchInput !== urlQuery) {
-        updateParams({ q: searchInput.trim() ? searchInput : null, page: "1" });
+      const trimmedInput = searchInput.trim();
+      const trimmedUrl = urlQuery.trim();
+      setDebouncedQuery(trimmedInput);
+      if (trimmedInput !== trimmedUrl) {
+        updateParams({ q: trimmedInput || null, page: "1" });
       }
     }, 250);
     return () => window.clearTimeout(timer);
@@ -110,20 +128,18 @@ function RequestsPageInner() {
   const [triggerModalOpen, setTriggerModalOpen] = useState(false);
   const [editingTriggerId, setEditingTriggerId] = useState<number | null>(null);
   const [trigName, setTrigName] = useState("");
-  const [trigScheduleId, setTrigScheduleId] = useState<number>(schedules[0]?.id ?? 1);
+  const [trigScheduleId, setTrigScheduleId] = useState<number>(schedules[0]?.id ?? 0);
   const [trigOffsetText, setTrigOffsetText] = useState<string>("7");
   const [trigDur, setTrigDur] = useState<VideoDurationSec>(20);
   const [trigVoice, setTrigVoice] = useState<string>("ko_female_bright");
   const [trigError, setTrigError] = useState<string | null>(null);
+  const [trigSubmitting, setTrigSubmitting] = useState(false);
   const [pendingDeleteTrigger, setPendingDeleteTrigger] = useState<AutoTrigger | null>(null);
 
-  const parsedTrigOffset = Number(trigOffsetText);
+  const trimmedOffset = trigOffsetText.trim();
+  const parsedTrigOffset = /^\d+$/.test(trimmedOffset) ? Number(trimmedOffset) : Number.NaN;
   const isTrigOffsetInvalid =
-    trigOffsetText.trim() === "" ||
-    !Number.isFinite(parsedTrigOffset) ||
-    !Number.isInteger(parsedTrigOffset) ||
-    parsedTrigOffset < 0 ||
-    parsedTrigOffset > 90;
+    !Number.isInteger(parsedTrigOffset) || parsedTrigOffset < 0 || parsedTrigOffset > 90;
 
   const filtered = useMemo(() => {
     let rows =
@@ -146,7 +162,7 @@ function RequestsPageInner() {
 
     if (sortBy === "cost") rows.sort((a, b) => b.totalCostUsd - a.totalCostUsd);
     else if (sortBy === "date")
-      rows.sort((a, b) => a.desiredPublishDate.localeCompare(b.desiredPublishDate));
+      rows.sort((a, b) => (a.desiredPublishDate || "").localeCompare(b.desiredPublishDate || ""));
     else rows.sort((a, b) => b.id - a.id);
 
     return rows;
@@ -157,22 +173,15 @@ function RequestsPageInner() {
   const start = (safePage - 1) * pageSize;
   const pageItems = filtered.slice(start, start + pageSize);
 
-  // 필터·검색·페이지가 변경되면 선택 상태가 자동으로 무효화되는 범위 키 패턴
-  const selectionScopeKey = `${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${safePage}|${pageSize}`;
-  const [selectionState, setSelectionState] = useState<{
-    scopeKey: string;
-    ids: number[];
-  }>({ scopeKey: selectionScopeKey, ids: [] });
-  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
-
+  const effectiveScopeKey = `${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${sortBy}|${safePage}|${pageSize}`;
   const selectedIds = useMemo(() => {
-    if (selectionState.scopeKey !== selectionScopeKey) return new Set<number>();
+    if (selectionState.scopeKey !== effectiveScopeKey) return new Set<number>();
     const validIds = new Set(pageItems.filter((r) => canDeleteRequest(r, currentUser)).map((r) => r.id));
     return new Set(selectionState.ids.filter((id) => validIds.has(id)));
-  }, [selectionState, selectionScopeKey, pageItems, currentUser]);
+  }, [selectionState, effectiveScopeKey, pageItems, currentUser]);
 
   const setSelectedIdsForScope = (next: Set<number>) => {
-    setSelectionState({ scopeKey: selectionScopeKey, ids: Array.from(next) });
+    setSelectionState({ scopeKey: effectiveScopeKey, ids: Array.from(next) });
   };
 
   const selectedItems = useMemo(
@@ -194,11 +203,9 @@ function RequestsPageInner() {
     updateParams({ status: null, dept: null, q: null, page: "1" });
   };
 
-  const handleDuplicate = async (id: number) => {
-    const cloned = await duplicateRequest(id);
-    if (cloned) {
-      router.push(`/requests/${cloned.id}/edit`);
-    }
+  // 목록 복제도 새 요청 스튜디오(?duplicate=)로 진입해 이탈 시 유령 DRAFT 생성 방지
+  const handleDuplicate = (id: number) => {
+    router.push(`/requests/new?duplicate=${id}`);
   };
 
   const handleCsvExport = () => {
@@ -222,22 +229,28 @@ function RequestsPageInner() {
         r.title,
         r.dept,
         r.requesterName,
-        REQUEST_STATUS_META[r.status].label,
+        REQUEST_STATUS_META[r.status]?.label ?? r.status,
         r.durationSec,
         `v${r.currentVersion}`,
         usdToKrwRounded(r.totalCostUsd),
-        r.totalCostUsd.toFixed(2),
+        (Number(r.totalCostUsd) || 0).toFixed(2),
         r.desiredPublishDate,
         r.createdAt,
       ]),
     );
-    showToast(`요청 목록 ${filtered.length}건을 CSV로 저장했어요.`, { type: "success" });
+    showToast(`요청 목록 ${filtered.length}건을 CSV로 저장했습니다.`, { type: "success" });
   };
 
   const openNewTriggerModal = () => {
+    if (schedules.length === 0) {
+      showToast("먼저 '시스템 설정 > 입시 일정'에서 기준 입시 일정을 등록해 주세요.", {
+        type: "warning",
+      });
+      return;
+    }
     setEditingTriggerId(null);
     setTrigName("");
-    setTrigScheduleId(schedules[0]?.id ?? 1);
+    setTrigScheduleId(schedules[0].id);
     setTrigOffsetText("7");
     setTrigDur(20);
     setTrigVoice("ko_female_bright");
@@ -258,8 +271,14 @@ function RequestsPageInner() {
 
   const handleSaveTrigger = async (e: FormEvent) => {
     e.preventDefault();
+    if (trigSubmitting) return;
     if (!trigName.trim()) {
       setTrigError("규칙명을 입력해 주세요.");
+      document.getElementById("trig-name")?.focus();
+      return;
+    }
+    if (!schedules.some((s) => s.id === trigScheduleId)) {
+      setTrigError("기준 입시 일정을 선택해 주세요.");
       return;
     }
     if (isTrigOffsetInvalid) {
@@ -267,25 +286,55 @@ function RequestsPageInner() {
       document.getElementById("trig-offset")?.focus();
       return;
     }
-    const payload = {
-      name: trigName.trim(),
-      scheduleId: trigScheduleId,
-      offsetDays: parsedTrigOffset,
-      durationSec: trigDur,
-      ttsVoice: trigVoice,
-      active: editingTriggerId
-        ? (triggers.find((x) => x.id === editingTriggerId)?.active ?? true)
-        : true,
-    };
-    const ok = editingTriggerId
-      ? await updateTrigger(editingTriggerId, payload)
-      : await addTrigger(payload);
-    if (ok) {
-      setTriggerModalOpen(false);
+    setTrigSubmitting(true);
+    try {
+      const payload = {
+        name: trigName.trim(),
+        scheduleId: trigScheduleId,
+        offsetDays: parsedTrigOffset,
+        durationSec: trigDur,
+        ttsVoice: trigVoice,
+        active: editingTriggerId
+          ? (triggers.find((x) => x.id === editingTriggerId)?.active ?? true)
+          : true,
+      };
+      const ok = editingTriggerId
+        ? await updateTrigger(editingTriggerId, payload)
+        : await addTrigger(payload);
+      if (ok) {
+        setTriggerModalOpen(false);
+      }
+    } finally {
+      setTrigSubmitting(false);
     }
   };
 
   const selectedSchedule = schedules.find((s) => s.id === trigScheduleId);
+  const computedTriggerRunDate =
+    selectedSchedule && !isTrigOffsetInvalid
+      ? subtractDays(selectedSchedule.baseDate, parsedTrigOffset)
+      : null;
+  const isComputedRunDatePast =
+    Boolean(computedTriggerRunDate) &&
+    computedTriggerRunDate !== "-" &&
+    computedTriggerRunDate! < getTodayKstStr();
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (currentUser?.role !== "ADMIN") return;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      const nextTab =
+        e.key === "Home"
+          ? "list"
+          : e.key === "End"
+            ? "triggers"
+            : activeTab === "list"
+              ? "triggers"
+              : "list";
+      updateParams({ tab: nextTab, page: null });
+      (nextTab === "list" ? listTabRef : triggersTabRef).current?.focus();
+    }
+  };
 
   const getActionLabel = (r: (typeof pageItems)[number]) => {
     if (canEditRequest(r, currentUser)) {
@@ -312,9 +361,14 @@ function RequestsPageInner() {
             className="flex items-center gap-4 text-sm font-medium"
           >
             <button
+              ref={listTabRef}
+              id="tab-requests-list"
               type="button"
               role="tab"
               aria-selected={activeTab === "list"}
+              aria-controls="panel-requests-list"
+              tabIndex={activeTab === "list" ? 0 : -1}
+              onKeyDown={handleTabKeyDown}
               onClick={() => updateParams({ tab: "list", page: null })}
               className={`cursor-pointer whitespace-nowrap pb-1 ${
                 activeTab === "list"
@@ -326,9 +380,14 @@ function RequestsPageInner() {
             </button>
             {currentUser?.role === "ADMIN" && (
               <button
+                ref={triggersTabRef}
+                id="tab-requests-triggers"
                 type="button"
                 role="tab"
                 aria-selected={activeTab === "triggers"}
+                aria-controls="panel-requests-triggers"
+                tabIndex={activeTab === "triggers" ? 0 : -1}
+                onKeyDown={handleTabKeyDown}
                 onClick={() => updateParams({ tab: "triggers", page: null })}
                 className={`cursor-pointer whitespace-nowrap pb-1 ${
                   activeTab === "triggers"
@@ -348,19 +407,20 @@ function RequestsPageInner() {
               type="button"
               onClick={handleCsvExport}
               disabled={filtered.length === 0}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4" aria-hidden="true" />
               목록 CSV
             </button>
           )}
           {activeTab === "triggers" && (
             <button
+              id="add-trigger-btn"
               type="button"
               onClick={openNewTriggerModal}
               className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4" aria-hidden="true" />
               규칙 추가
             </button>
           )}
@@ -369,12 +429,20 @@ function RequestsPageInner() {
 
       {/* TAB 1: REQUESTS LIST */}
       {activeTab === "list" && (
-        <div className="space-y-4">
+        <div
+          id="panel-requests-list"
+          role="tabpanel"
+          aria-labelledby="tab-requests-list"
+          className="space-y-4"
+        >
           {/* Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative w-full sm:w-60">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#6B7280]" />
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#475569]"
+                />
                 <label htmlFor="req-search" className="sr-only">
                   제목, 학과, 요청자 검색
                 </label>
@@ -383,7 +451,7 @@ function RequestsPageInner() {
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="제목 · 학과 · 요청자 검색"
-                  className="h-10 w-full rounded-lg border hairline-strong bg-white pr-8 pl-9 text-sm outline-none focus:border-[#0F3D75]"
+                  className="h-10 w-full rounded-lg border hairline-strong bg-white pr-8 pl-9 text-sm focus:border-[#0F3D75]"
                 />
                 {searchInput && (
                   <button
@@ -394,9 +462,9 @@ function RequestsPageInner() {
                       setDebouncedQuery("");
                       updateParams({ q: null, page: "1" });
                     }}
-                    className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#6B7280] hover:bg-[#EEF2F6] hover:text-[#111827]"
+                    className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 )}
               </div>
@@ -442,7 +510,7 @@ function RequestsPageInner() {
             </div>
 
             <div className="flex items-center gap-3">
-              <span className="tnum whitespace-nowrap text-[13px] text-[#4B5563]">
+              <span className="tnum whitespace-nowrap text-[0.8125rem] text-[#475569]">
                 {filtered.length > 0
                   ? `전체 ${filtered.length}건 중 ${start + 1}–${Math.min(start + pageSize, filtered.length)}`
                   : "0건"}
@@ -460,37 +528,37 @@ function RequestsPageInner() {
             </div>
           </div>
 
-          {/* Active Filter Chips */}
+          {/* Active Filter Chips (최소 24×24px 해제 버튼 히트영역) */}
           {hasFilters && (
-            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+            <div className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
               {deptFilter !== "ALL" && (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
+                <span className="inline-flex items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
                   <span>학과: {deptFilter}</span>
                   <button
                     type="button"
                     aria-label="학과 필터 해제"
                     onClick={() => updateParams({ dept: null, page: "1" })}
-                    className="cursor-pointer text-[#6B7280] hover:text-[#111827]"
+                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </span>
               )}
               {statusFilter !== "ALL" && (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
+                <span className="inline-flex items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
                   <span>상태: {REQUEST_STATUS_META[statusFilter].label}</span>
                   <button
                     type="button"
                     aria-label="상태 필터 해제"
                     onClick={() => updateParams({ status: null, page: "1" })}
-                    className="cursor-pointer text-[#6B7280] hover:text-[#111827]"
+                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </span>
               )}
               {debouncedQuery.trim() && (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 py-1 font-medium">
+                <span className="inline-flex items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
                   <span>검색: {debouncedQuery}</span>
                   <button
                     type="button"
@@ -500,9 +568,9 @@ function RequestsPageInner() {
                       setDebouncedQuery("");
                       updateParams({ q: null, page: "1" });
                     }}
-                    className="cursor-pointer text-[#6B7280] hover:text-[#111827]"
+                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </span>
               )}
@@ -516,23 +584,26 @@ function RequestsPageInner() {
             </div>
           )}
 
-          {/* Bulk Action Bar (Desktop & Mobile) */}
+          {/* Bulk Action Bar */}
           {canSelectAny && selectedIds.size > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0F3D75] px-5 py-3 text-sm text-white shadow-sm">
+            <div
+              data-surface="dark"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0F3D75] px-5 py-3 text-sm text-white shadow-sm"
+            >
               <span className="tnum font-semibold">{selectedIds.size}건 선택됨</span>
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setBulkDeleteConfirm(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3.5 py-1.5 text-[13px] font-semibold hover:bg-white/25"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3.5 text-[0.8125rem] font-semibold hover:bg-white/25"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                   선택 삭제
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedIdsForScope(new Set())}
-                  className="cursor-pointer px-2.5 py-1.5 text-[13px] opacity-85 hover:opacity-100"
+                  className="h-9 cursor-pointer rounded-lg px-2.5 text-[0.8125rem] hover:bg-white/15"
                 >
                   해제
                 </button>
@@ -543,8 +614,8 @@ function RequestsPageInner() {
           {/* Mobile Responsive Card List (< md) */}
           <div className="space-y-3 md:hidden">
             {canSelectAny && deletableOnPage.length > 0 && (
-              <label className="surface-inset flex cursor-pointer items-center justify-between px-4 py-2.5 text-xs font-semibold text-[#4B5563]">
-                <span className="flex items-center gap-2">
+              <label className="surface-inset flex min-h-[44px] cursor-pointer items-center justify-between px-4 py-2 text-xs font-semibold text-[#334155]">
+                <span className="flex items-center gap-2.5">
                   <input
                     type="checkbox"
                     aria-label="삭제 가능한 항목 전체 선택"
@@ -567,8 +638,8 @@ function RequestsPageInner() {
             )}
 
             {pageItems.length === 0 ? (
-              <div className="surface-panel p-10 text-center text-sm text-[#4B5563]">
-                조건에 맞는 요청이 없어요.
+              <div className="surface-panel p-10 text-center text-sm text-[#475569]">
+                조건에 맞는 요청이 없습니다.
               </div>
             ) : (
               pageItems.map((r) => {
@@ -576,21 +647,23 @@ function RequestsPageInner() {
                 return (
                   <div key={r.id} className="surface-panel space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex min-w-0 items-start gap-2.5">
+                      <div className="flex min-w-0 items-start gap-2">
                         {canSelectAny && (
-                          <input
-                            type="checkbox"
-                            aria-label={`${r.title} 선택`}
-                            disabled={!deletable}
-                            checked={selectedIds.has(r.id)}
-                            onChange={(e) => {
-                              const next = new Set(selectedIds);
-                              if (e.target.checked) next.add(r.id);
-                              else next.delete(r.id);
-                              setSelectedIdsForScope(next);
-                            }}
-                            className="mt-1 h-4 w-4 shrink-0 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-35"
-                          />
+                          <label className="inline-flex min-h-[28px] min-w-[28px] shrink-0 cursor-pointer items-center justify-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`${r.title} 선택`}
+                              disabled={!deletable}
+                              checked={selectedIds.has(r.id)}
+                              onChange={(e) => {
+                                const next = new Set(selectedIds);
+                                if (e.target.checked) next.add(r.id);
+                                else next.delete(r.id);
+                                setSelectedIdsForScope(next);
+                              }}
+                              className="h-4 w-4 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-35"
+                            />
+                          </label>
                         )}
                         <Link
                           href={getSmartRequestRoute(r, currentUser?.role)}
@@ -610,7 +683,7 @@ function RequestsPageInner() {
                             <div className="line-clamp-2 text-sm font-bold text-[#111827]">
                               {r.title}
                             </div>
-                            <div className="mt-0.5 text-xs text-[#4B5563]">
+                            <div className="mt-0.5 text-xs text-[#475569]">
                               {r.dept} · {r.requesterName}
                             </div>
                           </div>
@@ -619,43 +692,46 @@ function RequestsPageInner() {
                       <StatusBadge status={r.status} />
                     </div>
 
-                    <div className="tnum flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5 text-xs text-[#4B5563]">
+                    <div className="tnum flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5 text-xs text-[#475569]">
                       <span>
                         {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"} · v
                         {r.currentVersion} ·{" "}
                         {r.status === "DRAFT" || r.status === "CANCELED" || r.totalCostUsd <= 0 ? (
-                          <span className="text-[#94A3B8]">미산정</span>
+                          <span className="font-medium text-[#475569]">미산정</span>
                         ) : (
                           <>
                             <strong className="text-[#111827]">
                               {formatKrwApprox(r.totalCostUsd)}
                             </strong>{" "}
-                            <span className="text-[#6B7280]">({formatUsd(r.totalCostUsd)})</span>
+                            <span className="text-[#475569]">({formatUsd(r.totalCostUsd)})</span>
                           </>
                         )}
                       </span>
                       <div className="flex items-center gap-3">
                         <Link
                           href={getSmartRequestRoute(r, currentUser?.role)}
-                          className="font-semibold text-[#0F3D75]"
+                          aria-label={`${r.title} ${getActionLabel(r)}`}
+                          className="inline-flex h-8 items-center font-semibold text-[#0F3D75]"
                         >
                           {getActionLabel(r)}
                         </Link>
                         {currentUser?.role !== "REVIEWER" && (
                           <button
                             type="button"
+                            aria-label={`${r.title} 복제`}
                             onClick={() => handleDuplicate(r.id)}
-                            className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#4B5563] hover:text-[#111827]"
+                            className="inline-flex h-8 cursor-pointer items-center gap-1 font-semibold text-[#475569] hover:text-[#111827]"
                           >
-                            <Copy className="h-3 w-3" />
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                             복제
                           </button>
                         )}
                         {r.status === "QUEUED" && currentUser?.role !== "REVIEWER" && (
                           <button
                             type="button"
-                            onClick={() => cancelRequest(r.id)}
-                            className="cursor-pointer font-semibold text-[#C81E1E]"
+                            aria-label={`${r.title} 대기 취소`}
+                            onClick={() => void cancelRequest(r.id)}
+                            className="inline-flex h-8 cursor-pointer items-center font-semibold text-[#C81E1E]"
                           >
                             취소
                           </button>
@@ -668,42 +744,51 @@ function RequestsPageInner() {
             )}
           </div>
 
-          {/* Desktop Data Table (>= md, 반화면 768px 열 절단 없이 반응형 우선순위 적용) */}
+          {/* Desktop Data Table (>= md) */}
           <div className="surface-panel hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left text-sm">
+              <caption className="sr-only">영상 제작 요청 목록</caption>
               <thead>
-                <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#475569]">
+                <tr className="border-b hairline bg-[#F8FAFC] text-[0.8125rem] text-[#475569]">
                   {canSelectAny && (
-                    <th className="w-11 px-4 py-3.5">
-                      <input
-                        type="checkbox"
-                        aria-label="삭제 가능한 항목 전체 선택"
-                        checked={allDeletableSelected}
-                        disabled={deletableOnPage.length === 0}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedIdsForScope(new Set(deletableOnPage.map((r) => r.id)));
-                          } else {
-                            setSelectedIdsForScope(new Set());
-                          }
-                        }}
-                        className="h-4 w-4 accent-[#0F3D75]"
-                      />
+                    <th scope="col" className="w-12 px-3 py-3">
+                      <label className="inline-flex min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center">
+                        <input
+                          type="checkbox"
+                          aria-label="삭제 가능한 항목 전체 선택"
+                          checked={allDeletableSelected}
+                          disabled={deletableOnPage.length === 0}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedIdsForScope(new Set(deletableOnPage.map((r) => r.id)));
+                            } else {
+                              setSelectedIdsForScope(new Set());
+                            }
+                          }}
+                          className="h-4 w-4 accent-[#0F3D75]"
+                        />
+                      </label>
                     </th>
                   )}
-                  <th className="px-4 py-3.5 font-medium">제목</th>
-                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">학과 · 요청자</th>
-                  <th className="hidden px-4 py-3.5 font-medium whitespace-nowrap lg:table-cell">
+                  <th scope="col" className="px-4 py-3.5 font-medium">
+                    제목
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-medium">
+                    학과 · 요청자
+                  </th>
+                  <th scope="col" className="hidden whitespace-nowrap px-4 py-3.5 font-medium lg:table-cell">
                     길이 · 비율
                   </th>
-                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">상태</th>
-                  <th className="hidden px-4 py-3.5 text-right font-medium whitespace-nowrap lg:table-cell">
+                  <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-medium">
+                    상태
+                  </th>
+                  <th scope="col" className="hidden whitespace-nowrap px-4 py-3.5 text-right font-medium lg:table-cell">
                     추정 비용
                   </th>
-                  <th className="hidden px-4 py-3.5 text-right font-medium whitespace-nowrap xl:table-cell">
+                  <th scope="col" className="hidden whitespace-nowrap px-4 py-3.5 text-right font-medium xl:table-cell">
                     희망 배포일
                   </th>
-                  <th className="sticky-action-col bg-[#F8FAFC] px-4 py-3.5 text-right font-medium whitespace-nowrap">
+                  <th scope="col" className="sticky-action-col whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-medium">
                     작업
                   </th>
                 </tr>
@@ -715,7 +800,7 @@ function RequestsPageInner() {
                       colSpan={canSelectAny ? 8 : 7}
                       className="p-12 text-center text-sm text-[#475569]"
                     >
-                      조건에 맞는 요청이 없어요.
+                      조건에 맞는 요청이 없습니다.
                     </td>
                   </tr>
                 ) : (
@@ -726,25 +811,27 @@ function RequestsPageInner() {
                     return (
                       <tr key={r.id} className="group transition hover:bg-[#F8FAFC]">
                         {canSelectAny && (
-                          <td className="px-4 py-3.5">
-                            <input
-                              type="checkbox"
-                              aria-label={`${r.title} 선택`}
-                              disabled={!deletable}
-                              title={
-                                deletable
-                                  ? "선택"
-                                  : "제작 중·배포 완료·권한 없는 요청은 삭제할 수 없습니다."
-                              }
-                              checked={selectedIds.has(r.id)}
-                              onChange={(e) => {
-                                const next = new Set(selectedIds);
-                                if (e.target.checked) next.add(r.id);
-                                else next.delete(r.id);
-                                setSelectedIdsForScope(next);
-                              }}
-                              className="h-4 w-4 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-35"
-                            />
+                          <td className="px-3 py-3">
+                            <label className="inline-flex min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center">
+                              <input
+                                type="checkbox"
+                                aria-label={`${r.title} 선택`}
+                                disabled={!deletable}
+                                title={
+                                  deletable
+                                    ? "선택"
+                                    : "제작 중·배포 완료·권한 없는 요청은 삭제할 수 없습니다."
+                                }
+                                checked={selectedIds.has(r.id)}
+                                onChange={(e) => {
+                                  const next = new Set(selectedIds);
+                                  if (e.target.checked) next.add(r.id);
+                                  else next.delete(r.id);
+                                  setSelectedIdsForScope(next);
+                                }}
+                                className="h-4 w-4 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-35"
+                              />
+                            </label>
                           </td>
                         )}
                         <td className="px-4 py-3.5">
@@ -764,17 +851,17 @@ function RequestsPageInner() {
                             </div>
                             <div className="min-w-0">
                               <span className="line-clamp-1 hover:underline">{r.title}</span>
-                              <div className="tnum mt-0.5 text-xs font-normal text-[#64748B] lg:hidden">
+                              <div className="tnum mt-0.5 text-xs font-normal text-[#475569] lg:hidden">
                                 {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"}{" "}
                                 · v{r.currentVersion}
                               </div>
                             </div>
                           </Link>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
                           {r.dept} · {r.requesterName}
                         </td>
-                        <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569] lg:table-cell">
+                        <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569] lg:table-cell">
                           {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"} · v
                           {r.currentVersion}
                         </td>
@@ -785,48 +872,52 @@ function RequestsPageInner() {
                           {costPending ? (
                             <span
                               title="영상 생성 전 (비용 미발생)"
-                              className="text-xs font-medium text-[#94A3B8]"
+                              className="text-xs font-medium text-[#475569]"
                             >
-                              —
+                              <span aria-hidden="true">—</span>
+                              <span className="sr-only">미산정</span>
                             </span>
                           ) : (
                             <>
                               <div className="font-semibold text-[#0F172A]">
                                 {formatKrwApprox(r.totalCostUsd)}
                               </div>
-                              <div className="text-[11px] text-[#64748B]">
+                              <div className="text-xs text-[#475569]">
                                 {formatUsd(r.totalCostUsd)}
                               </div>
                             </>
                           )}
                         </td>
-                        <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-right text-[13px] text-[#475569] xl:table-cell">
+                        <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-right text-[0.8125rem] text-[#475569] xl:table-cell">
                           {r.desiredPublishDate}
                         </td>
-                        <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
-                          <div className="inline-flex items-center gap-3">
+                        <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[0.8125rem] group-hover:bg-[#F8FAFC]">
+                          <div className="inline-flex items-center gap-2.5">
                             <Link
                               href={getSmartRequestRoute(r, currentUser?.role)}
-                              className="font-semibold text-[#0F3D75] hover:underline"
+                              aria-label={`${r.title} ${getActionLabel(r)}`}
+                              className="inline-flex h-8 items-center rounded-md px-2 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/8 hover:underline"
                             >
                               {getActionLabel(r)}
                             </Link>
                             {currentUser?.role !== "REVIEWER" && (
                               <button
                                 type="button"
+                                aria-label={`${r.title} 복제`}
                                 onClick={() => handleDuplicate(r.id)}
                                 title="이 요청을 복사해 새 초안으로 열기"
-                                className="inline-flex cursor-pointer items-center gap-1 font-medium text-[#475569] hover:text-[#0F172A] hover:underline"
+                                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 font-medium text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
                               >
-                                <Copy className="h-3.5 w-3.5" />
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                                 복제
                               </button>
                             )}
                             {r.status === "QUEUED" && currentUser?.role !== "REVIEWER" && (
                               <button
                                 type="button"
-                                onClick={() => cancelRequest(r.id)}
-                                className="cursor-pointer font-medium text-[#C81E1E] hover:underline"
+                                aria-label={`${r.title} 대기 취소`}
+                                onClick={() => void cancelRequest(r.id)}
+                                className="inline-flex h-8 cursor-pointer items-center rounded-md px-2 font-medium text-[#C81E1E] hover:bg-red-50"
                               >
                                 취소
                               </button>
@@ -843,12 +934,15 @@ function RequestsPageInner() {
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="tnum flex items-center justify-center gap-1.5 pt-2 text-[13px]">
+            <nav
+              aria-label="요청 목록 페이지 이동"
+              className="tnum flex items-center justify-center gap-1.5 pt-2 text-[0.8125rem]"
+            >
               <button
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => updateParams({ page: String(safePage - 1) })}
-                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-40"
+                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45"
               >
                 이전
               </button>
@@ -856,6 +950,8 @@ function RequestsPageInner() {
                 <button
                   key={p}
                   type="button"
+                  aria-label={`${p}페이지`}
+                  aria-current={p === safePage ? "page" : undefined}
                   onClick={() => updateParams({ page: String(p) })}
                   className={`h-9 min-w-9 cursor-pointer rounded-lg border px-3 font-semibold ${
                     p === safePage
@@ -870,87 +966,183 @@ function RequestsPageInner() {
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => updateParams({ page: String(safePage + 1) })}
-                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-40"
+                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45"
               >
                 다음
               </button>
-            </div>
+            </nav>
           )}
         </div>
       )}
 
       {/* TAB 2: AUTO TRIGGERS (ADMIN ONLY) */}
       {activeTab === "triggers" && currentUser?.role === "ADMIN" && (
-        <div className="space-y-4">
-          <div className="flex items-center gap-2 text-sm text-[#4B5563]">
-            <span>입시 일정 기준 D-n일에 요청을 자동 생성합니다.</span>
-            <InfoTip text="입시 일정은 설정 → 입시 일정 탭에서 관리합니다. 활성화된 규칙만 실행됩니다." />
+        <div
+          id="panel-requests-triggers"
+          role="tabpanel"
+          aria-labelledby="tab-requests-triggers"
+          className="space-y-4"
+        >
+          <div className="flex items-center gap-2 text-sm text-[#475569]">
+            <span>입시 일정 기준일 전에 영상 제작 요청을 자동으로 생성합니다.</span>
+            <InfoTip
+              label="자동 생성 규칙"
+              text="입시 일정은 시스템 설정의 입시 일정 탭에서 관리합니다. 활성(ON) 상태인 규칙만 자동 실행됩니다."
+            />
           </div>
 
-          <div className="surface-panel overflow-x-auto">
-            <table className="w-full min-w-[680px] border-collapse text-left text-sm">
+          {/* Mobile Cards (< md) — 375px 가로 넘침 0건 */}
+          <div className="space-y-3 md:hidden">
+            {triggers.length === 0 ? (
+              <div className="surface-panel p-10 text-center text-sm text-[#475569]">
+                등록된 자동 생성 규칙이 없습니다.
+              </div>
+            ) : (
+              triggers.map((t) => {
+                const sc = schedules.find((s) => s.id === t.scheduleId);
+                const runDate = sc ? subtractDays(sc.baseDate, t.offsetDays) : "-";
+                return (
+                  <div key={t.id} className="surface-panel space-y-2.5 p-4 text-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#111827]">{t.name}</div>
+                        <div className="tnum mt-0.5 text-xs text-[#475569]">
+                          {sc?.name ?? "-"} · {t.offsetDays}일 전 · {t.durationSec}초
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`${t.name} 규칙 활성화 토글 (현재 ${t.active ? "ON" : "OFF"})`}
+                        aria-pressed={t.active}
+                        onClick={() => void toggleTrigger(t.id)}
+                        className={`min-h-[32px] shrink-0 cursor-pointer rounded-full px-3 py-1 text-xs font-bold ${
+                          t.active
+                            ? "bg-[#E7F5EE] text-[#065F46]"
+                            : "bg-slate-200 text-[#334155]"
+                        }`}
+                      >
+                        {t.active ? "ON" : "OFF"}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between border-t hairline pt-2.5 text-xs">
+                      <span className="tnum text-[#475569]">
+                        실행 예정일 <strong className="text-[#0F3D75]">{runDate}</strong>
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          aria-label={`${t.name} 규칙 수정`}
+                          onClick={() => openEditTriggerModal(t)}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 font-semibold text-[#0F3D75]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          수정
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${t.name} 규칙 삭제`}
+                          onClick={() => setPendingDeleteTrigger(t)}
+                          className="inline-flex h-8 cursor-pointer items-center font-semibold text-[#C81E1E]"
+                        >
+                          삭제
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Desktop Table (>= md) */}
+          <div className="surface-panel hidden overflow-x-auto md:block">
+            <table className="w-full border-collapse text-left text-sm">
+              <caption className="sr-only">자동 생성 규칙 목록</caption>
               <thead>
-                <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#4B5563]">
-                  <th className="px-4 py-3.5 font-semibold">규칙명</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">기준 일정</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">실행 예정일</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">길이</th>
-                  <th className="px-4 py-3.5 font-semibold whitespace-nowrap">활성</th>
-                  <th className="px-4 py-3.5 text-right font-semibold whitespace-nowrap">관리</th>
+                <tr className="border-b hairline bg-[#F8FAFC] text-[0.8125rem] text-[#475569]">
+                  <th scope="col" className="px-4 py-3.5 font-semibold">
+                    규칙명
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-semibold">
+                    기준 일정
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-semibold">
+                    실행 예정일
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-semibold">
+                    길이
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-semibold">
+                    활성
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3.5 text-right font-semibold">
+                    관리
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline">
-                {triggers.map((t) => {
-                  const sc = schedules.find((s) => s.id === t.scheduleId);
-                  const runDate = sc ? subtractDays(sc.baseDate, t.offsetDays) : "-";
-                  return (
-                    <tr key={t.id} className="hover:bg-[#F8FAFC]">
-                      <td className="px-4 py-3.5 font-semibold text-[#111827]">{t.name}</td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
-                        {sc?.name ?? "-"} (D-{t.offsetDays})
-                      </td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 font-semibold text-[#0F3D75]">
-                        {runDate}
-                      </td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#4B5563]">
-                        {t.durationSec}초
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3.5">
-                        <button
-                          type="button"
-                          onClick={() => toggleTrigger(t.id)}
-                          aria-pressed={t.active}
-                          className={`cursor-pointer rounded-full px-3 py-1 text-xs font-bold ${
-                            t.active
-                              ? "bg-[#157347]/12 text-[#157347]"
-                              : "bg-slate-200 text-[#4B5563]"
-                          }`}
-                        >
-                          {t.active ? "ON" : "OFF"}
-                        </button>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-[13px]">
-                        <div className="inline-flex items-center gap-3">
+                {triggers.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-12 text-center text-sm text-[#475569]">
+                      등록된 자동 생성 규칙이 없습니다.
+                    </td>
+                  </tr>
+                ) : (
+                  triggers.map((t) => {
+                    const sc = schedules.find((s) => s.id === t.scheduleId);
+                    const runDate = sc ? subtractDays(sc.baseDate, t.offsetDays) : "-";
+                    return (
+                      <tr key={t.id} className="hover:bg-[#F8FAFC]">
+                        <td className="px-4 py-3.5 font-semibold text-[#111827]">{t.name}</td>
+                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
+                          {sc?.name ?? "-"} ({t.offsetDays}일 전)
+                        </td>
+                        <td className="tnum whitespace-nowrap px-4 py-3.5 font-semibold text-[#0F3D75]">
+                          {runDate}
+                        </td>
+                        <td className="tnum whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
+                          {t.durationSec}초
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5">
                           <button
                             type="button"
-                            onClick={() => openEditTriggerModal(t)}
-                            className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#0F3D75] hover:underline"
+                            aria-label={`${t.name} 규칙 활성화 토글 (현재 ${t.active ? "ON" : "OFF"})`}
+                            onClick={() => void toggleTrigger(t.id)}
+                            aria-pressed={t.active}
+                            className={`cursor-pointer rounded-full px-3 py-1 text-xs font-bold ${
+                              t.active
+                                ? "bg-[#E7F5EE] text-[#065F46]"
+                                : "bg-slate-200 text-[#334155]"
+                            }`}
                           >
-                            <Pencil className="h-3.5 w-3.5" />
-                            수정
+                            {t.active ? "ON" : "OFF"}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setPendingDeleteTrigger(t)}
-                            className="cursor-pointer font-semibold text-[#C81E1E] hover:underline"
-                          >
-                            삭제
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right text-[0.8125rem]">
+                          <div className="inline-flex items-center gap-2.5">
+                            <button
+                              type="button"
+                              aria-label={`${t.name} 규칙 수정`}
+                              onClick={() => openEditTriggerModal(t)}
+                              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/8 hover:underline"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              수정
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`${t.name} 규칙 삭제`}
+                              onClick={() => setPendingDeleteTrigger(t)}
+                              className="inline-flex h-8 cursor-pointer items-center rounded-md px-2 font-semibold text-[#C81E1E] hover:bg-red-50 hover:underline"
+                            >
+                              삭제
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -961,34 +1153,38 @@ function RequestsPageInner() {
       <Modal
         open={triggerModalOpen}
         onClose={() => setTriggerModalOpen(false)}
+        returnFocusSelector="#add-trigger-btn"
         title={editingTriggerId ? "자동 생성 규칙 수정" : "자동 생성 규칙 추가"}
       >
         <form onSubmit={handleSaveTrigger} noValidate className="space-y-4 text-sm">
           <div>
             <label
               htmlFor="trig-name"
-              className="mb-1.5 block text-[13px] font-medium text-[#475569]"
+              className="mb-1.5 block text-[0.8125rem] font-medium text-[#334155]"
             >
               규칙명
             </label>
             <input
               id="trig-name"
               required
+              aria-required="true"
+              maxLength={120}
+              aria-invalid={Boolean(trigError && !trigName.trim())}
+              aria-describedby={trigError ? "trig-form-error" : undefined}
               value={trigName}
               onChange={(e) => {
                 setTrigName(e.target.value);
                 if (trigError) setTrigError(null);
               }}
-              placeholder="예: 정시 D-7 모집 안내"
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+              placeholder="예: 정시 모집 7일 전 안내"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
             />
           </div>
 
-          {/* 기준 입시일정을 단독 풀폭으로 배치해 날짜(2026-12-10) 말줄임 방지 */}
           <div>
             <label
               htmlFor="trig-schedule"
-              className="mb-1.5 block text-[13px] font-medium text-[#475569]"
+              className="mb-1.5 block text-[0.8125rem] font-medium text-[#334155]"
             >
               기준 입시일정
             </label>
@@ -1011,43 +1207,54 @@ function RequestsPageInner() {
               <div>
                 <label
                   htmlFor="trig-offset"
-                  className="mb-1.5 block text-[13px] font-medium text-[#475569]"
+                  className="mb-1.5 block text-[0.8125rem] font-medium text-[#334155]"
                 >
-                  D-일수 (0~90일)
+                  기준일 며칠 전 (0~90일)
                 </label>
                 <input
                   id="trig-offset"
-                  type="number"
-                  min={0}
-                  max={90}
-                  step={1}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   value={trigOffsetText}
                   aria-invalid={isTrigOffsetInvalid}
+                  aria-describedby={isTrigOffsetInvalid ? "trig-offset-error" : undefined}
                   onChange={(e) => {
                     setTrigOffsetText(e.target.value);
                     if (trigError) setTrigError(null);
                   }}
-                  className={`tnum h-10 w-full rounded-lg border px-3 outline-none focus:border-[#0F3D75] ${
+                  className={`tnum h-10 w-full rounded-lg border px-3 focus:border-[#0F3D75] ${
                     isTrigOffsetInvalid ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong bg-white"
                   }`}
                 />
               </div>
               {selectedSchedule && (
                 <div className="flex flex-col justify-end sm:col-span-2">
-                  <div className="tnum flex h-10 items-center justify-between rounded-lg bg-[#EEF2F6] px-3.5 text-[13px] text-[#0F172A]">
+                  <div className="tnum flex h-10 items-center justify-between rounded-lg bg-[#EEF2F6] px-3.5 text-[0.8125rem] text-[#0F172A]">
                     <span className="text-[#475569]">실행 예정일</span>
-                    <strong className="text-[#0F3D75]">
-                      {isTrigOffsetInvalid
-                        ? "범위 확인 필요"
-                        : subtractDays(selectedSchedule.baseDate, parsedTrigOffset)}
+                    <strong className={isComputedRunDatePast ? "text-[#92400E]" : "text-[#0F3D75]"}>
+                      {isTrigOffsetInvalid ? "범위 확인 필요" : computedTriggerRunDate}
                     </strong>
                   </div>
                 </div>
               )}
             </div>
             {isTrigOffsetInvalid && (
-              <p role="alert" className="text-xs font-medium text-[#C81E1E]">
-                D-일수는 0~90 사이의 정수로 입력해 주세요. (음수나 90일 초과는 설정할 수 없습니다)
+              <p
+                id="trig-offset-error"
+                role="alert"
+                className="text-xs font-medium text-[#991B1B]"
+              >
+                0~90 사이의 정수만 입력해 주세요. (음수·소수·90일 초과는 설정할 수 없습니다)
+              </p>
+            )}
+            {isComputedRunDatePast && (
+              <p
+                role="status"
+                className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-[#92400E]"
+              >
+                계산된 실행 예정일({computedTriggerRunDate})은 이미 지난 날짜이므로 올해는 자동
+                생성되지 않습니다. 일수 또는 기준 일정을 확인해 주세요.
               </p>
             )}
           </div>
@@ -1056,7 +1263,7 @@ function RequestsPageInner() {
             <div>
               <label
                 htmlFor="trig-dur"
-                className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+                className="mb-1.5 block text-[0.8125rem] font-semibold text-[#334155]"
               >
                 길이
               </label>
@@ -1074,7 +1281,7 @@ function RequestsPageInner() {
             <div>
               <label
                 htmlFor="trig-voice"
-                className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+                className="mb-1.5 block text-[0.8125rem] font-semibold text-[#334155]"
               >
                 목소리
               </label>
@@ -1095,8 +1302,9 @@ function RequestsPageInner() {
 
           {trigError && (
             <div
+              id="trig-form-error"
               role="alert"
-              className="rounded-lg bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-[0.8125rem] font-medium text-[#991B1B]"
             >
               {trigError}
             </div>
@@ -1112,22 +1320,27 @@ function RequestsPageInner() {
             </button>
             <button
               type="submit"
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
+              disabled={trigSubmitting}
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-45"
             >
-              저장
+              {trigSubmitting ? "저장 중…" : "저장"}
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* Bulk Delete Confirm Dialog (Lists Selected Titles) */}
+      {/* Bulk Delete Confirm Dialog */}
       <ConfirmDialog
         open={bulkDeleteConfirm}
         onClose={() => setBulkDeleteConfirm(false)}
-        title={`선택한 요청 ${selectedIds.size}건을 삭제할까요?`}
+        title={`선택한 요청 ${selectedIds.size}건을 삭제하시겠습니까?`}
         message={
           <div className="space-y-3">
-            <p>삭제된 요청은 목록에서 제거됩니다. 삭제 직후 하단 알림에서 되돌릴 수 있습니다.</p>
+            <p>
+              {isMockMode
+                ? "삭제된 요청은 목록에서 제거되며, 삭제 직후 상단 알림에서 '되돌리기'를 누를 수 있습니다."
+                : "삭제된 요청은 복구할 수 없습니다. 삭제할 항목을 다시 한번 확인해 주세요."}
+            </p>
             {selectedItems.length > 0 && (
               <ul className="surface-inset max-h-36 space-y-1 overflow-y-auto px-3.5 py-2.5 text-xs text-[#111827]">
                 {selectedItems.slice(0, 5).map((item) => (
@@ -1136,7 +1349,7 @@ function RequestsPageInner() {
                   </li>
                 ))}
                 {selectedItems.length > 5 && (
-                  <li className="text-[#4B5563]">외 {selectedItems.length - 5}건</li>
+                  <li className="text-[#475569]">외 {selectedItems.length - 5}건</li>
                 )}
               </ul>
             )}
@@ -1155,7 +1368,7 @@ function RequestsPageInner() {
       <ConfirmDialog
         open={Boolean(pendingDeleteTrigger)}
         onClose={() => setPendingDeleteTrigger(null)}
-        title="자동 생성 규칙을 삭제할까요?"
+        title="자동 생성 규칙을 삭제하시겠습니까?"
         message={`‘${pendingDeleteTrigger?.name ?? ""}’ 규칙을 삭제하면 예정일에 홍보영상이 자동 생성되지 않습니다.`}
         confirmLabel="규칙 삭제"
         danger
@@ -1172,7 +1385,8 @@ export default function RequestsAndTriggersPage() {
   return (
     <Suspense
       fallback={
-        <div className="space-y-4">
+        <div role="status" aria-busy="true" className="space-y-4">
+          <span className="sr-only">제작 현황 화면을 불러오는 중입니다.</span>
           <div className="h-10 w-64 animate-pulse rounded-lg bg-white/80" />
           <div className="h-96 animate-pulse rounded-xl bg-white/80" />
         </div>

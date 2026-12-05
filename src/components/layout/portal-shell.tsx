@@ -1,7 +1,10 @@
 "use client";
 
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import * as PopoverPrimitive from "@radix-ui/react-popover";
 import {
   Bell,
+  Check,
   ChevronDown,
   Eye,
   EyeOff,
@@ -20,7 +23,8 @@ import { CnsuLogo } from "@/components/ui/cnsu-logo";
 import { Modal } from "@/components/ui/modal";
 import { ScrollToTopButton } from "@/components/ui/scroll-to-top";
 import { ToastViewport } from "@/components/ui/toast-viewport";
-import { IS_DEMO_MODE, PORTAL_META } from "@/lib/config";
+import { getRememberLoginPreference } from "@/lib/api/client";
+import { IS_DEMO_MODE, PORTAL_META, sanitizeInternalPath } from "@/lib/config";
 import { useAppStore } from "@/lib/mock-store";
 import { cn } from "@/lib/utils/cn";
 import { canNavigateTo } from "@/lib/utils/nav-guard";
@@ -44,11 +48,13 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const {
     hydrated,
+    isMockMode,
     currentUser,
     sessionExpired,
     clearSessionExpired,
     requests,
     notifications,
+    refreshNotifications,
     markNotificationRead,
     markAllNotificationsRead,
     quickLoginAsRole,
@@ -61,11 +67,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [jobsOpen, setJobsOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [pwModalOpen, setPwModalOpen] = useState(false);
   const [uiScale, setUiScale] = useState<"compact" | "auto" | "large">("auto");
 
-  // 저장된 화면 크기 설정 복원 (PC 해상도·DPI별 사용자 맞춤 스케일)
+  // 저장된 화면 크기 설정 복원 (루트 인라인 스크립트와 일치 동기화)
   useEffect(() => {
     const raf = window.requestAnimationFrame(() => {
       try {
@@ -80,7 +85,6 @@ export function PortalShell({ children }: { children: ReactNode }) {
     return () => window.cancelAnimationFrame(raf);
   }, []);
 
-  // 선택된 화면 크기를 루트 <html> data-ui-scale 속성에 동기화
   useEffect(() => {
     const root = document.documentElement;
     if (uiScale === "auto") {
@@ -112,15 +116,13 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const [reloginError, setReloginError] = useState<string | null>(null);
   const [reloginSubmitting, setReloginSubmitting] = useState(false);
 
-  const jobsRef = useRef<HTMLDivElement>(null);
-  const notifRef = useRef<HTMLDivElement>(null);
-  const userRef = useRef<HTMLDivElement>(null);
   const manualLogoutRef = useRef(false);
 
-  const isFocusStudio =
+  const isStudioPath =
     pathname === "/requests/new" || /^\/requests\/[^/]+\/edit$/.test(pathname);
+  // 검수자(REVIEWER)가 스튜디오 경로 진입 시에는 권한 안내와 함께 상단 GNB를 유지해 고립 방지
+  const isFocusStudio = isStudioPath && currentUser?.role !== "REVIEWER";
 
-  // KWCAG 2.2 페이지별 동적 <title> 설정
   useEffect(() => {
     document.title = getPageTitleForPath(pathname);
   }, [pathname]);
@@ -136,13 +138,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
         typeof window !== "undefined"
           ? `${window.location.pathname}${window.location.search}`
           : pathname;
-      const isSafeNext =
-        Boolean(currentFull) &&
-        currentFull !== "/" &&
-        currentFull.startsWith("/") &&
-        !currentFull.startsWith("//") &&
-        !currentFull.startsWith("/login");
-      router.replace(isSafeNext ? `/login?next=${encodeURIComponent(currentFull)}` : "/login");
+      const safeNext = sanitizeInternalPath(currentFull, "");
+      const shouldAttachNext =
+        Boolean(safeNext) && safeNext !== "/" && !safeNext.startsWith("/login");
+      router.replace(
+        shouldAttachNext ? `/login?next=${encodeURIComponent(safeNext)}` : "/login",
+      );
     }
   }, [hydrated, currentUser, pathname, router]);
 
@@ -151,28 +152,28 @@ export function PortalShell({ children }: { children: ReactNode }) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCmdOpen((v) => !v);
-      } else if (e.key === "Escape") {
-        setJobsOpen(false);
-        setNotifOpen(false);
-        setUserMenuOpen(false);
       }
     };
-    const onClickOutside = (e: MouseEvent) => {
-      if (jobsRef.current && !jobsRef.current.contains(e.target as Node)) setJobsOpen(false);
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setNotifOpen(false);
-      if (userRef.current && !userRef.current.contains(e.target as Node)) setUserMenuOpen(false);
-    };
     window.addEventListener("keydown", onKeyDown);
-    document.addEventListener("mousedown", onClickOutside);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("mousedown", onClickOutside);
-    };
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const resetPasswordForm = () => {
+    setCurPw("");
+    setNewPw("");
+    setConfirmPw("");
+    setShowPw(false);
+    setPwError(null);
+  };
 
   if (!hydrated) {
     return (
-      <div className="min-h-screen bg-[#F6F8FA]">
+      <div
+        role="status"
+        aria-busy="true"
+        className="min-h-screen bg-[#F6F8FA]"
+      >
+        <span className="sr-only">화면을 불러오는 중입니다.</span>
         <div className="h-14 border-b hairline bg-white" />
         <div className="portal-container space-y-6 py-8">
           <div className="h-44 animate-pulse rounded-2xl bg-white/80" />
@@ -225,12 +226,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
       ? [
           {
             href: "/publications",
-            label: "배포",
+            label: "배포 관리",
             match: (p: string) => p.startsWith("/publications"),
           },
           {
             href: "/admin/settings",
-            label: "설정",
+            label: "시스템 설정",
             match: (p: string) => p.startsWith("/admin"),
           },
         ]
@@ -245,8 +246,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
       setPwError("현재 비밀번호를 입력해 주세요.");
       return;
     }
-    if (newPw.length < 8) {
-      setPwError("새 비밀번호는 8자 이상으로 입력해 주세요.");
+    if (newPw.length < 8 || newPw.length > 100) {
+      setPwError("새 비밀번호는 8~100자 사이로 입력해 주세요.");
+      return;
+    }
+    if (/\s/.test(newPw)) {
+      setPwError("비밀번호에는 공백을 포함할 수 없습니다.");
       return;
     }
     if (newPw !== confirmPw) {
@@ -260,9 +265,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
         setPwError(res.error ?? "비밀번호를 변경할 수 없습니다.");
         return;
       }
-      setCurPw("");
-      setNewPw("");
-      setConfirmPw("");
+      resetPasswordForm();
       setPwModalOpen(false);
     } finally {
       setPwSubmitting(false);
@@ -279,7 +282,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     }
     setReloginSubmitting(true);
     try {
-      const res = await login(currentUser.email, reloginPw, true);
+      const res = await login(currentUser.email, reloginPw, getRememberLoginPreference());
       if (!res.ok) {
         setReloginError(res.error ?? "비밀번호를 다시 확인해 주세요.");
         return;
@@ -289,6 +292,15 @@ export function PortalShell({ children }: { children: ReactNode }) {
     } finally {
       setReloginSubmitting(false);
     }
+  };
+
+  const handleLogout = async () => {
+    manualLogoutRef.current = true;
+    setNotifOpen(false);
+    setJobsOpen(false);
+    resetPasswordForm();
+    await logout();
+    router.push("/login");
   };
 
   return (
@@ -303,8 +315,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
       {!isFocusStudio && (
         <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
-          <div className="portal-container flex h-14 items-center justify-between gap-2.5">
-            {/* Brand + Single-Row Responsive Nav (768px 태블릿~2560px 모니터까지 1줄 56px 고정) */}
+          <div className="portal-container flex h-14 items-center justify-between gap-2">
+            {/* Brand + Single-Row Responsive Nav */}
             <div className="flex min-w-0 items-center gap-3 lg:gap-6">
               <Link
                 href="/"
@@ -312,11 +324,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
               >
                 <CnsuLogo className="h-8 w-8" />
                 <div className="leading-tight">
-                  <div className="whitespace-nowrap text-sm font-bold tracking-tight text-[#0F172A] xl:text-[15px]">
+                  <div className="whitespace-nowrap text-sm font-bold tracking-tight text-[#0F172A] xl:text-[0.9375rem]">
                     <span className="xl:hidden">충남도립대</span>
                     <span className="hidden xl:inline">{PORTAL_META.universityName}</span>
                   </div>
-                  <div className="hidden whitespace-nowrap text-[11px] text-[#64748B] xl:block">
+                  <div className="hidden whitespace-nowrap text-[0.6875rem] text-[#475569] xl:block">
                     입시 홍보영상
                   </div>
                 </div>
@@ -339,7 +351,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     >
                       <span>{item.label}</span>
                       {typeof item.badge === "number" && item.badge > 0 && (
-                        <span className="tnum shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                        <span className="tnum shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-amber-900">
                           {item.badge}
                         </span>
                       )}
@@ -359,68 +371,73 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => setCmdOpen(true)}
                 aria-label="통합 검색 열기 (Ctrl+K)"
-                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8FAFC] text-[13px] text-[#475569] transition hover:bg-[#EEF2F6] lg:h-9 lg:w-auto lg:px-2.5 xl:px-3"
+                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8FAFC] text-[0.8125rem] text-[#475569] transition hover:bg-[#EEF2F6] md:h-9 md:w-9 lg:w-auto lg:px-2.5 xl:px-3"
               >
-                <Search className="h-4 w-4 shrink-0" />
+                <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="hidden lg:inline">검색</span>
-                <kbd className="tnum hidden rounded border hairline bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-[#64748B] xl:inline">
+                <kbd className="tnum hidden rounded border hairline bg-white px-1.5 py-0.5 font-sans text-[0.6875rem] font-medium text-[#475569] xl:inline">
                   Ctrl K
                 </kbd>
               </button>
 
+              {/* 만드는 중 상태 배지: 768px(md) 이상부터 노출 */}
               {generatingList.length === 1 && (
                 <Link
                   href={`/requests/${generatingList[0].id}/progress`}
-                  className="hidden h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#EEF2F6] px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#E2E8F0] xl:inline-flex"
+                  className="hidden h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#EEF2F6] px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#E2E8F0] md:inline-flex"
                 >
-                  <span className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" />
-                  <span className="tnum">만드는 중 1</span>
+                  <span aria-hidden="true" className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" />
+                  <span className="tnum lg:hidden">제작중 1</span>
+                  <span className="tnum hidden lg:inline">만드는 중 1</span>
                 </Link>
               )}
 
               {generatingList.length > 1 && (
-                <div ref={jobsRef} className="relative hidden shrink-0 xl:block">
-                  <button
-                    type="button"
-                    aria-haspopup="dialog"
-                    aria-expanded={jobsOpen}
-                    onClick={() => {
-                      setNotifOpen(false);
-                      setUserMenuOpen(false);
-                      setJobsOpen((v) => !v);
-                    }}
-                    className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#EEF2F6] px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#E2E8F0]"
-                  >
-                    <span className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" />
-                    <span className="tnum">만드는 중 {generatingList.length}</span>
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 text-[#475569] transition-transform ${
-                        jobsOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-                  {jobsOpen && (
-                    <div
+                <PopoverPrimitive.Root open={jobsOpen} onOpenChange={setJobsOpen}>
+                  <PopoverPrimitive.Trigger asChild>
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      className="hidden h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#EEF2F6] px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#E2E8F0] md:inline-flex"
+                    >
+                      <span aria-hidden="true" className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" />
+                      <span className="tnum lg:hidden">제작중 {generatingList.length}</span>
+                      <span className="tnum hidden lg:inline">만드는 중 {generatingList.length}</span>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={cn(
+                          "h-3.5 w-3.5 text-[#475569] transition-transform",
+                          jobsOpen && "rotate-180",
+                        )}
+                      />
+                    </button>
+                  </PopoverPrimitive.Trigger>
+                  <PopoverPrimitive.Portal>
+                    <PopoverPrimitive.Content
                       role="dialog"
                       aria-label="진행 중인 제작 작업 목록"
-                      className="radix-popover-content absolute right-0 mt-2 w-80 overflow-hidden rounded-xl border hairline bg-white shadow-xl"
+                      align="end"
+                      sideOffset={8}
+                      collisionPadding={12}
+                      className="radix-popover-content z-50 w-80 max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl outline-none"
                     >
                       <div className="flex items-center justify-between border-b hairline px-4 py-2.5">
                         <span className="text-xs font-bold text-[#0F172A]">
-                          진행 중인 영상 제작 ({generatingList.length}건)
+                          진행·대기 중인 제작 ({generatingList.length}건)
                         </span>
                         <Link
-                          href="/requests?status=GENERATING"
+                          href="/requests"
                           onClick={() => setJobsOpen(false)}
-                          className="text-[11px] font-semibold text-[#0F3D75] hover:underline"
+                          className="text-xs font-semibold text-[#0F3D75] hover:underline"
                         >
                           전체 보기
                         </Link>
                       </div>
-                      <div className="divide-y divide-hairline">
+                      <div className="max-h-80 divide-y divide-hairline overflow-y-auto">
                         {generatingList.map((job) => {
-                          const doneSteps = job.steps.filter((s) => s.status === "DONE").length;
-                          const pct = Math.round((doneSteps / Math.max(1, job.steps.length)) * 100);
+                          const steps = Array.isArray(job.steps) ? job.steps : [];
+                          const doneSteps = steps.filter((s) => s.status === "DONE").length;
+                          const pct = Math.round((doneSteps / Math.max(1, steps.length)) * 100);
                           return (
                             <Link
                               key={job.id}
@@ -429,19 +446,19 @@ export function PortalShell({ children }: { children: ReactNode }) {
                               className="block px-4 py-3 transition hover:bg-[#F8FAFC]"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-[13px] font-semibold text-[#0F172A]">
+                                <span className="truncate text-[0.8125rem] font-semibold text-[#0F172A]">
                                   {job.title}
                                 </span>
-                                <span className="tnum shrink-0 text-[11px] font-semibold text-[#0F3D75]">
-                                  {pct}%
+                                <span className="tnum shrink-0 text-xs font-semibold text-[#0F3D75]">
+                                  {job.status === "QUEUED" ? "대기" : `${pct}%`}
                                 </span>
                               </div>
-                              <div className="mt-1 flex items-center justify-between text-[11px] text-[#64748B]">
+                              <div className="mt-1 flex items-center justify-between text-xs text-[#475569]">
                                 <span>
                                   {job.dept} · {job.aspectRatio ?? "16:9"}
                                 </span>
                                 <span className="tnum">
-                                  {doneSteps}/{job.steps.length}단계
+                                  {doneSteps}/{steps.length || 5}단계
                                 </span>
                               </div>
                               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
@@ -454,36 +471,47 @@ export function PortalShell({ children }: { children: ReactNode }) {
                           );
                         })}
                       </div>
-                    </div>
-                  )}
-                </div>
+                    </PopoverPrimitive.Content>
+                  </PopoverPrimitive.Portal>
+                </PopoverPrimitive.Root>
               )}
 
-              <div ref={notifRef} className="relative shrink-0">
-                <button
-                  type="button"
-                  aria-label={unreadCount > 0 ? `읽지 않은 알림 ${unreadCount}건` : "알림"}
-                  aria-haspopup="dialog"
-                  aria-expanded={notifOpen}
-                  onClick={() => {
-                    setJobsOpen(false);
-                    setUserMenuOpen(false);
-                    setNotifOpen((v) => !v);
-                  }}
-                  className="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] sm:h-9 sm:w-9"
-                >
-                  <Bell className="h-[18px] w-[18px]" />
-                  {unreadCount > 0 && (
-                    <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#C81E1E] sm:top-2 sm:right-2" />
-                  )}
-                </button>
-                {notifOpen && (
-                  <div
-                    role="region"
-                    aria-label="알림 목록"
-                    className="radix-popover-content absolute right-0 mt-2 w-80 max-w-[90vw] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl sm:w-88"
+              {/* 알림 팝오버 (Radix Portal + collisionPadding으로 375px 좌측 이탈 원천 차단) */}
+              <PopoverPrimitive.Root
+                open={notifOpen}
+                onOpenChange={(open) => {
+                  setNotifOpen(open);
+                  if (open && !isMockMode) {
+                    void refreshNotifications();
+                  }
+                }}
+              >
+                <PopoverPrimitive.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label={unreadCount > 0 ? `읽지 않은 알림 ${unreadCount}건` : "알림"}
+                    aria-haspopup="dialog"
+                    className="relative flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] md:h-9 md:w-9"
                   >
-                    <div className="flex items-center justify-between border-b hairline px-4 py-3 text-[13px]">
+                    <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
+                    {unreadCount > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[#C81E1E] md:top-1.5 md:right-1.5"
+                      />
+                    )}
+                  </button>
+                </PopoverPrimitive.Trigger>
+                <PopoverPrimitive.Portal>
+                  <PopoverPrimitive.Content
+                    role="dialog"
+                    aria-label="알림 목록"
+                    align="end"
+                    sideOffset={8}
+                    collisionPadding={12}
+                    className="radix-popover-content z-50 w-[min(22rem,calc(100vw-24px))] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl outline-none"
+                  >
+                    <div className="flex items-center justify-between border-b hairline px-4 py-3 text-[0.8125rem]">
                       <span className="font-semibold text-[#0F172A]">
                         알림 {unreadCount > 0 ? `(${unreadCount})` : ""}
                       </span>
@@ -497,9 +525,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
                         </button>
                       )}
                     </div>
-                    <div className="max-h-80 divide-y divide-hairline overflow-y-auto text-[13px]">
+                    <div className="max-h-80 divide-y divide-hairline overflow-y-auto text-[0.8125rem]">
                       {notifications.length === 0 ? (
-                        <div className="px-4 py-8 text-center text-[#64748B]">
+                        <div className="px-4 py-8 text-center text-[#475569]">
                           새로운 알림이 없습니다.
                         </div>
                       ) : (
@@ -508,208 +536,214 @@ export function PortalShell({ children }: { children: ReactNode }) {
                             key={n.id}
                             type="button"
                             onClick={() => {
-                              markNotificationRead(n.id);
+                              void markNotificationRead(n.id);
                               setNotifOpen(false);
-                              const reqMatch = /^\/requests\/(\d+)(\/|$)/.exec(n.targetUrl);
-                              let dest = n.targetUrl;
+                              const safeUrl = sanitizeInternalPath(n.targetUrl, "/");
+                              const reqMatch = /^\/requests\/(\d+)(\/|$)/.exec(safeUrl);
+                              let dest = safeUrl;
                               if (reqMatch) {
                                 const targetId = Number(reqMatch[1]);
                                 const targetReq = requests.find((r) => r.id === targetId);
-                                if (!targetReq) {
+                                if (targetReq) {
+                                  dest = getSmartRequestRoute(targetReq, currentUser.role);
+                                } else if (isMockMode) {
                                   showToast("삭제되었거나 찾을 수 없는 요청입니다.", {
                                     type: "warning",
                                   });
                                   dest = "/requests";
-                                } else {
-                                  dest = getSmartRequestRoute(targetReq, currentUser.role);
                                 }
                               }
                               if (!canNavigateTo(dest)) return;
                               router.push(dest);
                             }}
                             className={cn(
-                              "block w-full cursor-pointer px-4 py-3 text-left transition hover:bg-[#F8FAFC]",
+                              "flex w-full cursor-pointer items-start gap-2.5 px-4 py-3 text-left transition hover:bg-[#F8FAFC]",
                               !n.read && "bg-[#0F3D75]/[0.04]",
                             )}
                           >
-                            <div className="font-medium text-[#0F172A]">{n.message}</div>
-                            <div className="tnum mt-1 text-xs text-[#64748B]">{n.createdAt}</div>
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                                n.read ? "bg-transparent" : "bg-[#0F3D75]",
+                              )}
+                            />
+                            <div className="min-w-0 flex-1">
+                              {!n.read && <span className="sr-only">읽지 않음: </span>}
+                              <div className="font-medium text-[#0F172A]">{n.message}</div>
+                              <div className="tnum mt-1 text-xs text-[#475569]">{n.createdAt}</div>
+                            </div>
                           </button>
                         ))
                       )}
                     </div>
-                  </div>
-                )}
-              </div>
+                  </PopoverPrimitive.Content>
+                </PopoverPrimitive.Portal>
+              </PopoverPrimitive.Root>
 
-              <div ref={userRef} className="relative shrink-0">
-                <button
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={userMenuOpen}
-                  onClick={() => {
-                    setJobsOpen(false);
-                    setNotifOpen(false);
-                    setUserMenuOpen((v) => !v);
-                  }}
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[13px] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] sm:h-9 sm:gap-1.5 sm:px-2"
-                >
-                  <span className="shrink-0 whitespace-nowrap rounded-md bg-[#EEF2F6] px-1.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
-                    {ROLE_LABEL[currentUser.role]}
-                  </span>
-                  <span className="hidden whitespace-nowrap lg:inline">{currentUser.name}</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
-                </button>
-                {userMenuOpen && (
-                  <div
-                    role="menu"
-                    aria-label="사용자 메뉴"
-                    className="radix-popover-content absolute right-0 mt-2 w-64 overflow-hidden rounded-xl border hairline-strong bg-white p-1.5 text-[13px] shadow-xl"
+              {/* 사용자 메뉴 (Radix DropdownMenu — KWCAG 2.2 방향키·menuitemradio·초점 복귀 완비) */}
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <button
+                    id="user-menu-trigger"
+                    type="button"
+                    aria-label={`${currentUser.name} (${ROLE_LABEL[currentUser.role]}) 계정 메뉴`}
+                    className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[0.8125rem] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] md:h-9 md:gap-1.5"
+                  >
+                    <span className="font-semibold text-[#0F172A] lg:hidden">
+                      {ROLE_LABEL[currentUser.role]}
+                    </span>
+                    <span className="hidden whitespace-nowrap lg:inline">
+                      <span className="font-semibold text-[#0F172A]">{currentUser.name}</span>{" "}
+                      <span className="text-xs text-[#475569]">
+                        ({ROLE_LABEL[currentUser.role]})
+                      </span>
+                    </span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#475569]" aria-hidden="true" />
+                  </button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    align="end"
+                    sideOffset={8}
+                    collisionPadding={12}
+                    className="radix-popover-content z-50 w-64 overflow-hidden rounded-xl border hairline-strong bg-white p-1.5 text-[0.8125rem] shadow-xl outline-none"
                   >
                     <div className="border-b hairline px-3 py-2.5">
                       <div className="font-semibold text-[#0F172A]">{currentUser.name}</div>
                       <div className="text-xs text-[#475569]">
                         {currentUser.dept} · {ROLE_LABEL[currentUser.role]}
                       </div>
-                      <div className="mt-0.5 truncate text-[11px] text-[#64748B]">
+                      <div className="mt-0.5 truncate text-xs text-[#475569]">
                         {currentUser.email}
                       </div>
                     </div>
 
-                    {/* PC 해상도·DPI별 1클릭 화면 크기 조절기 */}
-                    <div className="border-b hairline px-3 py-2.5">
-                      <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-[#64748B]">
-                        <Monitor className="h-3.5 w-3.5" />
-                        <span>화면 크기 (해상도 맞춤)</span>
-                      </div>
-                      <div
-                        role="group"
-                        aria-label="화면 크기 선택"
-                        className="grid grid-cols-3 gap-1 rounded-lg bg-[#EEF2F6] p-0.5 text-xs"
-                      >
-                        {(
-                          [
-                            { code: "compact", label: "작게" },
-                            { code: "auto", label: "자동" },
-                            { code: "large", label: "크게" },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.code}
-                            type="button"
-                            aria-pressed={uiScale === opt.code}
-                            onClick={() => applyUiScale(opt.code)}
-                            className={cn(
-                              "cursor-pointer rounded-md py-1 font-medium transition",
-                              uiScale === opt.code
-                                ? "bg-white font-semibold text-[#0F3D75] shadow-xs"
-                                : "text-[#475569] hover:text-[#0F172A]",
-                            )}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                    <DropdownMenu.Label className="flex items-center gap-1.5 px-3 pt-2.5 pb-1 text-xs font-medium text-[#475569]">
+                      <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>화면 크기 (해상도 맞춤)</span>
+                    </DropdownMenu.Label>
+                    <DropdownMenu.RadioGroup
+                      value={uiScale}
+                      onValueChange={(val) => {
+                        if (val === "compact" || val === "auto" || val === "large") {
+                          applyUiScale(val);
+                        }
+                      }}
+                    >
+                      {(
+                        [
+                          { code: "compact", label: "작게" },
+                          { code: "auto", label: "자동 (기본)" },
+                          { code: "large", label: "크게" },
+                        ] as const
+                      ).map((opt) => (
+                        <DropdownMenu.RadioItem
+                          key={opt.code}
+                          value={opt.code}
+                          className="flex cursor-pointer items-center justify-between rounded-md px-3 py-1.5 text-xs font-medium text-[#0F172A] outline-none select-none data-[highlighted]:bg-[#EEF2F6] data-[state=checked]:font-semibold data-[state=checked]:text-[#0F3D75]"
+                        >
+                          <span>{opt.label}</span>
+                          <DropdownMenu.ItemIndicator>
+                            <Check className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+                          </DropdownMenu.ItemIndicator>
+                        </DropdownMenu.RadioItem>
+                      ))}
+                    </DropdownMenu.RadioGroup>
 
                     {IS_DEMO_MODE && (
-                      <div className="border-b hairline py-1">
-                        <div className="px-3 pt-1.5 pb-1 text-xs font-medium text-[#64748B]">
+                      <>
+                        <DropdownMenu.Separator className="my-1 h-px bg-[var(--hairline)]" />
+                        <DropdownMenu.Label className="px-3 py-1 text-xs font-medium text-[#475569]">
                           개발자 역할 전환
-                        </div>
+                        </DropdownMenu.Label>
                         {(["REQUESTER", "REVIEWER", "ADMIN"] as UserRole[]).map((role) => (
-                          <button
+                          <DropdownMenu.Item
                             key={role}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              quickLoginAsRole(role);
-                              setUserMenuOpen(false);
-                            }}
+                            onSelect={() => quickLoginAsRole(role)}
                             className={cn(
-                              "flex w-full cursor-pointer items-center justify-between rounded-md px-3 py-2 text-left hover:bg-[#EEF2F6]",
+                              "flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-left outline-none select-none data-[highlighted]:bg-[#EEF2F6]",
                               currentUser.role === role && "font-semibold text-[#0F3D75]",
                             )}
                           >
                             <span>{ROLE_LABEL[role]}</span>
-                            {currentUser.role === role && <span>✓</span>}
-                          </button>
+                            {currentUser.role === role && (
+                              <Check className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+                            )}
+                          </DropdownMenu.Item>
                         ))}
-                      </div>
+                      </>
                     )}
 
-                    <div className="space-y-0.5 pt-1">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          setPwError(null);
-                          setPwModalOpen(true);
-                        }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left font-medium text-[#0F172A] hover:bg-[#EEF2F6]"
-                      >
-                        <KeyRound className="h-4 w-4 text-[#475569]" />
-                        <span>비밀번호 변경</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={async () => {
-                          manualLogoutRef.current = true;
-                          setUserMenuOpen(false);
-                          setNotifOpen(false);
-                          await logout();
-                          router.push("/login");
-                        }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left font-medium text-[#C81E1E] hover:bg-red-50"
-                      >
-                        <LogOut className="h-4 w-4" />
-                        <span>로그아웃</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+                    <DropdownMenu.Separator className="my-1 h-px bg-[var(--hairline)]" />
+                    <DropdownMenu.Item
+                      onSelect={() => {
+                        resetPasswordForm();
+                        setPwModalOpen(true);
+                      }}
+                      className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 font-medium text-[#0F172A] outline-none select-none data-[highlighted]:bg-[#EEF2F6]"
+                    >
+                      <KeyRound className="h-4 w-4 text-[#475569]" aria-hidden="true" />
+                      <span>비밀번호 변경</span>
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      onSelect={() => {
+                        void handleLogout();
+                      }}
+                      className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 font-medium text-[#C81E1E] outline-none select-none data-[highlighted]:bg-red-50"
+                    >
+                      <LogOut className="h-4 w-4" aria-hidden="true" />
+                      <span>로그아웃</span>
+                    </DropdownMenu.Item>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
 
               {currentUser.role !== "REVIEWER" && (
                 <Link
                   href="/requests/new"
-                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] sm:h-9 sm:gap-1.5 sm:px-3.5 sm:text-[13px]"
+                  className="inline-flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] md:h-9 md:gap-1.5 md:px-3.5 md:text-[0.8125rem]"
                 >
-                  <Plus className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>새 영상</span>
                 </Link>
               )}
             </div>
           </div>
 
-          {/* Mobile (<768px) Sub Navigation Only — Tablets & PCs stay strictly 1-row 56px */}
-          <nav
-            aria-label="모바일 주 메뉴"
-            className="flex gap-1.5 overflow-x-auto border-t hairline px-4 py-2 md:hidden"
-          >
-            {navItems.map((item) => {
-              const active = item.match(pathname);
-              return (
-                <Link
-                  key={item.label}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-medium transition",
-                    active ? "bg-[#0F3D75] font-semibold text-white" : "text-[#475569] hover:bg-[#EEF2F6]",
-                  )}
-                >
-                  {item.label}
-                  {typeof item.badge === "number" && item.badge > 0 ? ` (${item.badge})` : ""}
-                </Link>
-              );
-            })}
-          </nav>
+          {/* Mobile (<768px) Sub Navigation with right-edge scroll cue */}
+          <div className="relative border-t hairline md:hidden">
+            <nav
+              aria-label="모바일 주 메뉴"
+              className="flex gap-1.5 overflow-x-auto px-4 py-1.5 pr-8"
+            >
+              {navItems.map((item) => {
+                const active = item.match(pathname);
+                return (
+                  <Link
+                    key={item.label}
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "inline-flex min-h-[38px] shrink-0 items-center whitespace-nowrap rounded-lg px-3 py-1.5 text-[0.8125rem] font-medium transition",
+                      active ? "bg-[#0F3D75] font-semibold text-white" : "text-[#475569] hover:bg-[#EEF2F6]",
+                    )}
+                  >
+                    {item.label}
+                    {typeof item.badge === "number" && item.badge > 0 ? ` (${item.badge})` : ""}
+                  </Link>
+                );
+              })}
+            </nav>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 right-0 bottom-0 w-7 bg-gradient-to-l from-white to-transparent"
+            />
+          </div>
         </header>
       )}
 
+      {/* 보안 가드: 초기/임시 비밀번호 변경 전에는 하위 업무 DOM을 렌더링하지 않음 */}
       <main
         id="main-content"
         tabIndex={-1}
@@ -719,18 +753,27 @@ export function PortalShell({ children }: { children: ReactNode }) {
             : "portal-container flex-1 pt-6 pb-20 outline-none lg:pt-7"
         }
       >
-        {children}
+        {mustForceChangePw ? (
+          <div className="mx-auto max-w-md py-16 text-center">
+            <h1 className="text-lg font-bold text-[#0F172A]">초기 비밀번호 변경이 필요합니다</h1>
+            <p className="mt-2 text-sm text-[#475569]">
+              계정 보안을 위해 새 비밀번호를 설정한 뒤 포털을 이용할 수 있습니다.
+            </p>
+          </div>
+        ) : (
+          children
+        )}
       </main>
 
       {!isFocusStudio && (
         <footer className="border-t hairline bg-white/80">
-          <div className="portal-container flex flex-wrap items-center justify-between gap-2 py-4 text-xs text-[#64748B]">
+          <div className="portal-container flex flex-wrap items-center justify-between gap-2 py-4 text-xs text-[#475569] md:pr-20">
             <div>
               {PORTAL_META.universityName} {PORTAL_META.departmentName} · {PORTAL_META.address} ·
               문의{" "}
               <a
                 href={`tel:${PORTAL_META.phone}`}
-                className="whitespace-nowrap font-medium text-[#475569] hover:underline"
+                className="whitespace-nowrap font-medium text-[#0F172A] hover:underline"
               >
                 {PORTAL_META.phone}
               </a>
@@ -745,23 +788,24 @@ export function PortalShell({ children }: { children: ReactNode }) {
         open={pwModalOpen || mustForceChangePw}
         onClose={() => {
           if (!mustForceChangePw) {
+            resetPasswordForm();
             setPwModalOpen(false);
-            setPwError(null);
           }
         }}
         preventClose={mustForceChangePw}
+        returnFocusSelector="#user-menu-trigger"
         title={mustForceChangePw ? "초기 비밀번호 변경 안내" : "비밀번호 변경"}
         description={
           mustForceChangePw
-            ? "보안 정책상 임시 비밀번호로 첫 로그인한 경우 새 비밀번호를 설정해야 포털을 이용할 수 있습니다."
-            : "영문과 숫자·특수문자를 조합해 8자 이상으로 설정해 주세요."
+            ? "보안 정책상 초기·임시 비밀번호로 첫 로그인한 경우 새 비밀번호를 설정해야 포털을 이용할 수 있습니다."
+            : "영문과 숫자 또는 특수문자를 조합해 8자 이상으로 설정해 주세요."
         }
       >
         <form noValidate onSubmit={handlePasswordSubmit} className="space-y-4 text-sm">
           <div>
             <label
               htmlFor="pw-current"
-              className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+              className="mb-1.5 block text-[0.8125rem] font-semibold text-[#334155]"
             >
               현재 비밀번호
             </label>
@@ -770,28 +814,32 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 id="pw-current"
                 type={showPw ? "text" : "password"}
                 required
+                aria-required="true"
+                maxLength={100}
+                aria-invalid={Boolean(pwError)}
+                aria-describedby={pwError ? "pw-form-error" : undefined}
                 value={curPw}
                 onChange={(e) => {
                   setCurPw(e.target.value);
                   if (pwError) setPwError(null);
                 }}
                 placeholder="현재 비밀번호 입력"
-                className="h-10 w-full rounded-lg border hairline-strong pr-10 pl-3.5 outline-none focus:border-[#0F3D75]"
+                className="h-10 w-full rounded-lg border hairline-strong pr-10 pl-3.5 focus:border-[#0F3D75]"
               />
               <button
                 type="button"
-                aria-label={showPw ? "비밀번호 숨기기" : "비밀번호 보기"}
+                aria-label={showPw ? "입력한 비밀번호 숨기기" : "입력한 비밀번호 보기"}
                 onClick={() => setShowPw((v) => !v)}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer p-1 text-[#6B7280] hover:text-[#111827]"
+                className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded p-1.5 text-[#475569] hover:text-[#0F172A]"
               >
-                {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showPw ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
               </button>
             </div>
           </div>
           <div>
             <label
               htmlFor="pw-new"
-              className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+              className="mb-1.5 block text-[0.8125rem] font-semibold text-[#334155]"
             >
               새 비밀번호
             </label>
@@ -799,20 +847,24 @@ export function PortalShell({ children }: { children: ReactNode }) {
               id="pw-new"
               type={showPw ? "text" : "password"}
               required
+              aria-required="true"
               minLength={8}
+              maxLength={100}
+              aria-invalid={Boolean(pwError)}
+              aria-describedby={pwError ? "pw-form-error" : undefined}
               value={newPw}
               onChange={(e) => {
                 setNewPw(e.target.value);
                 if (pwError) setPwError(null);
               }}
-              placeholder="영문 + 숫자·특수문자 8자 이상"
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+              placeholder="영문 + 숫자·특수문자 8자 이상 (공백 제외)"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
             />
           </div>
           <div>
             <label
               htmlFor="pw-confirm"
-              className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+              className="mb-1.5 block text-[0.8125rem] font-semibold text-[#334155]"
             >
               새 비밀번호 확인
             </label>
@@ -820,63 +872,84 @@ export function PortalShell({ children }: { children: ReactNode }) {
               id="pw-confirm"
               type={showPw ? "text" : "password"}
               required
+              aria-required="true"
               minLength={8}
+              maxLength={100}
+              aria-invalid={Boolean(pwError)}
+              aria-describedby={pwError ? "pw-form-error" : undefined}
               value={confirmPw}
               onChange={(e) => {
                 setConfirmPw(e.target.value);
                 if (pwError) setPwError(null);
               }}
               placeholder="새 비밀번호 다시 입력"
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
             />
           </div>
 
           {pwError && (
             <div
+              id="pw-form-error"
               role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-[0.8125rem] font-medium text-[#991B1B]"
             >
               {pwError}
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2">
-            {!mustForceChangePw && (
+          <div className="flex items-center justify-between gap-2 pt-2">
+            {mustForceChangePw ? (
               <button
                 type="button"
-                onClick={() => setPwModalOpen(false)}
-                className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#F8FAFC]"
+                onClick={() => void handleLogout()}
+                className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold text-[#475569] hover:bg-[#F8FAFC]"
               >
-                취소
+                로그아웃
               </button>
+            ) : (
+              <span />
             )}
-            <button
-              type="submit"
-              disabled={pwSubmitting}
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-60"
-            >
-              {pwSubmitting ? "저장 중…" : "비밀번호 저장"}
-            </button>
+            <div className="flex items-center gap-2">
+              {!mustForceChangePw && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetPasswordForm();
+                    setPwModalOpen(false);
+                  }}
+                  className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#F8FAFC]"
+                >
+                  취소
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={pwSubmitting}
+                className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-45"
+              >
+                {pwSubmitting ? "저장 중…" : "비밀번호 저장"}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
 
-      {/* 401 세션 만료 재로그인 모달 (작성 중인 폼을 잃지 않고 세션 복구) */}
+      {/* 401 세션 만료 재로그인 모달 */}
       <Modal
-        open={sessionExpired}
+        open={sessionExpired && !mustForceChangePw}
         onClose={clearSessionExpired}
         preventClose
         title="로그인 세션이 만료되었습니다"
         description="작업 중인 내용을 잃지 않도록 비밀번호를 다시 입력해 세션을 연장해 주세요."
       >
         <form noValidate onSubmit={handleReloginSubmit} className="space-y-4 text-sm">
-          <div className="surface-inset px-3.5 py-2.5 text-[13px] text-[#4B5563]">
+          <div className="surface-inset px-3.5 py-2.5 text-[0.8125rem] text-[#475569]">
             계정: <strong className="text-[#111827]">{currentUser.email}</strong>
           </div>
           <div>
             <label
               htmlFor="relogin-pw"
-              className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]"
+              className="mb-1.5 block text-[0.8125rem] font-semibold text-[#334155]"
             >
               비밀번호
             </label>
@@ -884,16 +957,24 @@ export function PortalShell({ children }: { children: ReactNode }) {
               id="relogin-pw"
               type="password"
               required
+              aria-required="true"
+              maxLength={100}
+              aria-invalid={Boolean(reloginError)}
+              aria-describedby={reloginError ? "relogin-error" : undefined}
               value={reloginPw}
-              onChange={(e) => setReloginPw(e.target.value)}
+              onChange={(e) => {
+                setReloginPw(e.target.value);
+                if (reloginError) setReloginError(null);
+              }}
               placeholder="비밀번호 입력"
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 outline-none focus:border-[#0F3D75]"
+              className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
             />
           </div>
           {reloginError && (
             <div
+              id="relogin-error"
               role="alert"
-              className="rounded-lg bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-[0.8125rem] font-medium text-[#991B1B]"
             >
               {reloginError}
             </div>
@@ -901,11 +982,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
-              onClick={async () => {
-                manualLogoutRef.current = true;
-                await logout();
-                router.push("/login");
-              }}
+              onClick={() => void handleLogout()}
               className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
             >
               로그아웃
@@ -913,7 +990,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
             <button
               type="submit"
               disabled={reloginSubmitting}
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white disabled:opacity-60"
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white disabled:opacity-45"
             >
               {reloginSubmitting ? "확인 중…" : "세션 연장"}
             </button>
@@ -922,7 +999,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
       </Modal>
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
-      <ScrollToTopButton offsetBottomClass={isFocusStudio ? "bottom-24 md:bottom-6" : "bottom-6"} />
+      {!isFocusStudio && <ScrollToTopButton offsetBottomClass="bottom-6" />}
       <ToastViewport />
     </div>
   );

@@ -8,7 +8,7 @@ import { CnsuLogo } from "@/components/ui/cnsu-logo";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { ToastViewport } from "@/components/ui/toast-viewport";
-import { IS_DEMO_MODE, PORTAL_META } from "@/lib/config";
+import { IS_DEMO_MODE, PORTAL_META, sanitizeInternalPath } from "@/lib/config";
 import { useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import type { UserRole } from "@/types/domain";
@@ -43,9 +43,8 @@ const SAMPLE_PREVIEW_CUTS = [
 function getSafeNextPath(): string {
   if (typeof window === "undefined") return "/";
   const raw = new URLSearchParams(window.location.search).get("next");
-  if (!raw) return "/";
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/login")) return "/";
-  return raw;
+  const safe = sanitizeInternalPath(raw, "/");
+  return safe.startsWith("/login") ? "/" : safe;
 }
 
 export default function LoginPage() {
@@ -65,9 +64,8 @@ export default function LoginPage() {
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSubmitting, setResetSubmitting] = useState(false);
 
-  // 좌측 쇼케이스 카드 클릭 시 실제 샘플 미리보기 모달 재생 (Dead Affordance 해소)
   const [sampleOpen, setSampleOpen] = useState(false);
-  const [samplePlaying, setSamplePlaying] = useState(true);
+  const [samplePlaying, setSamplePlaying] = useState(false);
   const [sampleMuted, setSampleMuted] = useState(true);
   const [sampleCutIdx, setSampleCutIdx] = useState(0);
 
@@ -92,6 +90,15 @@ export default function LoginPage() {
   useEffect(() => {
     return () => stopVoicePreview();
   }, []);
+
+  const openSampleModal = () => {
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setSampleCutIdx(0);
+    setSamplePlaying(!prefersReduced);
+    setSampleOpen(true);
+  };
 
   const closeSampleModal = () => {
     stopVoicePreview();
@@ -150,7 +157,7 @@ export default function LoginPage() {
       setResetError("교내 이메일 주소를 입력해 주세요.");
       return;
     }
-    if (!/^[^\s@]+@cnsu\.ac\.kr$/i.test(trimmed)) {
+    if (!/^[a-z0-9._%+-]+@cnsu\.ac\.kr$/i.test(trimmed)) {
       setResetError("충남도립대학교 교내 이메일(@cnsu.ac.kr) 형식만 요청할 수 있습니다.");
       return;
     }
@@ -174,10 +181,20 @@ export default function LoginPage() {
 
   return (
     <>
-      {/* BUG-01 수정: Modal·ToastViewport를 grid 컨테이너 밖으로 분리해 좌측 네이비 패널 100vh 완전 채움 */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:rounded-lg focus:bg-[#0F3D75] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        본문 바로가기
+      </a>
+
       <div className="grid min-h-screen grid-cols-1 bg-[#F6F8FA] lg:grid-cols-12">
-        {/* Left Brand Panel (Real Campus Backdrop + Subtle Navy Overlay + Interactive Showcase Card) */}
-        <div className="relative hidden flex-col justify-between overflow-hidden bg-[#0F3D75] p-10 text-white lg:col-span-5 lg:flex xl:p-14">
+        {/* Left Brand Panel */}
+        <aside
+          aria-label="포털 소개"
+          data-surface="dark"
+          className="relative hidden flex-col justify-between overflow-hidden bg-[#0F3D75] p-10 text-white lg:col-span-5 lg:flex xl:p-14"
+        >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/samples/campus/campus-autumn.jpg"
@@ -194,33 +211,29 @@ export default function LoginPage() {
             <CnsuLogo inverted className="h-10 w-10" />
             <div className="leading-tight">
               <div className="text-base font-bold tracking-tight">{PORTAL_META.universityName}</div>
-              <div className="text-xs text-white/80">{PORTAL_META.departmentName}</div>
+              <div className="text-xs text-white/85">{PORTAL_META.departmentName}</div>
             </div>
           </div>
 
           <div className="relative z-10 space-y-6">
             <div className="space-y-4">
-              <h1 className="text-3xl leading-snug font-bold tracking-tight xl:text-4xl">
+              <div className="text-3xl leading-snug font-bold tracking-tight xl:text-4xl">
                 입시 홍보영상
                 <br />
                 자동 제작 포털
-              </h1>
-              <p className="max-w-sm text-[15px] leading-relaxed text-white/80">
+              </div>
+              <p className="max-w-sm text-[0.9375rem] leading-relaxed text-white/85">
                 학과 요청부터 AI 3안 시안 비교, 자막 검수, 대학 홈페이지 게시까지 한 곳에서 간편하게
                 관리합니다.
               </p>
             </div>
 
-            {/* Interactive Editorial Promo Video Showcase Card */}
             <button
+              id="sample-preview-trigger"
               type="button"
-              onClick={() => {
-                setSampleCutIdx(0);
-                setSamplePlaying(true);
-                setSampleOpen(true);
-              }}
+              onClick={openSampleModal}
               aria-label="충남도립대학교 입시 홍보영상 예시 미리보기 재생"
-              className="group block w-full max-w-sm cursor-pointer overflow-hidden rounded-2xl border border-white/20 bg-white/10 p-3 text-left backdrop-blur-sm transition hover:border-white/40 hover:bg-white/15"
+              className="group block w-full max-w-sm cursor-pointer overflow-hidden rounded-2xl border border-white/25 bg-white/10 p-3 text-left backdrop-blur-sm transition hover:border-white/50 hover:bg-white/15"
             >
               <div className="relative aspect-video overflow-hidden rounded-xl bg-[#0B0F17]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -230,46 +243,62 @@ export default function LoginPage() {
                   className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/25" />
-                <span className="absolute top-2.5 left-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-white">
-                  16:9 · 9:16 맞춤형 홍보영상
+                <span className="absolute top-2.5 left-2.5 rounded-md bg-black/75 px-2 py-0.5 text-[0.6875rem] font-semibold text-white">
+                  맞춤형 입시 홍보영상
                 </span>
-                {/* KWCAG 1.4.3 고대비(>= 4.5:1) 확보 */}
-                <span className="absolute top-2.5 right-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white ring-1 ring-white/25">
+                <span className="absolute top-2.5 right-2.5 rounded-md bg-black/75 px-2 py-0.5 text-[0.6875rem] font-medium text-white ring-1 ring-white/25">
                   AI 생성 영상
                 </span>
                 <div className="absolute inset-0 flex items-center justify-center">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/50 backdrop-blur-xs transition duration-200 group-hover:scale-105 group-hover:bg-[#0F3D75]">
-                    <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/50 backdrop-blur-xs transition duration-200 group-hover:scale-105 group-hover:bg-[#0F3D75]">
+                    <Play className="ml-0.5 h-4 w-4 fill-current" aria-hidden="true" />
                   </span>
                 </div>
                 <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-white">
                   <span className="truncate">2027 수시 1차 전액장학금 · 신축 생활관 안내</span>
-                  <span className="shrink-0 text-[11px] text-white/80">미리보기 ›</span>
+                  <span className="shrink-0 text-[0.6875rem] text-white/90">
+                    미리보기 <span aria-hidden="true">›</span>
+                  </span>
                 </div>
               </div>
             </button>
           </div>
 
-          <div className="relative z-10 text-xs text-white/75">
-            {PORTAL_META.universityName} {PORTAL_META.departmentName} · 16:9 · 9:16 · 15~30초
+          <div className="relative z-10 text-xs text-white/80">
+            {PORTAL_META.universityName} {PORTAL_META.departmentName} 교내 전용 시스템 · 문의{" "}
+            {PORTAL_META.phone}
           </div>
-        </div>
+        </aside>
 
-        {/* Right Login Card */}
-        <div className="flex flex-col items-center justify-center p-6 sm:p-8 lg:col-span-7">
-          {/* Mobile & Tablet Brand Header */}
-          <div className="mb-6 flex flex-col items-center gap-2 text-center lg:hidden">
-            <CnsuLogo className="h-11 w-11" />
-            <div className="text-base font-bold tracking-tight text-[#0F172A]">
-              {PORTAL_META.universityName}
+        {/* Right Login Main */}
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex flex-col items-center justify-center p-5 sm:p-8 lg:col-span-7"
+        >
+          {/* Mobile & Tablet Brand Strip */}
+          <div className="relative mb-6 w-full max-w-md overflow-hidden rounded-2xl bg-[#0F3D75] px-5 py-5 text-center text-white shadow-sm lg:hidden">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/samples/campus/campus-autumn.jpg"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20"
+            />
+            <div className="relative z-10 flex flex-col items-center gap-2">
+              <CnsuLogo inverted className="h-10 w-10" />
+              <div className="text-base font-bold tracking-tight">
+                {PORTAL_META.universityName}
+              </div>
+              <div className="text-xs text-white/85">입시 홍보영상 자동 제작 포털</div>
             </div>
-            <div className="text-[13px] text-[#475569]">입시 홍보영상 자동 제작 포털</div>
           </div>
 
-          <div className="surface-panel w-full max-w-md p-7 sm:p-9">
+          <div className="surface-panel w-full max-w-md p-6 sm:p-9">
             <div className="flex items-center justify-between">
-              <h2 className="text-2xl font-bold tracking-tight text-[#0F172A]">로그인</h2>
+              <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">로그인</h1>
               <InfoTip
+                label="교내 계정 로그인"
                 align="right"
                 side="bottom"
                 text="발급받은 교내 계정으로 로그인합니다. 비밀번호 5회 연속 실패 시 보안상 자동 잠금되며 입학홍보처 관리자가 해제할 수 있습니다."
@@ -280,7 +309,7 @@ export default function LoginPage() {
               <div>
                 <label
                   htmlFor="login-email"
-                  className="mb-1.5 block text-[13px] font-medium text-[#475569]"
+                  className="mb-1.5 block text-[0.8125rem] font-medium text-[#334155]"
                 >
                   교내 이메일
                 </label>
@@ -289,17 +318,21 @@ export default function LoginPage() {
                   type="email"
                   autoComplete="username"
                   required
+                  aria-required="true"
+                  maxLength={100}
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? "login-error-alert" : undefined}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@cnsu.ac.kr"
-                  className="h-11 w-full rounded-lg border hairline-strong bg-white px-3.5 text-[15px] text-[#0F172A] outline-none focus:border-[#0F3D75] focus:ring-2 focus:ring-[#0F3D75]/15"
+                  className="h-11 w-full rounded-lg border hairline-strong bg-white px-3.5 text-[0.9375rem] text-[#0F172A] focus:border-[#0F3D75]"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="login-password"
-                  className="mb-1.5 block text-[13px] font-medium text-[#475569]"
+                  className="mb-1.5 block text-[0.8125rem] font-medium text-[#334155]"
                 >
                   비밀번호
                 </label>
@@ -309,44 +342,62 @@ export default function LoginPage() {
                     type={showPassword ? "text" : "password"}
                     autoComplete="current-password"
                     required
+                    aria-required="true"
+                    maxLength={100}
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={
+                      [error ? "login-error-alert" : "", capsLockOn ? "login-capslock-hint" : ""]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                    }
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     onKeyUp={checkCapsLock}
                     onKeyDown={checkCapsLock}
                     placeholder="비밀번호를 입력하세요"
-                    className="h-11 w-full rounded-lg border hairline-strong bg-white pr-11 pl-3.5 text-[15px] text-[#0F172A] outline-none focus:border-[#0F3D75] focus:ring-2 focus:ring-[#0F3D75]/15"
+                    className="h-11 w-full rounded-lg border hairline-strong bg-white pr-11 pl-3.5 text-[0.9375rem] text-[#0F172A] focus:border-[#0F3D75]"
                   />
                   <button
                     type="button"
-                    aria-label={showPassword ? "비밀번호 숨기기" : "비밀번호 표시"}
+                    aria-label={showPassword ? "입력한 비밀번호 숨기기" : "입력한 비밀번호 보기"}
                     aria-pressed={showPassword}
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-md p-1.5 text-[#64748B] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
+                    className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer rounded-md p-2 text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
                   >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
-                {capsLockOn && (
-                  <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#B45309]">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    <span>Caps Lock이 켜져 있습니다. 대소문자를 확인해 주세요.</span>
-                  </div>
-                )}
+                <div aria-live="polite" role="status">
+                  {capsLockOn && (
+                    <div
+                      id="login-capslock-hint"
+                      className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#92400E]"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Caps Lock이 켜져 있습니다. 대소문자를 확인해 주세요.</span>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {error && (
                 <div
+                  id="login-error-alert"
                   role="alert"
-                  className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-[13px] font-medium text-[#C81E1E]"
+                  className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-[0.8125rem] font-medium text-[#991B1B]"
                 >
                   {error}
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-[13px]">
+              <div className="flex items-center justify-between text-[0.8125rem]">
                 <label
                   htmlFor="login-remember"
-                  className="flex cursor-pointer items-center gap-2 text-[#475569]"
+                  className="flex min-h-[36px] cursor-pointer items-center gap-2 text-[#475569]"
                 >
                   <input
                     id="login-remember"
@@ -358,12 +409,13 @@ export default function LoginPage() {
                   <span>로그인 유지</span>
                 </label>
                 <button
+                  id="reset-pw-trigger"
                   type="button"
                   onClick={() => {
                     setResetError(null);
                     setResetOpen(true);
                   }}
-                  className="cursor-pointer font-medium text-[#475569] hover:text-[#0F3D75] hover:underline"
+                  className="min-h-[36px] cursor-pointer px-1 font-medium text-[#475569] hover:text-[#0F3D75] hover:underline"
                 >
                   비밀번호 초기화 요청
                 </button>
@@ -372,17 +424,17 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-[15px] font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-[0.9375rem] font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {submitting ? "로그인 중…" : "로그인"}
               </button>
             </form>
 
-            <p className="mt-6 border-t hairline pt-4 text-center text-xs leading-relaxed text-[#64748B]">
+            <p className="mt-6 border-t hairline pt-4 text-center text-xs leading-relaxed text-[#475569]">
               계정 발급 및 잠금 해제 문의 · {PORTAL_META.departmentName}{" "}
               <a
                 href={`tel:${PORTAL_META.phone}`}
-                className="whitespace-nowrap font-medium text-[#475569] hover:text-[#0F3D75] hover:underline"
+                className="whitespace-nowrap font-semibold text-[#0F172A] hover:text-[#0F3D75] hover:underline"
               >
                 ({PORTAL_META.phone})
               </a>
@@ -390,28 +442,28 @@ export default function LoginPage() {
 
             {IS_DEMO_MODE && (
               <div className="mt-5 border-t hairline pt-4">
-                <div className="mb-2.5 text-xs font-medium text-[#64748B]">
-                  개발자 빠른 로그인 (DEMO)
+                <div className="mb-2.5 text-xs font-medium text-[#475569]">
+                  개발자 빠른 로그인 (로컬 전용)
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-[13px]">
+                <div className="grid grid-cols-3 gap-2 text-[0.8125rem]">
                   <button
                     type="button"
                     onClick={() => handleQuick("REQUESTER")}
-                    className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6]"
+                    className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6]"
                   >
                     요청자
                   </button>
                   <button
                     type="button"
                     onClick={() => handleQuick("REVIEWER")}
-                    className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6]"
+                    className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6]"
                   >
                     검수자
                   </button>
                   <button
                     type="button"
                     onClick={() => handleQuick("ADMIN")}
-                    className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6]"
+                    className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6]"
                   >
                     관리자
                   </button>
@@ -419,76 +471,87 @@ export default function LoginPage() {
               </div>
             )}
           </div>
-        </div>
+        </main>
       </div>
 
       {/* Interactive Sample Promo Preview Modal */}
       <Modal
         open={sampleOpen}
         onClose={closeSampleModal}
+        returnFocusSelector="#sample-preview-trigger"
         title="2027 수시 1차 홍보영상 제작 예시"
-        description="5초 × 4컷(총 20초) 구성으로 자동 합성된 충남도립대학교 홍보영상 프리뷰입니다."
+        description="5초 × 4장면(총 20초) 구성으로 자동 완성된 충남도립대학교 홍보영상 프리뷰입니다."
         maxWidthClass="max-w-2xl"
       >
         <div className="space-y-4">
-          <div className="overflow-hidden rounded-xl bg-[#0B0F17] text-white shadow-md">
+          <div
+            data-surface="dark"
+            className="overflow-hidden rounded-xl bg-[#0B0F17] text-white shadow-md"
+          >
             <div className="relative aspect-video w-full overflow-hidden">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={activeSampleCut.image}
-                alt={`예시 컷 ${activeSampleCut.cutNo}`}
+                alt={`예시 장면 ${activeSampleCut.cutNo}`}
                 className="h-full w-full object-cover transition-all duration-500"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-black/30" />
               <div className="tnum absolute top-3 right-3 left-3 flex items-center justify-between text-xs">
-                <span className="rounded bg-black/70 px-2 py-0.5 font-medium">
-                  CUT 0{activeSampleCut.cutNo} · {activeSampleCut.range}
+                <span className="rounded bg-black/75 px-2 py-0.5 font-medium">
+                  장면 0{activeSampleCut.cutNo} · {activeSampleCut.range}
                 </span>
-                <span className="rounded bg-black/70 px-2 py-0.5 font-medium ring-1 ring-white/25">
+                <span className="rounded bg-black/75 px-2 py-0.5 font-medium ring-1 ring-white/25">
                   AI 생성 영상
                 </span>
               </div>
               <div className="absolute inset-x-4 bottom-4 text-center">
-                <span className="inline-block rounded-md bg-black/80 px-4 py-2 text-sm font-semibold text-white">
+                <span className="inline-block rounded-md bg-black/85 px-4 py-2 text-sm font-semibold text-white">
                   {activeSampleCut.subtitle}
                 </span>
               </div>
             </div>
 
             {/* External Bottom Controls Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-[#0B0F17] px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/15 bg-[#0B0F17] px-4 py-3 text-xs">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  aria-pressed={samplePlaying}
                   onClick={() => setSamplePlaying((p) => !p)}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3 font-medium text-white hover:bg-white/25"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3 font-medium text-white hover:bg-white/25"
                 >
-                  {samplePlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  {samplePlaying ? (
+                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
                   <span>{samplePlaying ? "일시정지" : "재생"}</span>
                 </button>
                 <button
                   type="button"
+                  aria-pressed={!sampleMuted}
                   onClick={toggleSampleAudio}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-3 font-medium text-white hover:bg-white/20"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-3 font-medium text-white hover:bg-white/20"
                 >
                   {sampleMuted ? (
-                    <VolumeX className="h-3.5 w-3.5" />
+                    <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : (
-                    <Volume2 className="h-3.5 w-3.5" />
+                    <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   <span>{sampleMuted ? "음성 미리듣기" : "음소거"}</span>
                 </button>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div role="group" aria-label="예시 장면 선택" className="flex items-center gap-1.5">
                 {SAMPLE_PREVIEW_CUTS.map((cut, idx) => (
                   <button
                     key={cut.cutNo}
                     type="button"
+                    aria-pressed={idx === sampleCutIdx}
                     onClick={() => setSampleCutIdx(idx)}
-                    className={`tnum cursor-pointer rounded-md px-2 py-1 font-medium transition ${
+                    className={`tnum min-h-[32px] cursor-pointer rounded-md px-2.5 py-1 font-medium transition ${
                       idx === sampleCutIdx
                         ? "bg-[#0F3D75] text-white"
-                        : "bg-white/10 text-white/75 hover:bg-white/20"
+                        : "bg-white/12 text-white/85 hover:bg-white/22"
                     }`}
                   >
                     {cut.cutNo}컷
@@ -500,13 +563,14 @@ export default function LoginPage() {
         </div>
       </Modal>
 
-      {/* Password Reset Modal (Radix Dialog + @cnsu.ac.kr Domain Validation) */}
+      {/* Password Reset Modal */}
       <Modal
         open={resetOpen}
         onClose={() => {
           setResetOpen(false);
           setResetError(null);
         }}
+        returnFocusSelector="#reset-pw-trigger"
         title="비밀번호 초기화 요청"
         description="가입된 충남도립대학교 교내 이메일(@cnsu.ac.kr)을 입력하시면 관리자가 임시 비밀번호를 발급해 드립니다."
       >
@@ -514,7 +578,7 @@ export default function LoginPage() {
           <div>
             <label
               htmlFor="reset-email"
-              className="mb-1.5 block text-[13px] font-medium text-[#475569]"
+              className="mb-1.5 block text-[0.8125rem] font-medium text-[#334155]"
             >
               교내 이메일
             </label>
@@ -522,6 +586,8 @@ export default function LoginPage() {
               id="reset-email"
               type="email"
               required
+              aria-required="true"
+              maxLength={100}
               value={resetEmail}
               onChange={(e) => {
                 setResetEmail(e.target.value);
@@ -529,12 +595,17 @@ export default function LoginPage() {
               }}
               placeholder="name@cnsu.ac.kr"
               aria-invalid={Boolean(resetError)}
-              className={`h-10 w-full rounded-lg border px-3.5 text-sm outline-none focus:border-[#0F3D75] ${
+              aria-describedby={resetError ? "reset-email-error" : undefined}
+              className={`h-10 w-full rounded-lg border px-3.5 text-sm focus:border-[#0F3D75] ${
                 resetError ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong bg-white"
               }`}
             />
             {resetError && (
-              <p role="alert" className="mt-1.5 text-xs font-medium text-[#C81E1E]">
+              <p
+                id="reset-email-error"
+                role="alert"
+                className="mt-1.5 text-xs font-medium text-[#991B1B]"
+              >
                 {resetError}
               </p>
             )}
@@ -553,7 +624,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={resetSubmitting}
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-60"
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-45"
             >
               {resetSubmitting ? "전송 중…" : "요청하기"}
             </button>

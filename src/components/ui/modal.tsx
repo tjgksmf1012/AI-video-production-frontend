@@ -24,7 +24,7 @@ const INPUT_FOCUS_SELECTOR =
 /**
  * Radix Dialog 기반 KWCAG 2.2 준수 공용 모달
  * - 타이핑 중 리렌더링 시 포커스 탈취 0건
- * - 배경 스크롤 자동 잠금, max-h-[90vh] 내부 스크롤, 포커스 트랩, ESC 닫기 및 직전 요소 초점 복귀
+ * - ESC·닫기 시 원래 트리거(또는 returnFocusSelector)로 초점 복귀 단일 경로 보장
  */
 export function Modal({
   open,
@@ -39,41 +39,36 @@ export function Modal({
 }: ModalProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
-      wasOpenRef.current = true;
-      return;
-    }
-    if (!wasOpenRef.current) return;
-    wasOpenRef.current = false;
-
-    const savedOpener = openerRef.current;
-    openerRef.current = null;
-
-    const raf = window.requestAnimationFrame(() => {
-      // 다른 모달·확인 다이얼로그가 연이어 열린 경우 초점을 빼앗지 않음
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+    if (open && typeof document !== "undefined") {
       const active = document.activeElement;
-      if (active && active !== document.body && active !== document.documentElement) return;
-
       if (
-        savedOpener &&
-        savedOpener.isConnected &&
-        savedOpener !== document.body &&
-        savedOpener !== document.documentElement
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        !bodyRef.current?.contains(active)
       ) {
-        savedOpener.focus();
-        return;
+        openerRef.current = active;
       }
-      if (returnFocusSelector) {
-        const fallback = document.querySelector<HTMLElement>(returnFocusSelector);
-        fallback?.focus();
-      }
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [open, returnFocusSelector]);
+    }
+  }, [open]);
+
+  const resolveReturnFocusTarget = (): HTMLElement | null => {
+    const saved = openerRef.current;
+    if (
+      saved &&
+      saved.isConnected &&
+      saved !== document.body &&
+      saved !== document.documentElement
+    ) {
+      return saved;
+    }
+    if (returnFocusSelector) {
+      return document.querySelector<HTMLElement>(returnFocusSelector);
+    }
+    return null;
+  };
 
   return (
     <DialogPrimitive.Root
@@ -88,10 +83,13 @@ export function Modal({
         <DialogPrimitive.Overlay className="radix-overlay fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]" />
         <DialogPrimitive.Content
           onOpenAutoFocus={(e) => {
-            if (document.activeElement instanceof HTMLElement) {
+            if (
+              !openerRef.current &&
+              document.activeElement instanceof HTMLElement &&
+              document.activeElement !== document.body
+            ) {
               openerRef.current = document.activeElement;
             }
-            // 닫기(X) 버튼 대신 본문 내 첫 입력 필드나 주요 컨트롤로 초점 이동
             const firstInBody = bodyRef.current?.querySelector<HTMLElement>(INPUT_FOCUS_SELECTOR);
             if (firstInBody) {
               e.preventDefault();
@@ -99,17 +97,15 @@ export function Modal({
             }
           }}
           onCloseAutoFocus={(e) => {
-            const target =
-              openerRef.current &&
-              openerRef.current.isConnected &&
-              openerRef.current !== document.body
-                ? openerRef.current
-                : returnFocusSelector
-                  ? document.querySelector<HTMLElement>(returnFocusSelector)
-                  : null;
+            const target = resolveReturnFocusTarget();
+            openerRef.current = null;
             if (target) {
               e.preventDefault();
-              target.focus();
+              window.requestAnimationFrame(() => {
+                if (!document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+                  target.focus();
+                }
+              });
             }
           }}
           onInteractOutside={(e) => {
@@ -139,7 +135,7 @@ export function Modal({
                   {title}
                 </DialogPrimitive.Title>
                 {description && (
-                  <DialogPrimitive.Description className="mt-1 text-[13px] text-[#4B5563]">
+                  <DialogPrimitive.Description className="mt-1 text-[0.8125rem] text-[#475569]">
                     {description}
                   </DialogPrimitive.Description>
                 )}
@@ -147,9 +143,9 @@ export function Modal({
               {!preventClose && (
                 <DialogPrimitive.Close
                   aria-label="창 닫기"
-                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A]"
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A]"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </DialogPrimitive.Close>
               )}
             </div>

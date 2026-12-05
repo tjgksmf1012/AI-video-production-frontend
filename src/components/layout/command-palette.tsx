@@ -17,7 +17,12 @@ export function getSmartRequestRoute(req: ContentRequestItem, role?: UserRole): 
   if (req.status === "PROPOSAL_READY") {
     return role === "REVIEWER" ? `/requests/${req.id}/progress` : `/requests/${req.id}/edit?step=3`;
   }
-  if (req.status === "QUEUED" || req.status === "GENERATING" || req.status === "FAILED") {
+  if (
+    req.status === "QUEUED" ||
+    req.status === "GENERATING" ||
+    req.status === "FAILED" ||
+    req.status === "CANCELED"
+  ) {
     return `/requests/${req.id}/progress`;
   }
   return `/requests/${req.id}/review`;
@@ -39,6 +44,12 @@ export function CommandPalette({
   open: boolean;
   onClose: () => void;
 }) {
+  // 닫혀 있을 때 배경 상태 변경·폴링으로 인한 불필요한 필터링 계산 차단
+  if (!open) return null;
+  return <CommandPaletteDialog onClose={onClose} />;
+}
+
+function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const { requests, currentUser } = useAppStore();
   const [query, setQuery] = useState("");
@@ -117,11 +128,14 @@ export function CommandPalette({
   );
 
   const safeActiveIdx = Math.min(activeIdx, Math.max(0, allEntries.length - 1));
+  const activeOptionId = allEntries[safeActiveIdx]
+    ? `cmd-opt-${allEntries[safeActiveIdx].key}`
+    : undefined;
 
   const navigate = useCallback(
     (href: string) => {
-      handleClose();
       if (!canNavigateTo(href)) return;
+      handleClose();
       router.push(href);
     },
     [handleClose, router],
@@ -129,61 +143,74 @@ export function CommandPalette({
 
   return (
     <Modal
-      open={open}
+      open
       onClose={handleClose}
       title="통합 검색"
       maxWidthClass="max-w-xl"
       hideHeader
       returnFocusSelector="#cmd-trigger"
     >
-      <div
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            setActiveIdx((i) => (allEntries.length ? (i + 1) % allEntries.length : 0));
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            setActiveIdx((i) =>
-              allEntries.length ? (i - 1 + allEntries.length) % allEntries.length : 0,
-            );
-          } else if (e.key === "Enter" && allEntries[safeActiveIdx]) {
-            e.preventDefault();
-            navigate(allEntries[safeActiveIdx].href);
-          }
-        }}
-      >
+      <div>
         <div className="flex items-center gap-3 border-b hairline px-4 py-3.5">
-          <Search className="h-4 w-4 shrink-0 text-[#525965]" />
+          <Search className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
           <label htmlFor="command-palette-input" className="sr-only">
             학과, 영상 제목 또는 메뉴 검색
           </label>
           <input
             id="command-palette-input"
             data-autofocus
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-controls="cmd-listbox"
+            aria-activedescendant={activeOptionId}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setActiveIdx(0);
             }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveIdx((i) => (allEntries.length ? (i + 1) % allEntries.length : 0));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveIdx((i) =>
+                  allEntries.length ? (i - 1 + allEntries.length) % allEntries.length : 0,
+                );
+              } else if (e.key === "Enter" && allEntries[safeActiveIdx]) {
+                e.preventDefault();
+                navigate(allEntries[safeActiveIdx].href);
+              }
+            }}
             placeholder="학과, 영상 제목 또는 메뉴 검색…"
-            className="w-full bg-transparent text-[15px] text-[#111418] outline-none placeholder:text-[#9CA3AF]"
+            className="w-full bg-transparent text-[0.9375rem] text-[#111418] placeholder:text-[#64748B]"
           />
           <button
             type="button"
             onClick={handleClose}
-            className="shrink-0 cursor-pointer rounded border hairline px-2 py-0.5 text-xs font-medium text-[#525965] hover:bg-[#EEF2F6]"
+            aria-label="검색 창 닫기"
+            className="shrink-0 cursor-pointer rounded border hairline-strong px-2 py-0.5 text-xs font-medium text-[#475569] hover:bg-[#EEF2F6]"
           >
             ESC
           </button>
         </div>
 
-        <div className="max-h-96 overflow-y-auto p-2.5 text-sm">
+        <div
+          id="cmd-listbox"
+          role="listbox"
+          aria-label="검색 결과"
+          className="max-h-96 overflow-y-auto p-2.5 text-sm"
+        >
           {quickActions.length > 0 && (
             <>
-              <div className="px-3 py-1.5 text-xs font-semibold text-[#525965]">빠른 이동</div>
+              <div className="px-3 py-1.5 text-xs font-semibold text-[#475569]">빠른 이동</div>
               {quickActions.map((item, idx) => (
                 <button
                   key={item.key}
+                  id={`cmd-opt-${item.key}`}
+                  role="option"
+                  aria-selected={safeActiveIdx === idx}
                   type="button"
                   onMouseEnter={() => setActiveIdx(idx)}
                   onClick={() => navigate(item.href)}
@@ -194,19 +221,19 @@ export function CommandPalette({
                   <span className={item.accent ? "font-semibold text-[#0F3D75]" : "text-[#111418]"}>
                     {item.label}
                   </span>
-                  <span className="text-[13px] text-[#525965]">{item.sublabel}</span>
+                  <span className="text-[0.8125rem] text-[#475569]">{item.sublabel}</span>
                 </button>
               ))}
             </>
           )}
 
           <div
-            className={`${quickActions.length > 0 ? "mt-2 border-t hairline pt-2.5" : ""} px-3 pb-1.5 text-xs font-semibold text-[#525965]`}
+            className={`${quickActions.length > 0 ? "mt-2 border-t hairline pt-2.5" : ""} px-3 pb-1.5 text-xs font-semibold text-[#475569]`}
           >
             영상 요청
           </div>
           {matchedRequests.length === 0 ? (
-            <div className="px-3 py-6 text-center text-sm text-[#525965]">
+            <div className="px-3 py-6 text-center text-sm text-[#475569]">
               일치하는 요청이 없습니다.
             </div>
           ) : (
@@ -216,6 +243,9 @@ export function CommandPalette({
               return (
                 <button
                   key={entry.key}
+                  id={`cmd-opt-${entry.key}`}
+                  role="option"
+                  aria-selected={safeActiveIdx === globalIdx}
                   type="button"
                   onMouseEnter={() => setActiveIdx(globalIdx)}
                   onClick={() => navigate(entry.href)}
@@ -225,7 +255,7 @@ export function CommandPalette({
                 >
                   <div className="min-w-0">
                     <div className="truncate font-semibold text-[#111418]">{r.title}</div>
-                    <div className="text-xs text-[#525965]">{r.dept}</div>
+                    <div className="text-xs text-[#475569]">{r.dept}</div>
                   </div>
                   <StatusBadge status={r.status} />
                 </button>
@@ -234,7 +264,7 @@ export function CommandPalette({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t hairline bg-[#F8FAFC] px-4 py-2 text-xs text-[#525965]">
+        <div className="flex items-center justify-between border-t hairline bg-[#F8FAFC] px-4 py-2 text-xs text-[#475569]">
           <span>↑/↓ 이동 · Enter 열기 · ESC 닫기</span>
           <span className="tnum">{allEntries.length}건</span>
         </div>

@@ -1,13 +1,21 @@
+import { resolveMediaUrl } from "@/lib/config";
+
 /**
- * 성우 샘플 오디오(/samples/tts/{code}.wav) 실제 재생 + 정지 제어
- * 오디오 파일 로드 실패 시 브라우저 Web Speech API로 우아하게 폴백
+ * 성우 샘플 오디오(/samples/tts/{code}.wav 또는 서버 오디오 URL) 재생 + 정지 제어.
+ * - 재생 세대 토큰(playbackSeq)으로 정지 후 늦게 도착한 onerror가 TTS 폴백을 재실행하는 경합을 차단합니다.
  */
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentStopCallback: (() => void) | null = null;
+let playbackSeq = 0;
+
+const SAFE_VOICE_CODE_RE = /^[a-z0-9_-]{1,64}$/i;
 
 export function stopVoicePreview() {
+  playbackSeq += 1;
   if (currentAudio) {
+    currentAudio.onended = null;
+    currentAudio.onerror = null;
     currentAudio.pause();
     currentAudio.currentTime = 0;
     currentAudio = null;
@@ -25,13 +33,15 @@ export function stopVoicePreview() {
 export function playVoicePreview(
   voiceCode: string,
   label: string,
-  callbacks?: { onStart?: () => void; onEnd?: () => void },
+  callbacks?: { onStart?: () => void; onEnd?: () => void; audioUrl?: string | null },
 ) {
   if (typeof window === "undefined") return;
 
   stopVoicePreview();
+  const seq = playbackSeq;
 
   const finish = () => {
+    if (seq !== playbackSeq) return;
     currentAudio = null;
     currentStopCallback = null;
     callbacks?.onEnd?.();
@@ -41,10 +51,18 @@ export function playVoicePreview(
     callbacks?.onEnd?.();
   };
 
-  const audio = new Audio(`/samples/tts/${voiceCode}.wav`);
+  const resolvedCustomUrl = callbacks?.audioUrl ? resolveMediaUrl(callbacks.audioUrl) : null;
+  const safeCode = SAFE_VOICE_CODE_RE.test(voiceCode) ? voiceCode : "ko_female_bright";
+  const src = resolvedCustomUrl ?? `/samples/tts/${safeCode}.wav`;
+
+  const audio = new Audio(src);
   currentAudio = audio;
   audio.onended = finish;
   audio.onerror = () => {
+    if (seq !== playbackSeq) return;
+    audio.onended = null;
+    audio.onerror = null;
+    currentAudio = null;
     if (typeof window.speechSynthesis !== "undefined") {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(
@@ -63,6 +81,7 @@ export function playVoicePreview(
 
   callbacks?.onStart?.();
   audio.play().catch(() => {
+    if (seq !== playbackSeq) return;
     audio.onerror?.(new Event("error"));
   });
 }

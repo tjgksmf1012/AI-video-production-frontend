@@ -15,6 +15,7 @@
 
 | 날짜 | 커밋 / 범위 | 내용 |
 | --- | --- | --- |
+| 2026-12-05 | 6차 통합 QA (`v2.2`) | 백엔드 보안·JPA 컨버터 패치(`be79f9a`), 프론트 `USE_MOCK_API` Fail-Closed 전환·보안 헤더 6종·실서버 API 계약 정합화·스튜디오/검수실 미디어·상태 버그 수정·모바일 반응형 카드/Popover·KWCAG 2.2 접근성·이미지 80% 경량화 및 취약점 0건 달성 |
 | 2026-12-05 | 프론트 `Kling` 통일 · MP4 보강 | 웹 화면 UI 문구·예상 단가 `Kling(울트라+)` 통일, 교복 오출력 방지 프롬프트 반영, `.env.example` UTF-8 복구, 상대 경로 MP4/썸네일 보정 및 `<video>` 길이 동기화 |
 | 2026-12-05 | `b855ff0` (패치노트 · 저장소명) | [문서 변경 이력 패치노트](./docs/00_문서_변경이력_패치노트.md) 신설(`v1.0`~`v2.1.2`), 프론트 저장소명 `AI-video-production-frontend`로 통일 |
 | 2026-12-05 | `9c3cd7f` (문서 최신화) | 12/3~12/4 회의 확정사항(`Kling 울트라+` 영상·립싱크 통합, 1단계 핵심 E2E 집중, PostgreSQL `16.16`, 백엔드 S01·S08 구현 현황)을 산출물 6종·기술문서 3종·README에 프론트·백엔드 동일 반영 |
@@ -35,28 +36,29 @@
 
 ## 설치 및 실행 방법
 
-### 1) 단독 미리보기 모드 (백엔드 없이 실행)
+### 1) Spring Boot 실제 백엔드 연동 모드 (기본값 · Fail-Closed)
+백엔드 저장소(`AI-video-production-backend`, PostgreSQL `16.16`)를 `./gradlew bootRun`으로 실행한 뒤, 프론트 `.env.local`을 복사해 실행합니다.
 ```bash
-# 1. 환경변수 파일 복사 (기본값: NEXT_PUBLIC_USE_MOCK=true)
+# 1. 환경변수 파일 복사 (기본값: NEXT_PUBLIC_USE_MOCK=false)
 cp .env.example .env.local
 
 # 2. 의존성 설치 및 개발 서버 실행
 npm install
 npm run dev
 ```
-- 로컬 접속: `http://localhost:3000`
-- 기본 로컬 테스트 계정:
-  - 관리자: `admin@cnsu.ac.kr` / `cnsu2027!`
-  - 요청자: `requester@cnsu.ac.kr` / `cnsu2027!`
-  - 검수자: `reviewer@cnsu.ac.kr` / `cnsu2027!`
-
-### 2) Spring Boot 실제 백엔드 연동 모드
-백엔드 저장소(`AI-video-production-backend`, PostgreSQL `16.16`)를 `./gradlew bootRun`으로 실행한 뒤, 프론트 `.env.local`을 아래처럼 설정합니다.
 ```env
 NEXT_PUBLIC_USE_MOCK=false
 NEXT_PUBLIC_API_BASE_URL=http://localhost:8080/api/v1
 ```
-*(현재 백엔드 `main` 기준 S01 로그인·인증과 S08 사용자 관리 API가 100% 연동 가능하며, 요청·AI 생성 API는 1단계 순차 연동 예정입니다.)*
+*(현재 백엔드 `main` 기준 S01 인증·S08 사용자/일정/정책/감사로그·자동규칙·알림 API가 연동 가능하며, 요청·AI 생성 API는 순차 연동 예정입니다.)*
+
+### 2) 로컬 단독 미리보기 모드 (백엔드 없이 UI 확인)
+`.env.local`에 `NEXT_PUBLIC_USE_MOCK=true`를 명시적으로 설정한 경우에만 로컬 목업 스토어로 동작합니다.
+- 로컬 접속: `http://localhost:3000`
+- 로컬 미리보기 테스트 계정:
+  - 관리자: `admin@cnsu.ac.kr` / `cnsu2027!`
+  - 요청자: `requester@cnsu.ac.kr` / `cnsu2027!`
+  - 검수자: `reviewer@cnsu.ac.kr` / `cnsu2027!`
 
 ## 검증 명령
 
@@ -69,7 +71,7 @@ npm run build
 ## 문서 목록
 
 ### 문서 변경 이력 (패치노트)
-- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.1.2`)](./docs/00_문서_변경이력_패치노트.md)
+- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.2`)](./docs/00_문서_변경이력_패치노트.md)
 
 ### 공식 프로젝트 산출물 (원본 6종 최신화 · 2026-12-05)
 - [3주 개발계획서 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_시스템_3주_개발계획서.docx) · [3주 개발계획서 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템__3주_개발계획서.pdf)

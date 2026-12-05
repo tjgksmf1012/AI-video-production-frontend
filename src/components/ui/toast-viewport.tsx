@@ -4,8 +4,8 @@ import { Toaster } from "sonner";
 
 /**
  * Sonner 기반 스택형 알림 토스트
- * - 상단 헤더(56px) 바로 아래 top-center 배치로 푸터·페이지네이션·모바일 하단 CTA 바와 겹침 원천 차단
- * - 성공/경고/오류 시맨틱 아이콘, Undo 액션, 호버 시 자동 일시정지 기본 지원
+ * - 상단 헤더(56px) 바로 아래 top-center 배치
+ * - KWCAG 2.2 명도 대비 4.5:1 이상을 보장하는 커스텀 시맨틱 팔레트 + 한국어 접근성 라벨 적용
  */
 export function ToastViewport() {
   return (
@@ -13,15 +13,21 @@ export function ToastViewport() {
       position="top-center"
       offset={{ top: 68 }}
       mobileOffset={{ top: 64 }}
-      richColors
       closeButton
       expand={false}
       duration={4500}
+      containerAriaLabel="알림 메시지"
       toastOptions={{
+        closeButtonAriaLabel: "알림 닫기",
         classNames: {
           toast:
-            "!rounded-xl !border !border-slate-900/10 !shadow-xl !font-sans !text-[13px]",
+            "!rounded-xl !border !border-slate-900/15 !bg-white !text-[#0F172A] !shadow-xl !font-sans !text-[0.8125rem]",
+          success: "!bg-[#ECFDF5] !border-[#A7F3D0] !text-[#065F46]",
+          error: "!bg-[#FEF2F2] !border-[#FECACA] !text-[#991B1B]",
+          warning: "!bg-[#FFFBEB] !border-[#FDE68A] !text-[#92400E]",
+          info: "!bg-[#EFF6FF] !border-[#BFDBFE] !text-[#1E3A8A]",
           actionButton: "!bg-[#0F3D75] !text-white !font-semibold !rounded-md",
+          closeButton: "!bg-white !border-slate-300 !text-[#334155]",
         },
       }}
     />

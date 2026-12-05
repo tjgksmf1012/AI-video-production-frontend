@@ -15,7 +15,10 @@ import {
   formatDDay,
   formatDurationTimecode,
   formatKrwApprox,
+  formatScheduleDate,
+  formatShortDate,
   formatUsd,
+  getCurrentKstMonthStr,
 } from "@/lib/utils/date";
 
 export default function DashboardPage() {
@@ -23,10 +26,13 @@ export default function DashboardPage() {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
   const visibleRequests = useMemo(() => {
-    if (currentUser?.role === "REQUESTER") {
-      return requests.filter((r) => r.requesterId === currentUser.id);
-    }
-    return requests;
+    const base =
+      currentUser?.role === "REQUESTER"
+        ? requests.filter((r) => r.requesterId === currentUser.id)
+        : requests;
+    return [...base].sort(
+      (a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || "") || b.id - a.id,
+    );
   }, [requests, currentUser]);
 
   const counts = useMemo(() => {
@@ -38,7 +44,10 @@ export default function DashboardPage() {
     const publishPending = visibleRequests.filter((r) => r.status === "PUBLISH_PENDING").length;
     const publishScheduled = visibleRequests.filter((r) => r.status === "PUBLISH_SCHEDULED").length;
     const published = visibleRequests.filter((r) => r.status === "PUBLISHED").length;
-    const monthlyCost = requests.reduce((sum, r) => sum + r.totalCostUsd, 0);
+    const thisMonth = getCurrentKstMonthStr();
+    const monthlyCost = requests
+      .filter((r) => r.status !== "CANCELED" && (r.updatedAt || r.createdAt || "").startsWith(thisMonth))
+      .reduce((sum, r) => sum + (Number(r.totalCostUsd) || 0), 0);
     return {
       generating,
       queued,
@@ -91,8 +100,23 @@ export default function DashboardPage() {
           href: `/requests/${failed.id}/progress`,
         };
       }
+      const firstReview = visibleRequests.find((r) => r.status === "REVIEW_PENDING");
+      if (firstReview) {
+        return {
+          headline: `검수 대기 ${counts.review}건 · 배포 대기 ${counts.publishPending}건`,
+          cta: "검수실 바로가기",
+          href: `/requests/${firstReview.id}/review`,
+        };
+      }
+      if (counts.publishPending > 0) {
+        return {
+          headline: `배포 대기 ${counts.publishPending}건 · 배포 완료 ${counts.published}건`,
+          cta: "배포 관리",
+          href: "/publications",
+        };
+      }
       return {
-        headline: `검수 대기 ${counts.review}건 · 배포 대기 ${counts.publishPending}건`,
+        headline: `만드는 중 ${counts.generating}건 · 배포 완료 ${counts.published}건`,
         cta: "제작 현황",
         href: "/requests",
       };
@@ -120,10 +144,10 @@ export default function DashboardPage() {
         <div className="surface-panel flex flex-col justify-between p-6 lg:col-span-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <div className="text-[13px] font-medium text-[#4B5563]">
+              <div className="text-[0.8125rem] font-medium text-[#475569]">
                 {currentUser?.dept} · {currentUser?.name}님
               </div>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#111827] sm:text-[26px]">
+              <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0F172A] sm:text-[1.625rem]">
                 {actionFocus.headline}
               </h1>
             </div>
@@ -132,11 +156,11 @@ export default function DashboardPage() {
               className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98]"
             >
               <span>{actionFocus.cta}</span>
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
 
-          {/* Level 2 Inset: Borderless Soft Slate 4-stage metrics + ratio bar */}
+          {/* 4-stage metrics + ratio bar (균일한 기준선 정렬) */}
           <div className="mt-6 overflow-hidden rounded-xl bg-[#F8FAFC]">
             <div className="grid grid-cols-2 divide-y divide-hairline sm:grid-cols-4 sm:divide-x sm:divide-y-0">
               {[
@@ -176,11 +200,11 @@ export default function DashboardPage() {
                 <Link
                   key={m.status}
                   href={m.href}
-                  className={`group flex flex-col justify-between p-4 transition hover:bg-white ${
+                  className={`group flex flex-col justify-start p-4 transition hover:bg-white ${
                     idx % 2 === 1 ? "border-l hairline sm:border-l-0" : ""
                   }`}
                 >
-                  <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#475569]">
+                  <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium text-[#475569]">
                     <span
                       aria-hidden="true"
                       className="h-2 w-2 rounded-full"
@@ -192,20 +216,18 @@ export default function DashboardPage() {
                     <span className="text-3xl font-bold tracking-tight text-[#0F172A] group-hover:text-[#0F3D75]">
                       {m.count}
                     </span>
-                    <span className="text-[13px] text-[#64748B]">건</span>
+                    <span className="text-[0.8125rem] text-[#475569]">건</span>
                   </div>
-                  {m.sublabel && (
-                    <span className="tnum mt-1 text-[11px] font-medium text-[#64748B]">
-                      {m.sublabel}
-                    </span>
-                  )}
+                  <span className="tnum mt-1 min-h-[1.125rem] text-xs font-medium text-[#475569]">
+                    {m.sublabel ?? "\u00A0"}
+                  </span>
                 </Link>
               ))}
             </div>
             <div
               role="img"
               aria-label={`제작 단계 비율: 만드는 중 ${counts.generating}건, 검수 대기 ${counts.review}건, 배포 대기 ${counts.publishPending}건, 배포 완료 ${counts.published}건`}
-              className="flex h-1.5 w-full bg-[#EEF2F6]"
+              className="flex h-2 w-full bg-[#E2E8F0]"
             >
               <div
                 style={{ width: `${(counts.generating / totalPipeline) * 100}%` }}
@@ -213,11 +235,11 @@ export default function DashboardPage() {
               />
               <div
                 style={{ width: `${(counts.review / totalPipeline) * 100}%` }}
-                className="bg-[#D97706]"
+                className="bg-[#B45309]"
               />
               <div
                 style={{ width: `${(counts.publishPending / totalPipeline) * 100}%` }}
-                className="bg-[#0D9488]"
+                className="bg-[#0F766E]"
               />
               <div
                 style={{ width: `${(counts.published / totalPipeline) * 100}%` }}
@@ -226,55 +248,65 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Admin monthly budget footer — KRW First + 80%/100% Warning */}
-          {currentUser?.role === "ADMIN" && (
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t hairline pt-4 text-[13px] text-[#475569]">
-              <div className="flex items-center gap-1.5">
-                <span className="font-medium">월간 AI 비용</span>
-                <InfoTip
-                  text={`이번 달 누적 AI 생성 비용입니다. (${EXCHANGE_RATE_LABEL}) 월 예산 80% 도달 시 주의, 100% 초과 시 경고 표시됩니다.`}
-                />
-                {budgetTone === "warning" && (
-                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
-                    예산 주의
-                  </span>
-                )}
-                {budgetTone === "danger" && (
-                  <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-[#C81E1E] ring-1 ring-red-200">
-                    예산 초과
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <div
-                  role="progressbar"
-                  aria-label="월간 AI 예산 사용률"
-                  aria-valuenow={budgetPctRaw}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  className="h-1.5 w-28 overflow-hidden rounded-full bg-[#EEF2F6]"
-                >
-                  <div
-                    className={`h-full rounded-full ${
-                      budgetTone === "danger"
-                        ? "bg-[#C81E1E]"
-                        : budgetTone === "warning"
-                          ? "bg-[#D97706]"
-                          : "bg-[#0F3D75]"
-                    }`}
-                    style={{ width: `${budgetPct}%` }}
+          {/* Admin monthly budget footer OR Non-admin guidance footer */}
+          {currentUser?.role === "ADMIN" ? (
+            <div className="mt-5 space-y-2.5 border-t hairline pt-4 text-[0.8125rem] text-[#475569]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <h2 className="text-[0.8125rem] font-semibold text-[#0F172A]">월간 AI 비용</h2>
+                  <InfoTip
+                    label="월간 AI 비용"
+                    text={`이번 달 누적 AI 제작 비용입니다. (${formatUsd(counts.monthlyCost)} / 월 예산 ${formatUsd(policy.monthlyBudgetUsd)}, ${EXCHANGE_RATE_LABEL}) 월 예산 80% 도달 시 주의, 100% 초과 시 경고 표시됩니다.`}
                   />
+                  {budgetTone === "warning" && (
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-[#92400E] ring-1 ring-amber-200">
+                      예산 주의
+                    </span>
+                  )}
+                  {budgetTone === "danger" && (
+                    <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-[#991B1B] ring-1 ring-red-200">
+                      예산 초과
+                    </span>
+                  )}
                 </div>
                 <span className="tnum whitespace-nowrap">
                   <strong className="font-semibold text-[#0F172A]">
                     {formatKrwApprox(counts.monthlyCost)}
                   </strong>
-                  <span className="ml-1.5 text-xs text-[#64748B]">
-                    ({formatUsd(counts.monthlyCost)} / {formatUsd(policy.monthlyBudgetUsd)} ·{" "}
-                    {budgetPctRaw}%)
+                  <span className="ml-1.5 text-xs text-[#475569]">
+                    · 예산의 {budgetPctRaw}% (한도 {formatKrwApprox(policy.monthlyBudgetUsd)})
                   </span>
                 </span>
               </div>
+              <div
+                role="progressbar"
+                aria-label="월간 AI 예산 사용률"
+                aria-valuenow={budgetPctRaw}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]"
+              >
+                <div
+                  className={`h-full rounded-full ${
+                    budgetTone === "danger"
+                      ? "bg-[#C81E1E]"
+                      : budgetTone === "warning"
+                        ? "bg-[#B45309]"
+                        : "bg-[#0F3D75]"
+                  }`}
+                  style={{ width: `${budgetPct}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t hairline pt-4 text-[0.8125rem] text-[#475569]">
+              <span>
+                {currentUser?.role === "REVIEWER"
+                  ? "검수 대기 영상을 순서대로 확인하고, 오타 자막은 추가 비용 없이 바로 수정할 수 있습니다."
+                  : counts.rejected > 0
+                    ? "수정 요청된 영상이 있습니다. 반려 의견을 반영해 다시 제출해 주세요."
+                    : "모집요강 PDF와 캠퍼스 사진만 올리면 AI가 3가지 시안을 자동으로 구성해 드립니다."}
+              </span>
             </div>
           )}
         </div>
@@ -282,60 +314,81 @@ export default function DashboardPage() {
         {/* Right 5 cols: 2027 Admission Timeline Rail */}
         <div className="surface-panel flex flex-col justify-between p-6 lg:col-span-5">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-base font-semibold text-[#0F172A]">
-              <Calendar className="h-4 w-4 text-[#0F3D75]" />
-              <span>2027 입시 일정</span>
+            <div className="flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
+              <h2 className="text-base font-semibold text-[#0F172A]">2027 입시 일정</h2>
               <InfoTip
+                label="2027 입시 일정"
                 align="right"
-                text="등록된 입시 일정의 D-n일에 맞춰 홍보영상 제작 요청이 자동 생성됩니다."
+                text="등록된 입시 일정 기준일 전에 맞춰 홍보영상 제작 요청을 자동으로 생성할 수 있습니다."
               />
             </div>
             {currentUser?.role === "ADMIN" && (
               <Link
                 href="/requests?tab=triggers"
-                className="whitespace-nowrap text-[13px] font-medium text-[#0F3D75] hover:underline"
+                className="whitespace-nowrap text-[0.8125rem] font-medium text-[#0F3D75] hover:underline"
               >
-                규칙 관리 →
+                규칙 관리 <span aria-hidden="true">→</span>
               </Link>
             )}
           </div>
 
           <ol className="mt-4 space-y-2">
-            {sortedSchedules.map((sc) => {
-              const linked = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
-              const diff = diffDaysFromTodayKst(sc.baseDate);
-              const isPast = diff < 0;
-              const isNext = sc.id === nextScheduleId;
-              return (
-                <li
-                  key={sc.id}
-                  className={`flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 ${
-                    isNext
-                      ? "bg-[#0F3D75]/[0.06] ring-1 ring-[#0F3D75]/18"
-                      : isPast
-                        ? "bg-[#F8FAFC] opacity-60"
-                        : "bg-[#F8FAFC]"
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span
-                      className={`tnum shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${
-                        isNext ? "bg-[#0F3D75] text-white" : "bg-[#EEF2F6] text-[#475569]"
-                      }`}
-                    >
-                      {formatDDay(sc.baseDate)}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-[#0F172A]">{sc.name}</div>
-                      <div className="tnum text-xs text-[#64748B]">자동 규칙 {linked}건</div>
+            {sortedSchedules.length === 0 ? (
+              <li className="rounded-xl bg-[#F8FAFC] px-4 py-6 text-center text-sm text-[#475569]">
+                등록된 입시 일정이 없습니다.
+              </li>
+            ) : (
+              sortedSchedules.map((sc) => {
+                const linked = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
+                const diff = diffDaysFromTodayKst(sc.baseDate);
+                const isPast = diff < 0;
+                const isNext = sc.id === nextScheduleId;
+                return (
+                  <li
+                    key={sc.id}
+                    className={`flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 ${
+                      isNext
+                        ? "bg-[#0F3D75]/[0.06] ring-1 ring-[#0F3D75]/20"
+                        : isPast
+                          ? "bg-[#F1F5F9]"
+                          : "bg-[#F8FAFC]"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        className={`tnum shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${
+                          isNext
+                            ? "bg-[#0F3D75] text-white"
+                            : isPast
+                              ? "bg-[#E2E8F0] text-[#475569]"
+                              : "bg-[#E2E8F0] text-[#334155]"
+                        }`}
+                      >
+                        {formatDDay(sc.baseDate)}
+                      </span>
+                      <div className="min-w-0">
+                        <div
+                          className={`truncate text-sm font-medium ${
+                            isPast ? "text-[#475569]" : "text-[#0F172A]"
+                          }`}
+                        >
+                          {sc.name}
+                        </div>
+                        {linked > 0 && (
+                          <div className="tnum text-xs text-[#334155]">
+                            자동 생성 규칙 {linked}건 활성
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <span className="tnum shrink-0 whitespace-nowrap text-[13px] text-[#64748B]">
-                    {sc.baseDate.slice(5)}
-                  </span>
-                </li>
-              );
-            })}
+                    <span className="tnum shrink-0 whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]">
+                      {formatScheduleDate(sc.baseDate)}
+                    </span>
+                  </li>
+                );
+              })
+            )}
           </ol>
         </div>
       </section>
@@ -347,22 +400,26 @@ export default function DashboardPage() {
             <h2 className="text-lg font-bold tracking-tight text-[#0F172A]">최근 영상</h2>
             <Link
               href="/requests"
-              className="text-[13px] font-medium text-[#475569] hover:text-[#0F3D75]"
+              className="text-[0.8125rem] font-medium text-[#475569] hover:text-[#0F3D75]"
             >
-              전체 보기 →
+              전체 보기 <span aria-hidden="true">→</span>
             </Link>
           </div>
-          <div className="inline-flex rounded-xl bg-[#EEF2F6] p-1 text-[13px]">
+          <div
+            role="group"
+            aria-label="최근 영상 보기 형식"
+            className="inline-flex rounded-xl bg-[#EEF2F6] p-1 text-[0.8125rem]"
+          >
             <button
               type="button"
               onClick={() => setViewMode("grid")}
               aria-label="썸네일 보기"
               aria-pressed={viewMode === "grid"}
-              className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition ${
+              className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition ${
                 viewMode === "grid" ? "bg-white font-semibold text-[#0F172A] shadow-xs" : "text-[#475569]"
               }`}
             >
-              <LayoutGrid className="h-4 w-4" />
+              <LayoutGrid className="h-4 w-4" aria-hidden="true" />
               <span>썸네일</span>
             </button>
             <button
@@ -370,11 +427,11 @@ export default function DashboardPage() {
               onClick={() => setViewMode("list")}
               aria-label="목록 보기"
               aria-pressed={viewMode === "list"}
-              className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition ${
+              className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition ${
                 viewMode === "list" ? "bg-white font-semibold text-[#0F172A] shadow-xs" : "text-[#475569]"
               }`}
             >
-              <List className="h-4 w-4" />
+              <List className="h-4 w-4" aria-hidden="true" />
               <span>목록</span>
             </button>
           </div>
@@ -382,13 +439,13 @@ export default function DashboardPage() {
 
         {recentEight.length === 0 ? (
           <div className="surface-panel flex flex-col items-center justify-center gap-3 py-16 text-center">
-            <div className="text-base font-medium text-[#475569]">아직 등록된 요청이 없어요</div>
+            <div className="text-base font-medium text-[#475569]">아직 등록된 요청이 없습니다.</div>
             {currentUser?.role !== "REVIEWER" && (
               <Link
                 href="/requests/new"
                 className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-4 w-4" aria-hidden="true" />
                 첫 영상 만들기
               </Link>
             )}
@@ -408,21 +465,21 @@ export default function DashboardPage() {
                   durationSec={r.durationSec}
                   version={r.currentVersion}
                   dept={r.dept}
-                  titlePreview={
-                    r.purpose.trim()
-                      ? r.purpose.trim()
-                      : `${r.aspectRatio ?? "16:9"} · ${r.resolution ?? "720p"}`
-                  }
                   aspectRatio={r.aspectRatio}
                 />
-                <div className="flex flex-1 flex-col justify-between gap-3 p-4">
-                  <h3 className="line-clamp-2 text-[15px] leading-snug font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
-                    {r.title}
-                  </h3>
+                <div className="flex flex-1 flex-col justify-between gap-2.5 p-4">
+                  <div className="space-y-1">
+                    <h3 className="line-clamp-2 text-[0.9375rem] leading-snug font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
+                      {r.title}
+                    </h3>
+                    {r.purpose?.trim() && (
+                      <p className="line-clamp-1 text-xs text-[#475569]">{r.purpose.trim()}</p>
+                    )}
+                  </div>
                   <div className="flex items-center justify-between gap-2 border-t hairline pt-3">
                     <StatusBadge status={r.status} />
-                    <span className="tnum whitespace-nowrap text-xs text-[#64748B]">
-                      {r.updatedAt}
+                    <span className="tnum whitespace-nowrap text-xs text-[#475569]">
+                      {formatShortDate(r.updatedAt)}
                     </span>
                   </div>
                 </div>
@@ -449,10 +506,10 @@ export default function DashboardPage() {
                     />
                   </div>
                   <div className="min-w-0">
-                    <div className="truncate text-[15px] font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
+                    <div className="truncate text-[0.9375rem] font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
                       {r.title}
                     </div>
-                    <div className="tnum mt-0.5 text-[13px] text-[#64748B]">
+                    <div className="tnum mt-0.5 text-[0.8125rem] text-[#475569]">
                       {r.dept} · {formatDurationTimecode(r.durationSec)} ·{" "}
                       {r.aspectRatio ?? "16:9"} · v{r.currentVersion}
                     </div>
@@ -460,8 +517,8 @@ export default function DashboardPage() {
                 </div>
                 <div className="flex items-center gap-5">
                   <StatusBadge status={r.status} />
-                  <span className="tnum whitespace-nowrap text-[13px] text-[#64748B]">
-                    {r.updatedAt}
+                  <span className="tnum whitespace-nowrap text-[0.8125rem] text-[#475569]">
+                    {formatShortDate(r.updatedAt)}
                   </span>
                 </div>
               </Link>

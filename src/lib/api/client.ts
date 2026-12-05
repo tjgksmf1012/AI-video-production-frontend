@@ -1,7 +1,8 @@
 import { API_BASE_URL } from "@/lib/config";
 
-const TOKEN_LOCAL_KEY = "cnsu_access_token_local";
-const TOKEN_SESSION_KEY = "cnsu_access_token_session";
+export const TOKEN_LOCAL_KEY = "cnsu_access_token_local";
+export const TOKEN_SESSION_KEY = "cnsu_access_token_session";
+const REMEMBER_PREF_KEY = "cnsu_remember_pref";
 
 let memoryAccessToken: string | null = null;
 
@@ -24,7 +25,37 @@ export function getStoredAccessToken(): string | null {
   }
 }
 
-export function setStoredAccessToken(token: string | null, remember = true): void {
+export function getRememberLoginPreference(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (window.sessionStorage.getItem(TOKEN_SESSION_KEY)) return false;
+    if (window.localStorage.getItem(TOKEN_LOCAL_KEY)) return true;
+    return window.sessionStorage.getItem(REMEMBER_PREF_KEY) === "true" ||
+      window.localStorage.getItem(REMEMBER_PREF_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** 타 탭의 localStorage 변경(로그아웃/재로그인) 시 메모리 캐시 즉시 동기화 */
+export function syncAccessTokenFromStorage(): string | null {
+  if (typeof window === "undefined") {
+    memoryAccessToken = null;
+    return null;
+  }
+  try {
+    const token =
+      window.sessionStorage.getItem(TOKEN_SESSION_KEY) ??
+      window.localStorage.getItem(TOKEN_LOCAL_KEY);
+    memoryAccessToken = token;
+    return token;
+  } catch {
+    memoryAccessToken = null;
+    return null;
+  }
+}
+
+export function setStoredAccessToken(token: string | null, remember = false): void {
   memoryAccessToken = token;
   if (typeof window === "undefined") return;
   try {
@@ -35,10 +66,14 @@ export function setStoredAccessToken(token: string | null, remember = true): voi
     }
     if (remember) {
       window.localStorage.setItem(TOKEN_LOCAL_KEY, token);
+      window.localStorage.setItem(REMEMBER_PREF_KEY, "true");
       window.sessionStorage.removeItem(TOKEN_SESSION_KEY);
+      window.sessionStorage.removeItem(REMEMBER_PREF_KEY);
     } else {
       window.sessionStorage.setItem(TOKEN_SESSION_KEY, token);
+      window.sessionStorage.setItem(REMEMBER_PREF_KEY, "false");
       window.localStorage.removeItem(TOKEN_LOCAL_KEY);
+      window.localStorage.removeItem(REMEMBER_PREF_KEY);
     }
   } catch {
     // ignore storage restrictions
@@ -68,7 +103,15 @@ export class ApiError extends Error {
 }
 
 export function extractErrorMessage(err: unknown, fallback = "요청 처리 중 오류가 발생했습니다."): string {
-  if (err instanceof ApiError) return err.message;
+  if (err instanceof ApiError) {
+    if (err.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
+      const firstDetail = Object.values(err.fieldErrors).find((v) => Boolean(v?.trim()));
+      if (firstDetail && !err.message.includes(firstDetail)) {
+        return `${err.message} (${firstDetail})`;
+      }
+    }
+    return err.message;
+  }
   if (err instanceof Error && err.message) return err.message;
   return fallback;
 }
@@ -111,8 +154,12 @@ function defaultStatusMessage(status: number): string {
       return "요청하신 데이터를 찾을 수 없습니다.";
     case 409:
       return "이미 존재하거나 현재 상태와 충돌하는 요청입니다.";
+    case 413:
+      return "업로드 가능한 최대 파일 크기(20MB)를 초과했습니다.";
     case 422:
       return "요청 데이터 검증에 실패했습니다.";
+    case 423:
+      return "보안상 계정이 잠겨 있습니다. 입학홍보처 관리자에게 문의해 주세요.";
     case 429:
       return "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.";
     default:
@@ -121,6 +168,24 @@ function defaultStatusMessage(status: number): string {
         : `요청에 실패했습니다. (HTTP ${status})`;
   }
 }
+
+const RAW_ENGLISH_HTTP_ERRORS = new Set([
+  "Bad Request",
+  "Unauthorized",
+  "Forbidden",
+  "Not Found",
+  "Method Not Allowed",
+  "Conflict",
+  "Payload Too Large",
+  "Content Too Large",
+  "Unprocessable Entity",
+  "Too Many Requests",
+  "Internal Server Error",
+  "Bad Gateway",
+  "Service Unavailable",
+  "Gateway Timeout",
+  "No message available",
+]);
 
 async function parseErrorPayload(res: Response): Promise<{
   message: string;
@@ -140,11 +205,15 @@ async function parseErrorPayload(res: Response): Promise<{
       fieldErrors?: Record<string, string>;
       errors?: Record<string, string>;
     };
-    const msg = parsed.message || parsed.detail || parsed.title || parsed.error || fallback;
+    const candidates = [parsed.message, parsed.detail, parsed.title, parsed.error];
+    const cleanMsg = candidates.find(
+      (c) => typeof c === "string" && c.trim().length > 0 && !RAW_ENGLISH_HTTP_ERRORS.has(c.trim()),
+    );
+    const fieldErrors = parsed.fieldErrors ?? parsed.errors;
     return {
-      message: msg,
+      message: cleanMsg ?? fallback,
       code: parsed.code,
-      fieldErrors: parsed.fieldErrors ?? parsed.errors,
+      fieldErrors,
     };
   } catch {
     return { message: fallback };
@@ -178,13 +247,24 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   }
 
   const controller = new AbortController();
+  let timedOut = false;
   const timeoutId =
     typeof window !== "undefined"
-      ? window.setTimeout(() => controller.abort(), timeoutMs)
-      : setTimeout(() => controller.abort(), timeoutMs);
+      ? window.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs);
 
   const onExternalAbort = () => controller.abort();
-  signal?.addEventListener("abort", onExternalAbort, { once: true });
+  if (signal?.aborted) {
+    controller.abort();
+  } else {
+    signal?.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   try {
     const res = await fetch(buildUrl(path, params), {
@@ -219,19 +299,40 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
       return undefined as T;
     }
 
-    const contentType = res.headers.get("content-type") ?? "";
-    if (!contentType.includes("application/json")) {
-      const text = await res.text();
-      return (text ? (text as unknown) : undefined) as T;
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (contentType.includes("text/html")) {
+      throw new ApiError(
+        502,
+        "예상하지 못한 서버 응답(HTML)을 받았습니다. API 주소와 프록시 설정을 확인해 주세요.",
+        { code: "UNEXPECTED_HTML_RESPONSE" },
+      );
     }
 
-    return (await res.json()) as T;
+    const rawText = await res.text();
+    if (!rawText.trim()) {
+      return undefined as T;
+    }
+
+    if (!contentType.includes("application/json")) {
+      return rawText as unknown as T;
+    }
+
+    try {
+      return JSON.parse(rawText) as T;
+    } catch {
+      throw new ApiError(502, "서버 응답 데이터(JSON)를 해석할 수 없습니다.", {
+        code: "INVALID_JSON_RESPONSE",
+      });
+    }
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if (err instanceof DOMException && err.name === "AbortError") {
-      throw new ApiError(408, "서버 응답 시간이 초과되었습니다. 네트워크 상태를 확인해 주세요.", {
-        code: "TIMEOUT",
-      });
+      if (timedOut) {
+        throw new ApiError(408, "서버 응답 시간이 초과되었습니다. 네트워크 상태를 확인해 주세요.", {
+          code: "TIMEOUT",
+        });
+      }
+      throw new ApiError(499, "요청이 취소되었습니다.", { code: "ABORTED" });
     }
     throw new ApiError(
       0,
@@ -244,28 +345,71 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   }
 }
 
+function isAllowedUploadOrigin(uploadUrl: string): boolean {
+  try {
+    const parsed = new URL(uploadUrl);
+    if (parsed.protocol === "https:") return true;
+    if (parsed.protocol === "http:") {
+      const apiOrigin = new URL(API_BASE_URL).origin;
+      if (parsed.origin === apiOrigin) return true;
+      if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * S3 / MinIO Presigned PUT URL로 브라우저에서 직접 파일 업로드
+ * S3 / MinIO Presigned PUT URL로 브라우저에서 직접 파일 업로드 (HTTPS 또는 로컬/동일 API 오리진만 허용, 60초 타임아웃)
  */
 export async function uploadToPresignedUrl(
   uploadUrl: string,
   file: File,
   extraHeaders?: Record<string, string>,
+  timeoutMs = 60_000,
 ): Promise<void> {
-  const res = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: {
-      "Content-Type": file.type || "application/octet-stream",
-      ...extraHeaders,
-    },
-    body: file,
-  });
+  if (!isAllowedUploadOrigin(uploadUrl)) {
+    throw new ApiError(400, "안전하지 않은 파일 업로드 주소입니다.", {
+      code: "INVALID_UPLOAD_URL",
+    });
+  }
 
-  if (!res.ok) {
-    throw new ApiError(
-      res.status,
-      "파일 스토리지 업로드에 실패했습니다. 잠시 후 다시 시도해 주세요.",
-      { code: "PRESIGNED_UPLOAD_FAILED" },
-    );
+  const controller = new AbortController();
+  const timeoutId =
+    typeof window !== "undefined"
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+        ...extraHeaders,
+      },
+      body: file,
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      throw new ApiError(
+        res.status,
+        "파일 스토리지 업로드에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+        { code: "PRESIGNED_UPLOAD_FAILED" },
+      );
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new ApiError(408, "파일 업로드 시간이 초과되었습니다. 네트워크 상태를 확인해 주세요.", {
+        code: "UPLOAD_TIMEOUT",
+      });
+    }
+    throw new ApiError(0, "파일 스토리지 서버에 연결할 수 없습니다.", {
+      code: "UPLOAD_NETWORK_ERROR",
+    });
+  } finally {
+    clearTimeout(timeoutId);
   }
 }

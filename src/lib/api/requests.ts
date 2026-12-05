@@ -27,6 +27,48 @@ import type {
 } from "@/types/domain";
 
 /**
+ * 백엔드 단건/목록 응답에서 nullable 컬렉션·BigDecimal 비용·0-based 자막 인덱스를 안전하게 정규화합니다.
+ */
+export function normalizeSubtitleCues(cues?: SubtitleCue[] | null): SubtitleCue[] {
+  if (!Array.isArray(cues)) return [];
+  return cues.map((c, idx) => {
+    const startSec = Number.isFinite(Number(c.startSec)) ? Math.max(0, Number(c.startSec)) : idx * 5;
+    const rawEnd = Number.isFinite(Number(c.endSec)) ? Number(c.endSec) : startSec + 5;
+    const endSec = rawEnd > startSec ? rawEnd : startSec + 1;
+    return {
+      ...c,
+      index: idx + 1,
+      startSec,
+      endSec,
+      sceneLabel: c.sceneLabel ?? `${idx + 1}컷`,
+      text: c.text ?? "",
+    };
+  });
+}
+
+export function normalizeRequestItem(raw: ContentRequestItem): ContentRequestItem {
+  const totalCostUsd = Number(raw.totalCostUsd ?? 0);
+  return {
+    ...raw,
+    totalCostUsd: Number.isFinite(totalCostUsd) ? totalCostUsd : 0,
+    documents: Array.isArray(raw.documents)
+      ? raw.documents.map((d) => ({ ...d, facts: Array.isArray(d.facts) ? d.facts : [] }))
+      : [],
+    photos: Array.isArray(raw.photos) ? raw.photos : [],
+    proposals: Array.isArray(raw.proposals)
+      ? raw.proposals.map((p) => ({ ...p, scenes: Array.isArray(p.scenes) ? p.scenes : [] }))
+      : [],
+    steps: Array.isArray(raw.steps)
+      ? raw.steps.map((s) => ({ ...s, costUsd: Number(s.costUsd ?? 0) || 0 }))
+      : [],
+    versions: Array.isArray(raw.versions)
+      ? raw.versions.map((v) => ({ ...v, cues: normalizeSubtitleCues(v.cues) }))
+      : [],
+    reviews: Array.isArray(raw.reviews) ? raw.reviews : [],
+  };
+}
+
+/**
  * S02 대시보드 · S03 스마트 제작 · S04 요청/자동규칙 · S05 진행 · S06 검수 API
  */
 
@@ -34,9 +76,13 @@ export async function getDashboardSummaryApi(): Promise<DashboardSummaryResponse
   return apiFetch<DashboardSummaryResponse>("/dashboard/summary", { method: "GET" });
 }
 
-export async function listRequestsApi(query?: RequestListQuery): Promise<ContentRequestItem[]> {
+export async function listRequestsApi(
+  query?: RequestListQuery,
+  signal?: AbortSignal,
+): Promise<ContentRequestItem[]> {
   const res = await apiFetch<ListApiResponse<ContentRequestItem>>("/requests", {
     method: "GET",
+    signal,
     params: {
       q: query?.q,
       dept: query?.dept && query.dept !== "ALL" ? query.dept : undefined,
@@ -46,36 +92,47 @@ export async function listRequestsApi(query?: RequestListQuery): Promise<Content
       size: query?.size ?? 100,
     },
   });
-  return unwrapListResponse(res);
+  return unwrapListResponse(res).map(normalizeRequestItem);
 }
 
-export async function getRequestApi(id: number): Promise<ContentRequestItem> {
-  return apiFetch<ContentRequestItem>(`/requests/${id}`, { method: "GET" });
+export async function getRequestApi(id: number, signal?: AbortSignal): Promise<ContentRequestItem> {
+  const item = await apiFetch<ContentRequestItem>(`/requests/${id}`, { method: "GET", signal });
+  return normalizeRequestItem(item);
 }
 
 export async function createRequestApi(
   payload: RequestUpsertPayload,
+  idempotencyKey?: string,
 ): Promise<ContentRequestItem> {
-  return apiFetch<ContentRequestItem>("/requests", {
+  const key =
+    idempotencyKey ??
+    (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const item = await apiFetch<ContentRequestItem>("/requests", {
     method: "POST",
     body: payload,
+    headers: { "Idempotency-Key": key },
   });
+  return normalizeRequestItem(item);
 }
 
 export async function updateRequestApi(
   id: number,
   payload: RequestUpsertPayload,
 ): Promise<ContentRequestItem> {
-  return apiFetch<ContentRequestItem>(`/requests/${id}`, {
+  const item = await apiFetch<ContentRequestItem>(`/requests/${id}`, {
     method: "PUT",
     body: payload,
   });
+  return normalizeRequestItem(item);
 }
 
 export async function duplicateRequestApi(id: number): Promise<ContentRequestItem> {
-  return apiFetch<ContentRequestItem>(`/requests/${id}/duplicate`, {
+  const item = await apiFetch<ContentRequestItem>(`/requests/${id}/duplicate`, {
     method: "POST",
   });
+  return normalizeRequestItem(item);
 }
 
 export async function deleteRequestsBulkApi(ids: number[]): Promise<void> {
@@ -86,9 +143,10 @@ export async function deleteRequestsBulkApi(ids: number[]): Promise<void> {
 }
 
 export async function cancelRequestApi(id: number): Promise<ContentRequestItem | void> {
-  return apiFetch<ContentRequestItem | void>(`/requests/${id}/cancel`, {
+  const item = await apiFetch<ContentRequestItem | void>(`/requests/${id}/cancel`, {
     method: "POST",
   });
+  return item ? normalizeRequestItem(item) : undefined;
 }
 
 // ---------- 참고 문서 & 사진 업로드 (S03) ----------
@@ -99,11 +157,12 @@ export async function uploadRequestDocumentApi(
 ): Promise<RequestDocument> {
   const form = new FormData();
   form.append("file", file);
-  return apiFetch<RequestDocument>(`/requests/${requestId}/documents`, {
+  const doc = await apiFetch<RequestDocument>(`/requests/${requestId}/documents`, {
     method: "POST",
     body: form,
     timeoutMs: 60_000,
   });
+  return { ...doc, facts: Array.isArray(doc.facts) ? doc.facts : [] };
 }
 
 export async function deleteRequestDocumentApi(requestId: number, docId: string): Promise<void> {
@@ -139,22 +198,35 @@ export async function generateClarifyQuestionsApi(
   requestId: number,
   payload: ClarifyRequestPayload,
 ): Promise<ClarifyResponse> {
-  return apiFetch<ClarifyResponse>(`/requests/${requestId}/clarify`, {
+  const res = await apiFetch<ClarifyResponse>(`/requests/${requestId}/clarify`, {
     method: "POST",
     body: payload,
     timeoutMs: 45_000,
   });
+  return {
+    ...res,
+    extractedFacts: Array.isArray(res.extractedFacts) ? res.extractedFacts : [],
+    questions: Array.isArray(res.questions)
+      ? res.questions.map((q) => ({ ...q, chips: Array.isArray(q.chips) ? q.chips : [] }))
+      : [],
+  };
 }
 
 export async function generateProposalsApi(
   requestId: number,
   payload: GenerateProposalsPayload,
 ): Promise<GenerateProposalsResponse> {
-  return apiFetch<GenerateProposalsResponse>(`/requests/${requestId}/proposals`, {
+  const res = await apiFetch<GenerateProposalsResponse>(`/requests/${requestId}/proposals`, {
     method: "POST",
     body: payload,
     timeoutMs: 90_000,
   });
+  return {
+    ...res,
+    proposals: Array.isArray(res.proposals)
+      ? res.proposals.map((p) => ({ ...p, scenes: Array.isArray(p.scenes) ? p.scenes : [] }))
+      : [],
+  };
 }
 
 export async function updateProposalApi(
@@ -176,27 +248,40 @@ export async function selectProposalApi(
   proposalId: string,
   payload?: SelectProposalPayload,
 ): Promise<ContentRequestItem> {
-  return apiFetch<ContentRequestItem>(
+  const item = await apiFetch<ContentRequestItem>(
     `/requests/${requestId}/proposals/${encodeURIComponent(proposalId)}/select`,
     {
       method: "POST",
       body: payload,
     },
   );
+  return normalizeRequestItem(item);
 }
 
 // ---------- 진행 현황 & 재시도 (S05) ----------
 
-export async function getRequestProgressApi(id: number): Promise<RequestProgressResponse> {
-  return apiFetch<RequestProgressResponse>(`/requests/${id}/progress`, {
+export async function getRequestProgressApi(
+  id: number,
+  signal?: AbortSignal,
+): Promise<RequestProgressResponse> {
+  const res = await apiFetch<RequestProgressResponse>(`/requests/${id}/progress`, {
     method: "GET",
+    signal,
   });
+  return {
+    ...res,
+    totalCostUsd: Number(res.totalCostUsd ?? 0) || 0,
+    steps: Array.isArray(res.steps)
+      ? res.steps.map((s) => ({ ...s, costUsd: Number(s.costUsd ?? 0) || 0 }))
+      : [],
+  };
 }
 
 export async function retryFailedRequestApi(id: number): Promise<ContentRequestItem | void> {
-  return apiFetch<ContentRequestItem | void>(`/requests/${id}/retry`, {
+  const item = await apiFetch<ContentRequestItem | void>(`/requests/${id}/retry`, {
     method: "POST",
   });
+  return item ? normalizeRequestItem(item) : undefined;
 }
 
 // ---------- 검수실 (S06) ----------
@@ -206,30 +291,37 @@ export async function updateSubtitlesApi(
   version: number,
   cues: SubtitleCue[],
 ): Promise<ContentRequestItem | void> {
-  return apiFetch<ContentRequestItem | void>(`/requests/${id}/versions/${version}/subtitles`, {
-    method: "PATCH",
-    body: { cues },
-  });
+  const normalized = normalizeSubtitleCues(cues);
+  const item = await apiFetch<ContentRequestItem | void>(
+    `/requests/${id}/versions/${version}/subtitles`,
+    {
+      method: "PATCH",
+      body: { cues: normalized },
+    },
+  );
+  return item ? normalizeRequestItem(item) : undefined;
 }
 
 export async function submitReviewApi(
   id: number,
   payload: SubmitReviewPayload,
 ): Promise<ContentRequestItem | void> {
-  return apiFetch<ContentRequestItem | void>(`/requests/${id}/review`, {
+  const item = await apiFetch<ContentRequestItem | void>(`/requests/${id}/review`, {
     method: "POST",
     body: payload,
   });
+  return item ? normalizeRequestItem(item) : undefined;
 }
 
 export async function requestPartialRegenApi(
   id: number,
   payload: PartialRegenPayload,
 ): Promise<ContentRequestItem | void> {
-  return apiFetch<ContentRequestItem | void>(`/requests/${id}/regenerate`, {
+  const item = await apiFetch<ContentRequestItem | void>(`/requests/${id}/regenerate`, {
     method: "POST",
     body: payload,
   });
+  return item ? normalizeRequestItem(item) : undefined;
 }
 
 export async function getVideoDownloadUrlApi(

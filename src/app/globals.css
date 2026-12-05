@@ -8,31 +8,31 @@
   --color-subtle: #eef2f6;
   --color-ink: #0f172a;
   --color-muted: #475569;
-  --color-tertiary: #64748b;
+  --color-tertiary: #475569;
   --color-brand: #0f3d75;
   --color-brand-hover: #0a2e5c;
   --color-success: #157347;
   --color-warning: #b45309;
   --color-danger: #c81e1e;
   --color-cinema: #0b0f17;
-  --color-hairline: rgba(15, 23, 42, 0.07);
-  --color-hairline-strong: rgba(15, 23, 42, 0.14);
+  --color-hairline: rgba(15, 23, 42, 0.09);
+  --color-hairline-strong: rgba(15, 23, 42, 0.36);
 }
 
 :root {
-  --hairline: rgba(15, 23, 42, 0.07);
-  --hairline-strong: rgba(15, 23, 42, 0.14);
+  --hairline: rgba(15, 23, 42, 0.09);
+  --hairline-strong: rgba(15, 23, 42, 0.36);
 }
 
 /* PC 해상도(1024px~2560px) 유동 루트 스케일링 + 사용자 수동 화면 크기(작게/자동/크게) 지원 */
 html {
   scroll-behavior: smooth;
-  font-size: clamp(14.25px, 0.32vw + 10.6px, 16.5px);
+  font-size: clamp(14.5px, 0.32vw + 10.8px, 16.5px);
 }
 
 @media (max-width: 767px) {
   html {
-    font-size: 15px;
+    font-size: 16px;
   }
 }
 
@@ -73,9 +73,35 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* KWCAG 2.2 전역 키보드 초점 가시성 보장 */
-:where(a, button, input, textarea, select, [tabindex], [role="radio"], [role="combobox"]):focus-visible {
-  outline: 2px solid #0f3d75;
+/* KWCAG 2.2 / WCAG 1.4.3 플레이스홀더 명도 대비 4.5:1 이상 보장 (#64748B on #FFFFFF = 4.76:1) */
+::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+/* KWCAG 2.2 전역 키보드 초점 가시성 보장 (컴포넌트 outline-none 유틸리티로 무력화되지 않도록 보호) */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible,
+[role="radio"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="combobox"]:focus-visible,
+[role="menuitem"]:focus-visible,
+[role="menuitemradio"]:focus-visible {
+  outline: 2px solid #0f3d75 !important;
+  outline-offset: 2px;
+}
+
+/* 어두운 배경(#0B0F17 플레이어 · #0F3D75 브랜드 패널) 위 고대비 초점 링 (9.4:1 이상) */
+[data-surface="dark"]:focus-visible,
+[data-surface="dark"] a:focus-visible,
+[data-surface="dark"] button:focus-visible,
+[data-surface="dark"] input:focus-visible,
+[data-surface="dark"] [tabindex]:focus-visible {
+  outline: 2px solid #38bdf8 !important;
   outline-offset: 2px;
 }
 
@@ -111,7 +137,7 @@ body {
 /* Level 2 Inset Well (경계선 피로감을 줄인 연한 쿨 슬레이트 보조 영역) */
 .surface-inset {
   background-color: var(--color-inset);
-  border: 1px solid rgba(15, 23, 42, 0.04);
+  border: 1px solid rgba(15, 23, 42, 0.06);
   border-radius: 10px;
 }
 
@@ -123,7 +149,7 @@ body {
 }
 
 .surface-card-hover:hover {
-  border-color: rgba(15, 61, 117, 0.28);
+  border-color: rgba(15, 61, 117, 0.32);
   box-shadow:
     0 2px 6px rgba(15, 23, 42, 0.04),
     0 10px 26px rgba(15, 23, 42, 0.07);
@@ -152,7 +178,6 @@ body {
   }
 }
 
-/* Tailwind v4의 독립 translate(-50%, -50%)와 충돌하지 않도록 Y·scale만 애니메이션 (BUG-02 수정) */
 @keyframes panelIn {
   from {
     opacity: 0;
@@ -194,7 +219,8 @@ body {
   .radix-overlay,
   .radix-dialog-content,
   .radix-popover-content,
-  .animate-pulse {
+  .animate-pulse,
+  .animate-spin {
     animation: none !important;
   }
   .surface-card-hover,
