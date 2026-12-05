@@ -5,6 +5,7 @@
 - **기준 버전**: Java 21 · Spring Boot 4.2.0 · **PostgreSQL `16.16`** (팀 버전 통일) · Flyway · Jackson 3 / Spring WebMVC
 - **실행용 SQL 원본 파일**: [`docs/sql/V1__init.sql`](./sql/V1__init.sql) *(백엔드 저장소 `src/main/resources/db/migration/V1__init.sql`, 공통 Enum 19종, Record `*Dto` 37종, S01 인증/S08 사용자 관리 API, PostgreSQL 16 CI 테스트 26개 반영 완료)*
 - **연계 문서**:
+  - [00. 문서 변경 이력 (패치노트)](./00_문서_변경이력_패치노트.md)
   - [01. Spring Boot 4.2.0 백엔드 연동 요청서](./01_SpringBoot_백엔드_연동_요청서.md)
   - [03. AI 영상생성 모델 비교 및 파이프라인 가이드](./03_AI_영상생성_모델비교_및_파이프라인_가이드.md)
 

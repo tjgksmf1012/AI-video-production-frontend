@@ -1,9 +1,10 @@
 # 충남도립대학교 입시 홍보영상 포털 — Spring Boot 백엔드 연동 요청서
 
 - **최종 개정일**: 2026-12-05 *(12/4 회의 확정: 영상 AI `Kling(울트라+)` 영상·립싱크 단일 통합, S01/S08 백엔드 구현 완료 및 1단계 핵심 E2E 집중 반영)*
-- **프론트엔드 저장소**: `https://github.com/tjgksmf1012/admission-shorts-studio` (Next.js 16 · Vercel 배포 `https://admission-shorts-studio.vercel.app`)
+- **프론트엔드 저장소**: `https://github.com/tjgksmf1012/AI-video-production-frontend` (Next.js 16 · Vercel 배포 `https://admission-shorts-studio.vercel.app`)
 - **백엔드 대상 저장소**: `https://github.com/Junyeong0721/AI-video-production-backend` (`kr.cnsu.shortsapi`)
 - **바로 복붙·참조 가능한 연계 문서**:
+  - **문서 변경 이력 (패치노트)**: [`docs/00_문서_변경이력_패치노트.md`](./00_문서_변경이력_패치노트.md)
   - **PostgreSQL Flyway DDL**: [`docs/sql/V1__init.sql`](./sql/V1__init.sql) (`src/main/resources/db/migration/V1__init.sql` 반영 완료)
   - **Java 21 Enum · Record DTO 전체 명세**: [`docs/02_PostgreSQL_Flyway_DDL_및_SpringBoot_DTO_가이드.md`](./02_PostgreSQL_Flyway_DDL_및_SpringBoot_DTO_가이드.md)
   - **AI 영상생성 모델 비교 · 파이프라인 가이드**: [`docs/03_AI_영상생성_모델비교_및_파이프라인_가이드.md`](./03_AI_영상생성_모델비교_및_파이프라인_가이드.md)

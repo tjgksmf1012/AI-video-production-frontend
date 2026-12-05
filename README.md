@@ -8,14 +8,15 @@
 
 | 영역 | 저장소 | 기술 스택 |
 | --- | --- | --- |
-| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/admission-shorts-studio` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner |
+| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner |
 | **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway, Spring Security (JWT), `Kling(울트라+)` 영상·립싱크, FFmpeg |
 
 ## 최근 변경 사항
 
 | 날짜 | 커밋 / 범위 | 내용 |
 | --- | --- | --- |
-| 2026-12-05 | 문서 최신화 | 12/3~12/4 회의 확정사항(`Kling 울트라+` 영상·립싱크 통합, 1단계 핵심 E2E 집중, PostgreSQL `16.16`, 백엔드 S01·S08 구현 현황)을 산출물 6종·기술문서 3종·README에 프론트·백엔드 동일 반영 |
+| 2026-12-05 | 문서 패치노트 · 저장소명 통일 | [문서 변경 이력 패치노트](./docs/00_문서_변경이력_패치노트.md) 신설(`v1.0`~`v2.1.1`), 프론트 저장소명 `AI-video-production-frontend`로 통일 |
+| 2026-12-05 | `9c3cd7f` (문서 최신화) | 12/3~12/4 회의 확정사항(`Kling 울트라+` 영상·립싱크 통합, 1단계 핵심 E2E 집중, PostgreSQL `16.16`, 백엔드 S01·S08 구현 현황)을 산출물 6종·기술문서 3종·README에 프론트·백엔드 동일 반영 |
 | 2026-12-03 | `9c6923e` (5차 QA) | `/requests` URL 쿼리 화이트리스트 검증, `Ctrl+K`·알림 이탈 가드 및 `ESC` 초점 복귀, 스튜디오 수정 모드 자동저장·동기 더블클릭 잠금, `localStorage` 활성 관리자 자가 복구 |
 | 2026-12-03 | `1d1da88` (4차 QA) | 관리자 본인 역할 변경·마지막 관리자 잠금 차단, 검수실 `v2↔v1` 덮어쓰기 방지·전역 이탈 가드, 대시보드 KPI↔목록 1:1 일치, 비로그인 `/login?next=` 복귀, 알림 스마트 라우팅 |
 | 2026-12-03 | `bb3e48b` | 원본 산출물 6종 최신화 및 프론트·백엔드 `docs/` 동기화 |
@@ -65,6 +66,9 @@ npm run build
 ```
 
 ## 문서 목록
+
+### 문서 변경 이력 (패치노트)
+- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.1.1`)](./docs/00_문서_변경이력_패치노트.md)
 
 ### 공식 프로젝트 산출물 (원본 6종 최신화 · 2026-12-05)
 - [3주 개발계획서 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_시스템_3주_개발계획서.docx) · [3주 개발계획서 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템__3주_개발계획서.pdf)
