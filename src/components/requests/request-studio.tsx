@@ -43,9 +43,13 @@ import {
   calcVideoClipsCostUsd,
   CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
+  countSpeechChars,
+  estimateSpeechSec,
   getCutCountForDuration,
   REJECT_REASONS,
   SCRIPT_CHAR_LIMITS,
+  SCRIPT_CHARS_PER_SEC,
+  SCRIPT_CUT_WARN_MAX,
   SUBTITLE_STYLES,
   TTS_VOICES,
   VIDEO_CUT_SEC,
@@ -79,7 +83,7 @@ const CNSU_PRESETS = [
     purpose: "IT·AI 관심 수험생 대상 실무 실습실과 면접 40% 전형 홍보",
     dur: 15 as VideoDurationSec,
     script:
-      "실무 중심 코딩과 AI 프로젝트! 충남도립대학교 컴퓨터공학과에서 현장형 개발자로 성장하세요.",
+      "실무 중심 코딩과 AI 프로젝트! 최신 실습실과 면접 40% 전형으로 성장하는 충남도립대학교 컴퓨터공학과에 도전하세요.",
   },
   {
     label: "자치·경찰행정",
@@ -88,7 +92,7 @@ const CNSU_PRESETS = [
     purpose: "공무원·공기업 진로 희망 수험생 대상 공립대 공직 지원 프로그램 안내",
     dur: 20 as VideoDurationSec,
     script:
-      "충청남도가 설립한 공립대학의 힘! 체계적인 공무원 시험 지원과 장학 혜택으로 공직의 꿈을 이루세요.",
+      "충청남도가 설립한 공립대학의 힘! 체계적인 공무원 시험 지원과 전액장학금, 기숙사 혜택으로 공직의 꿈을 이루는 자치·경찰행정학과입니다.",
   },
   {
     label: "호텔조리·작업치료",
@@ -97,7 +101,7 @@ const CNSU_PRESETS = [
     purpose: "면접 비중 80% 학과 특성 및 최신 실습 환경 소개",
     dur: 30 as VideoDurationSec,
     script:
-      "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과와 작업치료학과는 면접 80%로 여러분의 잠재력을 봅니다. 칠갑산 캠퍼스에서 현장 전문가의 꿈을 시작하세요.",
+      "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과와 작업치료학과는 면접 80%로 여러분의 잠재력을 봅니다. 최신 현장 실습실과 전액장학금 혜택 속에 칠갑산 캠퍼스에서 현장 전문가의 꿈을 시작하세요.",
   },
 ];
 
@@ -106,9 +110,14 @@ const CLARIFY_QUESTIONS = [
     id: "q1",
     question: "1. 가장 강조할 핵심 강점은 무엇인가요?",
     mode: "multi" as const,
-    maxSelect: 2,
-    hint: "최대 2개 선택",
-    chips: ["등록금 0원 (전액장학금)", "공직·취업 높은 합격률", "최신 실습실·기숙사", "면접 중심 선발"],
+    maxSelect: 3,
+    hint: "최대 3개 선택",
+    chips: [
+      "등록금 0원 (전액장학금)",
+      "공직·취업 높은 합격률",
+      "최신 실습실·기숙사",
+      "면접 중심 선발",
+    ],
   },
   {
     id: "q2",
@@ -126,6 +135,22 @@ const CLARIFY_QUESTIONS = [
     hint: "1개 선택",
     chips: ["입학처 홈페이지 확인", "수시 원서접수 일정 강조", "입시설명회 신청"],
   },
+  {
+    id: "q4",
+    question: "4. 인물이 직접 말하는 영상으로 제작할까요?",
+    mode: "single" as const,
+    maxSelect: 1,
+    hint: "1개 선택",
+    chips: ["아니오 · 성우 내레이션 + 자막 중심 (권장)", "예 · 주인공이 직접 말하는 영상"],
+  },
+  {
+    id: "q5",
+    question: "5. 영상 주인공은 어떻게 설정할까요?",
+    mode: "single" as const,
+    maxSelect: 1,
+    hint: "1개 선택",
+    chips: ["AI 자동 추천", "대학생(여)", "대학생(남)", "고3 수험생(여)", "고3 수험생(남)"],
+  },
 ];
 
 const PHOTO_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#4A3F35"];
@@ -134,6 +159,8 @@ const DEFAULT_MOCK_QA_SELECTED: Record<string, string[]> = {
   q1: ["등록금 0원 (전액장학금)"],
   q2: ["신뢰감 있는 공식 안내"],
   q3: ["입학처 홈페이지 확인"],
+  q4: ["아니오 · 성우 내레이션 + 자막 중심 (권장)"],
+  q5: ["AI 자동 추천"],
 };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -145,10 +172,6 @@ function extractFileExt(filename: string): string {
   const dotIdx = filename.lastIndexOf(".");
   if (dotIdx <= 0 || dotIdx === filename.length - 1) return "";
   return filename.slice(dotIdx).toLowerCase();
-}
-
-function countGraphemes(text: string): number {
-  return Array.from(text.trim()).length;
 }
 
 function defaultPublishDate(): string {
@@ -285,12 +308,20 @@ export function RequestStudio({
     isMockMode ? CLARIFY_QUESTIONS.map((q) => ({ ...q, chips: [...q.chips] })) : [],
   );
   const [extraExtractedFacts, setExtraExtractedFacts] = useState<string[]>([]);
-  const [selectedFacts, setSelectedFacts] = useState<string[]>(
-    () => existing?.documents?.flatMap((d) => d.facts.slice(0, 2)) ?? [],
+  const [selectedFacts, setSelectedFacts] = useState<string[]>(() =>
+    existing?.selectedFacts?.length
+      ? existing.selectedFacts
+      : existing?.documents?.flatMap((d) => d.facts.slice(0, 2)) ?? [],
   );
-  const [qaSelected, setQaSelected] = useState<Record<string, string[]>>(
-    (): Record<string, string[]> => (isMockMode ? { ...DEFAULT_MOCK_QA_SELECTED } : {}),
-  );
+  const [qaSelected, setQaSelected] = useState<Record<string, string[]>>((): Record<
+    string,
+    string[]
+  > => {
+    if (existing?.clarifyAnswers && Object.keys(existing.clarifyAnswers).length > 0) {
+      return existing.clarifyAnswers;
+    }
+    return isMockMode ? { ...DEFAULT_MOCK_QA_SELECTED } : {};
+  });
 
   // Step 3 proposals state
   const [proposals, setProposals] = useState<ProposalVariant[]>(() => {
@@ -301,6 +332,7 @@ export function RequestStudio({
           dept,
           purpose: existing?.purpose ?? "",
           durationSec: existing?.durationSec ?? 20,
+          aspectRatio: existing?.aspectRatio ?? "16:9",
         })
       : [];
   });
@@ -371,7 +403,14 @@ export function RequestStudio({
       setDesiredPublishDate(safeDate);
       setDocuments(src.documents.map((d) => ({ ...d, facts: [...d.facts] })));
       setPhotos(src.photos.map((p) => ({ ...p })));
-      setSelectedFacts(Array.from(new Set(src.documents.flatMap((d) => d.facts.slice(0, 2)))));
+      setSelectedFacts(
+        src.selectedFacts?.length
+          ? [...src.selectedFacts]
+          : Array.from(new Set(src.documents.flatMap((d) => d.facts.slice(0, 2)))),
+      );
+      if (src.clarifyAnswers && Object.keys(src.clarifyAnswers).length > 0) {
+        setQaSelected(src.clarifyAnswers);
+      }
       setProposals([]);
       setProposalsGenerated(false);
       setProposalsStale(false);
@@ -436,8 +475,15 @@ export function RequestStudio({
           const initialSelectedPropId =
             existing.selectedProposalId ?? existing.proposals?.[0]?.id ?? "prop-a";
           const initialWatermark = policy.enforceAiWatermark ? true : existing.showAiWatermark;
-          const initialFacts = existing.documents.flatMap((d) => d.facts.slice(0, 2));
-          const initialQa = isMockMode ? DEFAULT_MOCK_QA_SELECTED : {};
+          const initialFacts = existing.selectedFacts?.length
+            ? existing.selectedFacts
+            : existing.documents.flatMap((d) => d.facts.slice(0, 2));
+          const initialQa =
+            existing.clarifyAnswers && Object.keys(existing.clarifyAnswers).length > 0
+              ? existing.clarifyAnswers
+              : isMockMode
+                ? DEFAULT_MOCK_QA_SELECTED
+                : {};
           const normalizePhotos = (list: RequestPhoto[]) =>
             list.map((p) => ({
               id: p.id,
@@ -789,6 +835,8 @@ export function RequestStudio({
           photos,
           proposals,
           selectedProposalId: null,
+          clarifyAnswers: qaSelected,
+          selectedFacts,
           status: "DRAFT",
         });
         if (!res.ok) {
@@ -1012,8 +1060,8 @@ export function RequestStudio({
   const todayKst = getTodayKstStr();
   const limits = SCRIPT_CHAR_LIMITS[durationSec];
   const cutCount = getCutCountForDuration(durationSec);
-  const charLen = countGraphemes(scriptText);
-  const estSec = +(charLen / 5.2).toFixed(1);
+  const charLen = countSpeechChars(scriptText);
+  const estSec = estimateSpeechSec(scriptText);
   const estProposalCost = 0.01;
   const estSingleCutCost = calcVideoClipsCostUsd(VIDEO_CUT_SEC, resolution);
   const estVideoCost = calcVideoClipsCostUsd(durationSec, resolution);
@@ -1028,14 +1076,14 @@ export function RequestStudio({
     ? REJECT_REASONS.find((r) => r.code === lastRejection.reasonCode)?.label
     : null;
 
-  // Step 3 전체 장면 글자수 합계 및 빈 컷 대본 검증 (이모지 포함 그래핌 기준)
+  // Step 3 전체 장면 글자수 합계 및 빈 컷 대본 검증 (공백 제외 한국어 4.2자/초 단일 규격)
   const activeProposalTotalChars = activeProposal
-    ? activeProposal.scenes.reduce((sum, sc) => sum + countGraphemes(sc.narrationKo), 0)
+    ? activeProposal.scenes.reduce((sum, sc) => sum + countSpeechChars(sc.narrationKo), 0)
     : 0;
-  const activeProposalEstSec = +(activeProposalTotalChars / 5.2).toFixed(1);
+  const activeProposalEstSec = +(activeProposalTotalChars / SCRIPT_CHARS_PER_SEC).toFixed(1);
   const activeProposalOverLimit = activeProposalTotalChars > limits.hardMax;
   const emptyCutIndex = activeProposal
-    ? activeProposal.scenes.findIndex((sc) => countGraphemes(sc.narrationKo) === 0)
+    ? activeProposal.scenes.findIndex((sc) => countSpeechChars(sc.narrationKo) === 0)
     : -1;
   const hasEmptyCut = emptyCutIndex >= 0;
   const step3SubmitBlocked =
@@ -1250,6 +1298,8 @@ export function RequestStudio({
         photos,
         proposals,
         selectedProposalId: step === 3 ? selectedPropId : null,
+        clarifyAnswers: qaSelected,
+        selectedFacts,
         status: step === 3 ? "PROPOSAL_READY" : "DRAFT",
       });
       if (!res.ok) {
@@ -1353,6 +1403,8 @@ export function RequestStudio({
         photos,
         proposals,
         selectedProposalId: activeProposal.id,
+        clarifyAnswers: qaSelected,
+        selectedFacts,
         status: "GENERATING",
       });
       if (!res.ok) {
@@ -1855,7 +1907,7 @@ export function RequestStudio({
                             : "text-[#B45309]"
                       }`}
                     >
-                      {charLen}/{limits.hardMax}자 · 약 {estSec}초
+                      {charLen}/{limits.hardMax}자 (공백 제외) · 약 {estSec}초
                     </span>
                   )}
                 </div>
@@ -1875,7 +1927,7 @@ export function RequestStudio({
                         setScriptText(e.target.value);
                         markDirty();
                       }}
-                      placeholder={`${durationSec}초 기준 권장 ${limits.recommendedMin}~${limits.recommendedMax}자 · 입력한 대본이 3단계 시안에 바로 반영됩니다`}
+                      placeholder={`${durationSec}초 기준 공백 제외 권장 ${limits.recommendedMin}~${limits.recommendedMax}자 (컷당 16~20자) · 입력한 대본이 3단계 시안에 바로 반영됩니다`}
                       className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-4 text-[15px] leading-relaxed placeholder:text-[#64748B] focus:border-[#0F3D75] focus:bg-white"
                     />
                     <div className="relative h-1 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
@@ -1894,7 +1946,7 @@ export function RequestStudio({
                     </div>
                     <div className="tnum flex justify-between text-[11px] text-[#6B7280]">
                       <span>
-                        권장 {limits.recommendedMin}~{limits.recommendedMax}자
+                        공백 제외 권장 {limits.recommendedMin}~{limits.recommendedMax}자 (초당 4.2자)
                       </span>
                       <span>최대 {limits.hardMax}자</span>
                     </div>
@@ -2885,7 +2937,8 @@ export function RequestStudio({
                         : "bg-[#F8FAFC] text-[#4B5563]"
                     }`}
                   >
-                    전체 {activeProposalTotalChars}/{limits.hardMax}자 · 약 {activeProposalEstSec}초
+                    전체 {activeProposalTotalChars}/{limits.hardMax}자 (공백 제외) · 약{" "}
+                    {activeProposalEstSec}초
                   </span>
                 </div>
                 <span className="tnum text-[13px] font-semibold text-[#4B5563]">
@@ -2911,8 +2964,9 @@ export function RequestStudio({
                   const imgSrc = resolveMediaUrl(
                     mapped?.dataUrl || mapped?.imageUrl || sc.imageUrl,
                   );
-                  const sceneChars = countGraphemes(sc.narrationKo);
-                  const sceneSec = +(sceneChars / 5.2).toFixed(1);
+                  const sceneChars = countSpeechChars(sc.narrationKo);
+                  const sceneSec = estimateSpeechSec(sc.narrationKo);
+                  const sceneTooLong = sceneChars > SCRIPT_CUT_WARN_MAX;
                   const promptOpen = Boolean(openPromptScenes[sc.sceneNo]);
                   const cutStart = (sc.sceneNo - 1) * VIDEO_CUT_SEC;
                   const cutEnd = sc.sceneNo * VIDEO_CUT_SEC;
@@ -2943,7 +2997,11 @@ export function RequestStudio({
                             · {sceneTitleLabel}
                           </span>
                         </div>
-                        <span className="tnum shrink-0 text-xs font-medium text-[#475569]">
+                        <span
+                          className={`tnum shrink-0 text-xs font-medium ${
+                            sceneTooLong ? "text-[#B45309] font-semibold" : "text-[#475569]"
+                          }`}
+                        >
                           {sceneChars}자 · {sceneSec}초
                         </span>
                       </div>
@@ -3022,6 +3080,11 @@ export function RequestStudio({
                               >
                                 컷 {sc.sceneNo} 대본을 입력해 주세요. 빈 대본은 영상 생성에 사용할 수
                                 없습니다.
+                              </p>
+                            )}
+                            {sceneTooLong && (
+                              <p className="mt-1 text-[11px] font-medium text-[#B45309]">
+                                5초 컷 권장 분량(공백 제외 16~20자)을 넘어 발화가 빨라질 수 있습니다.
                               </p>
                             )}
                           </div>

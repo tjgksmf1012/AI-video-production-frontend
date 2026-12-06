@@ -44,9 +44,23 @@ export const VIDEO_AI_RATES_USD_PER_SEC = {
 
 export const VIDEO_CUT_SEC = 5;
 
-/** 12/3 비교 테스트 반영: 대학생 교복 오출력 및 화면 속 한글 깨짐 방지 공통 영문 프롬프트 */
-export const VIDEO_COMMON_PROMPT_SUFFIX =
-  "Korean university campus, college students in casual clothes, no school uniforms, warm golden-hour sunlight, natural cinematic color grading, realistic live-action, shallow depth of field, soft ambient sound only, no music, no text on screen, no logos, no captions, no watermark.";
+/**
+ * 12/3 비교 테스트 + 12/6 노션 가이드(#02-rev) 반영 공통 영문 프롬프트 생성기
+ * - 화면비율(16:9 / 9:16) 동적 치환
+ * - 대학생 사복·과잠(college varsity jackets) 허용 및 고교 교복(no high school uniforms) 차단
+ * - 주인공 등장 씬에만 same character as the reference image 부착 (전경 드론 컷 얼굴 환각 방지)
+ */
+export function buildVideoCommonPromptSuffix(
+  aspectRatio: AspectRatioCode = "16:9",
+  includeCharacterRef = false,
+): string {
+  const aspectDesc = aspectRatio === "9:16" ? "vertical 9:16" : "widescreen 16:9";
+  const charRef = includeCharacterRef ? ", same character as the reference image" : "";
+  return `Korean university campus, ${aspectDesc}, college students in casual clothes or college varsity jackets, no high school uniforms, warm golden-hour sunlight, natural cinematic color grading, realistic live-action, shallow depth of field, soft ambient sound only, no music, no text on screen, no letters, no numbers on screens or signs, no logos, no captions, no watermark${charRef}.`;
+}
+
+/** 12/3 비교 테스트 + 12/6 노션 가이드 반영 기본 공통 영문 프롬프트 */
+export const VIDEO_COMMON_PROMPT_SUFFIX = buildVideoCommonPromptSuffix("16:9", false);
 
 /** 영상 총 길이(15/20/30초)를 5초 단위 장면 컷 수(3/4/6컷)로 변환 */
 export function getCutCountForDuration(durationSec: VideoDurationSec): 3 | 4 | 6 {
@@ -116,13 +130,30 @@ export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }
   { key: "COMPOSE", label: "5. 배경음악·자막 하나로 합치기", short: "완성" },
 ];
 
+/** 공백 제외 한국어 발화 속도 기준 (노션 가이드·프론트·백엔드 단일 규격: 초당 4.2자, 5초 1컷 권장 16~20자) */
+export const SCRIPT_CHARS_PER_SEC = 4.2;
+export const SCRIPT_CUT_RECOMMENDED_MIN = 16;
+export const SCRIPT_CUT_RECOMMENDED_MAX = 20;
+export const SCRIPT_CUT_WARN_MAX = 24;
+
+/** 공백(스페이스·줄바꿈)을 제외한 실제 발화 글자수(그래핌 단위) 계산 */
+export function countSpeechChars(text: string): number {
+  return Array.from(text.replace(/\s+/g, "")).length;
+}
+
+/** 공백 제외 글자수 기반 예상 한국어 발화 시간(초) 계산 */
+export function estimateSpeechSec(text: string): number {
+  return +(countSpeechChars(text) / SCRIPT_CHARS_PER_SEC).toFixed(1);
+}
+
+/** 영상 길이별 공백 제외 발화 글자수 권장·상한 규격 (15초=3컷, 20초=4컷, 30초=6컷) */
 export const SCRIPT_CHAR_LIMITS: Record<
   VideoDurationSec,
   { recommendedMin: number; recommendedMax: number; hardMax: number }
 > = {
-  15: { recommendedMin: 65, recommendedMax: 85, hardMax: 100 },
-  20: { recommendedMin: 90, recommendedMax: 115, hardMax: 130 },
-  30: { recommendedMin: 135, recommendedMax: 175, hardMax: 200 },
+  15: { recommendedMin: 48, recommendedMax: 60, hardMax: 72 },
+  20: { recommendedMin: 64, recommendedMax: 80, hardMax: 96 },
+  30: { recommendedMin: 96, recommendedMax: 120, hardMax: 144 },
 };
 
 export const TTS_VOICES = [
@@ -323,6 +354,8 @@ export interface ContentRequestItem {
   photos: RequestPhoto[];
   proposals: ProposalVariant[];
   selectedProposalId: string | null;
+  clarifyAnswers?: Record<string, string[]>;
+  selectedFacts?: string[];
   steps: StepState[];
   versions: VideoVersion[];
   reviews: ReviewEntry[];

@@ -79,12 +79,12 @@ import {
   getTodayKstStr,
 } from "@/lib/utils/date";
 import {
+  buildVideoCommonPromptSuffix,
   calcVideoClipsCostUsd,
   CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
   getCutCountForDuration,
   PIPELINE_STEPS,
-  VIDEO_COMMON_PROMPT_SUFFIX,
   VIDEO_CUT_SEC,
   type AdmissionSchedule,
   type AspectRatioCode,
@@ -143,16 +143,40 @@ function nextUniqueId(existingIds: readonly number[] = []): number {
   return monotonicIdCounter;
 }
 
-const PROMPT_SAFETY_REQUIRED = "no school uniforms, no text on screen";
-function enforcePromptSafety(prompt?: string): string | undefined {
-  if (!prompt) return prompt;
-  const trimmed = prompt.trim();
-  if (!trimmed) return VIDEO_COMMON_PROMPT_SUFFIX;
-  const lower = trimmed.toLowerCase();
-  if (lower.includes("no school uniforms") && lower.includes("no text on screen")) {
-    return trimmed;
+function enforcePromptSafety(
+  prompt?: string,
+  aspectRatio: AspectRatioCode = "16:9",
+): string | undefined {
+  if (prompt === undefined) return prompt;
+  let normalized = prompt.trim();
+  if (!normalized) return buildVideoCommonPromptSuffix(aspectRatio, false);
+
+  // 선택된 화면비율과 충돌하는 하드코딩 비율 리터럴 자동 치환 (9:16 요청에 16:9 잔존 방지)
+  if (aspectRatio === "9:16") {
+    normalized = normalized
+      .replace(/\bwidescreen\s+16:9\b/gi, "vertical 9:16")
+      .replace(/\b16:9\b/g, "9:16");
+  } else {
+    normalized = normalized
+      .replace(/\bvertical\s+9:16\b/gi, "widescreen 16:9")
+      .replace(/\b9:16\b/g, "16:9");
   }
-  return `${trimmed.replace(/[.\s]+$/, "")}. ${PROMPT_SAFETY_REQUIRED}, no logos, no watermark.`;
+
+  const lower = normalized.toLowerCase();
+  const hasUniformGuard =
+    lower.includes("no high school uniforms") || lower.includes("no school uniforms");
+  const hasTextGuard = lower.includes("no text on screen") || lower.includes("no text");
+  const hasWatermarkGuard = lower.includes("no watermark");
+
+  const missing: string[] = [];
+  if (!hasUniformGuard) missing.push("no high school uniforms");
+  if (!hasTextGuard) missing.push("no text on screen, no letters, no logos");
+  if (!hasWatermarkGuard) missing.push("no watermark");
+
+  if (missing.length === 0) {
+    return normalized;
+  }
+  return `${normalized.replace(/[.\s]+$/, "")}. ${missing.join(", ")}.`;
 }
 
 /**
@@ -318,6 +342,7 @@ export function buildSmartProposals(params: {
   dept?: string;
   purpose: string;
   durationSec?: VideoDurationSec;
+  aspectRatio?: AspectRatioCode;
   scriptMode?: ScriptMode;
   scriptText?: string;
   selectedFacts?: string[];
@@ -327,11 +352,26 @@ export function buildSmartProposals(params: {
   const dept = params.dept?.trim() || "충남도립대학교";
   const purpose = params.purpose.trim();
   const durationSec: VideoDurationSec = params.durationSec ?? 20;
+  const aspectRatio: AspectRatioCode = params.aspectRatio ?? "16:9";
   const cutCount = getCutCountForDuration(durationSec);
   const facts = params.selectedFacts?.filter(Boolean) ?? [];
   const q1 = params.qaSelected?.q1 ?? [];
   const q2 = params.qaSelected?.q2 ?? [];
   const q3 = params.qaSelected?.q3 ?? [];
+  const q4 = params.qaSelected?.q4 ?? [];
+  const q5 = params.qaSelected?.q5 ?? [];
+
+  const isTalkingVideo = Boolean(q4[0]?.startsWith("예"));
+  const protagonistSpec = q5[0] ?? "AI 자동 추천";
+  const isMaleProtagonist = protagonistSpec.includes("남");
+  const isHighSchoolProtagonist = protagonistSpec.includes("고3");
+  const speakerPronoun = isMaleProtagonist ? "He" : "She";
+  const speakerVoiceProfile = isMaleProtagonist
+    ? "young Korean male voice, warm and clear tenor, natural conversational pacing"
+    : "young Korean female voice, bright and friendly tone, natural conversational pacing";
+
+  const droneCommonSuffix = buildVideoCommonPromptSuffix(aspectRatio, false);
+  const characterCommonSuffix = buildVideoCommonPromptSuffix(aspectRatio, true);
 
   const highlightPrimary =
     q1.length > 0 ? q1[0] : facts[0]?.slice(0, 14) || "전액장학금 혜택";
@@ -353,7 +393,7 @@ export function buildSmartProposals(params: {
 
   const toneTag = q2[0] ? ` (${q2[0]})` : "";
 
-  // 5초 1컷당 자연스러운 한국어 TTS 발화량(약 23~27자, 5.2자/초 기준 약 4.8초)으로 구성
+  // 5초 1컷당 자연스러운 한국어 발화량(공백 제외 16~20자, 4.2자/초 기준 약 4.0~4.8초)으로 구성
   const baseCutBlueprints = [
     {
       labelA: `${dept} 드론 오프닝`,
@@ -361,10 +401,11 @@ export function buildSmartProposals(params: {
       labelC: "칠갑산 아침 캠퍼스",
       bg: "#1B365D",
       img: "/samples/campus/campus-autumn.jpg",
-      koA: `충남이 세운 공립대, ${dept} 안내입니다.`,
-      koB: `${highlightPrimary}, ${dept}에서 시작!`,
-      koC: `칠갑산 캠퍼스 ${dept}의 스무 살.`,
-      en: `A slow ascending aerial drone shot at sunrise over a modern Korean university campus with red brick and glass buildings and distant green mountains. ${VIDEO_COMMON_PROMPT_SUFFIX}`,
+      hasCharacter: false,
+      koA: `충남 공립대, ${dept} 안내입니다.`,
+      koB: `${highlightPrimary}, 지금 시작해요!`,
+      koC: `칠갑산 캠퍼스, ${dept}의 아침.`,
+      en: `A slow ascending aerial drone shot at sunrise over a modern Korean university campus with red brick and glass buildings and distant green mountains. ${droneCommonSuffix}`,
     },
     {
       labelA: "전액장학금 · 핵심 강점",
@@ -372,10 +413,11 @@ export function buildSmartProposals(params: {
       labelC: "캠퍼스 산책로 등교",
       bg: "#264653",
       img: "/samples/campus/lecture-hall.jpg",
-      koA: `${highlightPrimary}, 학비 걱정 없이 배워요.`,
-      koB: "교수진 밀착 멘토링으로 탄탄히 성장해요.",
-      koC: "전액장학금 혜택 속에 등교하는 아침.",
-      en: `Inside a bright modern Korean university lecture hall, a professor gestures warmly while students take notes on laptops; smooth forward gimbal glide. ${VIDEO_COMMON_PROMPT_SUFFIX}`,
+      hasCharacter: true,
+      koA: `${highlightPrimary}, 학비 걱정 없어요.`,
+      koB: "교수님 밀착 멘토링으로 성장해요.",
+      koC: "전액장학금 속에 등교하는 아침.",
+      en: `Inside a bright modern Korean university lecture hall, a professor gestures warmly while students take notes on laptops; smooth forward gimbal glide. ${characterCommonSuffix}`,
     },
     {
       labelA: "첨단 실습 환경",
@@ -383,10 +425,11 @@ export function buildSmartProposals(params: {
       labelC: "도서관 · 자기주도 성장",
       bg: "#1E4337",
       img: "/samples/campus/ai-lab.jpg",
-      koA: `${shortFact}, 최신 실습실에서 키워요.`,
-      koB: `${shortFact}, 현장 장비로 직접 배워요.`,
-      koC: "도서관과 실습실에서 쌓아가는 내일.",
-      en: `Medium close-up shot in a high-tech Korean university laboratory of students collaboratively operating modern equipment with focused expressions. ${VIDEO_COMMON_PROMPT_SUFFIX}`,
+      hasCharacter: true,
+      koA: `${shortFact}, 실습실에서 키워요.`,
+      koB: `${shortFact}, 현장 장비로 배워요.`,
+      koC: "도서관과 실습실에서 쌓는 내일.",
+      en: `Medium close-up shot in a high-tech Korean university laboratory of students collaboratively operating modern equipment with focused expressions. ${characterCommonSuffix}`,
     },
     {
       labelA: "신축 기숙사 · 복지",
@@ -394,10 +437,11 @@ export function buildSmartProposals(params: {
       labelC: "동기들과 팀 프로젝트",
       bg: "#2B3A4A",
       img: "/samples/campus/dormitory.jpg",
-      koA: "쾌적한 신축 기숙사와 취업 지원도 든든해요.",
-      koB: "높은 공직·취업 합격률의 주인공이 되세요!",
-      koC: "동기들과 함께 꿈을 현실로 만드는 시간.",
-      en: `Smooth tracking shot of cheerful Korean university students walking together in front of a clean modern campus dormitory building in warm afternoon light. ${VIDEO_COMMON_PROMPT_SUFFIX}`,
+      hasCharacter: true,
+      koA: "신축 기숙사와 취업 지원도 든든해요.",
+      koB: "높은 공직·취업 합격률에 도전해요!",
+      koC: "동기들과 꿈을 현실로 만드는 시간.",
+      en: `Smooth tracking shot of cheerful Korean university students walking together in front of a clean modern campus dormitory building in warm afternoon light. ${characterCommonSuffix}`,
     },
     {
       labelA: "전공 특화 실습 현장",
@@ -405,10 +449,11 @@ export function buildSmartProposals(params: {
       labelC: "따뜻한 캠퍼스 오후",
       bg: "#4A3F35",
       img: "/samples/campus/culinary-lab.jpg",
-      koA: "면접 중심 선발로 열정과 잠재력을 봅니다.",
-      koB: "성적 너머 나만의 강점으로 당당히 도전하세요.",
-      koC: "매일 새로운 가능성을 만나는 캠퍼스 일상.",
-      en: `Cinematic slow-motion shot of Korean university students smiling and collaborating in a sunlit creative studio space with shallow bokeh. ${VIDEO_COMMON_PROMPT_SUFFIX}`,
+      hasCharacter: true,
+      koA: "면접 중심 선발로 잠재력을 봅니다.",
+      koB: "성적 너머 나만의 강점으로 도전해요.",
+      koC: "매일 새 가능성을 만나는 캠퍼스.",
+      en: `Cinematic slow-motion shot of Korean university students smiling and collaborating in a sunlit creative studio space with shallow bokeh. ${characterCommonSuffix}`,
     },
     {
       labelA: "모집 일정 · 지원 엔딩",
@@ -416,10 +461,11 @@ export function buildSmartProposals(params: {
       labelC: "캠퍼스 파노라마 엔딩",
       bg: "#0F3D75",
       img: "/samples/campus/library.jpg",
+      hasCharacter: true,
       koA: ctaLine,
-      koB: `${shortTitle}, ${ctaLine}`,
+      koB: `${shortTitle}, 지금 지원하세요.`,
       koC: ctaLine,
-      en: `Korean university students sitting on a sunlit green lawn; one student smiles warmly toward the camera as it pulls back to reveal the wide campus panorama. ${VIDEO_COMMON_PROMPT_SUFFIX}`,
+      en: `Korean university students sitting on a sunlit green lawn; one ${isMaleProtagonist ? "male" : "female"} student smiles warmly toward the camera as it pulls back to reveal the wide campus panorama. ${characterCommonSuffix}`,
     },
   ];
 
@@ -433,6 +479,14 @@ export function buildSmartProposals(params: {
       const defaultKo = variant === "A" ? bp.koA : variant === "B" ? bp.koB : bp.koC;
       const label = variant === "A" ? bp.labelA : variant === "B" ? bp.labelB : bp.labelC;
       const isManualMode = params.scriptMode === "MANUAL" && manualParts.length > 0;
+      const narration = isManualMode ? (manualParts[idx] ?? "") : (manualParts[idx] || defaultKo);
+      let visualEn = bp.en;
+      if (isTalkingVideo && bp.hasCharacter && narration) {
+        const personaDesc = isHighSchoolProtagonist
+          ? `Korean high school senior (${isMaleProtagonist ? "male" : "female"})`
+          : `Korean university student (${isMaleProtagonist ? "male" : "female"})`;
+        visualEn = `${visualEn} ${speakerPronoun} (${personaDesc}) says in Korean, friendly tone: "${narration}" / ${speakerVoiceProfile} / clear Korean speech, precise lip sync, one speaker only, no subtitles, quiet room tone.`;
+      }
       return {
         sceneNo: idx + 1,
         durationSec: VIDEO_CUT_SEC,
@@ -440,8 +494,8 @@ export function buildSmartProposals(params: {
         label,
         bg: bp.bg,
         imageUrl: bp.img,
-        narrationKo: isManualMode ? (manualParts[idx] ?? "") : (manualParts[idx] || defaultKo),
-        visualPromptEn: bp.en,
+        narrationKo: narration,
+        visualPromptEn: visualEn,
         photoId: null,
       };
     });
@@ -1426,6 +1480,8 @@ export interface RequestUpsertInput {
   photos: RequestPhoto[];
   proposals: ProposalVariant[];
   selectedProposalId: string | null;
+  clarifyAnswers?: Record<string, string[]>;
+  selectedFacts?: string[];
   status: RequestStatus;
 }
 
@@ -2132,7 +2188,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         ...p,
         scenes: p.scenes.map((sc) => ({
           ...sc,
-          visualPromptEn: enforcePromptSafety(sc.visualPromptEn),
+          visualPromptEn: enforcePromptSafety(sc.visualPromptEn, resolvedAspectRatio),
         })),
       }));
 
@@ -2164,6 +2220,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             photos: stripTransientPhotoUrls(input.photos),
             proposals: safeProposals,
             selectedProposalId: input.selectedProposalId,
+            clarifyAnswers: input.clarifyAnswers,
+            selectedFacts: input.selectedFacts,
             status: upsertStatus,
           };
 
@@ -2345,6 +2403,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         photos: input.photos,
         proposals: safeProposals,
         selectedProposalId: input.selectedProposalId,
+        clarifyAnswers: input.clarifyAnswers ?? {},
+        selectedFacts: input.selectedFacts ?? [],
         steps: makeSteps(0, input.durationSec, undefined, resolvedResolution),
         versions: [
           {
@@ -2473,6 +2533,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         dept: payload.dept,
         purpose: payload.purpose,
         durationSec: payload.durationSec,
+        aspectRatio: payload.aspectRatio,
         scriptMode: payload.scriptMode,
         scriptText: payload.scriptText,
         selectedFacts: payload.selectedFacts,

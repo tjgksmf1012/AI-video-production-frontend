@@ -100,6 +100,8 @@ export interface RequestUpsertPayload {
   photos: RequestPhoto[];
   proposals: ProposalVariant[];
   selectedProposalId: string | null;
+  clarifyAnswers?: Record<string, string[]>;
+  selectedFacts?: string[];
   status: RequestStatus;
 }
 

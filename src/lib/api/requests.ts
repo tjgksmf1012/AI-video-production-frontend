@@ -58,6 +58,9 @@ export function normalizeRequestItem(raw: ContentRequestItem): ContentRequestIte
     proposals: Array.isArray(raw.proposals)
       ? raw.proposals.map((p) => ({ ...p, scenes: Array.isArray(p.scenes) ? p.scenes : [] }))
       : [],
+    clarifyAnswers:
+      raw.clarifyAnswers && typeof raw.clarifyAnswers === "object" ? raw.clarifyAnswers : {},
+    selectedFacts: Array.isArray(raw.selectedFacts) ? raw.selectedFacts : [],
     steps: Array.isArray(raw.steps)
       ? raw.steps.map((s) => ({ ...s, costUsd: Number(s.costUsd ?? 0) || 0 }))
       : [],
