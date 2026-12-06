@@ -71,7 +71,7 @@ npm run build
 ## 문서 목록
 
 ### 문서 변경 이력 (패치노트)
-- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.2`)](./docs/00_문서_변경이력_패치노트.md)
+- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.4`)](./docs/00_문서_변경이력_패치노트.md)
 
 ### 공식 프로젝트 산출물 (원본 6종 최신화 · 2026-12-05)
 - [3주 개발계획서 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_시스템_3주_개발계획서.docx) · [3주 개발계획서 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템__3주_개발계획서.pdf)
@@ -84,4 +84,5 @@ npm run build
 - [01. Spring Boot 4.2.0 백엔드 연동 요청서](./docs/01_SpringBoot_백엔드_연동_요청서.md)
 - [02. PostgreSQL Flyway DDL 및 Spring Boot DTO 가이드](./docs/02_PostgreSQL_Flyway_DDL_및_SpringBoot_DTO_가이드.md)
 - [03. AI 영상생성 모델 비교 및 파이프라인 가이드](./docs/03_AI_영상생성_모델비교_및_파이프라인_가이드.md)
+- [04. 프롬프트 · 영상 변화 이력 로그 및 12/9 미팅 리뷰 자료](./docs/04_프롬프트_및_영상_변화이력_로그.md)
 - [PostgreSQL Flyway 초기 DDL (`V1__init.sql`, 17개 테이블)](./docs/sql/V1__init.sql)
