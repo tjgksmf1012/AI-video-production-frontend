@@ -92,7 +92,7 @@ const CNSU_PRESETS = [
     purpose: "공무원·공기업 진로 희망 수험생 대상 공립대 공직 지원 프로그램 안내",
     dur: 20 as VideoDurationSec,
     script:
-      "충청남도가 설립한 공립대학의 힘! 체계적인 공무원 시험 지원과 전액장학금, 기숙사 혜택으로 공직의 꿈을 이루는 자치·경찰행정학과입니다.",
+      "충청남도가 직접 설립한 공립대학의 힘! 체계적인 공무원 시험 합격 지원과 전액장학금, 최신 기숙사 혜택으로 공직의 꿈을 이루는 자치·경찰행정학과입니다.",
   },
   {
     label: "호텔조리·작업치료",
@@ -211,7 +211,6 @@ export function RequestStudio({
     uploadPhoto,
     fetchClarifyQuestions,
     generateProposalsForRequest,
-    saveProposalEdits,
     currentUser,
     policy,
     showToast,
@@ -348,6 +347,13 @@ export function RequestStudio({
   const submittingRef = useRef(false);
   const generatingProposalsRef = useRef(false);
   const bypassPopstateRef = useRef(false);
+  const step2AutoFetchedRef = useRef(false);
+  const seenServerFactsRef = useRef<Set<string>>(
+    new Set([
+      ...(existing?.documents?.flatMap((d) => d.facts) ?? []),
+      ...(existing?.selectedFacts ?? []),
+    ]),
+  );
   const proposalRadioRefs = useRef<(HTMLDivElement | null)[]>([]);
   const clarifyRadioRefs = useRef<Record<string, (HTMLButtonElement | null)[]>>({});
 
@@ -703,6 +709,58 @@ export function RequestStudio({
     currentUser.role !== "REVIEWER" &&
     (!existing || canEditRequest(existing, currentUser));
 
+  // 실서버 모드에서 /edit?step=2 직접 진입 또는 임시저장 복원으로 Step 2에 도달했을 때 보충 질문 자동 로드
+  useEffect(() => {
+    if (
+      !hasAccess ||
+      isMockMode ||
+      step !== 2 ||
+      clarifyQuestions.length > 0 ||
+      loadingClarify ||
+      step2AutoFetchedRef.current
+    ) {
+      return;
+    }
+    const existingId = draftRequestIdRef.current ?? existing?.id;
+    if (!existingId) return;
+    step2AutoFetchedRef.current = true;
+    let cancelled = false;
+    (async () => {
+      setLoadingClarify(true);
+      try {
+        const res = await fetchClarifyQuestions(existingId, {
+          title: title.trim() || "작성 중인 입시 홍보영상",
+          dept,
+          purpose: purpose.trim(),
+          durationSec,
+          documentIds: documents.map((d) => d.id),
+        });
+        if (cancelled) return;
+        if (!res.ok) {
+          showToast(res.error, { type: "error" });
+          return;
+        }
+        setClarifyQuestions(res.data.questions);
+        if (res.data.extractedFacts?.length) {
+          setExtraExtractedFacts(res.data.extractedFacts);
+          const brandNewFacts = res.data.extractedFacts.filter(
+            (f) => !seenServerFactsRef.current.has(f),
+          );
+          res.data.extractedFacts.forEach((f) => seenServerFactsRef.current.add(f));
+          if (brandNewFacts.length > 0) {
+            setSelectedFacts((prev) => Array.from(new Set([...prev, ...brandNewFacts])));
+          }
+        }
+      } finally {
+        if (!cancelled) setLoadingClarify(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasAccess, isMockMode, step, clarifyQuestions.length]);
+
   if (!hasAccess) {
     const canViewExisting = Boolean(existing && currentUser && canViewRequest(existing, currentUser));
     const smartTarget =
@@ -845,6 +903,12 @@ export function RequestStudio({
         }
         draftRequestIdRef.current = res.item.id;
         setDraftRequestId(res.item.id);
+        if (res.item.documents.length > 0) {
+          setDocuments(res.item.documents);
+        }
+        if (res.item.photos.length > 0) {
+          setPhotos(res.item.photos);
+        }
         return res.item.id;
       } finally {
         draftPromiseRef.current = null;
@@ -906,10 +970,10 @@ export function RequestStudio({
       }
 
       if (uploaded.length > 0) {
+        const newFacts = uploaded.flatMap((d) => d.facts);
+        newFacts.forEach((fact) => seenServerFactsRef.current.add(fact));
         setDocuments((prev) => [...prev, ...uploaded]);
-        setSelectedFacts((prev) =>
-          Array.from(new Set([...prev, ...uploaded.flatMap((d) => d.facts)])),
-        );
+        setSelectedFacts((prev) => Array.from(new Set([...prev, ...newFacts])));
         markDirty();
         showToast(`참고 문서 ${uploaded.length}건에서 핵심 정보를 추출했습니다.`, {
           type: "success",
@@ -1224,7 +1288,13 @@ export function RequestStudio({
           setClarifyQuestions(res.data.questions);
           if (res.data.extractedFacts?.length) {
             setExtraExtractedFacts(res.data.extractedFacts);
-            setSelectedFacts((prev) => Array.from(new Set([...prev, ...res.data.extractedFacts!])));
+            const brandNewFacts = res.data.extractedFacts.filter(
+              (f) => !seenServerFactsRef.current.has(f),
+            );
+            res.data.extractedFacts.forEach((f) => seenServerFactsRef.current.add(f));
+            if (brandNewFacts.length > 0) {
+              setSelectedFacts((prev) => Array.from(new Set([...prev, ...brandNewFacts])));
+            }
           }
         } finally {
           setLoadingClarify(false);
@@ -1368,22 +1438,6 @@ export function RequestStudio({
     let navigatingAway = false;
     try {
       const targetId = draftRequestIdRef.current ?? draftRequestId;
-      if (!isMockMode && targetId) {
-        const editsSaved = await saveProposalEdits(
-          targetId,
-          activeProposal.id,
-          activeProposal.scenes.map((sc) => ({
-            sceneNo: sc.sceneNo,
-            narrationKo: sc.narrationKo,
-            visualPromptEn: sc.visualPromptEn,
-            photoId: sc.photoId,
-          })),
-        );
-        if (!editsSaved) {
-          return;
-        }
-      }
-
       const res = await createOrUpdateRequest({
         id: targetId,
         title: title.trim(),
@@ -3194,10 +3248,12 @@ export function RequestStudio({
               <div className="flex flex-wrap items-center justify-between gap-3 border-t hairline pt-5 text-sm">
                 <button
                   type="button"
-                  onClick={() => changeStep(2)}
-                  className="h-11 w-full cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#EEF2F6] md:w-auto"
+                  disabled={loadingClarify}
+                  onClick={() => void goToStep(2)}
+                  className="h-11 w-full cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
                 >
-                  <span aria-hidden="true">← </span>이전 (AI 질문)
+                  <span aria-hidden="true">← </span>
+                  {loadingClarify ? "질문 불러오는 중…" : "이전 (AI 질문)"}
                 </button>
                 <div className="hidden flex-wrap items-center gap-3 md:flex">
                   <span className="tnum text-[13px] text-[#4B5563]">

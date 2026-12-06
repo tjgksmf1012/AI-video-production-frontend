@@ -141,7 +141,7 @@ export default function RequestProgressPage() {
   const estRemainingSec = isRunning ? Math.max(10, (5 - doneCount) * 28) : 0;
   const progressPct = Math.round((doneCount / 5) * 100);
   const canEditThis = canEditRequest(req, currentUser);
-  const overCostLimit = req.totalCostUsd > policy.costLimitUsd;
+  const overCostLimit = req.totalCostUsd >= policy.costLimitUsd;
 
   const isCompletedVideo =
     req.status === "REVIEW_PENDING" ||

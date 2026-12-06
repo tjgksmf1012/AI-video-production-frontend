@@ -2,12 +2,14 @@
 
 import { ArrowRight, Calendar, LayoutGrid, List, Plus } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
+import { getDashboardSummaryApi } from "@/lib/api/requests";
+import type { DashboardSummaryResponse } from "@/lib/api/types";
 import { useAppStore } from "@/lib/mock-store";
 import {
   EXCHANGE_RATE_LABEL,
@@ -22,8 +24,26 @@ import {
 } from "@/lib/utils/date";
 
 export default function DashboardPage() {
-  const { currentUser, requests, schedules, triggers, policy } = useAppStore();
+  const { currentUser, isMockMode, requests, schedules, triggers, policy, refreshServerData } =
+    useAppStore();
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [serverSummary, setServerSummary] = useState<DashboardSummaryResponse | null>(null);
+
+  useEffect(() => {
+    if (isMockMode || !currentUser || currentUser.mustChangePassword) return;
+    let cancelled = false;
+    void refreshServerData();
+    void getDashboardSummaryApi()
+      .then((res) => {
+        if (!cancelled) setServerSummary(res);
+      })
+      .catch(() => {
+        // fallback to hydrated store counts
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isMockMode, currentUser, refreshServerData]);
 
   const visibleRequests = useMemo(() => {
     const base =
@@ -36,18 +56,26 @@ export default function DashboardPage() {
   }, [requests, currentUser]);
 
   const counts = useMemo(() => {
-    const generating = visibleRequests.filter((r) => r.status === "GENERATING").length;
+    const localGenerating = visibleRequests.filter((r) => r.status === "GENERATING").length;
     const queued = visibleRequests.filter((r) => r.status === "QUEUED").length;
-    const review = visibleRequests.filter((r) => r.status === "REVIEW_PENDING").length;
+    const localReview = visibleRequests.filter((r) => r.status === "REVIEW_PENDING").length;
     const rejected = visibleRequests.filter((r) => r.status === "REJECTED").length;
-    const failed = visibleRequests.filter((r) => r.status === "FAILED").length;
-    const publishPending = visibleRequests.filter((r) => r.status === "PUBLISH_PENDING").length;
+    const localFailed = visibleRequests.filter((r) => r.status === "FAILED").length;
+    const localPublishPending = visibleRequests.filter((r) => r.status === "PUBLISH_PENDING").length;
     const publishScheduled = visibleRequests.filter((r) => r.status === "PUBLISH_SCHEDULED").length;
-    const published = visibleRequests.filter((r) => r.status === "PUBLISHED").length;
+    const localPublished = visibleRequests.filter((r) => r.status === "PUBLISHED").length;
     const thisMonth = getCurrentKstMonthStr();
-    const monthlyCost = requests
-      .filter((r) => r.status !== "CANCELED" && (r.updatedAt || r.createdAt || "").startsWith(thisMonth))
+    const localMonthlyCost = requests
+      .filter((r) => (r.updatedAt || r.createdAt || "").startsWith(thisMonth))
       .reduce((sum, r) => sum + (Number(r.totalCostUsd) || 0), 0);
+
+    const generating = serverSummary ? serverSummary.generating : localGenerating + queued;
+    const review = serverSummary ? serverSummary.reviewPending : localReview;
+    const failed = serverSummary ? serverSummary.failed : localFailed;
+    const publishPending = serverSummary ? serverSummary.publishPending : localPublishPending + publishScheduled;
+    const published = serverSummary ? serverSummary.published : localPublished;
+    const monthlyCost = serverSummary ? Number(serverSummary.monthlySpentUsd) || 0 : localMonthlyCost;
+
     return {
       generating,
       queued,
@@ -59,7 +87,7 @@ export default function DashboardPage() {
       published,
       monthlyCost,
     };
-  }, [visibleRequests, requests]);
+  }, [visibleRequests, requests, serverSummary]);
 
   const sortedSchedules = useMemo(() => {
     return [...schedules].sort((a, b) => a.baseDate.localeCompare(b.baseDate));

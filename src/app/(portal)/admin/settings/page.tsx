@@ -3,7 +3,7 @@
 import { Check, Copy, Download, KeyRound, LockOpen, Pencil, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
@@ -310,12 +310,14 @@ function AdminSettingsInner() {
   const searchParams = useSearchParams();
   const {
     currentUser,
+    isMockMode,
     users,
     schedules,
     triggers,
     requests,
     policy,
     audits,
+    refreshServerData,
     addUser,
     updateUser,
     unlockUser,
@@ -327,6 +329,11 @@ function AdminSettingsInner() {
     updatePolicy,
     showToast,
   } = useAppStore();
+
+  useEffect(() => {
+    if (isMockMode || currentUser?.role !== "ADMIN") return;
+    void refreshServerData();
+  }, [isMockMode, currentUser, refreshServerData]);
 
   const tabParam = searchParams.get("tab");
   const tab: SettingsTab =

@@ -9,7 +9,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import { buildPublicShareUrl, getNextPublicationId, resolveMediaUrl } from "@/lib/config";
+import { buildPublicShareUrl, resolveMediaUrl } from "@/lib/config";
 import { useAppStore } from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
@@ -48,11 +48,17 @@ function PublicationsPageInner() {
     isMockMode,
     requests,
     publications,
+    refreshServerData,
     publishRequest,
     cancelPublication,
     resolveVideoDownloadUrl,
     showToast,
   } = useAppStore();
+
+  useEffect(() => {
+    if (isMockMode || currentUser?.role !== "ADMIN") return;
+    void refreshServerData();
+  }, [isMockMode, currentUser, refreshServerData]);
 
   const pendingList = useMemo(
     () => requests.filter((r) => r.status === "PUBLISH_PENDING"),
@@ -133,7 +139,9 @@ function PublicationsPageInner() {
       : (pendingList[0]?.id ?? null);
   const activeTarget = pendingList.find((r) => r.id === activeTargetId) ?? null;
   const plannedExternalUrl = isMockMode
-    ? buildPublicShareUrl(getNextPublicationId(publications))
+    ? activeTargetId
+      ? buildPublicShareUrl(activeTargetId)
+      : "발행 시 자동 생성"
     : "발행 시 자동 생성";
 
   if (currentUser?.role !== "ADMIN") {

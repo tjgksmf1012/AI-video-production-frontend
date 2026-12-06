@@ -100,9 +100,9 @@ export function resolveMediaUrl(url?: string | null): string | null {
   }
 }
 
-/** 대학 홈페이지 쇼츠 배포 URL 단일 생성 규칙 (미리보기·실제 저장 모두 동일 규칙 사용) */
-export function buildPublicShareUrl(publicationId: number): string {
-  return `https://ipsi.cnsu.ac.kr/shorts/v/${publicationId}`;
+/** 대학 홈페이지 쇼츠 배포 URL 단일 생성 규칙 (백엔드 PublicationService `/shorts/{requestId}`와 통일) */
+export function buildPublicShareUrl(requestId: number): string {
+  return `https://ipsi.cnsu.ac.kr/shorts/${requestId}`;
 }
 
 export function getNextPublicationId(publications: readonly { id: number }[]): number {

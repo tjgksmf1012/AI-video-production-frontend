@@ -183,12 +183,22 @@ export async function presignPhotoUploadApi(
   });
 }
 
+function inferImageContentType(file: File): string {
+  if (file.type && file.type.startsWith("image/")) {
+    return file.type;
+  }
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  return "image/jpeg";
+}
+
 export async function uploadPhotoAssetApi(
   file: File,
 ): Promise<{ publicUrl: string; fileKey?: string }> {
   const presigned = await presignPhotoUploadApi({
     fileName: file.name,
-    contentType: file.type || "image/jpeg",
+    contentType: inferImageContentType(file),
     sizeBytes: file.size,
   });
   await uploadToPresignedUrl(presigned.uploadUrl, file, presigned.headers);

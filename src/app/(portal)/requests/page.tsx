@@ -42,6 +42,7 @@ function RequestsPageInner() {
     requests,
     schedules,
     triggers,
+    refreshServerData,
     deleteRequestsBulk,
     cancelRequest,
     toggleTrigger,
@@ -50,6 +51,11 @@ function RequestsPageInner() {
     deleteTrigger,
     showToast,
   } = useAppStore();
+
+  useEffect(() => {
+    if (isMockMode || !currentUser || currentUser.mustChangePassword) return;
+    void refreshServerData();
+  }, [isMockMode, currentUser, refreshServerData]);
 
   const activeTab =
     searchParams.get("tab") === "triggers" && currentUser?.role === "ADMIN" ? "triggers" : "list";

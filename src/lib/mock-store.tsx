@@ -1224,7 +1224,7 @@ function createInitialPublications(requests: ContentRequestItem[]): PublicationR
       scheduledAt: `2026-12-${String(12 + idx).padStart(2, "0")} 09:00`,
       publishedAt: null,
       status: "SCHEDULED",
-      externalUrl: buildPublicShareUrl(id),
+      externalUrl: buildPublicShareUrl(r.id),
     });
   });
 
@@ -1240,7 +1240,7 @@ function createInitialPublications(requests: ContentRequestItem[]): PublicationR
       scheduledAt: null,
       publishedAt: `2026-12-0${Math.max(1, 3 - (idx % 3))} 15:${String(10 + idx * 5).padStart(2, "0")}`,
       status: "PUBLISHED",
-      externalUrl: buildPublicShareUrl(id),
+      externalUrl: buildPublicShareUrl(r.id),
     });
   });
 
@@ -1347,6 +1347,7 @@ export function canDeleteRequest(req: ContentRequestItem, user: UserSummary | nu
   if (!user) return false;
   if (user.role === "REVIEWER") return false;
   if (
+    req.status === "QUEUED" ||
     req.status === "GENERATING" ||
     req.status === "PUBLISHED" ||
     req.status === "PUBLISH_SCHEDULED"
@@ -1520,6 +1521,7 @@ interface AppStoreValue {
   logout: () => Promise<void>;
 
   // Requests & 3-Step Smart Studio
+  refreshServerData: () => Promise<void>;
   refreshRequest: (id: number, signal?: AbortSignal) => Promise<ContentRequestItem | null>;
   createOrUpdateRequest: (
     input: RequestUpsertInput,
@@ -1724,6 +1726,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       // ignore background refresh errors
     }
   }, []);
+
+  const refreshServerData = useCallback(async () => {
+    if (USE_MOCK_API || !currentUser || currentUser.mustChangePassword) return;
+    await hydrateFromServer(currentUser);
+  }, [currentUser, hydrateFromServer]);
 
   // 클라이언트 마운트 시 세션 및 데이터 복원 (모드 자동 분기)
   useEffect(() => {
@@ -2231,13 +2238,19 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
           upsertRequestInState(saved);
 
-          if (isFinalSelect && input.selectedProposalId) {
-            saved = await selectProposalApi(saved.id, input.selectedProposalId, {
-              resolution: resolvedResolution,
-              aspectRatio: resolvedAspectRatio,
-              bgmPreset: resolvedBgmPreset,
-            });
-            upsertRequestInState(saved);
+          if (isFinalSelect) {
+            const resolvedProposalId =
+              saved.selectedProposalId ??
+              saved.proposals.find((p) => p.id === input.selectedProposalId)?.id ??
+              input.selectedProposalId;
+            if (resolvedProposalId) {
+              saved = await selectProposalApi(saved.id, resolvedProposalId, {
+                resolution: resolvedResolution,
+                aspectRatio: resolvedAspectRatio,
+                bgmPreset: resolvedBgmPreset,
+              });
+              upsertRequestInState(saved);
+            }
           }
 
           return { ok: true, item: saved };
@@ -2463,6 +2476,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           await deleteRequestDocumentApi(requestId, docId);
           return true;
         } catch (err) {
+          if (err instanceof ApiError && err.status === 404) {
+            // 아직 서버 DB에 저장되지 않은 로컬 복제 문서 ID인 경우 UI 정리 허용
+            return true;
+          }
           showToast(extractErrorMessage(err, "첨부 문서 삭제에 실패했습니다."), { type: "error" });
           return false;
         }
@@ -2773,6 +2790,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           if (prog.status !== "QUEUED" && prog.status !== "GENERATING") {
             const full = await getRequestApi(id, signal).catch(() => null);
             if (full) upsertRequestInState(full);
+            void refreshNotifications();
             return { stopPolling: true };
           }
           return { stopPolling: false };
@@ -2822,7 +2840,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       );
       return { stopPolling: false };
     },
-    [upsertRequestInState],
+    [upsertRequestInState, refreshNotifications],
   );
 
   const retryFailedJob = useCallback(
@@ -3104,12 +3122,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const addCost =
         target === "SCRIPT"
-          ? +(fullVideoCost + 0.005).toFixed(2)
+          ? +(fullVideoCost + 0.01).toFixed(2)
           : target === "CLIPS"
             ? clipRegenCost
-            : target === "TTS"
-              ? 0.01
-              : 0;
+            : 0;
 
       // 추가 비용이 0원인 무료 자막 재합성(SUBTITLE)은 비용 상한 초과 상태에서도 허용
       if (addCost > 0 && req.totalCostUsd + addCost > policy.costLimitUsd) {
@@ -3391,7 +3407,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         scheduledAt: mode === "SCHEDULED" ? scheduledAt : null,
         publishedAt: mode === "IMMEDIATE" ? now : null,
         status: mode === "IMMEDIATE" ? "PUBLISHED" : "SCHEDULED",
-        externalUrl: buildPublicShareUrl(pubId),
+        externalUrl: buildPublicShareUrl(requestId),
       };
       setPublications((prev) => [nextPub, ...prev]);
       setRequests((prev) =>
@@ -3929,6 +3945,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       requestPasswordReset,
       changePassword,
       logout,
+      refreshServerData,
       refreshRequest,
       createOrUpdateRequest,
       uploadDocument,
@@ -3985,6 +4002,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       requestPasswordReset,
       changePassword,
       logout,
+      refreshServerData,
       refreshRequest,
       createOrUpdateRequest,
       uploadDocument,

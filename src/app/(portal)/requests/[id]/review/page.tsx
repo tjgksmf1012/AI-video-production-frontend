@@ -64,7 +64,7 @@ function formatVttTimestamp(sec: number): string {
   return `00:${String(mins).padStart(2, "0")}:${String(wholeSec).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
-function buildWebVttDataUri(cues: SubtitleCue[]): string {
+function buildWebVttText(cues: SubtitleCue[]): string {
   const lines = ["WEBVTT", ""];
   cues.forEach((c, idx) => {
     lines.push(String(idx + 1));
@@ -72,7 +72,7 @@ function buildWebVttDataUri(cues: SubtitleCue[]): string {
     lines.push(c.text.replace(/\r?\n/g, " ").trim());
     lines.push("");
   });
-  return `data:text/vtt;charset=utf-8,${encodeURIComponent(lines.join("\n"))}`;
+  return lines.join("\n");
 }
 
 export default function RequestReviewPage() {
@@ -141,7 +141,12 @@ export default function RequestReviewPage() {
     );
   }
 
-  return <ReviewWorkspace key={`${req.id}-v${req.currentVersion}`} req={req} />;
+  return (
+    <ReviewWorkspace
+      key={`${req.id}-v${req.currentVersion}-${req.versions.length}`}
+      req={req}
+    />
+  );
 }
 
 function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
@@ -164,12 +169,20 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const latestVersionObj = req.versions[req.versions.length - 1];
   const latestVersionNum = latestVersionObj?.version ?? req.currentVersion;
   const latestCues = useMemo(() => latestVersionObj?.cues ?? [], [latestVersionObj]);
+  const [trackedLatestVer, setTrackedLatestVer] = useState<number>(latestVersionNum);
   const [selectedVersion, setSelectedVersion] = useState<number>(latestVersionNum);
+  const [videoLoadErrorUrl, setVideoLoadErrorUrl] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
   const [currentSec, setCurrentSec] = useState(0);
   const [draftCues, setDraftCues] = useState<SubtitleCue[] | null>(null);
+
+  if (trackedLatestVer !== latestVersionNum) {
+    setTrackedLatestVer(latestVersionNum);
+    setSelectedVersion(latestVersionNum);
+    setDraftCues(null);
+  }
   const [infoOpen, setInfoOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [savingSubtitles, setSavingSubtitles] = useState(false);
@@ -189,7 +202,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [reasonCode, setReasonCode] = useState<RejectReasonCode | "">("");
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<"none" | "reject" | "regen">("none");
-  const [selectedCutNos, setSelectedCutNos] = useState<number[]>([1]);
+  const [selectedCutNos, setSelectedCutNos] = useState<number[]>([]);
 
   // Unsaved subtitle guard dialog & paid regen confirm dialog
   const [pendingAction, setPendingAction] = useState<
@@ -225,6 +238,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const trackRef = useRef<HTMLTrackElement>(null);
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
   const currentSecRef = useRef(0);
   const bypassPopstateRef = useRef(false);
@@ -244,6 +258,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const activeVersionObj =
     req.versions.find((v) => v.version === selectedVersion) ?? latestVersionObj;
   const resolvedVideoUrl = resolveMediaUrl(activeVersionObj?.videoUrl);
+  const videoLoadFailed = Boolean(resolvedVideoUrl && videoLoadErrorUrl === resolvedVideoUrl);
+  const useNativeVideo = Boolean(resolvedVideoUrl && !videoLoadFailed);
   const resolvedThumbUrl = resolveMediaUrl(req.thumbImageUrl);
   const totalSec =
     mediaDurationSec && Number.isFinite(mediaDurationSec) && mediaDurationSec > 0
@@ -262,16 +278,16 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       const clamped = Math.max(0, Math.min(totalSec, +sec.toFixed(2)));
       currentSecRef.current = clamped;
       setCurrentSec(clamped);
-      if (videoRef.current) videoRef.current.currentTime = clamped;
+      if (useNativeVideo && videoRef.current) videoRef.current.currentTime = clamped;
     },
-    [totalSec],
+    [totalSec, useNativeVideo],
   );
 
   // Pure state update (React 19 StrictMode safe — no side effects inside state updater)
   const togglePlay = useCallback(() => {
     const next = !playing;
     setPlaying(next);
-    if (!resolvedVideoUrl) {
+    if (!useNativeVideo) {
       if (next && !muted) {
         const v = TTS_VOICES.find((x) => x.code === req.ttsVoice) ?? TTS_VOICES[0];
         playVoicePreview(v.code, v.name);
@@ -279,18 +295,29 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         stopVoicePreview();
       }
     } else if (videoRef.current) {
-      if (next) videoRef.current.play().catch(() => {});
-      else videoRef.current.pause();
+      if (next) {
+        videoRef.current.play().catch(() => {
+          if (videoRef.current?.error && resolvedVideoUrl) {
+            setVideoLoadErrorUrl(resolvedVideoUrl);
+          }
+        });
+      } else {
+        videoRef.current.pause();
+      }
     }
-  }, [playing, resolvedVideoUrl, muted, req.ttsVoice]);
+  }, [playing, useNativeVideo, resolvedVideoUrl, muted, req.ttsVoice]);
 
-  // 재생 타이머 (실제 <video> 없을 때 배속 반영 시뮬레이션 + 오디오 연동)
+  // 재생 타이머 (실제 <video> 미지원/Stub 디코드 실패 시 배속 반영 시뮬레이션 + 오디오 연동)
   useEffect(() => {
     if (!playing) return;
-    if (videoRef.current && resolvedVideoUrl) {
+    if (videoRef.current && useNativeVideo) {
       videoRef.current.playbackRate = playbackRate;
       videoRef.current.muted = muted;
-      videoRef.current.play().catch(() => {});
+      videoRef.current.play().catch(() => {
+        if (videoRef.current?.error && resolvedVideoUrl) {
+          setVideoLoadErrorUrl(resolvedVideoUrl);
+        }
+      });
       return;
     }
     const tickMs = 200;
@@ -307,7 +334,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       setCurrentSec(next);
     }, tickMs);
     return () => window.clearInterval(t);
-  }, [playing, playbackRate, muted, totalSec, resolvedVideoUrl]);
+  }, [playing, playbackRate, muted, totalSec, useNativeVideo, resolvedVideoUrl]);
 
   useEffect(() => {
     return () => stopVoicePreview();
@@ -434,7 +461,19 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const activeCue = activeCues[activeCueIdx] ?? activeCues[0];
   const remainingBudget = Math.max(0, +(policy.costLimitUsd - req.totalCostUsd).toFixed(2));
   const currentTimecode = formatDurationTimecode(currentSec);
-  const vttDataUri = useMemo(() => buildWebVttDataUri(activeCues), [activeCues]);
+
+  // CSP media-src 호환 WebVTT Blob URL 연결 (data: URI 차단 및 메모리 누수 방지)
+  useEffect(() => {
+    const trackEl = trackRef.current;
+    if (!trackEl || !useNativeVideo) return;
+    const blob = new Blob([buildWebVttText(activeCues)], { type: "text/vtt;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    trackEl.src = url;
+    return () => {
+      trackEl.removeAttribute("src");
+      URL.revokeObjectURL(url);
+    };
+  }, [activeCues, useNativeVideo]);
 
   // 단어 Diff 결과 메모이제이션 (재생 틱마다 재계산 방지)
   const cueDiffs = useMemo(
@@ -473,11 +512,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setMuted(nextMuted);
     if (nextMuted) {
       stopVoicePreview();
-    } else if (playing && !resolvedVideoUrl) {
+    } else if (playing && !useNativeVideo) {
       const v = TTS_VOICES.find((x) => x.code === req.ttsVoice) ?? TTS_VOICES[0];
       playVoicePreview(v.code, v.name);
     }
-    if (videoRef.current) videoRef.current.muted = nextMuted;
+    if (useNativeVideo && videoRef.current) videoRef.current.muted = nextMuted;
   };
 
   const handleFullscreen = () => {
@@ -672,7 +711,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const videoRegenCost = calcVideoClipsCostUsd(req.durationSec, resCode);
   const regenOptions = [
     { key: "SUBTITLE" as const, label: "수정된 자막만 다시 입히기 (추가 비용 없음)", cost: 0 },
-    { key: "TTS" as const, label: "한국어 음성 · 자막 다시 만들기", cost: 0.01 },
+    { key: "TTS" as const, label: "한국어 음성 · 자막 다시 만들기 (추가 비용 없음)", cost: 0 },
     {
       key: "CLIPS" as const,
       label: `전체 ${totalCutCount}개 장면 모두 다시 만들기 (${resCode})`,
@@ -848,7 +887,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   background: `linear-gradient(135deg, ${req.thumbColor} 0%, #0A0F18 75%)`,
                 }}
               >
-                {resolvedVideoUrl ? (
+                {useNativeVideo && resolvedVideoUrl ? (
                   <video
                     ref={videoRef}
                     src={resolvedVideoUrl}
@@ -865,14 +904,18 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       currentSecRef.current = e.currentTarget.currentTime;
                       setCurrentSec(e.currentTarget.currentTime);
                     }}
+                    onError={() => {
+                      setMediaDurationSec(null);
+                      setVideoLoadErrorUrl(resolvedVideoUrl);
+                    }}
                     onEnded={() => setPlaying(false)}
                     className="absolute inset-0 h-full w-full object-cover"
                   >
                     <track
+                      ref={trackRef}
                       kind="captions"
                       srcLang="ko"
                       label="한국어 자막"
-                      src={vttDataUri}
                       default
                     />
                   </video>
@@ -891,14 +934,21 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 <div className="relative z-10 flex h-full w-full flex-col justify-between bg-gradient-to-t from-black/75 via-black/15 to-black/35 p-3 sm:p-5">
                   <div
                     className={`flex items-start gap-2 text-[11px] sm:text-xs ${
-                      !isLatestVersion ? "justify-between" : "justify-end"
+                      !isLatestVersion || videoLoadFailed ? "justify-between" : "justify-end"
                     }`}
                   >
-                    {!isLatestVersion && (
-                      <span className="shrink-0 rounded-md bg-[#B45309] px-2 py-0.5 font-semibold text-white">
-                        이전 버전 (v{selectedVersion})
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {!isLatestVersion && (
+                        <span className="shrink-0 rounded-md bg-[#B45309] px-2 py-0.5 font-semibold text-white">
+                          이전 버전 (v{selectedVersion})
+                        </span>
+                      )}
+                      {videoLoadFailed && (
+                        <span className="shrink-0 rounded-md bg-black/70 px-2 py-0.5 font-medium text-white/90 ring-1 ring-white/20">
+                          미리보기 재생 모드
+                        </span>
+                      )}
+                    </div>
                     {showWatermarkOverlay && (
                       <span
                         className={
@@ -1386,7 +1436,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     setRejectError(null);
                     setActivePanel((p) => {
                       if (p === "regen") return "none";
-                      setSelectedCutNos([activeCueIdx + 1]);
+                      setSelectedCutNos([]);
                       return "regen";
                     });
                   }}
