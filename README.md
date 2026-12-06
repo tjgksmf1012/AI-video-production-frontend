@@ -15,6 +15,7 @@
 
 | 날짜 | 커밋 / 범위 | 내용 |
 | --- | --- | --- |
+| 2026-12-06 | 백엔드 전 API·워커·스케줄러·Docker 완성 (`v2.7`) | `clarify`·`proposals`·`regenerate` 엔드포인트 완성(404 제로), `PipelineJobWorker`(`SKIP LOCKED`)·D-n 자동트리거·예약배포 스케줄러, PDF/DOCX 실추출, SRT/FFmpeg 합성기, 학교 PC용 `Dockerfile`·`docker-compose.yml`·배포 가이드(`docs/05`), 2번 노션(`Kling 버전`) 리뷰 반영(테스트 61/61 통과) |
 | 2026-12-06 | 프롬프트 규격 통일 · 실연동 보강 (`v2.6`) | 공백 제외 한국어 `4.2자/초` 대사 규격 단일화, `16:9`/`9:16`·과잠/교복 금지 양측 프롬프트 안전 가드, S03 보충 질문 확장(`q1` 최대 3개·말하는 영상·주인공) 및 백엔드 `clarify_answers_json`/`selected_facts_json` 영속화, `app.ai.kling.*` 환경변수 분리 |
 | 2026-12-06 | 비-AI 코어 API 전량 구현 (`v2.3`~`v2.5`) | 백엔드 S02~S07 비-AI API 전량 구현 및 로컬 풀스택 실연동 검증, `request_assets` 메타데이터 정합화, 프롬프트·영상 변화이력 로그(`04`) 신설 및 노션 프롬프트 8대 보완안 도출 |
 | 2026-12-05 | 6차 통합 QA (`v2.2`) | 백엔드 보안·JPA 컨버터 패치(`be79f9a`), 프론트 `USE_MOCK_API` Fail-Closed 전환·보안 헤더 6종·실서버 API 계약 정합화·스튜디오/검수실 미디어·상태 버그 수정·모바일 반응형 카드/Popover·KWCAG 2.2 접근성·이미지 80% 경량화 및 취약점 0건 달성 |
@@ -52,7 +53,7 @@ npm run dev
 NEXT_PUBLIC_USE_MOCK=false
 NEXT_PUBLIC_API_BASE_URL=http://localhost:8080/api/v1
 ```
-*(현재 백엔드 `main` 기준 S01~S08 비-AI 전체 API — 인증·대시보드·요청 CRUD·파일 업로드·진행·검수/자막·배포·관리자 설정 — 가 실서버 연동되며, 외부 AI 호출 3개 엔드포인트 `clarify`·`proposals`·`regenerate` 및 Kling 워커만 연결하면 전체 완료됩니다.)*
+*(현재 백엔드 `main` 기준 S01~S08 **전체 REST API 100% + `pipeline_jobs` 비동기 워커 + D-n/예약배포 스케줄러**가 실서버 연동됩니다. 외부 AI 키가 없는 상태에서는 기본 `app.ai.mode=stub`으로 전 구간 E2E 동작하며, 추후 `ai/adapter/` 3개 인터페이스에 실 API 키 기반 구현체만 추가하면 즉시 실AI 모드로 전환됩니다.)*
 
 ### 2) 로컬 단독 미리보기 모드 (백엔드 없이 UI 확인)
 `.env.local`에 `NEXT_PUBLIC_USE_MOCK=true`를 명시적으로 설정한 경우에만 로컬 목업 스토어로 동작합니다.
@@ -73,7 +74,7 @@ npm run build
 ## 문서 목록
 
 ### 문서 변경 이력 (패치노트)
-- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.6`)](./docs/00_문서_변경이력_패치노트.md)
+- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.7`)](./docs/00_문서_변경이력_패치노트.md)
 
 ### 공식 프로젝트 산출물 (원본 6종 최신화 · 2026-12-05)
 - [3주 개발계획서 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_시스템_3주_개발계획서.docx) · [3주 개발계획서 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템__3주_개발계획서.pdf)
@@ -87,4 +88,5 @@ npm run build
 - [02. PostgreSQL Flyway DDL 및 Spring Boot DTO 가이드](./docs/02_PostgreSQL_Flyway_DDL_및_SpringBoot_DTO_가이드.md)
 - [03. AI 영상생성 모델 비교 및 파이프라인 가이드](./docs/03_AI_영상생성_모델비교_및_파이프라인_가이드.md)
 - [04. 프롬프트 · 영상 변화 이력 로그 및 12/9 미팅 리뷰 자료](./docs/04_프롬프트_및_영상_변화이력_로그.md)
+- [05. 학교 상시 가동 서버 PC 배포 및 운영 가이드](./docs/05_학교서버_배포_및_운영_가이드.md)
 - [PostgreSQL Flyway 초기 DDL (`V1__init.sql`, 17개 테이블)](./docs/sql/V1__init.sql)
