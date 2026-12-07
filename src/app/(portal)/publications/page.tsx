@@ -55,10 +55,12 @@ function PublicationsPageInner() {
     showToast,
   } = useAppStore();
 
+  const currentUserId = currentUser?.id;
+  const currentUserRole = currentUser?.role;
   useEffect(() => {
-    if (isMockMode || currentUser?.role !== "ADMIN") return;
+    if (isMockMode || currentUserRole !== "ADMIN" || !currentUserId) return;
     void refreshServerData();
-  }, [isMockMode, currentUser, refreshServerData]);
+  }, [isMockMode, currentUserId, currentUserRole, refreshServerData]);
 
   const pendingList = useMemo(
     () => requests.filter((r) => r.status === "PUBLISH_PENDING"),

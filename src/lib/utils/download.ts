@@ -25,7 +25,7 @@ function triggerDirectUrlDownload(url: string, filename: string) {
 
 function isSameApiOrigin(targetUrl: string): boolean {
   try {
-    const apiOrigin = new URL(API_BASE_URL).origin;
+    const apiOrigin = new URL(API_BASE_URL, window.location.origin).origin;
     const targetOrigin = new URL(targetUrl, window.location.origin).origin;
     return targetOrigin === apiOrigin;
   } catch {
@@ -57,9 +57,9 @@ export async function downloadVideoAsset(opts: {
   );
   const allowFallback = opts.allowClientFallback ?? true;
 
-  // 1) 실제 서버 영상 URL이 있는 경우
+  // 1) 실제 서버 영상 URL이 있는 경우 (절대 http/https 및 동일 오리진 리버스프록시 상대경로 `/api/...` 허용)
   const resolvedUrl = resolveMediaUrl(opts.videoUrl);
-  if (resolvedUrl && /^https?:\/\//.test(resolvedUrl)) {
+  if (resolvedUrl && (/^https?:\/\//.test(resolvedUrl) || resolvedUrl.startsWith("/"))) {
     const filename = `${baseName}.mp4`;
     try {
       const sameApi = typeof window !== "undefined" && isSameApiOrigin(resolvedUrl);

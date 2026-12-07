@@ -147,9 +147,15 @@ export function PortalShell({ children }: { children: ReactNode }) {
     }
   }, [hydrated, currentUser, pathname, router]);
 
+  const blockingModalOpenRef = useRef(false);
+  useEffect(() => {
+    blockingModalOpenRef.current = Boolean(currentUser?.mustChangePassword) || sessionExpired;
+  }, [currentUser?.mustChangePassword, sessionExpired]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        if (blockingModalOpenRef.current) return;
         e.preventDefault();
         setCmdOpen((v) => !v);
       }
@@ -300,7 +306,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     setJobsOpen(false);
     resetPasswordForm();
     await logout();
-    router.push("/login");
+    router.replace("/login");
   };
 
   return (
@@ -317,14 +323,14 @@ export function PortalShell({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
           <div className="portal-container flex h-14 items-center justify-between gap-2">
             {/* Brand + Single-Row Responsive Nav */}
-            <div className="flex min-w-0 items-center gap-3 lg:gap-6">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3 lg:gap-6">
               <Link
                 href="/"
-                className="flex shrink-0 items-center gap-2 whitespace-nowrap sm:gap-2.5"
+                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2.5"
               >
-                <CnsuLogo className="h-8 w-8" />
+                <CnsuLogo className="h-7 w-7 sm:h-8 sm:w-8" />
                 <div className="leading-tight">
-                  <div className="whitespace-nowrap text-sm font-bold tracking-tight text-[#0F172A] xl:text-[0.9375rem]">
+                  <div className="whitespace-nowrap text-[13px] font-bold tracking-tight text-[#0F172A] sm:text-sm xl:text-[0.9375rem]">
                     <span className="xl:hidden">충남도립대</span>
                     <span className="hidden xl:inline">{PORTAL_META.universityName}</span>
                   </div>
@@ -371,7 +377,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => setCmdOpen(true)}
                 aria-label="통합 검색 열기 (Ctrl+K)"
-                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8FAFC] text-[0.8125rem] text-[#475569] transition hover:bg-[#EEF2F6] md:h-9 md:w-9 lg:w-auto lg:px-2.5 xl:px-3"
+                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8FAFC] text-[0.8125rem] text-[#475569] transition hover:bg-[#EEF2F6] md:h-9 md:w-9 lg:w-auto lg:px-2.5 xl:px-3"
               >
                 <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="hidden lg:inline">검색</span>
@@ -491,7 +497,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     type="button"
                     aria-label={unreadCount > 0 ? `읽지 않은 알림 ${unreadCount}건` : "알림"}
                     aria-haspopup="dialog"
-                    className="relative flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] md:h-9 md:w-9"
+                    className="relative flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] md:h-9 md:w-9"
                   >
                     <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
                     {unreadCount > 0 && (
@@ -588,7 +594,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     id="user-menu-trigger"
                     type="button"
                     aria-label={`${currentUser.name} (${ROLE_LABEL[currentUser.role]}) 계정 메뉴`}
-                    className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[0.8125rem] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] md:h-9 md:gap-1.5"
+                    className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-lg px-1.5 text-[0.8125rem] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] sm:gap-1 sm:px-2 md:h-9 md:gap-1.5"
                   >
                     <span className="font-semibold text-[#0F172A] lg:hidden">
                       {ROLE_LABEL[currentUser.role]}
@@ -702,7 +708,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               {currentUser.role !== "REVIEWER" && (
                 <Link
                   href="/requests/new"
-                  className="inline-flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] md:h-9 md:gap-1.5 md:px-3.5 md:text-[0.8125rem]"
+                  className="inline-flex h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] sm:px-3 md:h-9 md:gap-1.5 md:px-3.5 md:text-[0.8125rem]"
                 >
                   <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>새 영상</span>
@@ -715,7 +721,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
           <div className="relative border-t hairline md:hidden">
             <nav
               aria-label="모바일 주 메뉴"
-              className="flex gap-1.5 overflow-x-auto px-4 py-1.5 pr-8"
+              className="flex gap-1.5 overflow-x-auto px-4 py-1.5 pr-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {navItems.map((item) => {
                 const active = item.match(pathname);
@@ -785,7 +791,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
       {/* 비밀번호 변경 모달 (자가 변경 + 임시 비밀번호 최초 로그인 강제 변경 겸용) */}
       <Modal
-        open={pwModalOpen || mustForceChangePw}
+        open={(pwModalOpen || mustForceChangePw) && !sessionExpired}
         onClose={() => {
           if (!mustForceChangePw) {
             resetPasswordForm();
@@ -936,7 +942,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
       {/* 401 세션 만료 재로그인 모달 */}
       <Modal
-        open={sessionExpired && !mustForceChangePw}
+        open={sessionExpired}
         onClose={clearSessionExpired}
         preventClose
         title="로그인 세션이 만료되었습니다"
@@ -998,7 +1004,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
         </form>
       </Modal>
 
-      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
+      <CommandPalette
+        open={cmdOpen && !mustForceChangePw && !sessionExpired}
+        onClose={() => setCmdOpen(false)}
+      />
       {!isFocusStudio && <ScrollToTopButton offsetBottomClass="bottom-6" />}
       <ToastViewport />
     </div>

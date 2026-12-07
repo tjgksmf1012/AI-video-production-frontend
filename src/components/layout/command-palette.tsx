@@ -134,8 +134,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
   const navigate = useCallback(
     (href: string) => {
-      if (!canNavigateTo(href)) return;
       handleClose();
+      if (!canNavigateTo(href)) return;
       router.push(href);
     },
     [handleClose, router],

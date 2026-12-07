@@ -30,6 +30,7 @@ import {
   extractErrorMessage,
   generateClarifyQuestionsApi,
   generateProposalsApi,
+  getDashboardSummaryApi,
   getMeApi,
   getPolicyApi,
   getRequestApi,
@@ -68,6 +69,7 @@ import {
   uploadRequestDocumentApi,
   type ClarifyRequestPayload,
   type ClarifyResponse,
+  type DashboardSummaryResponse,
   type GenerateProposalsPayload,
 } from "@/lib/api";
 import { buildPublicShareUrl, getNextPublicationId, sanitizeFileName, USE_MOCK_API } from "@/lib/config";
@@ -1500,6 +1502,7 @@ interface AppStoreValue {
   notifications: NotificationItem[];
   policy: SystemPolicy;
   audits: AuditLogItem[];
+  dashboardSummary: DashboardSummaryResponse | null;
   dismissToast: () => void;
   showToast: (
     message: string,
@@ -1521,11 +1524,14 @@ interface AppStoreValue {
   logout: () => Promise<void>;
 
   // Requests & 3-Step Smart Studio
-  refreshServerData: () => Promise<void>;
+  refreshServerData: (force?: boolean) => Promise<void>;
   refreshRequest: (id: number, signal?: AbortSignal) => Promise<ContentRequestItem | null>;
   createOrUpdateRequest: (
     input: RequestUpsertInput,
-  ) => Promise<{ ok: true; item: ContentRequestItem } | { ok: false; error: string }>;
+  ) => Promise<
+    | { ok: true; item: ContentRequestItem }
+    | { ok: false; error: string; item?: ContentRequestItem }
+  >;
   uploadDocument: (
     requestId: number,
     file: File,
@@ -1651,13 +1657,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
   const [policy, setPolicy] = useState<SystemPolicy>(INITIAL_POLICY);
   const [audits, setAudits] = useState<AuditLogItem[]>(USE_MOCK_API ? INITIAL_AUDITS : []);
+  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummaryResponse | null>(null);
   const requestsRef = useRef<ContentRequestItem[]>(requests);
+  const currentUserRef = useRef<UserSummary | null>(currentUser);
+  const lastHydratedRef = useRef<{ userId: number; at: number } | null>(null);
   const hydrationGenRef = useRef(0);
   const quotaWarnedRef = useRef(false);
 
   useEffect(() => {
     requestsRef.current = requests;
   }, [requests]);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
 
   const showToast: AppStoreValue["showToast"] = useCallback((message, opts) => {
     const undoAction =
@@ -1677,20 +1690,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const hydrateFromServer = useCallback(async (user: UserSummary) => {
     if (user.mustChangePassword) return;
     const gen = ++hydrationGenRef.current;
+    lastHydratedRef.current = { userId: user.id, at: Date.now() };
 
     const baseTasks = [
       listRequestsApi(),
       listNotificationsApi(),
       listSchedulesApi(),
       getPolicyApi(),
+      getDashboardSummaryApi(),
     ] as const;
 
-    const [reqRes, notifRes, schedRes, policyRes] = await Promise.allSettled(baseTasks);
+    const [reqRes, notifRes, schedRes, policyRes, dashRes] = await Promise.allSettled(baseTasks);
     if (gen !== hydrationGenRef.current) return;
     if (reqRes.status === "fulfilled") setRequests(reqRes.value);
     if (notifRes.status === "fulfilled") setNotifications(notifRes.value);
     if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
     if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
+    if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
 
     if (user.role === "ADMIN") {
       const [trigRes, pubRes, usersRes, auditRes] = await Promise.allSettled([
@@ -1727,10 +1743,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const refreshServerData = useCallback(async () => {
-    if (USE_MOCK_API || !currentUser || currentUser.mustChangePassword) return;
-    await hydrateFromServer(currentUser);
-  }, [currentUser, hydrateFromServer]);
+  const refreshServerData = useCallback(
+    async (force = false) => {
+      const user = currentUserRef.current;
+      if (USE_MOCK_API || !user || user.mustChangePassword) return;
+      const last = lastHydratedRef.current;
+      if (!force && last && last.userId === user.id && Date.now() - last.at < 2500) {
+        return;
+      }
+      await hydrateFromServer(user);
+    },
+    [hydrateFromServer],
+  );
 
   // 클라이언트 마운트 시 세션 및 데이터 복원 (모드 자동 분기)
   useEffect(() => {
@@ -2128,6 +2152,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     hydrationGenRef.current += 1;
+    lastHydratedRef.current = null;
+    setDashboardSummary(null);
     // 공용 PC 개인정보 보호: 로그아웃 시 스튜디오 자동 임시저장 키 일괄 정리
     try {
       const draftKeys: string[] = [];
@@ -2200,6 +2226,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }));
 
       if (!USE_MOCK_API) {
+        let saved: ContentRequestItem | undefined;
         try {
           const isFinalSelect = input.status === "GENERATING" && Boolean(input.selectedProposalId);
           // PUT/POST에서는 PROPOSAL_READY까지만 저장하고, 오직 /proposals/{id}/select 호출에서만 QUEUED 전이 (이중 잡 생성 방지)
@@ -2232,7 +2259,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             status: upsertStatus,
           };
 
-          let saved = input.id
+          saved = input.id
             ? await updateRequestApi(input.id, payload)
             : await createRequestApi(payload);
 
@@ -2258,6 +2285,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           return {
             ok: false,
             error: extractErrorMessage(err, "영상 요청 저장에 실패했습니다."),
+            item: saved,
           };
         }
       }
@@ -2274,7 +2302,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const thisMonthPrefix = getCurrentKstMonthStr();
       const currentMonthSpent = requests
-        .filter((r) => r.status !== "CANCELED" && (r.updatedAt || r.createdAt).startsWith(thisMonthPrefix))
+        .filter((r) => (r.createdAt || r.updatedAt || "").startsWith(thisMonthPrefix))
         .reduce((acc, r) => acc + r.totalCostUsd, 0);
 
       const selectedProp = safeProposals.find((p) => p.id === input.selectedProposalId);
@@ -2796,7 +2824,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           return { stopPolling: false };
         } catch (err) {
           if (err instanceof ApiError) {
-            if (err.code === "ABORTED") return { stopPolling: true, status: 499 };
+            if (err.code === "ABORTED") return { stopPolling: false, status: 499 };
             if (err.status === 401 || err.status === 403 || err.status === 404) {
               return { stopPolling: true, status: err.status };
             }
@@ -3136,7 +3164,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const thisMonthPrefix = getCurrentKstMonthStr();
       const currentMonthSpent = requests
-        .filter((r) => r.status !== "CANCELED" && (r.updatedAt || r.createdAt).startsWith(thisMonthPrefix))
+        .filter((r) => (r.createdAt || r.updatedAt || "").startsWith(thisMonthPrefix))
         .reduce((acc, r) => acc + r.totalCostUsd, 0);
       if (addCost > 0 && currentMonthSpent + addCost > policy.monthlyBudgetUsd) {
         const msg = `월 전체 AI 예산($${policy.monthlyBudgetUsd.toFixed(2)})을 초과해 실행할 수 없습니다.`;
@@ -3938,6 +3966,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       notifications: scopedNotifications,
       policy,
       audits,
+      dashboardSummary,
       dismissToast,
       showToast,
       login,
@@ -3995,6 +4024,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       scopedNotifications,
       policy,
       audits,
+      dashboardSummary,
       dismissToast,
       showToast,
       login,

@@ -8,8 +8,6 @@ import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import { getDashboardSummaryApi } from "@/lib/api/requests";
-import type { DashboardSummaryResponse } from "@/lib/api/types";
 import { useAppStore } from "@/lib/mock-store";
 import {
   EXCHANGE_RATE_LABEL,
@@ -24,26 +22,24 @@ import {
 } from "@/lib/utils/date";
 
 export default function DashboardPage() {
-  const { currentUser, isMockMode, requests, schedules, triggers, policy, refreshServerData } =
-    useAppStore();
+  const {
+    currentUser,
+    isMockMode,
+    requests,
+    schedules,
+    triggers,
+    policy,
+    dashboardSummary,
+    refreshServerData,
+  } = useAppStore();
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-  const [serverSummary, setServerSummary] = useState<DashboardSummaryResponse | null>(null);
 
+  const currentUserId = currentUser?.id;
+  const mustChangePw = currentUser?.mustChangePassword;
   useEffect(() => {
-    if (isMockMode || !currentUser || currentUser.mustChangePassword) return;
-    let cancelled = false;
+    if (isMockMode || !currentUserId || mustChangePw) return;
     void refreshServerData();
-    void getDashboardSummaryApi()
-      .then((res) => {
-        if (!cancelled) setServerSummary(res);
-      })
-      .catch(() => {
-        // fallback to hydrated store counts
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isMockMode, currentUser, refreshServerData]);
+  }, [isMockMode, currentUserId, mustChangePw, refreshServerData]);
 
   const visibleRequests = useMemo(() => {
     const base =
@@ -69,25 +65,31 @@ export default function DashboardPage() {
       .filter((r) => (r.updatedAt || r.createdAt || "").startsWith(thisMonth))
       .reduce((sum, r) => sum + (Number(r.totalCostUsd) || 0), 0);
 
-    const generating = serverSummary ? serverSummary.generating : localGenerating + queued;
-    const review = serverSummary ? serverSummary.reviewPending : localReview;
-    const failed = serverSummary ? serverSummary.failed : localFailed;
-    const publishPending = serverSummary ? serverSummary.publishPending : localPublishPending + publishScheduled;
-    const published = serverSummary ? serverSummary.published : localPublished;
-    const monthlyCost = serverSummary ? Number(serverSummary.monthlySpentUsd) || 0 : localMonthlyCost;
+    const generating = dashboardSummary ? dashboardSummary.generating : localGenerating + queued;
+    const review = dashboardSummary ? dashboardSummary.reviewPending : localReview;
+    const failed = dashboardSummary ? dashboardSummary.failed : localFailed;
+    const publishPending = dashboardSummary
+      ? dashboardSummary.publishPending
+      : localPublishPending + publishScheduled;
+    const published = dashboardSummary ? dashboardSummary.published : localPublished;
+    const monthlyCost = dashboardSummary
+      ? Number(dashboardSummary.monthlySpentUsd) || 0
+      : localMonthlyCost;
 
     return {
       generating,
+      localGenerating,
       queued,
       review,
       rejected,
       failed,
       publishPending,
+      localPublishPending,
       publishScheduled,
       published,
       monthlyCost,
     };
-  }, [visibleRequests, requests, serverSummary]);
+  }, [visibleRequests, requests, dashboardSummary]);
 
   const sortedSchedules = useMemo(() => {
     return [...schedules].sort((a, b) => a.baseDate.localeCompare(b.baseDate));
@@ -198,7 +200,10 @@ export default function DashboardPage() {
                   sublabel: counts.queued > 0 ? `대기열 ${counts.queued}건` : null,
                   dot: "#0F3D75",
                   count: counts.generating,
-                  href: "/requests?status=GENERATING",
+                  href:
+                    counts.localGenerating === 0 && counts.queued > 0
+                      ? "/requests?status=QUEUED"
+                      : "/requests?status=GENERATING",
                 },
                 {
                   status: "REVIEW_PENDING" as const,
@@ -214,7 +219,10 @@ export default function DashboardPage() {
                   sublabel: counts.publishScheduled > 0 ? `예약 ${counts.publishScheduled}건` : null,
                   dot: "#0D9488",
                   count: counts.publishPending,
-                  href: "/requests?status=PUBLISH_PENDING",
+                  href:
+                    counts.localPublishPending === 0 && counts.publishScheduled > 0
+                      ? "/requests?status=PUBLISH_SCHEDULED"
+                      : "/requests?status=PUBLISH_PENDING",
                 },
                 {
                   status: "PUBLISHED" as const,

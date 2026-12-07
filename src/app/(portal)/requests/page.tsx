@@ -52,10 +52,12 @@ function RequestsPageInner() {
     showToast,
   } = useAppStore();
 
+  const currentUserId = currentUser?.id;
+  const mustChangePw = currentUser?.mustChangePassword;
   useEffect(() => {
-    if (isMockMode || !currentUser || currentUser.mustChangePassword) return;
+    if (isMockMode || !currentUserId || mustChangePw) return;
     void refreshServerData();
-  }, [isMockMode, currentUser, refreshServerData]);
+  }, [isMockMode, currentUserId, mustChangePw, refreshServerData]);
 
   const activeTab =
     searchParams.get("tab") === "triggers" && currentUser?.role === "ADMIN" ? "triggers" : "list";

@@ -137,7 +137,7 @@ export default function LoginPage() {
         setError(res.error ?? "교내 이메일 또는 비밀번호를 다시 확인해 주세요.");
         return;
       }
-      router.push(getSafeNextPath());
+      router.replace(getSafeNextPath());
     } finally {
       setSubmitting(false);
     }
@@ -145,7 +145,7 @@ export default function LoginPage() {
 
   const handleQuick = (role: UserRole) => {
     quickLoginAsRole(role);
-    router.push(getSafeNextPath());
+    router.replace(getSafeNextPath());
   };
 
   const handleReset = async (e: FormEvent) => {

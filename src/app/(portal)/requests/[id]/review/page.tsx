@@ -79,22 +79,24 @@ export default function RequestReviewPage() {
   const params = useParams<{ id: string }>();
   const { currentUser, isMockMode, requests, refreshRequest } = useAppStore();
   const numericId = Number(params.id);
+  const isValidId = Number.isInteger(numericId) && numericId > 0;
   const req = requests.find((r) => String(r.id) === params.id);
-  const [fetching, setFetching] = useState(!isMockMode && !req && Number.isFinite(numericId));
+  const [fetchedId, setFetchedId] = useState<number | null>(null);
+  const fetching = !isMockMode && !req && isValidId && fetchedId !== numericId;
 
   useEffect(() => {
-    if (isMockMode || !Number.isFinite(numericId)) return;
+    if (isMockMode || !isValidId) return;
     const controller = new AbortController();
     let active = true;
     (async () => {
       await refreshRequest(numericId, controller.signal);
-      if (active) setFetching(false);
+      if (active) setFetchedId(numericId);
     })();
     return () => {
       active = false;
       controller.abort();
     };
-  }, [isMockMode, numericId, refreshRequest]);
+  }, [isMockMode, isValidId, numericId, refreshRequest]);
 
   if (fetching) {
     return (
@@ -161,7 +163,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     updateSubtitlesLightweight,
     submitReview,
     requestPartialRegen,
-    duplicateRequest,
     resolveVideoDownloadUrl,
     showToast,
   } = useAppStore();
@@ -242,6 +243,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
   const currentSecRef = useRef(0);
   const bypassPopstateRef = useRef(false);
+  const guardPushedRef = useRef(false);
   const [mediaDurationSec, setMediaDurationSec] = useState<number | null>(null);
 
   // 검수 대기열 (연속 처리를 위한 큐)
@@ -412,8 +414,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       e.preventDefault();
       setPendingAction({ type: "navigate", href: targetHref });
     };
-    // popstate 가드용 센티넬 엔트리 1회 등록
-    window.history.pushState({ cnsuReviewGuard: true }, "", window.location.href);
+    // popstate 가드용 센티넬 엔트리 1회 등록 (중복 누적 방지)
+    if (!guardPushedRef.current) {
+      window.history.pushState({ cnsuReviewGuard: true }, "", window.location.href);
+      guardPushedRef.current = true;
+    }
     const onPopState = () => {
       if (bypassPopstateRef.current) return;
       window.history.pushState({ cnsuReviewGuard: true }, "", window.location.href);
@@ -462,13 +467,16 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const remainingBudget = Math.max(0, +(policy.costLimitUsd - req.totalCostUsd).toFixed(2));
   const currentTimecode = formatDurationTimecode(currentSec);
 
-  // CSP media-src 호환 WebVTT Blob URL 연결 (data: URI 차단 및 메모리 누수 방지)
+  // CSP media-src 호환 WebVTT Blob URL 연결 (data: URI 차단, 이중 자막 방지를 위해 기본 트랙은 hidden 유지)
   useEffect(() => {
     const trackEl = trackRef.current;
     if (!trackEl || !useNativeVideo) return;
     const blob = new Blob([buildWebVttText(activeCues)], { type: "text/vtt;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     trackEl.src = url;
+    if (trackEl.track) {
+      trackEl.track.mode = "hidden";
+    }
     return () => {
       trackEl.removeAttribute("src");
       URL.revokeObjectURL(url);
@@ -670,13 +678,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setDownloading(true);
     try {
       let resolvedUrl = resolveMediaUrl(activeVersionObj?.videoUrl);
-      if (!isMockMode && !resolvedUrl) {
+      if (!isMockMode) {
         const linkRes = await resolveVideoDownloadUrl(req.id, selectedVersion);
         if (!linkRes.ok) {
           showToast(linkRes.error, { type: "error" });
           return;
         }
-        resolvedUrl = resolveMediaUrl(linkRes.downloadUrl);
+        resolvedUrl = resolveMediaUrl(linkRes.downloadUrl) ?? resolvedUrl;
       }
       const res = await downloadVideoAsset({
         title: req.title,
@@ -916,7 +924,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       kind="captions"
                       srcLang="ko"
                       label="한국어 자막"
-                      default
                     />
                   </video>
                 ) : (
@@ -1434,11 +1441,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   aria-expanded={activePanel === "regen"}
                   onClick={() => {
                     setRejectError(null);
-                    setActivePanel((p) => {
-                      if (p === "regen") return "none";
+                    if (activePanel === "regen") {
+                      setActivePanel("none");
+                    } else {
                       setSelectedCutNos([]);
-                      return "regen";
-                    });
+                      setActivePanel("regen");
+                    }
                   }}
                   className={`h-10 cursor-pointer rounded-lg border transition disabled:cursor-not-allowed disabled:opacity-45 ${
                     activePanel === "regen"
@@ -1669,25 +1677,22 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      disabled={downloading}
-                      onClick={handleDownload}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:opacity-50"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      {downloading ? "준비 중…" : "MP4 저장"}
-                    </button>
+                    {canDownloadMp4 && (
+                      <button
+                        type="button"
+                        disabled={downloading}
+                        onClick={handleDownload}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:opacity-50"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        {downloading ? "준비 중…" : "MP4 저장"}
+                      </button>
+                    )}
 
                     {currentUser?.role !== "REVIEWER" && (
                       <button
                         type="button"
-                        onClick={async () => {
-                          const dup = await duplicateRequest(req.id);
-                          if (dup) {
-                            router.push(`/requests/${dup.id}/edit`);
-                          }
-                        }}
+                        onClick={() => router.push(`/requests/new?duplicate=${req.id}`)}
                         className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6]"
                       >
                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />

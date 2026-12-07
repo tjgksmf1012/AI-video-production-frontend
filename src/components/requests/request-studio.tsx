@@ -192,6 +192,13 @@ function sanitizeProposalsPhotoRefs(
   }));
 }
 
+type EnsuredDraft = {
+  id: number;
+  documents: RequestDocument[];
+  photos: RequestPhoto[];
+  proposals: ProposalVariant[];
+};
+
 export function RequestStudio({
   existing,
   initialStep = 1,
@@ -218,7 +225,7 @@ export function RequestStudio({
 
   const [draftRequestId, setDraftRequestId] = useState<number | undefined>(existing?.id);
   const draftRequestIdRef = useRef<number | undefined>(existing?.id);
-  const draftPromiseRef = useRef<Promise<number | null> | null>(null);
+  const draftPromiseRef = useRef<Promise<EnsuredDraft | null> | null>(null);
 
   // 공용 PC 계정 간 초안 분리 키
   const autoDraftKey = `cnsu_studio_autodraft_u${currentUser?.id ?? 0}_${existing?.id ?? "new"}`;
@@ -228,11 +235,13 @@ export function RequestStudio({
   const [submitting, setSubmitting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [loadingClarify, setLoadingClarify] = useState(false);
   const [generatingProposals, setGeneratingProposals] = useState(false);
   const [autoSavedAt, setAutoSavedAt] = useState<string | null>(null);
   const [restorableDraft, setRestorableDraft] = useState<{
+    draftRequestId?: number;
     title: string;
     dept: string;
     purpose: string;
@@ -347,7 +356,9 @@ export function RequestStudio({
   const submittingRef = useRef(false);
   const generatingProposalsRef = useRef(false);
   const bypassPopstateRef = useRef(false);
+  const guardPushedRef = useRef(false);
   const step2AutoFetchedRef = useRef(false);
+  const clarifyAutoFetchSeqRef = useRef(0);
   const seenServerFactsRef = useRef<Set<string>>(
     new Set([
       ...(existing?.documents?.flatMap((d) => d.facts) ?? []),
@@ -407,13 +418,16 @@ export function RequestStudio({
       setSubtitleStyle(src.subtitleStyle);
       setShowAiWatermark(policy.enforceAiWatermark ? true : src.showAiWatermark);
       setDesiredPublishDate(safeDate);
+      const dupSelectedFacts = src.selectedFacts?.length
+        ? [...src.selectedFacts]
+        : Array.from(new Set(src.documents.flatMap((d) => d.facts.slice(0, 2))));
+      seenServerFactsRef.current = new Set([
+        ...src.documents.flatMap((d) => d.facts),
+        ...dupSelectedFacts,
+      ]);
       setDocuments(src.documents.map((d) => ({ ...d, facts: [...d.facts] })));
       setPhotos(src.photos.map((p) => ({ ...p })));
-      setSelectedFacts(
-        src.selectedFacts?.length
-          ? [...src.selectedFacts]
-          : Array.from(new Set(src.documents.flatMap((d) => d.facts.slice(0, 2)))),
-      );
+      setSelectedFacts(dupSelectedFacts);
       if (src.clarifyAnswers && Object.keys(src.clarifyAnswers).length > 0) {
         setQaSelected(src.clarifyAnswers);
       }
@@ -577,6 +591,7 @@ export function RequestStudio({
         window.localStorage.setItem(
           autoDraftKey,
           JSON.stringify({
+            draftRequestId: draftRequestIdRef.current ?? draftRequestId,
             title,
             dept,
             purpose,
@@ -613,6 +628,7 @@ export function RequestStudio({
     dirty,
     submitting,
     autoDraftKey,
+    draftRequestId,
     title,
     dept,
     purpose,
@@ -648,8 +664,9 @@ export function RequestStudio({
   }, []);
 
   // 작성 중 이탈 보호: 탭 닫기 + <Link> 클릭 + Ctrl+K 프로그래밍 이동 + 브라우저 뒤로가기(popstate)
+  const guardActive = dirty && !submitting && !savingDraft;
   useEffect(() => {
-    if (!dirty || submitting || savingDraft) return;
+    if (!guardActive) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
@@ -684,7 +701,10 @@ export function RequestStudio({
       setPendingLeaveHref(targetHref);
       setLeaveConfirmOpen(true);
     };
-    window.history.pushState({ cnsuStudioGuard: true }, "", window.location.href);
+    if (!guardPushedRef.current) {
+      window.history.pushState({ cnsuStudioGuard: true }, "", window.location.href);
+      guardPushedRef.current = true;
+    }
     const onPopState = () => {
       if (bypassPopstateRef.current) return;
       window.history.pushState({ cnsuStudioGuard: true }, "", window.location.href);
@@ -702,7 +722,7 @@ export function RequestStudio({
       window.removeEventListener(BEFORE_NAVIGATE_EVENT, onBeforeNavigate);
       window.removeEventListener("popstate", onPopState);
     };
-  }, [dirty, submitting, savingDraft, pathname]);
+  }, [guardActive, pathname]);
 
   const hasAccess =
     currentUser &&
@@ -710,32 +730,40 @@ export function RequestStudio({
     (!existing || canEditRequest(existing, currentUser));
 
   // 실서버 모드에서 /edit?step=2 직접 진입 또는 임시저장 복원으로 Step 2에 도달했을 때 보충 질문 자동 로드
+  // (React 19 StrictMode 이중 마운트 및 응답 전 단계 이동에서도 loadingClarify 고착 방지)
   useEffect(() => {
     if (
       !hasAccess ||
       isMockMode ||
       step !== 2 ||
       clarifyQuestions.length > 0 ||
-      loadingClarify ||
       step2AutoFetchedRef.current
     ) {
       return;
     }
-    const existingId = draftRequestIdRef.current ?? existing?.id;
-    if (!existingId) return;
-    step2AutoFetchedRef.current = true;
     let cancelled = false;
+    const seqRef = clarifyAutoFetchSeqRef;
+    const seq = ++seqRef.current;
     (async () => {
       setLoadingClarify(true);
       try {
-        const res = await fetchClarifyQuestions(existingId, {
+        let targetId = draftRequestIdRef.current ?? existing?.id;
+        let targetDocIds = documents.map((d) => d.id);
+        if (!targetId) {
+          const ensured = await ensureServerDraftId();
+          if (cancelled || seqRef.current !== seq || !ensured) return;
+          targetId = ensured.id;
+          targetDocIds = ensured.documents.map((d) => d.id);
+        }
+        const res = await fetchClarifyQuestions(targetId, {
           title: title.trim() || "작성 중인 입시 홍보영상",
           dept,
           purpose: purpose.trim(),
           durationSec,
-          documentIds: documents.map((d) => d.id),
+          documentIds: targetDocIds,
         });
-        if (cancelled) return;
+        if (cancelled || seqRef.current !== seq) return;
+        step2AutoFetchedRef.current = true;
         if (!res.ok) {
           showToast(res.error, { type: "error" });
           return;
@@ -752,11 +780,16 @@ export function RequestStudio({
           }
         }
       } finally {
-        if (!cancelled) setLoadingClarify(false);
+        if (seqRef.current === seq) {
+          setLoadingClarify(false);
+        }
       }
     })();
     return () => {
       cancelled = true;
+      if (seqRef.current === seq) {
+        setLoadingClarify(false);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasAccess, isMockMode, step, clarifyQuestions.length]);
@@ -865,13 +898,32 @@ export function RequestStudio({
     applyPresetImmediately(idx);
   };
 
-  /** 실서버 모드에서 문서/질문/시안 API 호출 전에 서버 DRAFT ID를 단일 직렬 Promise로 1회 확보 */
-  const ensureServerDraftId = async (): Promise<number | null> => {
-    if (isMockMode) return draftRequestIdRef.current ?? 0;
-    if (draftRequestIdRef.current) return draftRequestIdRef.current;
+  /** 실서버 모드에서 문서/질문/시안 API 호출 전에 서버 DRAFT ID 및 동기화된 첨부·시안 ID를 단일 직렬 Promise로 1회 확보 */
+  const ensureServerDraftId = async (): Promise<EnsuredDraft | null> => {
+    if (isMockMode) {
+      return {
+        id: draftRequestIdRef.current ?? 0,
+        documents,
+        photos,
+        proposals,
+      };
+    }
+    if (draftRequestIdRef.current) {
+      return {
+        id: draftRequestIdRef.current,
+        documents,
+        photos,
+        proposals,
+      };
+    }
     if (draftPromiseRef.current) return draftPromiseRef.current;
 
-    const promise = (async () => {
+    const maxCutsForDraft = getCutCountForDuration(durationSec);
+    const hasIncompatibleProposals = proposals.some((p) => p.scenes.length > maxCutsForDraft);
+    const safeDraftProposals = hasIncompatibleProposals ? [] : proposals;
+    const sentPhotosSnapshot = photos;
+
+    const promise: Promise<EnsuredDraft | null> = (async () => {
       try {
         const res = await createOrUpdateRequest({
           title: title.trim() || "작성 중인 입시 홍보영상",
@@ -890,8 +942,8 @@ export function RequestStudio({
             ? desiredPublishDate
             : defaultPublishDate(),
           documents,
-          photos,
-          proposals,
+          photos: sentPhotosSnapshot,
+          proposals: safeDraftProposals,
           selectedProposalId: null,
           clarifyAnswers: qaSelected,
           selectedFacts,
@@ -903,13 +955,38 @@ export function RequestStudio({
         }
         draftRequestIdRef.current = res.item.id;
         setDraftRequestId(res.item.id);
+        const syncedDocs = res.item.documents.length > 0 ? res.item.documents : documents;
         if (res.item.documents.length > 0) {
           setDocuments(res.item.documents);
         }
+        const syncedPhotos = res.item.photos.length > 0 ? res.item.photos : sentPhotosSnapshot;
         if (res.item.photos.length > 0) {
-          setPhotos(res.item.photos);
+          const sentKeys = new Set(
+            sentPhotosSnapshot.map((p) => p.imageUrl || p.dataUrl || p.name),
+          );
+          setPhotos((prev) => {
+            const addedDuringSave = prev.filter(
+              (p) => !sentKeys.has(p.imageUrl || p.dataUrl || p.name),
+            );
+            return [...res.item.photos, ...addedDuringSave].slice(0, 6);
+          });
         }
-        return res.item.id;
+        const syncedProposals =
+          !hasIncompatibleProposals && res.item.proposals.length > 0
+            ? res.item.proposals
+            : safeDraftProposals;
+        if (!hasIncompatibleProposals && res.item.proposals.length > 0) {
+          setProposals(res.item.proposals);
+          if (!res.item.proposals.some((p) => p.id === selectedPropId)) {
+            setSelectedPropId(res.item.proposals[0].id);
+          }
+        }
+        return {
+          id: res.item.id,
+          documents: syncedDocs,
+          photos: syncedPhotos,
+          proposals: syncedProposals,
+        };
       } finally {
         draftPromiseRef.current = null;
       }
@@ -956,8 +1033,9 @@ export function RequestStudio({
 
     setUploadingDoc(true);
     try {
-      const serverReqId = await ensureServerDraftId();
-      if (serverReqId === null) return;
+      const ensured = await ensureServerDraftId();
+      if (!ensured) return;
+      const serverReqId = ensured.id;
 
       const uploaded: RequestDocument[] = [];
       for (const f of validFiles) {
@@ -1130,7 +1208,9 @@ export function RequestStudio({
   const estSingleCutCost = calcVideoClipsCostUsd(VIDEO_CUT_SEC, resolution);
   const estVideoCost = calcVideoClipsCostUsd(durationSec, resolution);
   const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
-  const estOverCostLimit = estTotalCost > policy.costLimitUsd;
+  const existingAccumulatedCost = existing?.totalCostUsd ?? 0;
+  const estProjectedTotalCost = +(existingAccumulatedCost + estTotalCost).toFixed(2);
+  const estOverCostLimit = estProjectedTotalCost > policy.costLimitUsd;
   const activeProposal = proposals.find((p) => p.id === selectedPropId) ?? proposals[0];
   const allDocFacts = Array.from(
     new Set([...documents.flatMap((d) => d.facts), ...extraExtractedFacts]),
@@ -1146,6 +1226,9 @@ export function RequestStudio({
     : 0;
   const activeProposalEstSec = +(activeProposalTotalChars / SCRIPT_CHARS_PER_SEC).toFixed(1);
   const activeProposalOverLimit = activeProposalTotalChars > limits.hardMax;
+  const proposalSceneCountMismatch = Boolean(
+    activeProposal && activeProposal.scenes.length !== cutCount,
+  );
   const emptyCutIndex = activeProposal
     ? activeProposal.scenes.findIndex((sc) => countSpeechChars(sc.narrationKo) === 0)
     : -1;
@@ -1155,15 +1238,18 @@ export function RequestStudio({
     uploadingDoc ||
     uploadingPhoto ||
     activeProposalOverLimit ||
+    proposalSceneCountMismatch ||
     hasEmptyCut ||
     estOverCostLimit;
   const step3SubmitDisabledReason = estOverCostLimit
-    ? `예상 제작 비용(${formatUsd(estTotalCost)})이 요청당 상한(${formatUsd(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`
-    : hasEmptyCut
-      ? `컷 ${emptyCutIndex + 1}의 대본이 비어 있습니다. 모든 컷의 대본을 입력해 주세요.`
-      : activeProposalOverLimit
-        ? `대본 합계(${activeProposalTotalChars}자)를 ${limits.hardMax}자 이하로 줄여주세요.`
-        : undefined;
+    ? `${existingAccumulatedCost > 0 ? "누적 " : ""}예상 제작 비용(${formatUsd(estProjectedTotalCost)})이 요청당 상한(${formatUsd(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`
+    : proposalSceneCountMismatch
+      ? `영상 길이가 ${durationSec}초(${cutCount}컷)로 변경되어 시안(현재 ${activeProposal?.scenes.length ?? 0}컷)을 다시 생성해야 합니다.`
+      : hasEmptyCut
+        ? `컷 ${emptyCutIndex + 1}의 대본이 비어 있습니다. 모든 컷의 대본을 입력해 주세요.`
+        : activeProposalOverLimit
+          ? `대본 합계(${activeProposalTotalChars}자)를 ${limits.hardMax}자 이하로 줄여주세요.`
+          : undefined;
 
   // 1번 업로드/공용 사진 → 우측 실시간 프리뷰 배경 반영 (안전 스킴 정규화)
   const primaryPreviewPhoto = resolveMediaUrl(photos[0]?.dataUrl || photos[0]?.imageUrl);
@@ -1213,10 +1299,10 @@ export function RequestStudio({
     generatingProposalsRef.current = true;
     setGeneratingProposals(true);
     try {
-      const serverReqId = await ensureServerDraftId();
-      if (serverReqId === null) return;
+      const ensured = await ensureServerDraftId();
+      if (!ensured) return;
 
-      const res = await generateProposalsForRequest(serverReqId, {
+      const res = await generateProposalsForRequest(ensured.id, {
         title: title.trim(),
         dept,
         purpose: purpose.trim(),
@@ -1237,7 +1323,9 @@ export function RequestStudio({
         showToast("생성된 시안이 없습니다. 잠시 후 다시 시도해 주세요.", { type: "warning" });
         return;
       }
-      const validIds = new Set(photos.map((p) => p.id));
+      const validIds = new Set(
+        (ensured.photos.length > 0 ? ensured.photos : photos).map((p) => p.id),
+      );
       const cleanProposals = sanitizeProposalsPhotoRefs(res.proposals, validIds);
       setProposals(cleanProposals);
       setSelectedPropId(cleanProposals[0].id);
@@ -1272,19 +1360,20 @@ export function RequestStudio({
         if (loadingClarify) return;
         setLoadingClarify(true);
         try {
-          const serverReqId = await ensureServerDraftId();
-          if (serverReqId === null) return;
-          const res = await fetchClarifyQuestions(serverReqId, {
+          const ensured = await ensureServerDraftId();
+          if (!ensured) return;
+          const res = await fetchClarifyQuestions(ensured.id, {
             title: title.trim(),
             dept,
             purpose: purpose.trim(),
             durationSec,
-            documentIds: documents.map((d) => d.id),
+            documentIds: ensured.documents.map((d) => d.id),
           });
           if (!res.ok) {
             showToast(res.error, { type: "error" });
             return;
           }
+          step2AutoFetchedRef.current = true;
           setClarifyQuestions(res.data.questions);
           if (res.data.extractedFacts?.length) {
             setExtraExtractedFacts(res.data.extractedFacts);
@@ -1349,6 +1438,8 @@ export function RequestStudio({
     setSavingDraft(true);
     let navigatingAway = false;
     try {
+      const hasIncompatibleProposals = proposals.some((p) => p.scenes.length > cutCount);
+      const saveAsProposalReady = step === 3 && !hasIncompatibleProposals && proposals.length > 0;
       const res = await createOrUpdateRequest({
         id: draftRequestIdRef.current ?? draftRequestId,
         title: title.trim(),
@@ -1366,11 +1457,11 @@ export function RequestStudio({
         desiredPublishDate,
         documents,
         photos,
-        proposals,
-        selectedProposalId: step === 3 ? selectedPropId : null,
+        proposals: hasIncompatibleProposals ? [] : proposals,
+        selectedProposalId: saveAsProposalReady ? selectedPropId : null,
         clarifyAnswers: qaSelected,
         selectedFacts,
-        status: step === 3 ? "PROPOSAL_READY" : "DRAFT",
+        status: saveAsProposalReady ? "PROPOSAL_READY" : "DRAFT",
       });
       if (!res.ok) {
         showToast(res.error, { type: "error" });
@@ -1380,7 +1471,7 @@ export function RequestStudio({
       setDraftRequestId(res.item.id);
       clearAutoDraft();
       setDirty(false);
-      showToast(step === 3 ? "시안 선택 상태로 저장했습니다." : "임시저장했습니다.", {
+      showToast(saveAsProposalReady ? "시안 선택 상태로 저장했습니다." : "임시저장했습니다.", {
         type: "success",
       });
       navigatingAway = true;
@@ -1412,12 +1503,18 @@ export function RequestStudio({
     if (!validateStep1()) return;
     if (estOverCostLimit) {
       setValidationError(
-        `예상 제작 비용(${formatUsd(estTotalCost)})이 요청당 상한(${formatUsd(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`,
+        `${existingAccumulatedCost > 0 ? "누적 " : ""}예상 제작 비용(${formatUsd(estProjectedTotalCost)})이 요청당 상한(${formatUsd(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`,
       );
       return;
     }
     if (!activeProposal) {
       setValidationError("먼저 3단계 시안을 생성하고 선택해 주세요.");
+      return;
+    }
+    if (proposalSceneCountMismatch) {
+      setValidationError(
+        `영상 길이가 ${durationSec}초(${cutCount}컷)로 변경되어 시안(현재 ${activeProposal.scenes.length}컷)을 다시 생성해야 합니다.`,
+      );
       return;
     }
     if (hasEmptyCut) {
@@ -1462,6 +1559,10 @@ export function RequestStudio({
         status: "GENERATING",
       });
       if (!res.ok) {
+        if (res.item) {
+          draftRequestIdRef.current = res.item.id;
+          setDraftRequestId(res.item.id);
+        }
         showToast(res.error, { type: "error" });
         return;
       }
@@ -1680,13 +1781,26 @@ export function RequestStudio({
                       policy.enforceAiWatermark ? true : restorableDraft.showAiWatermark,
                     );
                   }
+                  if (
+                    !existing &&
+                    typeof restorableDraft.draftRequestId === "number" &&
+                    restorableDraft.draftRequestId > 0
+                  ) {
+                    draftRequestIdRef.current = restorableDraft.draftRequestId;
+                    setDraftRequestId(restorableDraft.draftRequestId);
+                  }
+                  const restoredDocs = Array.isArray(restorableDraft.documents)
+                    ? restorableDraft.documents
+                    : documents;
+                  const restoredFacts = Array.isArray(restorableDraft.selectedFacts)
+                    ? restorableDraft.selectedFacts
+                    : Array.isArray(restorableDraft.documents)
+                      ? Array.from(
+                          new Set(restorableDraft.documents.flatMap((d) => d.facts.slice(0, 2))),
+                        )
+                      : selectedFacts;
                   if (Array.isArray(restorableDraft.documents)) {
                     setDocuments(restorableDraft.documents);
-                    setSelectedFacts(
-                      Array.from(
-                        new Set(restorableDraft.documents.flatMap((d) => d.facts.slice(0, 2))),
-                      ),
-                    );
                   }
                   const restoredPhotos = Array.isArray(restorableDraft.photos)
                     ? restorableDraft.photos
@@ -1694,9 +1808,16 @@ export function RequestStudio({
                   if (Array.isArray(restorableDraft.photos)) {
                     setPhotos(restorableDraft.photos);
                   }
-                  if (Array.isArray(restorableDraft.selectedFacts)) {
-                    setSelectedFacts(restorableDraft.selectedFacts);
+                  if (
+                    Array.isArray(restorableDraft.selectedFacts) ||
+                    Array.isArray(restorableDraft.documents)
+                  ) {
+                    setSelectedFacts(restoredFacts);
                   }
+                  seenServerFactsRef.current = new Set([
+                    ...restoredDocs.flatMap((d) => d.facts),
+                    ...restoredFacts,
+                  ]);
                   if (restorableDraft.qaSelected && typeof restorableDraft.qaSelected === "object") {
                     setQaSelected(restorableDraft.qaSelected);
                   }
@@ -1723,9 +1844,15 @@ export function RequestStudio({
                     setProposalsGenerated(true);
                     setProposalsStale(shouldMarkStale);
                     if (restorableDraft.step === 2 || restorableDraft.step === 3) {
+                      if (restorableDraft.step === 2 && clarifyQuestions.length === 0) {
+                        step2AutoFetchedRef.current = false;
+                      }
                       changeStep(restorableDraft.step);
                     }
                   } else if (restorableDraft.step === 2) {
+                    if (clarifyQuestions.length === 0) {
+                      step2AutoFetchedRef.current = false;
+                    }
                     changeStep(2);
                   }
                   const skipped = restorableDraft.skippedLocalPhotoCount ?? 0;
@@ -1758,8 +1885,10 @@ export function RequestStudio({
           </div>
         )}
 
-        {/* Rich Rejection Context Banner */}
-        {existing?.status === "REJECTED" && lastRejection && (
+        {/* Rich Rejection Context Banner (반려 후 임시저장해 DRAFT가 되어도 동일 버전 반려 사유 유지) */}
+        {existing &&
+          lastRejection &&
+          (existing.status === "REJECTED" || lastRejection.version === existing.currentVersion) && (
           <div className="mb-6 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-[#991B1B]">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -1791,7 +1920,9 @@ export function RequestStudio({
             role="alert"
             className="mb-5 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm font-medium text-[#92400E]"
           >
-            현재 설정의 예상 비용({formatKrwApprox(estTotalCost)} / {formatUsd(estTotalCost)})이
+            {existingAccumulatedCost > 0
+              ? `기존 누적 비용(${formatUsd(existingAccumulatedCost)})과 현재 설정의 예상 비용을 합친 총 ${formatKrwApprox(estProjectedTotalCost)} (${formatUsd(estProjectedTotalCost)})이`
+              : `현재 설정의 예상 비용(${formatKrwApprox(estProjectedTotalCost)} / ${formatUsd(estProjectedTotalCost)})이`}{" "}
             시스템 정책의 요청당 상한({formatUsd(policy.costLimitUsd)})을 초과합니다. 영상 길이 또는
             화질을 낮추거나 관리자에게 상한 조정을 요청해 주세요.
           </div>
@@ -2066,25 +2197,43 @@ export function RequestStudio({
                           </div>
                           <button
                             type="button"
+                            disabled={deletingDocId !== null}
                             onClick={async () => {
-                              const currentId = draftRequestIdRef.current ?? draftRequestId;
-                              if (!isMockMode && currentId) {
-                                const ok = await deleteDocument(currentId, d.id);
-                                if (!ok) return;
+                              if (deletingDocId !== null) return;
+                              setDeletingDocId(d.id);
+                              try {
+                                const currentId = draftRequestIdRef.current ?? draftRequestId;
+                                if (!isMockMode && currentId) {
+                                  const ok = await deleteDocument(currentId, d.id);
+                                  if (!ok) return;
+                                }
+                                const remainingDocs = documents.filter((item) => item.id !== d.id);
+                                const removedFacts = new Set(d.facts);
+                                const remainingDocFacts = new Set(
+                                  remainingDocs.flatMap((doc) => doc.facts),
+                                );
+                                const nextExtraFacts =
+                                  remainingDocs.length === 0
+                                    ? []
+                                    : extraExtractedFacts.filter(
+                                        (f) => !removedFacts.has(f) || remainingDocFacts.has(f),
+                                      );
+                                const allowedFactSet = new Set([
+                                  ...remainingDocFacts,
+                                  ...nextExtraFacts,
+                                ]);
+                                setDocuments((prev) => prev.filter((item) => item.id !== d.id));
+                                setExtraExtractedFacts(nextExtraFacts);
+                                setSelectedFacts((prev) =>
+                                  prev.filter((fact) => allowedFactSet.has(fact)),
+                                );
+                                markDirty();
+                              } finally {
+                                setDeletingDocId(null);
                               }
-                              const remainingDocs = documents.filter((item) => item.id !== d.id);
-                              const allowedFactSet = new Set([
-                                ...remainingDocs.flatMap((doc) => doc.facts),
-                                ...extraExtractedFacts,
-                              ]);
-                              setDocuments(remainingDocs);
-                              setSelectedFacts((prev) =>
-                                prev.filter((fact) => allowedFactSet.has(fact)),
-                              );
-                              markDirty();
                             }}
                             aria-label={`${d.name} 삭제`}
-                            className="cursor-pointer p-1 text-[#64748B] hover:text-[#C81E1E]"
+                            className="cursor-pointer p-1 text-[#64748B] hover:text-[#C81E1E] disabled:cursor-not-allowed disabled:opacity-45"
                           >
                             <X className="h-4 w-4" aria-hidden="true" />
                           </button>

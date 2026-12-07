@@ -22,70 +22,38 @@ import { IS_DEMO_MODE } from "@/lib/config";
 import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { formatKrwApprox, formatKrwWithUsd, formatUsd } from "@/lib/utils/date";
-import { PIPELINE_STEPS, TTS_VOICES, type PipelineStep, type StepState } from "@/types/domain";
+import {
+  PIPELINE_STEPS,
+  TTS_VOICES,
+  type ContentRequestItem,
+  type PipelineStep,
+  type StepState,
+} from "@/types/domain";
 
 export default function RequestProgressPage() {
   const params = useParams<{ id: string }>();
-  const { currentUser, isMockMode, requests, policy, refreshRequest, advanceRequestStep, retryFailedJob } =
-    useAppStore();
-  const [logsOpen, setLogsOpen] = useState(false);
-  const [playingVoice, setPlayingVoice] = useState(false);
-  const [retrying, setRetrying] = useState(false);
-  const [pollError, setPollError] = useState<string | null>(null);
+  const { currentUser, isMockMode, requests, refreshRequest } = useAppStore();
 
   const numericId = Number(params.id);
   const isValidId = Number.isInteger(numericId) && numericId > 0;
   const req = requests.find((r) => String(r.id) === params.id);
-  const [fetching, setFetching] = useState(!isMockMode && !req && isValidId);
-  const reqId = req?.id;
-  const isRunning = req?.status === "GENERATING" || req?.status === "QUEUED";
+  const [fetchedId, setFetchedId] = useState<number | null>(null);
+  const fetching = !isMockMode && !req && isValidId && fetchedId !== numericId;
 
-  // 실서버 모드에서 단건 최신 데이터 로드 (언마운트 시 AbortController 취소)
+  // 실서버 모드에서 단건 최신 데이터 로드 (요청 ID 전환 시 상태 리셋 + 언마운트 시 AbortController 취소)
   useEffect(() => {
     if (isMockMode || !isValidId) return;
     const controller = new AbortController();
     let active = true;
     (async () => {
       await refreshRequest(numericId, controller.signal);
-      if (active) setFetching(false);
+      if (active) setFetchedId(numericId);
     })();
     return () => {
       active = false;
       controller.abort();
     };
   }, [isMockMode, isValidId, numericId, refreshRequest]);
-
-  // 5초 주기 자동 폴링 (401/403/404 또는 완료 응답 시 즉시 중단)
-  useEffect(() => {
-    if (!reqId || !isRunning) return;
-    let stopped = false;
-    let activeCtrl: AbortController | null = null;
-    const timer = window.setInterval(() => {
-      if (stopped || document.visibilityState !== "visible") return;
-      activeCtrl?.abort();
-      activeCtrl = new AbortController();
-      void advanceRequestStep(reqId, activeCtrl.signal).then((res) => {
-        if (res?.stopPolling) {
-          stopped = true;
-          window.clearInterval(timer);
-          if (res.status === 404) {
-            setPollError("진행 상태 조회 API를 찾을 수 없어 자동 갱신을 중단했습니다.");
-          } else if (res.status === 403) {
-            setPollError("이 요청의 진행 상태를 조회할 권한이 없습니다.");
-          }
-        }
-      });
-    }, 5000);
-    return () => {
-      stopped = true;
-      activeCtrl?.abort();
-      window.clearInterval(timer);
-    };
-  }, [reqId, isRunning, advanceRequestStep]);
-
-  useEffect(() => {
-    return () => stopVoicePreview();
-  }, []);
 
   if (fetching) {
     return (
@@ -132,6 +100,57 @@ export default function RequestProgressPage() {
     );
   }
 
+  return <RequestProgressView key={req.id} req={req} />;
+}
+
+function RequestProgressView({ req }: { req: ContentRequestItem }) {
+  const { currentUser, policy, advanceRequestStep, retryFailedJob } = useAppStore();
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [playingVoice, setPlayingVoice] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [pollError, setPollError] = useState<string | null>(null);
+
+  const reqId = req.id;
+  const isRunning = req.status === "GENERATING" || req.status === "QUEUED";
+
+  // 5초 주기 자동 폴링 (직전 요청 완료 전 중복 틱 억제, 401/403/404 또는 완료 응답 시에만 중단)
+  useEffect(() => {
+    if (!reqId || !isRunning) return;
+    let stopped = false;
+    let inFlight = false;
+    let activeCtrl: AbortController | null = null;
+    const timer = window.setInterval(() => {
+      if (stopped || inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
+      activeCtrl = new AbortController();
+      void advanceRequestStep(reqId, activeCtrl.signal)
+        .then((res) => {
+          if (stopped || res?.status === 499) return;
+          if (res?.stopPolling) {
+            stopped = true;
+            window.clearInterval(timer);
+            if (res.status === 404) {
+              setPollError("진행 상태 조회 API를 찾을 수 없어 자동 갱신을 중단했습니다.");
+            } else if (res.status === 403) {
+              setPollError("이 요청의 진행 상태를 조회할 권한이 없습니다.");
+            }
+          }
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 5000);
+    return () => {
+      stopped = true;
+      activeCtrl?.abort();
+      window.clearInterval(timer);
+    };
+  }, [reqId, isRunning, advanceRequestStep]);
+
+  useEffect(() => {
+    return () => stopVoicePreview();
+  }, []);
+
   const safeSteps: StepState[] = Array.isArray(req.steps) ? req.steps : [];
   const stepByKey = new Map<PipelineStep, StepState>(safeSteps.map((s) => [s.step, s]));
   const runningStep = safeSteps.find((s) => s.status === "RUNNING");
@@ -141,7 +160,8 @@ export default function RequestProgressPage() {
   const estRemainingSec = isRunning ? Math.max(10, (5 - doneCount) * 28) : 0;
   const progressPct = Math.round((doneCount / 5) * 100);
   const canEditThis = canEditRequest(req, currentUser);
-  const overCostLimit = req.totalCostUsd >= policy.costLimitUsd;
+  const isFreeRetryStep = failedStep?.step === "SUBTITLE" || failedStep?.step === "COMPOSE";
+  const overCostLimit = !isFreeRetryStep && req.totalCostUsd >= policy.costLimitUsd;
 
   const isCompletedVideo =
     req.status === "REVIEW_PENDING" ||

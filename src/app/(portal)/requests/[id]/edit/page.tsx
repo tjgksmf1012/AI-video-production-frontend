@@ -16,16 +16,17 @@ function EditRequestContent() {
   const isValidId = Number.isInteger(numericId) && numericId > 0;
   const req = requests.find((r) => String(r.id) === params.id);
   // 실서버 모드에서는 캐시된 구버전으로 RequestStudio가 먼저 마운트되지 않도록 최신 조회 완료 후 마운트
-  const [fetching, setFetching] = useState(!isMockMode && isValidId);
+  const [fetchedId, setFetchedId] = useState<number | null>(null);
+  const fetching = !isMockMode && isValidId && fetchedId !== numericId;
 
-  // 실서버 모드에서는 캐시된 항목이 있어도 최신 반려 사유·버전 동기화를 위해 마운트 시 항상 조회
+  // 실서버 모드에서는 캐시된 항목이 있어도 최신 반려 사유·버전 동기화를 위해 요청 ID 전환 시 항상 조회
   useEffect(() => {
     if (isMockMode || !isValidId) return;
     const controller = new AbortController();
     let active = true;
     (async () => {
       await refreshRequest(numericId, controller.signal);
-      if (active) setFetching(false);
+      if (active) setFetchedId(numericId);
     })();
     return () => {
       active = false;
@@ -67,7 +68,7 @@ function EditRequestContent() {
     );
   }
 
-  return <RequestStudio existing={req} initialStep={initialStep} />;
+  return <RequestStudio key={req.id} existing={req} initialStep={initialStep} />;
 }
 
 export default function EditRequestPage() {

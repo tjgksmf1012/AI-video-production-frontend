@@ -317,6 +317,7 @@ function AdminSettingsInner() {
     requests,
     policy,
     audits,
+    dashboardSummary,
     refreshServerData,
     addUser,
     updateUser,
@@ -330,10 +331,12 @@ function AdminSettingsInner() {
     showToast,
   } = useAppStore();
 
+  const currentUserId = currentUser?.id;
+  const currentUserRole = currentUser?.role;
   useEffect(() => {
-    if (isMockMode || currentUser?.role !== "ADMIN") return;
+    if (isMockMode || currentUserRole !== "ADMIN" || !currentUserId) return;
     void refreshServerData();
-  }, [isMockMode, currentUser, refreshServerData]);
+  }, [isMockMode, currentUserId, currentUserRole, refreshServerData]);
 
   const tabParam = searchParams.get("tab");
   const tab: SettingsTab =
@@ -439,14 +442,18 @@ function AdminSettingsInner() {
     safeAuditPage * auditPageSize,
   );
 
-  // 이번 달(KST) 누적 AI 비용 (취소 요청 제외)
-  const totalSpent = useMemo(
+  // 이번 달(KST) 누적 AI 실발생 비용 (실서버는 dashboardSummary 기준, 모의 모드는 로컬 합산)
+  const localTotalSpent = useMemo(
     () =>
       requests
-        .filter((r) => r.status !== "CANCELED" && (r.createdAt ?? "").startsWith(currentMonthPrefix))
-        .reduce((sum, r) => sum + r.totalCostUsd, 0),
+        .filter((r) => (r.updatedAt || r.createdAt || "").startsWith(currentMonthPrefix))
+        .reduce((sum, r) => sum + (Number(r.totalCostUsd) || 0), 0),
     [requests, currentMonthPrefix],
   );
+  const totalSpent =
+    !isMockMode && dashboardSummary
+      ? Number(dashboardSummary.monthlySpentUsd) || 0
+      : localTotalSpent;
 
   if (currentUser?.role !== "ADMIN") {
     return (
@@ -1144,7 +1151,7 @@ function AdminSettingsInner() {
           className="grid grid-cols-1 gap-6 lg:grid-cols-12"
         >
           <div className="space-y-5 lg:col-span-6">
-            {/* Monthly Cost Bar (Current KST Month, Excludes Canceled) */}
+            {/* Monthly Cost Bar (Current KST Month, Actual Incurred Spend) */}
             <div className="surface-panel space-y-3 p-6 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1190,7 +1197,7 @@ function AdminSettingsInner() {
               </div>
               <div className="tnum flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280]">
                 <span>
-                  달러 기준 {formatUsd(totalSpent)} / {formatUsd(policy.monthlyBudgetUsd)} (취소 건 제외)
+                  달러 기준 {formatUsd(totalSpent)} / {formatUsd(policy.monthlyBudgetUsd)} (당월 실발생 기준)
                 </span>
                 <span>{EXCHANGE_RATE_LABEL}</span>
               </div>
