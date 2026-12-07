@@ -216,7 +216,70 @@ export interface CreatePublicationPayload {
   scheduledAt: string | null;
 }
 
+export interface PublicPublicationDetail {
+  publicationId: number;
+  requestId: number;
+  title: string;
+  dept: string;
+  aspectRatio: AspectRatioCode;
+  resolution: VideoResolution;
+  durationSec: number;
+  version: number;
+  publishedAt: string | null;
+  externalUrl: string | null;
+  videoUrl: string | null;
+  thumbnailUrl: string | null;
+  subtitleStyle: SubtitleStyleCode;
+  cues: {
+    id?: number;
+    index?: number;
+    startSec: number;
+    endSec: number;
+    sceneLabel: string;
+    text: string;
+  }[];
+  showAiWatermark: boolean;
+  aiWatermarkText: string;
+}
+
 // ---------- Admin ----------
+export interface SystemRuntimeStatus {
+  appVersion: string;
+  serverTimeKst: string;
+  javaVersion: string;
+  aiMode: string;
+  lipsyncMode: string;
+  providers: {
+    geminiConfigured: boolean;
+    geminiModel: string;
+    klingConfigured: boolean;
+    klingAuthMode: "jwt" | "bearer" | "none" | string;
+    klingModel: string;
+    ttsConfigured: boolean;
+  };
+  ffmpeg: {
+    available: boolean;
+    binary: string;
+    version: string | null;
+    fontPath: string;
+    fontExists: boolean;
+  };
+  storage: {
+    backend: string;
+    location: string;
+    totalBytes: number;
+    usableBytes: number;
+    uploadsBytes: number;
+    bgmReadyCount: number;
+  };
+  scheduler: {
+    enabled: boolean;
+    queuedJobs: number;
+    runningJobs: number;
+    failedJobs: number;
+    doneJobs: number;
+  };
+}
 export interface CreateUserPayload {
   name: string;
   dept: string;

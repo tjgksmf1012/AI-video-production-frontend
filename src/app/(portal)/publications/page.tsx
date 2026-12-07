@@ -610,6 +610,18 @@ function PublicationsPageInner() {
                     >
                       영상 보기
                     </Link>
+                    {p.status === "PUBLISHED" && (
+                      <Link
+                        href={`/shorts/${p.requestId}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`${p.requestTitle} 공개 페이지 열기`}
+                        className="inline-flex h-8 items-center gap-1 rounded-md border border-[#0F3D75]/25 bg-[#E8EFF8] px-2.5 font-semibold text-[#0F3D75]"
+                      >
+                        <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                        공개 뷰어
+                      </Link>
+                    )}
                     <button
                       type="button"
                       aria-label={`${p.requestTitle} MP4 다운로드`}
@@ -724,6 +736,18 @@ function PublicationsPageInner() {
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-right text-[0.8125rem]">
                         <div className="inline-flex items-center gap-1.5">
+                          {p.status === "PUBLISHED" && (
+                            <Link
+                              href={`/shorts/${p.requestId}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`${p.requestTitle} 공개 뷰어 열기`}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#0F3D75]/25 bg-[#E8EFF8] px-2.5 font-semibold text-[#0F3D75] hover:bg-[#DCE7F5]"
+                            >
+                              <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>공개</span>
+                            </Link>
+                          )}
                           <button
                             type="button"
                             aria-label={`${p.requestTitle} MP4 다운로드`}

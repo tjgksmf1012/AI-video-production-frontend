@@ -263,7 +263,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const resolvedVideoUrl = resolveMediaUrl(activeVersionObj?.videoUrl);
   const videoLoadFailed = Boolean(resolvedVideoUrl && videoLoadErrorUrl === resolvedVideoUrl);
   const useNativeVideo = Boolean(resolvedVideoUrl && !videoLoadFailed);
-  const resolvedThumbUrl = resolveMediaUrl(req.thumbImageUrl);
+  const resolvedThumbUrl = resolveMediaUrl(activeVersionObj?.thumbnailUrl || req.thumbImageUrl);
   const totalSec =
     mediaDurationSec && Number.isFinite(mediaDurationSec) && mediaDurationSec > 0
       ? mediaDurationSec

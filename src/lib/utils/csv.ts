@@ -1,6 +1,6 @@
 const FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
 
-function neutralizeCsvCell(val: string | number): string {
+export function neutralizeCsvCell(val: string | number): string {
   const raw = String(val ?? "");
   const safe = FORMULA_PREFIX_RE.test(raw) ? `'${raw}` : raw;
   return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;

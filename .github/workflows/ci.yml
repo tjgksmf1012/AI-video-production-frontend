@@ -21,5 +21,7 @@ jobs:
         run: npm run typecheck
       - name: Next.js lint
         run: npm run lint
+      - name: Unit tests (Vitest)
+        run: npm test
       - name: Next.js production build
         run: npm run build

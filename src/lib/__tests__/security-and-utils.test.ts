@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+
+import { unwrapListResponse } from "@/lib/api/types";
+import {
+  buildPublicShareUrl,
+  resolveMediaUrl,
+  sanitizeFileName,
+  sanitizeInternalPath,
+} from "@/lib/config";
+import { neutralizeCsvCell } from "@/lib/utils/csv";
+import { formatDurationTimecode, formatKrwApprox, formatUsd } from "@/lib/utils/date";
+import { diffWords, shouldUseTwoLineDiff } from "@/lib/utils/diff";
+import {
+  countSpeechChars,
+  estimateSpeechSec,
+  SCRIPT_CHAR_LIMITS,
+} from "@/types/domain";
+
+describe("Security & URL Guards (config.ts)", () => {
+  it("blocks open redirects and repeated BiDi/control-char strings deterministically", () => {
+    expect(sanitizeInternalPath("/requests/12/review?v=2")).toBe("/requests/12/review?v=2");
+    expect(sanitizeInternalPath("//evil.example/phish")).toBe("/");
+    expect(sanitizeInternalPath("/\\evil.example")).toBe("/");
+    expect(sanitizeInternalPath("https://evil.example")).toBe("/");
+    // QA9 P1-13 regression: stateful /g regex used to alternate true/false on repeated calls
+    const bidiPayload = "/requests/\u202E12";
+    for (let i = 0; i < 6; i++) {
+      expect(sanitizeInternalPath(bidiPayload)).toBe("/");
+      expect(resolveMediaUrl("https://cdn.example.com/\u202Evideo.mp4")).toBeNull();
+    }
+  });
+
+  it("normalizes safe media URLs and rejects unsafe schemes", () => {
+    expect(resolveMediaUrl("javascript:alert(1)")).toBeNull();
+    expect(resolveMediaUrl("data:image/svg+xml;base64,PHN2Zz4=")).toBeNull();
+    expect(resolveMediaUrl("data:image/png;base64,iVBORw0KGgo=")).toBe(
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
+    expect(resolveMediaUrl("/samples/campus/ai-lab.jpg")).toBe("/samples/campus/ai-lab.jpg");
+    expect(resolveMediaUrl("/api/v1/files/videos/abc.mp4")).toBe(
+      "http://localhost:8080/api/v1/files/videos/abc.mp4",
+    );
+    expect(resolveMediaUrl("blob:http://localhost:3000/1234")).toBe(
+      "blob:http://localhost:3000/1234",
+    );
+  });
+
+  it("sanitizes filenames and builds canonical share URL", () => {
+    expect(sanitizeFileName("학과\u202E안내/2027:최종?.mp4")).toBe("학과안내_2027_최종_.mp4");
+    expect(sanitizeFileName("   ", "fallback.mp4")).toBe("fallback.mp4");
+    expect(buildPublicShareUrl(42)).toBe("https://ipsi.cnsu.ac.kr/shorts/42");
+  });
+});
+
+describe("CSV Formula Injection Defense (csv.ts)", () => {
+  it("neutralizes Excel formula prefixes and quotes embedded commas/quotes", () => {
+    expect(neutralizeCsvCell("=CMD|' /C calc'!A0")).toBe("'=CMD|' /C calc'!A0");
+    expect(neutralizeCsvCell("+1+1")).toBe("'+1+1");
+    expect(neutralizeCsvCell("-100")).toBe("'-100");
+    expect(neutralizeCsvCell("@SUM(A1:A2)")).toBe("'@SUM(A1:A2)");
+    expect(neutralizeCsvCell('충남도립대, "수시" 모집')).toBe('"충남도립대, ""수시"" 모집"');
+    expect(neutralizeCsvCell("일반 텍스트")).toBe("일반 텍스트");
+  });
+});
+
+describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
+  it("counts non-space Korean chars at 4.2 chars/sec standard", () => {
+    expect(countSpeechChars("충남도립대 컴퓨터공학과 전액장학금")).toBe(16);
+    expect(estimateSpeechSec("충남도립대 컴퓨터공학과 전액장학금")).toBe(3.8);
+    expect(SCRIPT_CHAR_LIMITS[15].hardMax).toBe(72);
+    expect(SCRIPT_CHAR_LIMITS[20].hardMax).toBe(96);
+    expect(SCRIPT_CHAR_LIMITS[30].hardMax).toBe(144);
+  });
+
+  it("formats USD, KRW approx, and timecodes consistently", () => {
+    expect(formatDurationTimecode(0)).toBe("00:00");
+    expect(formatDurationTimecode(65)).toBe("01:05");
+    expect(formatUsd(1.68)).toBe("$1.68");
+    expect(formatKrwApprox(10)).toContain("원");
+  });
+});
+
+describe("Review Room Subtitle Word Diff (diff.ts)", () => {
+  it("computes minimal word diff and switches to two-line mode on heavy edits", () => {
+    const smallDiff = diffWords(
+      "충남도립대학교 2027 수시 모집 안내입니다.",
+      "충남도립대학교 2027 정시 모집 안내입니다.",
+    );
+    expect(smallDiff.some((s) => s.type === "removed" && s.text === "수시")).toBe(true);
+    expect(smallDiff.some((s) => s.type === "added" && s.text === "정시")).toBe(true);
+    expect(shouldUseTwoLineDiff(smallDiff)).toBe(false);
+
+    const heavyDiff = diffWords("완전히 다른 첫 문장입니다", "전혀 새로운 두 번째 대본으로 교체");
+    expect(shouldUseTwoLineDiff(heavyDiff)).toBe(true);
+  });
+});
+
+describe("API Response Unwrapping (api/types.ts)", () => {
+  it("unwraps array, Spring Page, and { items } shapes safely", () => {
+    expect(unwrapListResponse([1, 2])).toEqual([1, 2]);
+    expect(unwrapListResponse({ content: ["a", "b"], totalElements: 2 })).toEqual(["a", "b"]);
+    expect(unwrapListResponse({ items: [{ id: 1 }], total: 1 })).toEqual([{ id: 1 }]);
+    expect(unwrapListResponse(null)).toEqual([]);
+  });
+});

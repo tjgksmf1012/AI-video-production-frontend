@@ -4,6 +4,7 @@ import {
   type AuditListQuery,
   type CreateUserPayload,
   type ListApiResponse,
+  type SystemRuntimeStatus,
   type TempPasswordResponse,
   type UpdateUserPayload,
 } from "@/lib/api/types";
@@ -131,4 +132,10 @@ export async function listAuditLogsApi(query?: AuditListQuery): Promise<AuditLog
     },
   });
   return unwrapListResponse(res);
+}
+
+export async function getAdminSystemStatusApi(): Promise<SystemRuntimeStatus> {
+  return apiFetch<SystemRuntimeStatus>("/admin/system-status", {
+    method: "GET",
+  });
 }

@@ -1,0 +1,263 @@
+"use client";
+
+import { Activity, Cpu, HardDrive, RefreshCw, Server, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+
+import { getAdminSystemStatusApi } from "@/lib/api/admin";
+import type { SystemRuntimeStatus } from "@/lib/api/types";
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  return `${value.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+}
+
+function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; failLabel: string }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+        ok ? "bg-emerald-50 text-[#157347]" : "bg-amber-50 text-[#B45309]"
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-[#157347]" : "bg-[#B45309]"}`}
+      />
+      {ok ? okLabel : failLabel}
+    </span>
+  );
+}
+
+export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
+  const [status, setStatus] = useState<SystemRuntimeStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchStatus = useCallback(async () => {
+    if (isMockMode) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await getAdminSystemStatusApi();
+      setStatus(res);
+    } catch {
+      setError("서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요.");
+    } finally {
+      setLoading(false);
+    }
+  }, [isMockMode]);
+
+  useEffect(() => {
+    if (isMockMode) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await getAdminSystemStatusApi();
+        if (!cancelled) {
+          setStatus(res);
+          setError(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setError("서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요.");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isMockMode]);
+
+  if (isMockMode) {
+    return (
+      <div className="surface-panel space-y-2 p-5 text-sm">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Server className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
+            <h2 className="text-base font-bold text-[#0F172A]">AI · 서버 런타임 진단</h2>
+          </div>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-[#475569]">
+            로컬 목업 모드
+          </span>
+        </div>
+        <p className="text-xs text-[#475569]">
+          실제 Spring Boot 백엔드 연동(`NEXT_PUBLIC_USE_MOCK=false`) 시 AI 모드(Stub/Live), API 키 설정 여부,
+          FFmpeg·한글 폰트·BGM 준비 상태 및 디스크 여유 공간을 실시간으로 진단합니다.
+        </p>
+      </div>
+    );
+  }
+
+  const diskUsedPct =
+    status && status.storage.totalBytes > 0
+      ? Math.min(
+          100,
+          Math.round(
+            ((status.storage.totalBytes - status.storage.usableBytes) /
+              status.storage.totalBytes) *
+              100,
+          ),
+        )
+      : 0;
+
+  return (
+    <div className="surface-panel space-y-4 p-6 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Server className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
+          <h2 className="text-base font-bold text-[#0F172A]">AI · 서버 런타임 진단</h2>
+          {status && (
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                status.aiMode === "live"
+                  ? "bg-emerald-50 text-[#157347]"
+                  : "bg-[#E8EFF8] text-[#0F3D75]"
+              }`}
+            >
+              {status.aiMode === "live" ? "LIVE 실연동" : "STUB 테스트 모드"}
+            </span>
+          )}
+          {status && (
+            <span className="tnum text-xs text-[#64748B]">
+              {status.appVersion} · Java {status.javaVersion}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {status && (
+            <span className="tnum hidden text-xs text-[#64748B] sm:inline">
+              기준 {status.serverTimeKst} KST
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void fetchStatus()}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-45"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            <span>새로고침</span>
+          </button>
+        </div>
+      </div>
+
+      {error ? (
+        <div role="alert" className="rounded-lg bg-red-50 px-3.5 py-2.5 text-xs font-medium text-[#B91C1C]">
+          {error}
+        </div>
+      ) : !status ? (
+        <div role="status" aria-busy="true" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <span className="sr-only">서버 런타임 진단 정보를 불러오는 중입니다.</span>
+          <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+          <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+          <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {/* 1. AI Providers */}
+          <div className="rounded-xl border hairline bg-[#F8FAFC] p-4 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+              <Sparkles className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+              <span>AI 어댑터 · 키 상태</span>
+            </div>
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#475569]">기획 LLM ({status.providers.geminiModel})</span>
+                <StatusPill ok={status.providers.geminiConfigured} okLabel="키 설정됨" failLabel="미설정" />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#475569]">
+                  Kling 영상 ({status.providers.klingAuthMode === "jwt" ? "JWT" : status.providers.klingAuthMode === "bearer" ? "Bearer" : status.providers.klingModel})
+                </span>
+                <StatusPill ok={status.providers.klingConfigured} okLabel="키 설정됨" failLabel="미설정" />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#475569]">한국어 TTS (Chirp 3)</span>
+                <StatusPill ok={status.providers.ttsConfigured} okLabel="키 설정됨" failLabel="미설정" />
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t hairline pt-1.5 text-[11px] text-[#64748B]">
+                <span>립싱크 스위치</span>
+                <span className="font-mono font-semibold text-[#334155]">{status.lipsyncMode}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. FFmpeg & Media Pipeline */}
+          <div className="rounded-xl border hairline bg-[#F8FAFC] p-4 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+              <Cpu className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+              <span>FFmpeg · 폰트 · BGM</span>
+            </div>
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#475569]">FFmpeg 바이너리</span>
+                <StatusPill ok={status.ffmpeg.available} okLabel="실행 가능" failLabel="미설치(스텁)" />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#475569]">한글 폰트 (Noto CJK)</span>
+                <StatusPill ok={status.ffmpeg.fontExists} okLabel="정상 인식" failLabel="기본 폴백" />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#475569]">BGM 프리셋 오디오</span>
+                <span className="tnum font-semibold text-[#157347]">
+                  {status.storage.bgmReadyCount} / 3 준비됨
+                </span>
+              </div>
+              {status.ffmpeg.version && (
+                <p className="truncate border-t hairline pt-1.5 text-[11px] text-[#64748B]" title={status.ffmpeg.version}>
+                  {status.ffmpeg.version}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Storage & Pipeline Queue */}
+          <div className="rounded-xl border hairline bg-[#F8FAFC] p-4 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+              <HardDrive className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+              <span>스토리지 · 워커 큐</span>
+            </div>
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#475569]">업로드 사용량 ({status.storage.backend})</span>
+                <span className="tnum font-semibold text-[#0F172A]">
+                  {formatBytes(status.storage.uploadsBytes)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#475569]">디스크 여유 공간</span>
+                <span className="tnum font-semibold text-[#334155]">
+                  {formatBytes(status.storage.usableBytes)} ({100 - diskUsedPct}%)
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t hairline pt-1.5">
+                <span className="inline-flex items-center gap-1 text-[#475569]">
+                  <Activity className="h-3 w-3 text-[#0F3D75]" aria-hidden="true" />
+                  <span>스케줄러</span>
+                </span>
+                <StatusPill ok={status.scheduler.enabled} okLabel="가동 중" failLabel="중지됨" />
+              </div>
+              <div className="tnum flex flex-wrap gap-2 text-[11px] text-[#475569]">
+                <span>대기 {status.scheduler.queuedJobs}</span>
+                <span>진행 {status.scheduler.runningJobs}</span>
+                <span>완료 {status.scheduler.doneJobs}</span>
+                <span className={status.scheduler.failedJobs > 0 ? "font-semibold text-[#C81E1E]" : ""}>
+                  실패 {status.scheduler.failedJobs}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
+import { SystemRuntimeCard } from "@/components/admin/system-runtime-card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
@@ -1364,6 +1365,11 @@ function AdminSettingsInner() {
                 </div>
               )}
             </div>
+          </div>
+
+          {/* AI · Server Runtime Diagnostics (v2.11) */}
+          <div className="lg:col-span-12">
+            <SystemRuntimeCard isMockMode={isMockMode} />
           </div>
         </div>
       )}

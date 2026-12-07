@@ -299,6 +299,7 @@ export interface VideoVersion {
   version: number;
   createdAt: string;
   videoUrl: string | null;
+  thumbnailUrl?: string | null;
   resolution?: VideoResolution;
   cues: SubtitleCue[];
   note?: string;
