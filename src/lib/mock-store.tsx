@@ -1788,6 +1788,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   // 클라이언트 마운트 시 세션 및 데이터 복원 (모드 자동 분기)
   useEffect(() => {
     if (!USE_MOCK_API) {
+      const pathname = typeof window !== "undefined" ? window.location.pathname : "";
+      const isPublicOrLoginPath =
+        pathname === "/login" || pathname === "/shorts" || pathname.startsWith("/shorts/");
+      if (!syncAccessTokenFromStorage() && isPublicOrLoginPath) {
+        const raf = window.requestAnimationFrame(() => {
+          setCurrentUser(null);
+          setHydrated(true);
+        });
+        return () => window.cancelAnimationFrame(raf);
+      }
       let cancelled = false;
       (async () => {
         try {

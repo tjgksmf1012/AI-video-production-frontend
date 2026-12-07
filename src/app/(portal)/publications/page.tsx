@@ -624,9 +624,10 @@ function PublicationsPageInner() {
                     )}
                     <button
                       type="button"
+                      disabled={downloadingKey === String(p.requestId)}
                       aria-label={`${p.requestTitle} MP4 다운로드`}
                       onClick={() => handleDownloadByRequestId(p.requestId, p.requestTitle, p.dept)}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 font-semibold"
+                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 font-semibold disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
                       MP4

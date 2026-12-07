@@ -13,18 +13,24 @@ const isDev = process.env.NODE_ENV !== "production";
 const baseCspDirectives = [
   "default-src 'self'",
   isDev ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
-  "font-src 'self' data: https://cdn.jsdelivr.net",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
   `img-src 'self' data: blob: https: ${apiOrigin}`,
   `media-src 'self' blob: https: ${apiOrigin}`,
-  `connect-src 'self' https: http://localhost:* http://127.0.0.1:* ${apiOrigin}`,
+  isDev
+    ? `connect-src 'self' https: http://localhost:* http://127.0.0.1:* ${apiOrigin}`
+    : `connect-src 'self' https: ${apiOrigin}`,
+  "frame-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
 ];
 
 const portalCsp = [...baseCspDirectives, "frame-ancestors 'none'"].join("; ");
-const publicShortsCsp = [...baseCspDirectives, "frame-ancestors 'self' https://*.cnsu.ac.kr"].join("; ");
+const publicShortsCsp = [
+  ...baseCspDirectives,
+  "frame-ancestors 'self' https://cnsu.ac.kr https://*.cnsu.ac.kr",
+].join("; ");
 
 const commonSecurityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },

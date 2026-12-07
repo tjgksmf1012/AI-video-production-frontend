@@ -108,7 +108,7 @@ export default function DashboardPage() {
   const budgetPctRaw = Math.round(
     (counts.monthlyCost / Math.max(1, policy.monthlyBudgetUsd)) * 100,
   );
-  const budgetPct = Math.min(100, budgetPctRaw);
+  const budgetPct = Math.min(100, Math.max(0, budgetPctRaw));
   const budgetTone =
     budgetPctRaw >= 100 ? "danger" : budgetPctRaw >= 80 ? "warning" : "normal";
 
@@ -317,7 +317,8 @@ export default function DashboardPage() {
               <div
                 role="progressbar"
                 aria-label="월간 AI 예산 사용률"
-                aria-valuenow={budgetPctRaw}
+                aria-valuenow={budgetPct}
+                aria-valuetext={`${budgetPctRaw}%`}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 className="h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]"

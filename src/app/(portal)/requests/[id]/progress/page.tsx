@@ -113,9 +113,10 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const reqId = req.id;
   const isRunning = req.status === "GENERATING" || req.status === "QUEUED";
 
-  // 5초 주기 자동 폴링 (직전 요청 완료 전 중복 틱 억제, 401/403/404 또는 완료 응답 시에만 중단)
+  // 5초 주기 자동 폴링 (직전 요청 완료 전 중복 틱 억제, 401 재로그인 시 currentUser 변경에 맞춰 자동 재개)
+  const currentUserId = currentUser?.id ?? null;
   useEffect(() => {
-    if (!reqId || !isRunning) return;
+    if (!reqId || !isRunning || !currentUserId) return;
     let stopped = false;
     let inFlight = false;
     let activeCtrl: AbortController | null = null;
@@ -126,6 +127,10 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
       void advanceRequestStep(reqId, activeCtrl.signal)
         .then((res) => {
           if (stopped || res?.status === 499) return;
+          if (!res?.stopPolling) {
+            setPollError(null);
+            return;
+          }
           if (res?.stopPolling) {
             stopped = true;
             window.clearInterval(timer);
@@ -145,7 +150,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
       activeCtrl?.abort();
       window.clearInterval(timer);
     };
-  }, [reqId, isRunning, advanceRequestStep]);
+  }, [reqId, isRunning, advanceRequestStep, currentUserId]);
 
   useEffect(() => {
     return () => stopVoicePreview();

@@ -274,7 +274,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     return idx > 0 ? req.versions[idx - 1] : null;
   }, [req.versions, selectedVersion]);
 
-  const isLatestVersion = selectedVersion === latestVersionObj?.version;
+  const isLatestVersion = Boolean(latestVersionObj) && selectedVersion === latestVersionObj?.version;
 
   const seekTo = useCallback(
     (sec: number) => {
@@ -299,9 +299,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       }
     } else if (videoRef.current) {
       if (next) {
-        videoRef.current.play().catch(() => {
+        videoRef.current.play().catch((err: unknown) => {
+          const errName = err instanceof Error ? err.name : "";
           if (videoRef.current?.error && resolvedVideoUrl) {
             setVideoLoadErrorUrl(resolvedVideoUrl);
+          } else if (errName !== "AbortError") {
+            setPlaying(false);
           }
         });
       } else {
@@ -316,9 +319,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     if (videoRef.current && useNativeVideo) {
       videoRef.current.playbackRate = playbackRate;
       videoRef.current.muted = muted;
-      videoRef.current.play().catch(() => {
+      videoRef.current.play().catch((err: unknown) => {
+        const errName = err instanceof Error ? err.name : "";
         if (videoRef.current?.error && resolvedVideoUrl) {
           setVideoLoadErrorUrl(resolvedVideoUrl);
+        } else if (errName !== "AbortError") {
+          setPlaying(false);
         }
       });
       return;
@@ -585,13 +591,17 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setSubmittingReview(true);
     try {
       const ok = await submitReview(req.id, "APPROVED", undefined, comment);
-      if (!ok) return;
+      if (!ok) {
+        leavingPageRef.current = false;
+        bypassPopstateRef.current = false;
+        return;
+      }
       if (currentUser?.role === "ADMIN") {
-        router.push("/publications");
+        navigateAwayCleanly("/publications");
       } else if (fallbackNextQueueItem) {
-        router.push(`/requests/${fallbackNextQueueItem.id}/review`);
+        navigateAwayCleanly(`/requests/${fallbackNextQueueItem.id}/review`);
       } else {
-        router.push("/requests?status=REVIEW_PENDING");
+        navigateAwayCleanly("/requests?status=REVIEW_PENDING");
       }
     } finally {
       setSubmittingReview(false);
@@ -633,12 +643,16 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setSubmittingReview(true);
     try {
       const ok = await submitReview(req.id, "REJECTED", reasonCode, comment.trim());
-      if (!ok) return;
+      if (!ok) {
+        leavingPageRef.current = false;
+        bypassPopstateRef.current = false;
+        return;
+      }
       setActivePanel("none");
       if (currentUser?.role === "REVIEWER" && fallbackNextQueueItem) {
-        router.push(`/requests/${fallbackNextQueueItem.id}/review`);
+        navigateAwayCleanly(`/requests/${fallbackNextQueueItem.id}/review`);
       } else {
-        router.push("/requests");
+        navigateAwayCleanly("/requests");
       }
     } finally {
       setSubmittingReview(false);
@@ -672,9 +686,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setSubmittingRegen(true);
     try {
       const res = await requestPartialRegen(req.id, target, comment, sceneNos);
-      if (!res.ok) return;
+      if (!res.ok) {
+        leavingPageRef.current = false;
+        bypassPopstateRef.current = false;
+        return;
+      }
       setActivePanel("none");
-      router.push(`/requests/${req.id}/progress`);
+      navigateAwayCleanly(`/requests/${req.id}/progress`);
     } finally {
       setSubmittingRegen(false);
     }
@@ -972,28 +990,34 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
                 <div className="relative z-10 flex h-full w-full flex-col justify-between bg-gradient-to-t from-black/75 via-black/15 to-black/35 p-3 sm:p-5">
                   <div
-                    className={`flex items-start gap-2 text-[11px] sm:text-xs ${
-                      !isLatestVersion || videoLoadFailed ? "justify-between" : "justify-end"
-                    }`}
+                    className={
+                      aspectCode === "9:16"
+                        ? "flex flex-col items-stretch gap-1.5 text-[11px]"
+                        : `flex flex-wrap items-start gap-2 text-[11px] sm:text-xs ${
+                            !isLatestVersion || videoLoadFailed ? "justify-between" : "justify-end"
+                          }`
+                    }
                   >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {!isLatestVersion && (
-                        <span className="shrink-0 rounded-md bg-[#B45309] px-2 py-0.5 font-semibold text-white">
-                          이전 버전 (v{selectedVersion})
-                        </span>
-                      )}
-                      {videoLoadFailed && (
-                        <span className="shrink-0 rounded-md bg-black/70 px-2 py-0.5 font-medium text-white/90 ring-1 ring-white/20">
-                          미리보기 재생 모드
-                        </span>
-                      )}
-                    </div>
+                    {(!isLatestVersion || videoLoadFailed) && (
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        {!isLatestVersion && (
+                          <span className="shrink-0 rounded-md bg-[#B45309] px-2 py-0.5 font-semibold text-white">
+                            이전 버전 (v{selectedVersion})
+                          </span>
+                        )}
+                        {videoLoadFailed && (
+                          <span className="shrink-0 rounded-md bg-black/70 px-2 py-0.5 font-medium text-white/90 ring-1 ring-white/20">
+                            미리보기 재생 모드
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {showWatermarkOverlay && (
                       <span
                         className={
                           aspectCode === "9:16"
-                            ? "max-w-[88%] break-keep rounded-md bg-black/70 px-2 py-0.5 text-right text-[10px] font-medium leading-tight text-white ring-1 ring-white/25 backdrop-blur-xs"
-                            : "max-w-[85%] break-keep rounded-md bg-black/70 px-2 py-0.5 text-right text-[11px] font-medium leading-tight text-white ring-1 ring-white/25 backdrop-blur-xs sm:max-w-none sm:text-xs"
+                            ? "self-end max-w-full break-keep rounded-md bg-black/70 px-2 py-0.5 text-right text-[10px] font-medium leading-tight text-white ring-1 ring-white/25 backdrop-blur-xs"
+                            : "min-w-0 max-w-[85%] break-keep rounded-md bg-black/70 px-2 py-0.5 text-right text-[11px] font-medium leading-tight text-white ring-1 ring-white/25 backdrop-blur-xs sm:max-w-none sm:text-xs"
                         }
                       >
                         {policy.aiWatermarkText || "AI 생성 영상"}
@@ -1404,8 +1428,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   </label>
                   <button
                     type="button"
+                    disabled={!isLatestVersion}
                     onClick={handleInsertTimestamp}
-                    className="tnum inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75] transition hover:bg-[#EEF2F6]"
+                    className="tnum inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75] transition hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Clock className="h-3 w-3" aria-hidden="true" />+ [{currentTimecode}] 현재 시점
                     삽입
@@ -1826,7 +1851,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized);
           if (!ok) return;
           const act = pendingAction;
-          if (act?.type === "navigate" || act?.type === "back") {
+          if (act) {
             leavingPageRef.current = true;
             bypassPopstateRef.current = true;
           }
@@ -1846,7 +1871,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         }}
         onSecondary={async () => {
           const act = pendingAction;
-          if (act?.type === "navigate" || act?.type === "back") {
+          if (act) {
             leavingPageRef.current = true;
             bypassPopstateRef.current = true;
           }

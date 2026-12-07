@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Code2,
@@ -9,6 +10,7 @@ import {
   ExternalLink,
   Pause,
   Play,
+  RefreshCw,
   ShieldCheck,
   Subtitles,
   Volume2,
@@ -19,6 +21,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CnsuLogo } from "@/components/ui/cnsu-logo";
+import { ApiError } from "@/lib/api/client";
 import { getPublicPublicationApi } from "@/lib/api/publications";
 import type { PublicPublicationDetail } from "@/lib/api/types";
 import { resolveMediaUrl } from "@/lib/config";
@@ -26,6 +29,13 @@ import { useAppStore } from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { formatDurationTimecode } from "@/lib/utils/date";
 import { downloadVideoAsset } from "@/lib/utils/download";
+import {
+  buildPublicEmbedCode,
+  parsePositiveSafeId,
+  sanitizeExternalHttpUrl,
+  selectActiveCue,
+  shouldIgnoreViewerShortcut,
+} from "@/lib/utils/public-viewer";
 import type { SubtitleStyleCode } from "@/types/domain";
 
 function subtitleOverlayClass(style: SubtitleStyleCode): string {
@@ -42,25 +52,39 @@ function subtitleOverlayClass(style: SubtitleStyleCode): string {
 export default function PublicShortViewerPage() {
   const params = useParams<{ id: string }>();
   const rawId = params?.id ?? "";
-  const numericId = /^\d+$/.test(rawId) ? Number(rawId) : null;
+  const numericId = parsePositiveSafeId(rawId);
 
   const { isMockMode, requests, publications, policy, showToast } = useAppStore();
 
+  const [reloadSeq, setReloadSeq] = useState(0);
   const [fetched, setFetched] = useState<{
     id: number | null;
+    seq: number;
     data: PublicPublicationDetail | null;
     error: string | null;
-  }>({ id: null, data: null, error: null });
+    errorKind: "not_found" | "network" | null;
+  }>({ id: null, seq: -1, data: null, error: null, errorKind: null });
 
   const [showCaptions, setShowCaptions] = useState(true);
   const [muted, setMuted] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
-  const [fallbackMode, setFallbackMode] = useState(false);
+  const [mediaErrorUrl, setMediaErrorUrl] = useState<string | null>(null);
+  const [mediaDuration, setMediaDuration] = useState<{ url: string; sec: number } | null>(null);
   const [copiedMode, setCopiedMode] = useState<"link" | "embed" | null>(null);
   const [downloading, setDownloading] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const currentSecRef = useRef(0);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const mockDetail = useMemo<PublicPublicationDetail | null>(() => {
     if (!isMockMode || numericId === null) return null;
@@ -84,6 +108,7 @@ export default function PublicShortViewerPage() {
       subtitleStyle: req.subtitleStyle,
       cues: (ver?.cues ?? []).map((c) => ({
         id: c.index,
+        index: c.index,
         startSec: c.startSec,
         endSec: c.endSec,
         sceneLabel: c.sceneLabel,
@@ -101,15 +126,27 @@ export default function PublicShortViewerPage() {
       try {
         const res = await getPublicPublicationApi(numericId);
         if (!cancelled) {
-          setFetched({ id: numericId, data: res, error: null });
-          setFallbackMode(!res.videoUrl);
-        }
-      } catch {
-        if (!cancelled) {
           setFetched({
             id: numericId,
+            seq: reloadSeq,
+            data: res,
+            error: null,
+            errorKind: null,
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          const isNotFoundErr =
+            err instanceof ApiError &&
+            (err.status === 404 || err.status === 400 || err.status === 403);
+          setFetched({
+            id: numericId,
+            seq: reloadSeq,
             data: null,
-            error: "공개 배포된 입시 홍보영상을 찾을 수 없습니다.",
+            errorKind: isNotFoundErr ? "not_found" : "network",
+            error: isNotFoundErr
+              ? "공개 배포된 입시 홍보영상을 찾을 수 없습니다."
+              : "일시적인 연결 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
           });
         }
       }
@@ -117,75 +154,91 @@ export default function PublicShortViewerPage() {
     return () => {
       cancelled = true;
     };
-  }, [isMockMode, numericId]);
+  }, [isMockMode, numericId, reloadSeq]);
 
-  const loading = !isMockMode && numericId !== null && fetched.id !== numericId;
+  const loading =
+    !isMockMode && numericId !== null && (fetched.id !== numericId || fetched.seq !== reloadSeq);
   const data = isMockMode ? mockDetail : fetched.id === numericId ? fetched.data : null;
+  const networkError =
+    !isMockMode && !loading && fetched.id === numericId && fetched.errorKind === "network";
   const notFound =
-    numericId === null || (!loading && !data) || (!isMockMode && Boolean(fetched.error));
+    numericId === null || (!loading && !networkError && !data);
 
   const resolvedVideoUrl = data?.videoUrl ? resolveMediaUrl(data.videoUrl) : null;
   const resolvedPosterUrl = data?.thumbnailUrl
     ? (resolveMediaUrl(data.thumbnailUrl) ?? undefined)
     : undefined;
-  const durationSec = data?.durationSec ?? 20;
+  const safeExternalUrl = sanitizeExternalHttpUrl(data?.externalUrl);
+  const isFallbackActive = !resolvedVideoUrl || mediaErrorUrl === resolvedVideoUrl;
+  const durationSec =
+    resolvedVideoUrl && mediaDuration?.url === resolvedVideoUrl && mediaDuration.sec > 0
+      ? mediaDuration.sec
+      : (data?.durationSec ?? 20);
 
-  // Fallback simulation timer when Stub MP4 container cannot be natively decoded
+  // Fallback simulation timer when Mock mode, null videoUrl, or Stub MP4 decode fails (React 19 StrictMode pure)
   useEffect(() => {
-    if (!fallbackMode || !playing) return;
+    if (!isFallbackActive || !playing) return;
     const timer = window.setInterval(() => {
-      setCurrentSec((prev) => {
-        const next = +(prev + 0.25).toFixed(2);
-        if (next >= durationSec) {
-          setPlaying(false);
-          return 0;
-        }
-        return next;
-      });
+      const next = +(currentSecRef.current + 0.25).toFixed(2);
+      if (next >= durationSec) {
+        currentSecRef.current = durationSec;
+        setCurrentSec(durationSec);
+        setPlaying(false);
+        return;
+      }
+      currentSecRef.current = next;
+      setCurrentSec(next);
     }, 250);
     return () => window.clearInterval(timer);
-  }, [fallbackMode, playing, durationSec]);
+  }, [isFallbackActive, playing, durationSec]);
 
   const togglePlay = useCallback(() => {
-    if (fallbackMode || !videoRef.current) {
+    if (isFallbackActive || !videoRef.current) {
+      if (!playing && currentSecRef.current >= durationSec) {
+        currentSecRef.current = 0;
+        setCurrentSec(0);
+      }
       setPlaying((prev) => !prev);
       return;
     }
     const v = videoRef.current;
     if (v.paused) {
-      void v.play().catch(() => {
-        setFallbackMode(true);
-        setPlaying(true);
+      if (currentSecRef.current >= durationSec) {
+        currentSecRef.current = 0;
+        setCurrentSec(0);
+        v.currentTime = 0;
+      }
+      void v.play().catch((err: unknown) => {
+        const errName = err instanceof Error ? err.name : "";
+        if ((v.error || errName === "NotSupportedError") && resolvedVideoUrl) {
+          setMediaErrorUrl(resolvedVideoUrl);
+          setPlaying(true);
+        } else if (errName !== "AbortError") {
+          setPlaying(false);
+        }
       });
     } else {
       v.pause();
     }
-  }, [fallbackMode]);
+  }, [isFallbackActive, playing, durationSec, resolvedVideoUrl]);
 
   const seekTo = useCallback(
     (sec: number) => {
       const clamped = Math.max(0, Math.min(durationSec, sec));
+      currentSecRef.current = clamped;
       setCurrentSec(clamped);
-      if (!fallbackMode && videoRef.current) {
+      if (!isFallbackActive && videoRef.current) {
         videoRef.current.currentTime = clamped;
       }
     },
-    [durationSec, fallbackMode],
+    [durationSec, isFallbackActive],
   );
 
-  // Keyboard shortcuts (Space: play/pause, M: mute, C: captions)
+  // Keyboard shortcuts (Space: play/pause, M: mute, C: captions — modifier & interactive control guarded)
   useEffect(() => {
     if (!data) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (shouldIgnoreViewerShortcut(e)) return;
       if (e.code === "Space") {
         e.preventDefault();
         togglePlay();
@@ -205,24 +258,31 @@ export default function PublicShortViewerPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [data, togglePlay]);
 
-  const activeCue = useMemo(() => {
-    if (!data?.cues?.length) return null;
-    return (
-      data.cues.find((c) => currentSec >= c.startSec && currentSec < c.endSec) ??
-      data.cues[0]
-    );
-  }, [data, currentSec]);
+  const activeCue = useMemo(
+    () => selectActiveCue(data?.cues ?? [], currentSec),
+    [data, currentSec],
+  );
+
+  const scheduleCopiedReset = (mode: "link" | "embed") => {
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
+    setCopiedMode(mode);
+    copiedTimerRef.current = window.setTimeout(() => {
+      setCopiedMode(null);
+      copiedTimerRef.current = null;
+    }, 2000);
+  };
 
   const handleCopyShareLink = async () => {
     const shareUrl =
       typeof window !== "undefined"
-        ? window.location.href
-        : (data?.externalUrl ?? "");
+        ? `${window.location.origin}${window.location.pathname}`
+        : (safeExternalUrl ?? "");
     const ok = await copyToClipboard(shareUrl);
     if (ok) {
-      setCopiedMode("link");
+      scheduleCopiedReset("link");
       showToast("공유 페이지 링크를 복사했습니다.");
-      window.setTimeout(() => setCopiedMode(null), 2000);
     } else {
       showToast("링크 복사에 실패했습니다.", { type: "error" });
     }
@@ -231,25 +291,21 @@ export default function PublicShortViewerPage() {
   const handleCopyEmbedCode = async () => {
     if (!data) return;
     const origin =
-      typeof window !== "undefined" ? window.location.origin : "https://admission-shorts-studio.vercel.app";
-    const src = `${origin}/shorts/${data.requestId}`;
-    const isPortrait = data.aspectRatio === "9:16";
-    const width = isPortrait ? 360 : 640;
-    const height = isPortrait ? 640 : 360;
-    const safeTitle = data.title.replace(/"/g, "&quot;");
-    const embed = `<iframe src="${src}" title="${safeTitle}" width="${width}" height="${height}" style="border:0;border-radius:12px;overflow:hidden" loading="lazy" allowfullscreen></iframe>`;
+      typeof window !== "undefined"
+        ? window.location.origin
+        : "https://admission-shorts-studio.vercel.app";
+    const embed = buildPublicEmbedCode(origin, data.requestId, data.title, data.aspectRatio);
     const ok = await copyToClipboard(embed);
     if (ok) {
-      setCopiedMode("embed");
+      scheduleCopiedReset("embed");
       showToast("홈페이지 삽입용 iframe 코드를 복사했습니다.");
-      window.setTimeout(() => setCopiedMode(null), 2000);
     } else {
       showToast("임베드 코드 복사에 실패했습니다.", { type: "error" });
     }
   };
 
   const handleDownload = async () => {
-    if (!data?.videoUrl || downloading) return;
+    if (!data || (!data.videoUrl && !isMockMode) || downloading) return;
     setDownloading(true);
     try {
       await downloadVideoAsset({
@@ -257,7 +313,7 @@ export default function PublicShortViewerPage() {
         dept: data.dept,
         durationSec: data.durationSec,
         version: data.version,
-        videoUrl: data.videoUrl,
+        videoUrl: data.videoUrl ?? undefined,
         aspectRatio: data.aspectRatio,
         allowClientFallback: isMockMode,
       });
@@ -298,6 +354,32 @@ export default function PublicShortViewerPage() {
             <div className="h-[380px] animate-pulse rounded-2xl bg-slate-200/80" />
             <div className="h-24 animate-pulse rounded-xl bg-white" />
           </div>
+        ) : networkError ? (
+          <div role="alert" className="surface-panel mx-auto max-w-lg space-y-4 p-8 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-[#B45309]">
+              <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h1 className="text-lg font-bold text-[#0F172A]">영상을 불러오지 못했습니다</h1>
+            <p className="text-sm leading-relaxed text-[#475569]">
+              {fetched.error ?? "일시적인 연결 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."}
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setReloadSeq((prev) => prev + 1)}
+                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0B2E59]"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>다시 시도</span>
+              </button>
+              <Link
+                href="/"
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+              >
+                포털 홈으로
+              </Link>
+            </div>
+          </div>
         ) : notFound || !data ? (
           <div className="surface-panel mx-auto max-w-lg space-y-4 p-8 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-[#64748B]">
@@ -322,7 +404,10 @@ export default function PublicShortViewerPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Video Stage */}
             <div className="space-y-4 lg:col-span-7">
-              <div className="overflow-hidden rounded-2xl bg-[#0B1324] shadow-md">
+              <div
+                data-surface="dark"
+                className="overflow-hidden rounded-2xl bg-[#0B1324] shadow-md"
+              >
                 <div className="relative flex items-center justify-center p-3 sm:p-5">
                   <div
                     className={`relative overflow-hidden rounded-xl bg-black ${
@@ -331,7 +416,7 @@ export default function PublicShortViewerPage() {
                         : "aspect-video w-full"
                     }`}
                   >
-                    {resolvedVideoUrl && !fallbackMode ? (
+                    {resolvedVideoUrl && !isFallbackActive ? (
                       <video
                         ref={videoRef}
                         src={resolvedVideoUrl}
@@ -339,12 +424,21 @@ export default function PublicShortViewerPage() {
                         playsInline
                         preload="metadata"
                         muted={muted}
+                        onLoadedMetadata={(e) => {
+                          const dur = e.currentTarget.duration;
+                          if (Number.isFinite(dur) && dur > 0) {
+                            setMediaDuration({ url: resolvedVideoUrl, sec: +dur.toFixed(1) });
+                          }
+                        }}
                         onPlay={() => setPlaying(true)}
                         onPause={() => setPlaying(false)}
                         onEnded={() => setPlaying(false)}
-                        onTimeUpdate={(e) => setCurrentSec(e.currentTarget.currentTime)}
+                        onTimeUpdate={(e) => {
+                          currentSecRef.current = e.currentTarget.currentTime;
+                          setCurrentSec(e.currentTarget.currentTime);
+                        }}
                         onError={() => {
-                          setFallbackMode(true);
+                          setMediaErrorUrl(resolvedVideoUrl);
                           setPlaying(false);
                         }}
                         className="h-full w-full object-contain"
@@ -523,7 +617,7 @@ export default function PublicShortViewerPage() {
                     )}
                   </button>
 
-                  {data.videoUrl && (
+                  {(data.videoUrl || isMockMode) && (
                     <button
                       type="button"
                       disabled={downloading}
@@ -536,17 +630,17 @@ export default function PublicShortViewerPage() {
                   )}
                 </div>
 
-                {data.externalUrl && (
+                {safeExternalUrl && (
                   <div className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs text-[#475569]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-[#334155]">홈페이지 대표 주소</span>
                       <a
-                        href={data.externalUrl}
+                        href={safeExternalUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 font-semibold text-[#0F3D75] hover:underline"
                       >
-                        <span className="truncate max-w-[200px]">{data.externalUrl}</span>
+                        <span className="max-w-[200px] truncate">{safeExternalUrl}</span>
                         <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                       </a>
                     </div>
@@ -565,10 +659,9 @@ export default function PublicShortViewerPage() {
                 ) : (
                   <ul className="space-y-1.5">
                     {data.cues.map((cue, idx) => {
-                      const isCurrent =
-                        currentSec >= cue.startSec && currentSec < cue.endSec;
+                      const isCurrent = activeCue === cue;
                       return (
-                        <li key={cue.id ?? idx}>
+                        <li key={cue.index ?? cue.id ?? idx}>
                           <button
                             type="button"
                             onClick={() => seekTo(cue.startSec)}

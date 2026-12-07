@@ -1,0 +1,120 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  formatDiskFreeSummary,
+  SystemRuntimeCard,
+} from "@/components/admin/system-runtime-card";
+import type { SystemRuntimeStatus } from "@/lib/api/types";
+
+const getAdminSystemStatusApiMock = vi.fn();
+
+vi.mock("@/lib/api/admin", () => ({
+  getAdminSystemStatusApi: (...args: unknown[]) => getAdminSystemStatusApiMock(...args),
+}));
+
+function makeStatus(overrides?: Partial<SystemRuntimeStatus>): SystemRuntimeStatus {
+  return {
+    appVersion: "v2.12",
+    serverTimeKst: "2026-12-07 22:00:00",
+    javaVersion: "21.0.13",
+    aiMode: "stub",
+    lipsyncMode: "kling-native",
+    providers: {
+      geminiConfigured: false,
+      geminiModel: "gemini-2.5-flash",
+      klingConfigured: false,
+      klingAuthMode: "none",
+      klingModel: "kling-v2-master",
+      ttsConfigured: false,
+    },
+    ffmpeg: {
+      available: true,
+      binary: "ffmpeg",
+      version: "ffmpeg version 7.1",
+      fontPath: "/usr/share/fonts/NotoSansCJK.ttc",
+      fontExists: true,
+    },
+    storage: {
+      backend: "local",
+      location: "./uploads",
+      uploadsBytes: 1024 * 1024 * 12,
+      usableBytes: 40 * 1024 ** 3,
+      totalBytes: 100 * 1024 ** 3,
+      bgmReadyCount: 3,
+    },
+    scheduler: {
+      enabled: true,
+      queuedJobs: 0,
+      runningJobs: 0,
+      doneJobs: 5,
+      failedJobs: 0,
+    },
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  getAdminSystemStatusApiMock.mockReset();
+});
+
+describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
+  it("formats disk free summary safely for zero, NaN, overflow, and normal values", () => {
+    expect(formatDiskFreeSummary(0, 0)).toBe("확인 불가");
+    expect(formatDiskFreeSummary(Number.NaN, 1000)).toBe("확인 불가");
+    expect(formatDiskFreeSummary(500, -1)).toBe("확인 불가");
+    expect(formatDiskFreeSummary(200, 100)).toBe("100 B (100%)");
+    expect(formatDiskFreeSummary(40 * 1024 ** 3, 100 * 1024 ** 3)).toBe("40.0 GB (40%)");
+  });
+
+  it("renders mock guidance card without calling backend API", () => {
+    render(<SystemRuntimeCard isMockMode={true} />);
+    expect(screen.getByText("로컬 목업 모드")).toBeTruthy();
+    expect(getAdminSystemStatusApiMock).not.toHaveBeenCalled();
+  });
+
+  it("disables refresh during initial load, displays '확인 불가' on 0 totalBytes, and styles partial BGM amber", async () => {
+    let resolveInitial!: (v: SystemRuntimeStatus) => void;
+    getAdminSystemStatusApiMock.mockImplementationOnce(
+      () =>
+        new Promise<SystemRuntimeStatus>((resolve) => {
+          resolveInitial = resolve;
+        }),
+    );
+
+    render(<SystemRuntimeCard isMockMode={false} />);
+    const refreshBtn = screen.getByRole("button", { name: "새로고침" }) as HTMLButtonElement;
+    expect(refreshBtn.disabled).toBe(true);
+
+    resolveInitial(
+      makeStatus({
+        storage: {
+          backend: "local",
+          location: "./uploads",
+          uploadsBytes: 2048,
+          usableBytes: 0,
+          totalBytes: 0,
+          bgmReadyCount: 1,
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("확인 불가")).toBeTruthy();
+    });
+    expect(refreshBtn.disabled).toBe(false);
+    expect(screen.queryByText(/0 B \(100%\)/)).toBeNull();
+
+    const bgmLabel = screen.getByText("1 / 3 준비됨");
+    expect(bgmLabel.className).toContain("text-[#B45309]");
+
+    // Manual refresh updates cleanly
+    getAdminSystemStatusApiMock.mockResolvedValueOnce(makeStatus({ appVersion: "v2.12" }));
+    fireEvent.click(refreshBtn);
+    await waitFor(() => {
+      expect(screen.getByText("3 / 3 준비됨")).toBeTruthy();
+    });
+    expect(screen.getByText("3 / 3 준비됨").className).toContain("text-[#157347]");
+  });
+});

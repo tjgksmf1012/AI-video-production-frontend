@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { listAuditLogsApi } from "@/lib/api/admin";
 import { useAppStore } from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
@@ -24,6 +25,7 @@ import {
   CNSU_DEPARTMENTS,
   ROLE_LABEL,
   type AdmissionSchedule,
+  type AuditLogItem,
   type SystemPolicy,
   type UserRole,
   type UserSummary,
@@ -389,6 +391,7 @@ function AdminSettingsInner() {
   const [uEmail, setUEmail] = useState("");
   const [uRole, setURole] = useState<UserRole>("REQUESTER");
   const [userError, setUserError] = useState<string | null>(null);
+  const [userErrorField, setUserErrorField] = useState<"name" | "email" | "role" | null>(null);
   const [submittingUser, setSubmittingUser] = useState(false);
 
   const [pendingResetUser, setPendingResetUser] = useState<UserSummary | null>(null);
@@ -419,22 +422,62 @@ function AdminSettingsInner() {
   const currentMonthPrefix = getCurrentKstMonthStr();
   const isNewSchedulePast = Boolean(scDate && scDate < todayKst);
 
-  // Audit Log search, category filter & pagination
+  // Audit Log search, category filter & pagination (서버 200건 초과 시 이전 이력 추가 로드 지원)
   const [auditQuery, setAuditQuery] = useState("");
   const [auditCategory, setAuditCategory] = useState<AuditCategory>("ALL");
   const [auditPage, setAuditPage] = useState(1);
+  const [extraAudits, setExtraAudits] = useState<AuditLogItem[]>([]);
+  const [auditServerPage, setAuditServerPage] = useState(0);
+  const [auditServerExhausted, setAuditServerExhausted] = useState(false);
+  const [loadingMoreAudits, setLoadingMoreAudits] = useState(false);
   const auditPageSize = 10;
+
+  const allAudits = useMemo(() => {
+    if (extraAudits.length === 0) return audits;
+    const seen = new Set(audits.map((a) => a.id));
+    const merged = [...audits];
+    for (const item of extraAudits) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [audits, extraAudits]);
+
+  const canLoadMoreServerAudits =
+    !isMockMode && !auditServerExhausted && audits.length >= 200;
+
+  const handleLoadMoreAudits = async () => {
+    if (loadingMoreAudits || isMockMode) return;
+    setLoadingMoreAudits(true);
+    try {
+      const nextPage = auditServerPage + 1;
+      const chunk = await listAuditLogsApi({ page: nextPage, size: 200 });
+      if (chunk.length > 0) {
+        setExtraAudits((prev) => [...prev, ...chunk]);
+        setAuditServerPage(nextPage);
+      }
+      if (chunk.length < 200) {
+        setAuditServerExhausted(true);
+      }
+    } catch {
+      showToast("이전 변경 이력을 불러오지 못했습니다.", { type: "error" });
+    } finally {
+      setLoadingMoreAudits(false);
+    }
+  };
 
   const filteredAudits = useMemo(() => {
     const q = auditQuery.trim().toLowerCase();
-    return audits.filter((a) => {
+    return allAudits.filter((a) => {
       if (auditCategory !== "ALL" && classifyAuditCategory(a.action) !== auditCategory) {
         return false;
       }
       if (!q) return true;
       return `${a.actor} ${a.action} ${a.target}`.toLowerCase().includes(q);
     });
-  }, [audits, auditCategory, auditQuery]);
+  }, [allAudits, auditCategory, auditQuery]);
 
   const auditTotalPages = Math.max(1, Math.ceil(filteredAudits.length / auditPageSize));
   const safeAuditPage = Math.min(auditPage, auditTotalPages);
@@ -488,6 +531,7 @@ function AdminSettingsInner() {
     setUEmail("");
     setURole("REQUESTER");
     setUserError(null);
+    setUserErrorField(null);
     setUserModalOpen(true);
   };
 
@@ -498,6 +542,7 @@ function AdminSettingsInner() {
     setUEmail(u.email);
     setURole(u.role);
     setUserError(null);
+    setUserErrorField(null);
     setUserModalOpen(true);
   };
 
@@ -515,22 +560,27 @@ function AdminSettingsInner() {
     e.preventDefault();
     if (submittingUser) return;
     setUserError(null);
+    setUserErrorField(null);
     const trimmedName = uName.trim();
     if (!trimmedName) {
       setUserError("이름을 입력해 주세요.");
+      setUserErrorField("name");
       return;
     }
     if (trimmedName.length > 60) {
       setUserError("이름은 60자 이내로 입력해 주세요.");
+      setUserErrorField("name");
       return;
     }
     if (editingUser) {
       if (isEditingSelf && uRole !== editingUser.role) {
         setUserError("본인 계정의 역할은 변경할 수 없습니다.");
+        setUserErrorField("role");
         return;
       }
       if (isEditingLastAdmin && uRole !== "ADMIN") {
         setUserError("최소 1명의 활성 관리자가 필요합니다.");
+        setUserErrorField("role");
         return;
       }
       setSubmittingUser(true);
@@ -550,14 +600,17 @@ function AdminSettingsInner() {
     const normEmail = uEmail.trim().toLowerCase();
     if (!normEmail) {
       setUserError("교내 이메일을 입력해 주세요.");
+      setUserErrorField("email");
       return;
     }
     if (normEmail.length > 100) {
       setUserError("이메일 주소가 너무 깁니다. 100자 이내로 입력해 주세요.");
+      setUserErrorField("email");
       return;
     }
     if (normEmail.includes("..") || !STRICT_CNSU_EMAIL_REGEX.test(normEmail)) {
       setUserError("충남도립대학교 교내 이메일(@cnsu.ac.kr) 형식만 등록할 수 있습니다.");
+      setUserErrorField("email");
       return;
     }
     setSubmittingUser(true);
@@ -565,6 +618,7 @@ function AdminSettingsInner() {
       const res = await addUser({ name: trimmedName, dept: uDept, email: normEmail, role: uRole });
       if (!res.ok) {
         setUserError(res.error ?? "사용자를 추가할 수 없습니다.");
+        setUserErrorField(res.error?.includes("이메일") ? "email" : null);
         return;
       }
       setUserModalOpen(false);
@@ -1341,27 +1395,41 @@ function AdminSettingsInner() {
                 )}
               </div>
 
-              {auditTotalPages > 1 && (
-                <div className="tnum flex items-center justify-center gap-1.5 pt-1 text-xs">
-                  <button
-                    type="button"
-                    disabled={safeAuditPage <= 1}
-                    onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
-                    className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
-                  >
-                    이전
-                  </button>
-                  <span className="px-2 text-[#4B5563]">
-                    {safeAuditPage} / {auditTotalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={safeAuditPage >= auditTotalPages}
-                    onClick={() => setAuditPage((p) => Math.min(auditTotalPages, p + 1))}
-                    className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
-                  >
-                    다음
-                  </button>
+              {(auditTotalPages > 1 || canLoadMoreServerAudits) && (
+                <div className="tnum flex flex-wrap items-center justify-center gap-1.5 pt-1 text-xs">
+                  {auditTotalPages > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={safeAuditPage <= 1}
+                        onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                        className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
+                      >
+                        이전
+                      </button>
+                      <span className="px-2 text-[#4B5563]">
+                        {safeAuditPage} / {auditTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safeAuditPage >= auditTotalPages}
+                        onClick={() => setAuditPage((p) => Math.min(auditTotalPages, p + 1))}
+                        className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
+                      >
+                        다음
+                      </button>
+                    </>
+                  )}
+                  {canLoadMoreServerAudits && (
+                    <button
+                      type="button"
+                      disabled={loadingMoreAudits}
+                      onClick={() => void handleLoadMoreAudits()}
+                      className="h-8 cursor-pointer rounded-md border hairline-strong bg-[#F8FAFC] px-2.5 font-semibold text-[#0F3D75] hover:bg-[#EEF2F6] disabled:opacity-45"
+                    >
+                      {loadingMoreAudits ? "불러오는 중…" : "이전 이력 더 불러오기"}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1391,11 +1459,14 @@ function AdminSettingsInner() {
               required
               maxLength={60}
               value={uName}
-              aria-invalid={Boolean(userError && !uName.trim())}
+              aria-invalid={Boolean(userError && userErrorField === "name")}
               aria-describedby={userError ? "u-modal-error" : undefined}
               onChange={(e) => {
                 setUName(e.target.value);
-                if (userError) setUserError(null);
+                if (userError) {
+                  setUserError(null);
+                  setUserErrorField(null);
+                }
               }}
               placeholder="이름"
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
@@ -1411,6 +1482,9 @@ function AdminSettingsInner() {
               value={uDept}
               onChange={(e) => setUDept(e.target.value)}
             >
+              {uDept && !(CNSU_DEPARTMENTS as readonly string[]).includes(uDept) && (
+                <option value={uDept}>{uDept} (기존 소속)</option>
+              )}
               {CNSU_DEPARTMENTS.map((d) => (
                 <option key={d} value={d}>
                   {d}
@@ -1429,11 +1503,12 @@ function AdminSettingsInner() {
               type="email"
               disabled={Boolean(editingUser)}
               value={uEmail}
-              aria-invalid={Boolean(userError && !editingUser)}
+              aria-invalid={Boolean(userError && userErrorField === "email" && !editingUser)}
               aria-describedby={userError ? "u-modal-error" : undefined}
               onChange={(e) => {
                 setUEmail(e.target.value);
                 setUserError(null);
+                setUserErrorField(null);
               }}
               placeholder="name@cnsu.ac.kr"
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75] disabled:bg-[#F8FAFC] disabled:text-[#4B5563]"
@@ -1447,10 +1522,12 @@ function AdminSettingsInner() {
               id="u-role"
               wrapperClassName="w-full"
               disabled={isRoleLocked}
+              aria-invalid={Boolean(userError && userErrorField === "role")}
               value={uRole}
               onChange={(e) => {
                 setURole(e.target.value as UserRole);
                 setUserError(null);
+                setUserErrorField(null);
               }}
             >
               <option value="REQUESTER">요청자</option>

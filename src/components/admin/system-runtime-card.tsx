@@ -1,12 +1,12 @@
 "use client";
 
 import { Activity, Cpu, HardDrive, RefreshCw, Server, Sparkles } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getAdminSystemStatusApi } from "@/lib/api/admin";
 import type { SystemRuntimeStatus } from "@/lib/api/types";
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
@@ -16,6 +16,25 @@ function formatBytes(bytes: number): string {
     idx++;
   }
   return `${value.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+}
+
+/**
+ * 디스크 여유 공간 요약 포맷:
+ * totalBytes === 0(조회 실패 폴백), 음수, NaN 입력 시 "확인 불가"를 반환하고,
+ * 정상 범위에서는 여유 비율을 0~100%로 클램핑합니다.
+ */
+export function formatDiskFreeSummary(usableBytes: number, totalBytes: number): string {
+  if (
+    !Number.isFinite(totalBytes) ||
+    totalBytes <= 0 ||
+    !Number.isFinite(usableBytes) ||
+    usableBytes < 0
+  ) {
+    return "확인 불가";
+  }
+  const clampedUsable = Math.min(usableBytes, totalBytes);
+  const freePct = Math.min(100, Math.max(0, Math.round((clampedUsable / totalBytes) * 100)));
+  return `${formatBytes(clampedUsable)} (${freePct}%)`;
 }
 
 function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; failLabel: string }) {
@@ -36,41 +55,61 @@ function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; 
 
 export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
   const [status, setStatus] = useState<SystemRuntimeStatus | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!isMockMode);
   const [error, setError] = useState<string | null>(null);
+
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const fetchStatus = useCallback(async () => {
     if (isMockMode) return;
+    const seq = ++requestSeqRef.current;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setLoading(true);
     setError(null);
     try {
-      const res = await getAdminSystemStatusApi();
-      setStatus(res);
+      const res = await getAdminSystemStatusApi(ctrl.signal);
+      if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+        setStatus(res);
+      }
     } catch {
-      setError("서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요.");
+      if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+        setError("서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요.");
+      }
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, [isMockMode]);
 
   useEffect(() => {
     if (isMockMode) return;
-    let cancelled = false;
+    const seq = ++requestSeqRef.current;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     (async () => {
       try {
-        const res = await getAdminSystemStatusApi();
-        if (!cancelled) {
+        const res = await getAdminSystemStatusApi(ctrl.signal);
+        if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
           setStatus(res);
           setError(null);
         }
       } catch {
-        if (!cancelled) {
+        if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
           setError("서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요.");
+        }
+      } finally {
+        if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+          setLoading(false);
         }
       }
     })();
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
   }, [isMockMode]);
 
@@ -93,18 +132,6 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
       </div>
     );
   }
-
-  const diskUsedPct =
-    status && status.storage.totalBytes > 0
-      ? Math.min(
-          100,
-          Math.round(
-            ((status.storage.totalBytes - status.storage.usableBytes) /
-              status.storage.totalBytes) *
-              100,
-          ),
-        )
-      : 0;
 
   return (
     <div className="surface-panel space-y-4 p-6 text-sm">
@@ -164,7 +191,7 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {/* 1. AI Providers */}
-          <div className="rounded-xl border hairline bg-[#F8FAFC] p-4 space-y-2.5">
+          <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
               <Sparkles className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
               <span>AI 어댑터 · 키 상태</span>
@@ -192,7 +219,7 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
           </div>
 
           {/* 2. FFmpeg & Media Pipeline */}
-          <div className="rounded-xl border hairline bg-[#F8FAFC] p-4 space-y-2.5">
+          <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
               <Cpu className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
               <span>FFmpeg · 폰트 · BGM</span>
@@ -208,7 +235,11 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#475569]">BGM 프리셋 오디오</span>
-                <span className="tnum font-semibold text-[#157347]">
+                <span
+                  className={`tnum font-semibold ${
+                    status.storage.bgmReadyCount >= 3 ? "text-[#157347]" : "text-[#B45309]"
+                  }`}
+                >
                   {status.storage.bgmReadyCount} / 3 준비됨
                 </span>
               </div>
@@ -221,7 +252,7 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
           </div>
 
           {/* 3. Storage & Pipeline Queue */}
-          <div className="rounded-xl border hairline bg-[#F8FAFC] p-4 space-y-2.5">
+          <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
               <HardDrive className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
               <span>스토리지 · 워커 큐</span>
@@ -236,7 +267,7 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#475569]">디스크 여유 공간</span>
                 <span className="tnum font-semibold text-[#334155]">
-                  {formatBytes(status.storage.usableBytes)} ({100 - diskUsedPct}%)
+                  {formatDiskFreeSummary(status.storage.usableBytes, status.storage.totalBytes)}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 border-t hairline pt-1.5">

@@ -1321,6 +1321,14 @@ export function RequestStudio({
     if (generatingProposalsRef.current || generatingProposals || busyUpload) {
       return;
     }
+    if (estOverCostLimit) {
+      showToast(
+        step3SubmitDisabledReason ??
+          "예상 제작 비용이 요청당 상한을 초과합니다. 화질이나 길이를 조정해 주세요.",
+        { type: "warning" },
+      );
+      return;
+    }
     if (!validateStep1()) return;
 
     generatingProposalsRef.current = true;
@@ -2492,9 +2500,10 @@ export function RequestStudio({
                 </button>
                 <button
                   type="button"
-                  disabled={generatingProposals || loadingClarify || busyUpload}
+                  disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+                  title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
                   onClick={goGenerateProposals}
-                  className="hidden h-11 cursor-pointer items-center gap-1 rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] disabled:cursor-wait disabled:opacity-60 md:inline-flex"
+                  className="hidden h-11 cursor-pointer items-center gap-1 rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55 md:inline-flex"
                 >
                   <span>{generatingProposals ? "3가지 시안 생성 중…" : "3가지 시안 만들기"}</span>
                   {!generatingProposals && <span aria-hidden="true">→</span>}
@@ -2829,7 +2838,9 @@ export function RequestStudio({
                 <div className="space-y-1.5 pt-3.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-semibold text-[#4B5563]">총 예상 비용</span>
+                      <span className="font-semibold text-[#4B5563]">
+                        {existingAccumulatedCost > 0 ? "누적 포함 예상 비용" : "총 예상 비용"}
+                      </span>
                       <InfoTip
                         align="right"
                         label="예상 비용 안내"
@@ -2841,15 +2852,22 @@ export function RequestStudio({
                         estOverCostLimit ? "text-[#C81E1E]" : "text-[#0F3D75]"
                       }`}
                     >
-                      {formatKrwApprox(estTotalCost)}
+                      {formatKrwApprox(estProjectedTotalCost)}
                     </span>
                   </div>
                   <div className="tnum flex justify-between text-xs text-[#6B7280]">
                     <span>
-                      기획 {formatUsd(estProposalCost)} + 영상({resolution}) {formatUsd(estVideoCost)}
+                      {existingAccumulatedCost > 0
+                        ? `기존 ${formatUsd(existingAccumulatedCost)} + 추가 ${formatUsd(estPendingAddCost)}`
+                        : `기획 ${formatUsd(estProposalCost)} + 영상(${resolution}) ${formatUsd(estVideoCost)}`}
                     </span>
-                    <span>총 {formatUsd(estTotalCost)}</span>
+                    <span>총 {formatUsd(estProjectedTotalCost)}</span>
                   </div>
+                  {estOverCostLimit && (
+                    <p role="alert" className="text-xs font-medium text-[#C81E1E]">
+                      요청당 상한({formatUsd(policy.costLimitUsd)}) 초과 — 화질 또는 길이를 낮춰 주세요.
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -2863,7 +2881,8 @@ export function RequestStudio({
               <h2 className="text-xl font-bold tracking-tight">AI 보충 질문 (선택)</h2>
               <button
                 type="button"
-                disabled={loadingClarify || generatingProposals || busyUpload}
+                disabled={loadingClarify || generatingProposals || busyUpload || estOverCostLimit}
+                title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
                 onClick={goGenerateProposals}
                 className="cursor-pointer text-sm font-semibold text-[#4B5563] hover:text-[#111827] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
               >
@@ -3038,9 +3057,10 @@ export function RequestStudio({
               </button>
               <button
                 type="button"
-                disabled={generatingProposals || loadingClarify || busyUpload}
+                disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+                title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
                 onClick={goGenerateProposals}
-                className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-wait disabled:opacity-60"
+                className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-55"
               >
                 {generatingProposals ? "3가지 시안 생성 중…" : "3가지 시안 만들기"}
                 {!generatingProposals && <span aria-hidden="true"> →</span>}
@@ -3514,7 +3534,8 @@ export function RequestStudio({
         {step === 1 && (
           <button
             type="button"
-            disabled={generatingProposals || loadingClarify || busyUpload}
+            disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+            title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
             onClick={goGenerateProposals}
             className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -3526,7 +3547,7 @@ export function RequestStudio({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              disabled={generatingProposals || loadingClarify}
+              disabled={generatingProposals || loadingClarify || busyUpload}
               onClick={() => changeStep(1)}
               className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -3534,7 +3555,8 @@ export function RequestStudio({
             </button>
             <button
               type="button"
-              disabled={generatingProposals || loadingClarify}
+              disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+              title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
               onClick={goGenerateProposals}
               className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
             >

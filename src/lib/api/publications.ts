@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api/client";
+import { normalizeSubtitleCues } from "@/lib/api/requests";
 import {
   unwrapListResponse,
   type CreatePublicationPayload,
@@ -45,8 +46,28 @@ export async function cancelPublicationApi(pubId: number): Promise<PublicationRe
 export async function getPublicPublicationApi(
   requestId: number,
 ): Promise<PublicPublicationDetail> {
-  return apiFetch<PublicPublicationDetail>(`/public/publications/${requestId}`, {
+  const res = await apiFetch<PublicPublicationDetail>(`/public/publications/${requestId}`, {
     method: "GET",
     skipAuthEvent: true,
   });
+  const normalized = normalizeSubtitleCues(
+    (Array.isArray(res.cues) ? res.cues : []).map((c, idx) => ({
+      index: c.index ?? c.id ?? idx + 1,
+      startSec: c.startSec,
+      endSec: c.endSec,
+      sceneLabel: c.sceneLabel,
+      text: c.text,
+    })),
+  );
+  return {
+    ...res,
+    cues: normalized.map((c) => ({
+      id: c.index,
+      index: c.index,
+      startSec: c.startSec,
+      endSec: c.endSec,
+      sceneLabel: c.sceneLabel,
+      text: c.text,
+    })),
+  };
 }

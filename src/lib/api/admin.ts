@@ -128,14 +128,15 @@ export async function listAuditLogsApi(query?: AuditListQuery): Promise<AuditLog
     params: {
       q: query?.q,
       page: query?.page,
-      size: query?.size ?? 100,
+      size: query?.size ?? 200,
     },
   });
   return unwrapListResponse(res);
 }
 
-export async function getAdminSystemStatusApi(): Promise<SystemRuntimeStatus> {
+export async function getAdminSystemStatusApi(signal?: AbortSignal): Promise<SystemRuntimeStatus> {
   return apiFetch<SystemRuntimeStatus>("/admin/system-status", {
     method: "GET",
+    signal,
   });
 }
