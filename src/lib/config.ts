@@ -21,7 +21,8 @@ export const PORTAL_META = {
 } as const;
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
-const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const CONTROL_AND_BIDI_TEST_RE = /[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+const CONTROL_AND_BIDI_REPLACE_RE = /[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
 /**
  * Open Redirect 방어용 내부 경로 화이트리스트 검증.
@@ -33,7 +34,7 @@ export function sanitizeInternalPath(raw?: string | null, fallback = "/"): strin
   if (!trimmed || !trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
     return fallback;
   }
-  if (CONTROL_AND_BIDI_RE.test(trimmed) || trimmed.includes("\\")) {
+  if (CONTROL_AND_BIDI_TEST_RE.test(trimmed) || trimmed.includes("\\")) {
     return fallback;
   }
   try {
@@ -51,7 +52,7 @@ export function sanitizeInternalPath(raw?: string | null, fallback = "/"): strin
  */
 export function sanitizeFileName(raw: string, fallback = "unnamed"): string {
   const cleaned = raw
-    .replace(CONTROL_AND_BIDI_RE, "")
+    .replace(CONTROL_AND_BIDI_REPLACE_RE, "")
     .replace(/[\\/:*?"<>|]+/g, "_")
     .trim();
   return cleaned || fallback;
@@ -65,7 +66,7 @@ export function sanitizeFileName(raw: string, fallback = "unnamed"): string {
 export function resolveMediaUrl(url?: string | null): string | null {
   if (!url) return null;
   const trimmed = url.trim();
-  if (!trimmed || CONTROL_AND_BIDI_RE.test(trimmed)) return null;
+  if (!trimmed || CONTROL_AND_BIDI_TEST_RE.test(trimmed)) return null;
 
   if (trimmed.startsWith("/samples/")) {
     return sanitizeInternalPath(trimmed, "") || null;

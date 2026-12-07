@@ -16,22 +16,31 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     }
   }
 
+  const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+  // Radix Dialog 포커스 트랩(aria-hidden/inert) 내부에서도 textarea 선택·복사가 동작하도록 최상위 다이얼로그 안에 삽입
+  const container = dialogs.length > 0 ? dialogs[dialogs.length - 1] : document.body;
+  const textarea = document.createElement("textarea");
   try {
-    const textarea = document.createElement("textarea");
     textarea.value = text;
     textarea.setAttribute("readonly", "");
     textarea.style.position = "fixed";
     textarea.style.top = "-9999px";
     textarea.style.left = "-9999px";
     textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.focus();
+    container.appendChild(textarea);
+    textarea.focus({ preventScroll: true });
     textarea.select();
     textarea.setSelectionRange(0, textarea.value.length);
-    const copied = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return copied;
+    return document.execCommand("copy");
   } catch {
     return false;
+  } finally {
+    if (textarea.parentNode) {
+      textarea.parentNode.removeChild(textarea);
+    }
+    if (prevActive && prevActive.isConnected) {
+      prevActive.focus({ preventScroll: true });
+    }
   }
 }

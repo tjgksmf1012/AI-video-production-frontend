@@ -15,6 +15,7 @@
 
 | 날짜 | 커밋 / 범위 | 내용 |
 | --- | --- | --- |
+| 2026-12-07 | 9차 풀스택 통합 QA 전수 패치 (`v2.10`) | 35건(P1 14·P2 13·P3 8, P0 0건 유지) 일괄 패치: 백엔드 HTTP `Range`(`206 Partial Content`) O(1) 스트리밍·단조 ms 토큰 폐기·마지막 관리자 행 락·비활성화 JWT 즉시 무효화·`.hwpx` 본문/팩트 실추출·NUL 방어·`retryFailed`/`cancel`/완료 컷 무과금 재사용·월 예산 중복 예약 해소·`generateProposals` 락 분리·256-stripe 멱등 락·FFmpeg `yuv420p`/무음 오디오 폴백(테스트 73/73 통과) + 프론트 대시보드 즉시 동기화·`popstate` 센티넬 1회 뒤로가기 탈출·스튜디오 Step 2/3/업로드·삭제 잠금·상대경로 업로드 허용·구 토큰 401 세션 보호·모달 클립보드/포커스 복원 및 라이브 풀스택 E2E 6개 시나리오 0에러 검증 |
 | 2026-12-07 | 8차 풀스택 통합 QA 전수 패치 (`v2.9`) | 42건(P1 16·P2 18·P3 8, P0 0건 유지) 일괄 패치: 백엔드 세션 토큰 사용자 단위 즉시 폐기·로그인 행 락·AB-BA 데드락 해소·FFmpeg `acrossfade` A/V 싱크 및 Noto CJK 폰트 보존·`retryFailed`/`cancel` 상태 정합화·실발생 비용 즉시 적립·`Idempotency-Key` 동기화·예외/DTO 하드닝(테스트 69/69 통과) + 프론트 StrictMode `/edit?step=2` 질문 자동 로드·`30초→15초` 임시저장·대시보드↔설정 월 지출 일치·폴링 중복 방지·상대경로 MP4 다운로드·모바일 `390px` 헤더 간격 확보(`+27.8px`) 및 라이브 E2E 0에러 검증 |
 | 2026-12-06 | 7차 풀스택 통합 QA 전수 패치 (`v2.8`) | 32건(P0~P3) 일괄 패치: 백엔드 비인증 `docs/`·`.srt` 차단·FFmpeg `textfile`/파이프 데드락 해소·`TransactionTemplate` 워커/스케줄러·예산 가드레일·`selectedProposalId` IDOR·`FOR UPDATE` 동시성·Docker/Cloudflare 하드닝(테스트 65/65 통과) + 프론트 검수실 WebVTT `blob:`(CSP 0건)·폴백 재생·`v2` 자동선택·자막 보존·Step 3 이전 질문·실서버 동기화·`.dockerignore` |
 | 2026-12-06 | 백엔드 전 API·워커·스케줄러·Docker 완성 (`v2.7`) | `clarify`·`proposals`·`regenerate` 엔드포인트 완성(404 제로), `PipelineJobWorker`(`SKIP LOCKED`)·D-n 자동트리거·예약배포 스케줄러, PDF/DOCX 실추출, SRT/FFmpeg 합성기, 학교 PC용 `Dockerfile`·`docker-compose.yml`·배포 가이드(`docs/05`), 2번 노션(`Kling 버전`) 리뷰 반영(테스트 61/61 통과) |
@@ -76,7 +77,7 @@ npm run build
 ## 문서 목록
 
 ### 문서 변경 이력 (패치노트)
-- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.9`)](./docs/00_문서_변경이력_패치노트.md)
+- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.10`)](./docs/00_문서_변경이력_패치노트.md)
 
 ### 공식 프로젝트 산출물 (원본 6종 최신화 · 2026-12-05)
 - [3주 개발계획서 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_시스템_3주_개발계획서.docx) · [3주 개발계획서 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템__3주_개발계획서.pdf)

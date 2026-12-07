@@ -1660,7 +1660,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummaryResponse | null>(null);
   const requestsRef = useRef<ContentRequestItem[]>(requests);
   const currentUserRef = useRef<UserSummary | null>(currentUser);
-  const lastHydratedRef = useRef<{ userId: number; at: number } | null>(null);
+  const lastHydratedRef = useRef<{ userId: number; role: UserRole; at: number } | null>(null);
   const hydrationGenRef = useRef(0);
   const quotaWarnedRef = useRef(false);
 
@@ -1690,7 +1690,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const hydrateFromServer = useCallback(async (user: UserSummary) => {
     if (user.mustChangePassword) return;
     const gen = ++hydrationGenRef.current;
-    lastHydratedRef.current = { userId: user.id, at: Date.now() };
 
     const baseTasks = [
       listRequestsApi(),
@@ -1708,6 +1707,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
     if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
 
+    // 핵심 목록·대시보드 조회가 모두 성공했을 때만 신선도 스탬프를 기록해 일시 장애 시 재시도가 막히지 않도록 보장
+    if (reqRes.status === "fulfilled" && dashRes.status === "fulfilled") {
+      lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
+    }
+
     if (user.role === "ADMIN") {
       const [trigRes, pubRes, usersRes, auditRes] = await Promise.allSettled([
         listTriggersApi(),
@@ -1720,6 +1724,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (pubRes.status === "fulfilled") setPublications(pubRes.value);
       if (usersRes.status === "fulfilled") setUsers(usersRes.value);
       if (auditRes.status === "fulfilled") setAudits(auditRes.value);
+    } else {
+      setTriggers([]);
+      setPublications([]);
+      setUsers([]);
+      setAudits([]);
+    }
+  }, []);
+
+  const invalidateServerFreshness = useCallback(() => {
+    lastHydratedRef.current = null;
+  }, []);
+
+  const refreshDashboardSummary = useCallback(async () => {
+    if (USE_MOCK_API) return;
+    try {
+      const summary = await getDashboardSummaryApi();
+      setDashboardSummary(summary);
+    } catch {
+      // ignore background refresh errors
     }
   }, []);
 
@@ -1748,7 +1771,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const user = currentUserRef.current;
       if (USE_MOCK_API || !user || user.mustChangePassword) return;
       const last = lastHydratedRef.current;
-      if (!force && last && last.userId === user.id && Date.now() - last.at < 2500) {
+      if (
+        !force &&
+        last &&
+        last.userId === user.id &&
+        last.role === user.role &&
+        Date.now() - last.at < 2500
+      ) {
         return;
       }
       await hydrateFromServer(user);
@@ -1827,8 +1856,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           const nextToken = syncAccessTokenFromStorage();
           if (!nextToken) {
             hydrationGenRef.current += 1;
+            lastHydratedRef.current = null;
             setCurrentUser(null);
             setSessionExpired(false);
+            setDashboardSummary(null);
+            setRequests([]);
+            setUsers([]);
+            setSchedules([]);
+            setTriggers([]);
+            setPublications([]);
+            setNotifications([]);
+            setAudits([]);
           } else {
             getMeApi()
               .then((me) => {
@@ -2280,6 +2318,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             }
           }
 
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           return { ok: true, item: saved };
         } catch (err) {
           return {
@@ -2339,8 +2379,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           };
         }
 
-        const nextVersion =
-          input.status === "GENERATING" ? existing.currentVersion + 1 : existing.currentVersion;
+        const isRejectedResubmit = input.status === "GENERATING" && existing.status === "REJECTED";
+        const nextVersion = isRejectedResubmit
+          ? existing.currentVersion + 1
+          : existing.currentVersion;
         const newCues = buildCuesForRequest({
           title: input.title,
           dept: input.dept,
@@ -2348,21 +2390,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           durationSec: input.durationSec,
           scriptText: scriptFromProp || existing.scriptText,
         });
-        const nextVersions: VideoVersion[] =
-          input.status === "GENERATING"
-            ? [
-                ...existing.versions,
-                {
-                  version: nextVersion,
-                  createdAt: now,
-                  videoUrl: null,
-                  cues: newCues,
-                  note: "수정 후 재제출",
-                },
-              ]
-            : existing.versions.map((v) =>
-                v.version === existing.currentVersion ? { ...v, cues: newCues } : v,
-              );
+        const nextVersions: VideoVersion[] = isRejectedResubmit
+          ? [
+              ...existing.versions,
+              {
+                version: nextVersion,
+                createdAt: now,
+                videoUrl: null,
+                cues: newCues,
+                note: "수정 후 재제출",
+              },
+            ]
+          : existing.versions.map((v) =>
+              v.version === existing.currentVersion ? { ...v, cues: newCues } : v,
+            );
 
         const updatedItem: ContentRequestItem = {
           ...existing,
@@ -2466,7 +2507,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       );
       return { ok: true, item };
     },
-    [currentUser, requests, policy, appendAudit, upsertRequestInState],
+    [
+      currentUser,
+      requests,
+      policy,
+      appendAudit,
+      upsertRequestInState,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   const uploadDocument: AppStoreValue["uploadDocument"] = useCallback(async (requestId, file) => {
@@ -2560,6 +2609,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (!USE_MOCK_API) {
         try {
           const res = await generateProposalsApi(requestId, payload);
+          // 시안 생성 직후 상태(PROPOSAL_READY) 및 누적 비용(+$0.01)을 스토어·대시보드에 즉시 동기화
+          invalidateServerFreshness();
+          void refreshRequest(requestId);
+          void refreshDashboardSummary();
           return {
             ok: true,
             proposals: res.proposals,
@@ -2586,7 +2639,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       });
       return { ok: true, proposals: generated, generationCostUsd: 0.03 };
     },
-    [],
+    [invalidateServerFreshness, refreshRequest, refreshDashboardSummary],
   );
 
   const saveProposalEdits: AppStoreValue["saveProposalEdits"] = useCallback(
@@ -2618,6 +2671,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         try {
           const cloned = await duplicateRequestApi(id);
           upsertRequestInState(cloned);
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           showToast("기존 요청을 복제했습니다. 날짜와 문구만 수정해 바로 제작할 수 있습니다.", {
             type: "success",
           });
@@ -2681,7 +2736,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       });
       return cloned;
     },
-    [currentUser, requests, appendAudit, showToast, upsertRequestInState],
+    [
+      currentUser,
+      requests,
+      appendAudit,
+      showToast,
+      upsertRequestInState,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   const deleteRequestsBulk = useCallback(
@@ -2701,6 +2764,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         try {
           await deleteRequestsBulkApi(deletableIds);
           setRequests((prev) => prev.filter((r) => !deletableIds.includes(r.id)));
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           showToast(`${deletableIds.length}건을 삭제했습니다.`, { type: "success" });
         } catch (err) {
           showToast(extractErrorMessage(err, "선택한 요청 삭제에 실패했습니다."), {
@@ -2725,7 +2790,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [requests, currentUser, appendAudit, showToast],
+    [
+      requests,
+      currentUser,
+      appendAudit,
+      showToast,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   const cancelRequest = useCallback(
@@ -2760,6 +2832,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               ),
             );
           }
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           showToast("대기 중인 요청을 취소했습니다.", { type: "success" });
         } catch (err) {
           showToast(extractErrorMessage(err, "요청 취소에 실패했습니다."), { type: "error" });
@@ -2790,7 +2864,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [currentUser, requests, appendAudit, showToast, upsertRequestInState],
+    [
+      currentUser,
+      requests,
+      appendAudit,
+      showToast,
+      upsertRequestInState,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   const advanceRequestStep = useCallback(
@@ -2818,6 +2900,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           if (prog.status !== "QUEUED" && prog.status !== "GENERATING") {
             const full = await getRequestApi(id, signal).catch(() => null);
             if (full) upsertRequestInState(full);
+            invalidateServerFreshness();
+            void refreshDashboardSummary();
             void refreshNotifications();
             return { stopPolling: true };
           }
@@ -2868,7 +2952,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       );
       return { stopPolling: false };
     },
-    [upsertRequestInState, refreshNotifications],
+    [upsertRequestInState, refreshNotifications, invalidateServerFreshness, refreshDashboardSummary],
   );
 
   const retryFailedJob = useCallback(
@@ -2883,9 +2967,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         showToast("실패 상태인 작업만 재시도할 수 있습니다.", { type: "warning" });
         return;
       }
-      if (target && target.totalCostUsd > policy.costLimitUsd) {
+      const failedStep =
+        target?.steps.find((s) => s.status === "FAILED") ??
+        target?.steps.find((s) => s.status !== "DONE");
+      const isFreeRetryStep =
+        failedStep?.step === "TTS" ||
+        failedStep?.step === "SUBTITLE" ||
+        failedStep?.step === "COMPOSE";
+      // 실서버 모드에서는 서버가 원본 잡 유형·기완료 컷 기준 잔여 비용으로 정확 판정; 목업 모드에서만 사전 가드 적용
+      if (USE_MOCK_API && target && !isFreeRetryStep && target.totalCostUsd >= policy.costLimitUsd) {
         showToast(
-          `요청당 비용 상한($${policy.costLimitUsd.toFixed(2)})을 초과해 재시도할 수 없습니다. 시스템 설정에서 상한을 확인해 주세요.`,
+          `요청당 비용 상한($${policy.costLimitUsd.toFixed(2)})에 도달해 재시도할 수 없습니다. 시스템 설정에서 상한을 확인해 주세요.`,
           { type: "error" },
         );
         return;
@@ -2900,6 +2992,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             const full = await getRequestApi(id).catch(() => null);
             if (full) upsertRequestInState(full);
           }
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           showToast("실패한 단계부터 다시 시작했습니다.", { type: "success" });
         } catch (err) {
           showToast(extractErrorMessage(err, "실패 단계 재시도에 실패했습니다."), {
@@ -2938,7 +3032,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       appendAudit("실패 작업 재시도", `요청 #${id}`);
       showToast("실패한 단계부터 다시 시작했습니다.", { type: "success" });
     },
-    [currentUser, requests, policy, appendAudit, showToast, upsertRequestInState],
+    [
+      currentUser,
+      requests,
+      policy,
+      appendAudit,
+      showToast,
+      upsertRequestInState,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   const updateSubtitlesLightweight = useCallback(
@@ -3030,6 +3133,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             const full = await getRequestApi(id).catch(() => null);
             if (full) upsertRequestInState(full);
           }
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           showToast(
             decision === "APPROVED"
               ? "검수를 승인했습니다. 배포 대기 목록으로 전달했습니다."
@@ -3079,7 +3184,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       );
       return true;
     },
-    [requests, currentUser, appendAudit, showToast, upsertRequestInState],
+    [
+      requests,
+      currentUser,
+      appendAudit,
+      showToast,
+      upsertRequestInState,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   const requestPartialRegen = useCallback(
@@ -3119,6 +3232,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             const full = await getRequestApi(id).catch(() => null);
             if (full) upsertRequestInState(full);
           }
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           const targetKo =
             target === "CLIPS" && cleanSceneNos
               ? `선택한 ${cleanSceneNos.map((n) => `${n}컷`).join("·")}`
@@ -3219,7 +3334,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       showToast(`${targetKo} 단계를 다시 제작해 v${nextVer}로 합치고 있습니다.`, { type: "success" });
       return { ok: true };
     },
-    [requests, policy, currentUser, appendAudit, showToast, upsertRequestInState],
+    [
+      requests,
+      policy,
+      currentUser,
+      appendAudit,
+      showToast,
+      upsertRequestInState,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   const resolveVideoDownloadUrl: AppStoreValue["resolveVideoDownloadUrl"] = useCallback(
@@ -3397,6 +3521,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 : r,
             ),
           );
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           void refreshAuditLogs();
           showToast(
             mode === "IMMEDIATE" ? "홈페이지 게시용 URL을 발행했습니다." : "예약 배포를 등록했습니다.",
@@ -3456,7 +3582,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       );
       return { ok: true };
     },
-    [currentUser, requests, publications, refreshAuditLogs, appendAudit, showToast],
+    [
+      currentUser,
+      requests,
+      publications,
+      refreshAuditLogs,
+      appendAudit,
+      showToast,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   const cancelPublication = useCallback(
@@ -3483,6 +3618,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               ),
             );
           }
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           void refreshAuditLogs();
           showToast("예약 배포를 취소했습니다. 다시 배포 대기 목록에서 설정할 수 있습니다.", {
             type: "success",
@@ -3523,7 +3660,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [currentUser, publications, requests, refreshAuditLogs, appendAudit, showToast],
+    [
+      currentUser,
+      publications,
+      requests,
+      refreshAuditLogs,
+      appendAudit,
+      showToast,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   const markNotificationRead = useCallback(
@@ -3918,6 +4064,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         try {
           const saved = await updatePolicyApi(normalized);
           setPolicy(saved);
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
           void refreshAuditLogs();
           showToast("운영 정책을 저장했습니다.", { type: "success" });
           return true;
@@ -3935,7 +4083,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       showToast("운영 정책을 저장했습니다.", { type: "success" });
       return true;
     },
-    [currentUser, refreshAuditLogs, appendAudit, showToast],
+    [
+      currentUser,
+      refreshAuditLogs,
+      appendAudit,
+      showToast,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
   );
 
   // 역할·소유권 기반 알림 필터링

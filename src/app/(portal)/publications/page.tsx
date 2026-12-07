@@ -49,6 +49,7 @@ function PublicationsPageInner() {
     requests,
     publications,
     refreshServerData,
+    refreshRequest,
     publishRequest,
     cancelPublication,
     resolveVideoDownloadUrl,
@@ -183,9 +184,12 @@ function PublicationsPageInner() {
     if (downloadingKey === key) return;
     setDownloadingKey(key);
     try {
-      const req = requests.find((r) => r.id === requestId);
+      let req = requests.find((r) => r.id === requestId);
+      if (!isMockMode && !req) {
+        req = (await refreshRequest(requestId)) ?? undefined;
+      }
       const latestVer = req?.versions?.[req.versions.length - 1];
-      const version = req?.currentVersion ?? 1;
+      const version = req?.currentVersion ?? latestVer?.version ?? 1;
       let resolvedUrl = resolveMediaUrl(latestVer?.videoUrl);
       if (!isMockMode) {
         const linkRes = await resolveVideoDownloadUrl(requestId, version);

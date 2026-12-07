@@ -244,6 +244,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const currentSecRef = useRef(0);
   const bypassPopstateRef = useRef(false);
   const guardPushedRef = useRef(false);
+  const leavingPageRef = useRef(false);
   const [mediaDurationSec, setMediaDurationSec] = useState<number | null>(null);
 
   // 검수 대기열 (연속 처리를 위한 큐)
@@ -379,9 +380,39 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [seekTo, togglePlay]);
 
+  const navigateAwayCleanly = useCallback(
+    (href: string) => {
+      leavingPageRef.current = true;
+      const hasSentinel =
+        guardPushedRef.current || Boolean(window.history.state?.cnsuReviewGuard);
+      guardPushedRef.current = false;
+      bypassPopstateRef.current = true;
+      // 가드 센티넬 엔트리가 쌓여 있으면 replace로 덮어써 뒤로가기 중복 항목을 남기지 않음
+      if (hasSentinel) {
+        router.replace(href);
+      } else {
+        router.push(href);
+      }
+    },
+    [router],
+  );
+
   // 미저장 자막 보호: beforeunload + 전역 링크 클릭 + 프로그래밍 이동 + 브라우저 뒤로가기(popstate)
   useEffect(() => {
-    if (!cuesDirty) return;
+    if (!cuesDirty) {
+      // 동일 화면에서 자막을 반영·되돌려 clean 상태로 복귀한 경우 히스토리 센티넬을 즉시 정리해 뒤로가기 1회 이탈 보장
+      if (!leavingPageRef.current && guardPushedRef.current) {
+        guardPushedRef.current = false;
+        if (window.history.state?.cnsuReviewGuard) {
+          bypassPopstateRef.current = true;
+          window.history.back();
+          window.setTimeout(() => {
+            bypassPopstateRef.current = false;
+          }, 100);
+        }
+      }
+      return;
+    }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
@@ -415,13 +446,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       setPendingAction({ type: "navigate", href: targetHref });
     };
     // popstate 가드용 센티넬 엔트리 1회 등록 (중복 누적 방지)
-    if (!guardPushedRef.current) {
+    if (!guardPushedRef.current && !window.history.state?.cnsuReviewGuard) {
       window.history.pushState({ cnsuReviewGuard: true }, "", window.location.href);
-      guardPushedRef.current = true;
     }
+    guardPushedRef.current = true;
     const onPopState = () => {
       if (bypassPopstateRef.current) return;
       window.history.pushState({ cnsuReviewGuard: true }, "", window.location.href);
+      guardPushedRef.current = true;
       setPendingAction({ type: "back" });
     };
 
@@ -1793,29 +1825,43 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
           const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized);
           if (!ok) return;
-          setDraftCues(null);
           const act = pendingAction;
+          if (act?.type === "navigate" || act?.type === "back") {
+            leavingPageRef.current = true;
+            bypassPopstateRef.current = true;
+          }
+          setDraftCues(null);
           setPendingAction(null);
           if (act?.type === "approve") await executeApprove();
           else if (act?.type === "reject") await executeReject();
           else if (act?.type === "regen") await executeRegen(act.target, act.sceneNos);
-          else if (act?.type === "navigate") router.push(act.href);
+          else if (act?.type === "navigate") navigateAwayCleanly(act.href);
           else if (act?.type === "back") {
-            bypassPopstateRef.current = true;
-            window.history.go(-2);
+            const hasSentinel =
+              guardPushedRef.current || Boolean(window.history.state?.cnsuReviewGuard);
+            guardPushedRef.current = false;
+            if (hasSentinel) window.history.go(-2);
+            else window.history.back();
           }
         }}
         onSecondary={async () => {
-          setDraftCues(null);
           const act = pendingAction;
+          if (act?.type === "navigate" || act?.type === "back") {
+            leavingPageRef.current = true;
+            bypassPopstateRef.current = true;
+          }
+          setDraftCues(null);
           setPendingAction(null);
           if (act?.type === "approve") await executeApprove();
           else if (act?.type === "reject") await executeReject();
           else if (act?.type === "regen") await executeRegen(act.target, act.sceneNos);
-          else if (act?.type === "navigate") router.push(act.href);
+          else if (act?.type === "navigate") navigateAwayCleanly(act.href);
           else if (act?.type === "back") {
-            bypassPopstateRef.current = true;
-            window.history.go(-2);
+            const hasSentinel =
+              guardPushedRef.current || Boolean(window.history.state?.cnsuReviewGuard);
+            guardPushedRef.current = false;
+            if (hasSentinel) window.history.go(-2);
+            else window.history.back();
           }
         }}
       />

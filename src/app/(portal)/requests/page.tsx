@@ -704,7 +704,7 @@ function RequestsPageInner() {
                       <span>
                         {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"} · v
                         {r.currentVersion} ·{" "}
-                        {r.status === "DRAFT" || r.status === "CANCELED" || r.totalCostUsd <= 0 ? (
+                        {r.totalCostUsd <= 0 ? (
                           <span className="font-medium text-[#475569]">미산정</span>
                         ) : (
                           <>
@@ -814,8 +814,7 @@ function RequestsPageInner() {
                 ) : (
                   pageItems.map((r) => {
                     const deletable = canDeleteRequest(r, currentUser);
-                    const costPending =
-                      r.status === "DRAFT" || r.status === "CANCELED" || r.totalCostUsd <= 0;
+                    const costPending = r.totalCostUsd <= 0;
                     return (
                       <tr key={r.id} className="group transition hover:bg-[#F8FAFC]">
                         {canSelectAny && (

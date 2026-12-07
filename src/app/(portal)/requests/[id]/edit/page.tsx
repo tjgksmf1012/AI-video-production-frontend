@@ -35,7 +35,9 @@ function EditRequestContent() {
   }, [isMockMode, isValidId, numericId, refreshRequest]);
 
   const stepParam = Number(searchParams.get("step"));
-  const initialStep: 1 | 2 | 3 = stepParam === 3 ? 3 : stepParam === 2 ? 2 : 1;
+  const hasProposals = Array.isArray(req?.proposals) && req.proposals.length > 0;
+  const initialStep: 1 | 2 | 3 =
+    stepParam === 3 && hasProposals ? 3 : stepParam === 2 ? 2 : 1;
 
   if (fetching) {
     return (

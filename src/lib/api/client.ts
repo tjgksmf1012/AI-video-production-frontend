@@ -283,8 +283,12 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     });
 
     if (res.status === 401 && !skipAuthEvent && typeof window !== "undefined") {
-      clearStoredAccessToken();
-      window.dispatchEvent(new CustomEvent("cnsu:session-expired"));
+      const currentToken = getStoredAccessToken();
+      // 비밀번호 변경·재로그인 직후 이전 토큰으로 출발했던 지연 요청의 401이 새 세션을 끊지 않도록 토큰 일치 여부 확인
+      if (!authToken || !currentToken || authToken === currentToken) {
+        clearStoredAccessToken();
+        window.dispatchEvent(new CustomEvent("cnsu:session-expired"));
+      }
     }
 
     if (!res.ok) {
@@ -347,11 +351,13 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
 function isAllowedUploadOrigin(uploadUrl: string): boolean {
   try {
-    const parsed = new URL(uploadUrl);
+    const base = typeof window !== "undefined" ? window.location.origin : "http://localhost";
+    const parsed = new URL(uploadUrl, base);
     if (parsed.protocol === "https:") return true;
     if (parsed.protocol === "http:") {
-      const apiOrigin = new URL(API_BASE_URL).origin;
+      const apiOrigin = new URL(API_BASE_URL, base).origin;
       if (parsed.origin === apiOrigin) return true;
+      if (typeof window !== "undefined" && parsed.origin === window.location.origin) return true;
       if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") return true;
     }
     return false;

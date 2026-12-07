@@ -37,6 +37,7 @@ export function Modal({
   preventClose = false,
   returnFocusSelector,
 }: ModalProps) {
+  const contentRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
 
@@ -44,9 +45,11 @@ export function Modal({
     if (open && typeof document !== "undefined") {
       const active = document.activeElement;
       if (
+        !openerRef.current &&
         active instanceof HTMLElement &&
         active !== document.body &&
         active !== document.documentElement &&
+        !contentRef.current?.contains(active) &&
         !bodyRef.current?.contains(active)
       ) {
         openerRef.current = active;
@@ -82,11 +85,13 @@ export function Modal({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="radix-overlay fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]" />
         <DialogPrimitive.Content
+          ref={contentRef}
           onOpenAutoFocus={(e) => {
             if (
               !openerRef.current &&
               document.activeElement instanceof HTMLElement &&
-              document.activeElement !== document.body
+              document.activeElement !== document.body &&
+              !contentRef.current?.contains(document.activeElement)
             ) {
               openerRef.current = document.activeElement;
             }

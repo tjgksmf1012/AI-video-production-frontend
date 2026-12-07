@@ -446,7 +446,7 @@ function AdminSettingsInner() {
   const localTotalSpent = useMemo(
     () =>
       requests
-        .filter((r) => (r.updatedAt || r.createdAt || "").startsWith(currentMonthPrefix))
+        .filter((r) => (r.createdAt || r.updatedAt || "").startsWith(currentMonthPrefix))
         .reduce((sum, r) => sum + (Number(r.totalCostUsd) || 0), 0),
     [requests, currentMonthPrefix],
   );

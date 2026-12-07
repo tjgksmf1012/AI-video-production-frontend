@@ -160,7 +160,10 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const estRemainingSec = isRunning ? Math.max(10, (5 - doneCount) * 28) : 0;
   const progressPct = Math.round((doneCount / 5) * 100);
   const canEditThis = canEditRequest(req, currentUser);
-  const isFreeRetryStep = failedStep?.step === "SUBTITLE" || failedStep?.step === "COMPOSE";
+  const isFreeRetryStep =
+    failedStep?.step === "TTS" ||
+    failedStep?.step === "SUBTITLE" ||
+    failedStep?.step === "COMPOSE";
   const overCostLimit = !isFreeRetryStep && req.totalCostUsd >= policy.costLimitUsd;
 
   const isCompletedVideo =

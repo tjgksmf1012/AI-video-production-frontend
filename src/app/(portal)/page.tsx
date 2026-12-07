@@ -62,7 +62,7 @@ export default function DashboardPage() {
     const localPublished = visibleRequests.filter((r) => r.status === "PUBLISHED").length;
     const thisMonth = getCurrentKstMonthStr();
     const localMonthlyCost = requests
-      .filter((r) => (r.updatedAt || r.createdAt || "").startsWith(thisMonth))
+      .filter((r) => (r.createdAt || r.updatedAt || "").startsWith(thisMonth))
       .reduce((sum, r) => sum + (Number(r.totalCostUsd) || 0), 0);
 
     const generating = dashboardSummary ? dashboardSummary.generating : localGenerating + queued;
