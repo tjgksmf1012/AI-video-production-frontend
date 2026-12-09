@@ -29,6 +29,7 @@ import { useAppStore } from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { formatDurationTimecode } from "@/lib/utils/date";
 import { downloadVideoAsset } from "@/lib/utils/download";
+import { hasRolePermission } from "@/lib/utils/permissions";
 import {
   buildPublicEmbedCode,
   parsePositiveSafeId,
@@ -54,7 +55,8 @@ export default function PublicShortViewerPage() {
   const rawId = params?.id ?? "";
   const numericId = parsePositiveSafeId(rawId);
 
-  const { isMockMode, requests, publications, policy, showToast } = useAppStore();
+  const { currentUser, isMockMode, requests, publications, policy, showToast } = useAppStore();
+  const canDownloadPublicMp4 = hasRolePermission(currentUser?.role, "downloadMp4", policy);
 
   const [reloadSeq, setReloadSeq] = useState(0);
   const [fetched, setFetched] = useState<{
@@ -617,7 +619,7 @@ export default function PublicShortViewerPage() {
                     )}
                   </button>
 
-                  {(data.videoUrl || isMockMode) && (
+                  {canDownloadPublicMp4 && (data.videoUrl || isMockMode) && (
                     <button
                       type="button"
                       disabled={downloading}
@@ -625,7 +627,7 @@ export default function PublicShortViewerPage() {
                       className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-45"
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>MP4</span>
+                      <span>MP4 (관리자)</span>
                     </button>
                   )}
                 </div>

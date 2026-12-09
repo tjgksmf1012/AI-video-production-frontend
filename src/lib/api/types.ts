@@ -229,6 +229,7 @@ export interface PartialRegenPayload {
   sceneNos?: number[];
   resolution?: VideoResolution;
   comment?: string;
+  cutPrompts?: Record<number, string>;
 }
 
 export interface DownloadUrlResponse {

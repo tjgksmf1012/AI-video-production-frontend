@@ -73,6 +73,11 @@ import {
   type GenerateProposalsPayload,
 } from "@/lib/api";
 import { buildPublicShareUrl, getNextPublicationId, sanitizeFileName, USE_MOCK_API } from "@/lib/config";
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  hasRolePermission,
+  sanitizeRolePermissions,
+} from "@/lib/utils/permissions";
 import { evaluateLocalPromptCoach } from "@/lib/utils/prompt-coach";
 import {
   addDays,
@@ -1284,6 +1289,7 @@ const INITIAL_POLICY: SystemPolicy = {
   aiWatermarkEnabled: true,
   enforceAiWatermark: true,
   aiWatermarkText: "본 영상은 AI 기술을 활용하여 제작되었습니다",
+  rolePermissions: DEFAULT_ROLE_PERMISSIONS,
 };
 
 const INITIAL_AUDITS: AuditLogItem[] = [
@@ -1576,6 +1582,7 @@ interface AppStoreValue {
     target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
     comment: string,
     sceneNos?: number[],
+    cutPrompts?: Record<number, string>,
   ) => Promise<{ ok: boolean; error?: string }>;
   resolveVideoDownloadUrl: (
     id: number,
@@ -2966,8 +2973,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const retryFailedJob = useCallback(
     async (id: number) => {
-      if (currentUser?.role !== "ADMIN") {
-        showToast("관리자만 실패 작업을 재시도할 수 있습니다.", { type: "warning" });
+      if (!hasRolePermission(currentUser?.role, "retryFailed", policy)) {
+        showToast("실패 단계 수동 재시도 권한이 없습니다.", { type: "warning" });
         return;
       }
 
@@ -3055,8 +3062,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const updateSubtitlesLightweight = useCallback(
     async (id: number, version: number, cues: SubtitleCue[]) => {
-      if (!currentUser || (currentUser.role !== "ADMIN" && currentUser.role !== "REVIEWER")) {
-        showToast("검수자 또는 관리자만 자막을 수정할 수 있습니다.", { type: "warning" });
+      if (!hasRolePermission(currentUser?.role, "reviewVideo", policy)) {
+        showToast("현재 역할에는 자막 수정 권한이 없습니다.", { type: "warning" });
         return false;
       }
       const target = requests.find((r) => r.id === id);
@@ -3113,7 +3120,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       showToast("수정된 자막만 다시 입혔습니다. (추가 비용 0원)", { type: "success" });
       return true;
     },
-    [currentUser, requests, appendAudit, showToast, upsertRequestInState],
+    [currentUser, policy, requests, appendAudit, showToast, upsertRequestInState],
   );
 
   const submitReview = useCallback(
@@ -3123,8 +3130,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       reasonCode?: RejectReasonCode,
       comment = "",
     ) => {
-      if (!currentUser || (currentUser.role !== "ADMIN" && currentUser.role !== "REVIEWER")) {
-        showToast("검수자 또는 관리자만 승인·반려할 수 있습니다.", { type: "warning" });
+      if (!currentUser || !hasRolePermission(currentUser.role, "reviewVideo", policy)) {
+        showToast("현재 역할에는 검수 승인·반려 권한이 없습니다.", { type: "warning" });
         return false;
       }
       const target = requests.find((r) => r.id === id);
@@ -3195,6 +3202,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     },
     [
       requests,
+      policy,
       currentUser,
       appendAudit,
       showToast,
@@ -3210,9 +3218,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
       comment: string,
       sceneNos?: number[],
+      cutPrompts?: Record<number, string>,
     ) => {
-      if (!currentUser || (currentUser.role !== "ADMIN" && currentUser.role !== "REVIEWER")) {
-        const msg = "검수자 또는 관리자만 부분 재생성을 요청할 수 있습니다.";
+      if (!currentUser || !hasRolePermission(currentUser.role, "reviewVideo", policy)) {
+        const msg = "현재 역할에는 부분 재생성을 요청할 권한이 없습니다.";
         showToast(msg, { type: "warning" });
         return { ok: false, error: msg };
       }
@@ -3226,6 +3235,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const cleanSceneNos =
         sceneNos && sceneNos.length > 0 ? Array.from(new Set(sceneNos)).sort((a, b) => a - b) : undefined;
+      const cleanCutPrompts: Record<number, string> | undefined =
+        cutPrompts && Object.keys(cutPrompts).length > 0
+          ? Object.fromEntries(
+              Object.entries(cutPrompts)
+                .map(([k, v]) => [Number(k), v.trim()] as const)
+                .filter(([k, v]) => Number.isInteger(k) && k >= 1 && v.length > 0),
+            )
+          : undefined;
+      const effectiveCutPrompts =
+        cleanCutPrompts && Object.keys(cleanCutPrompts).length > 0 ? cleanCutPrompts : undefined;
 
       if (!USE_MOCK_API) {
         try {
@@ -3234,6 +3253,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             sceneNos: cleanSceneNos,
             resolution: req?.resolution ?? "720p",
             comment,
+            cutPrompts: effectiveCutPrompts,
           });
           if (updated) {
             upsertRequestInState(updated);
@@ -4067,6 +4087,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         monthlyBudgetUsd: Math.round(next.monthlyBudgetUsd * 100) / 100,
         aiWatermarkEnabled: next.enforceAiWatermark ? true : next.aiWatermarkEnabled,
         aiWatermarkText: next.aiWatermarkText.trim(),
+        rolePermissions: sanitizeRolePermissions(next.rolePermissions ?? policy.rolePermissions),
       };
 
       if (!USE_MOCK_API) {
@@ -4094,6 +4115,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     },
     [
       currentUser,
+      policy.rolePermissions,
       refreshAuditLogs,
       appendAudit,
       showToast,

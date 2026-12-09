@@ -402,12 +402,26 @@ export interface NotificationItem {
   targetUserId?: number;
 }
 
+export type RoleFeatureKey =
+  | "createRequest"
+  | "downloadMp4"
+  | "manageTriggers"
+  | "retryFailed"
+  | "reviewVideo"
+  | "publishVideo"
+  | "manageSettings";
+
+export type RoleFeatureFlags = Record<RoleFeatureKey, boolean>;
+
+export type RolePermissionsMatrix = Record<UserRole, RoleFeatureFlags>;
+
 export interface SystemPolicy {
   costLimitUsd: number;
   monthlyBudgetUsd: number;
   aiWatermarkEnabled: boolean;
   enforceAiWatermark: boolean;
   aiWatermarkText: string;
+  rolePermissions?: RolePermissionsMatrix;
 }
 
 export interface AuditLogItem {

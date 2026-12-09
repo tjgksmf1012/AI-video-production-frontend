@@ -15,7 +15,7 @@ vi.mock("@/lib/api/admin", () => ({
 
 function makeStatus(overrides?: Partial<SystemRuntimeStatus>): SystemRuntimeStatus {
   return {
-    appVersion: "v2.13",
+    appVersion: "v2.14",
     serverTimeKst: "2026-12-09 15:00:00",
     javaVersion: "21.0.13",
     aiMode: "stub",

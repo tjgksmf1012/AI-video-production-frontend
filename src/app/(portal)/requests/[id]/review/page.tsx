@@ -14,6 +14,7 @@ import {
   Pencil,
   Play,
   RotateCcw,
+  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import {
 import { diffWords, shouldUseTwoLineDiff } from "@/lib/utils/diff";
 import { downloadVideoAsset } from "@/lib/utils/download";
 import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
+import { hasRolePermission } from "@/lib/utils/permissions";
 import {
   BGM_PRESETS,
   calcVideoClipsCostUsd,
@@ -204,6 +206,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<"none" | "reject" | "regen">("none");
   const [selectedCutNos, setSelectedCutNos] = useState<number[]>([]);
+  const [cutPrompts, setCutPrompts] = useState<Record<number, string>>({});
 
   // Unsaved subtitle guard dialog & paid regen confirm dialog
   const [pendingAction, setPendingAction] = useState<
@@ -214,6 +217,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         type: "regen";
         target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE";
         sceneNos?: number[];
+        cutPrompts?: Record<number, string>;
       }
     | { type: "navigate"; href: string }
     | { type: "back" }
@@ -221,6 +225,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [pendingRegen, setPendingRegen] = useState<null | {
     target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE";
     sceneNos?: number[];
+    cutPrompts?: Record<number, string>;
     label: string;
     costUsd: number;
   }>(null);
@@ -476,15 +481,17 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   }, [cuesDirty, pathname]);
 
   const canReview =
-    (currentUser?.role === "REVIEWER" || currentUser?.role === "ADMIN") &&
+    hasRolePermission(currentUser?.role, "reviewVideo", policy) &&
     req.status === "REVIEW_PENDING";
   const canPerformReviewActions = canReview && isLatestVersion;
   const canEditThis = canEditRequest(req, currentUser);
-  const canDownloadMp4 =
+  const hasMp4DownloadPermission = hasRolePermission(currentUser?.role, "downloadMp4", policy);
+  const isDownloadableStatus =
     req.status === "REVIEW_PENDING" ||
     req.status === "PUBLISH_PENDING" ||
     req.status === "PUBLISH_SCHEDULED" ||
     req.status === "PUBLISHED";
+  const canDownloadMp4 = isDownloadableStatus && hasMp4DownloadPermission;
 
   const activeCues = useMemo(
     () => (isLatestVersion ? editedCues : (activeVersionObj?.cues ?? [])),
@@ -681,11 +688,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const executeRegen = async (
     target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
     sceneNos?: number[],
+    cutPromptsArg?: Record<number, string>,
   ) => {
     if (submittingRegen || !canPerformReviewActions) return;
     setSubmittingRegen(true);
     try {
-      const res = await requestPartialRegen(req.id, target, comment, sceneNos);
+      const res = await requestPartialRegen(req.id, target, comment, sceneNos, cutPromptsArg);
       if (!res.ok) {
         leavingPageRef.current = false;
         bypassPopstateRef.current = false;
@@ -701,12 +709,32 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const requestRegenWithGuard = (
     target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
     sceneNos?: number[],
+    cutPromptsArg?: Record<number, string>,
   ) => {
     if (cuesDirty) {
-      setPendingAction({ type: "regen", target, sceneNos });
+      setPendingAction({ type: "regen", target, sceneNos, cutPrompts: cutPromptsArg });
       return;
     }
-    void executeRegen(target, sceneNos);
+    void executeRegen(target, sceneNos, cutPromptsArg);
+  };
+
+  const selectedProposalObj = useMemo(
+    () =>
+      req.proposals.find((p) => p.id === req.selectedProposalId) ?? req.proposals[0] ?? null,
+    [req.proposals, req.selectedProposalId],
+  );
+
+  const handleOpenCurrentCutRevision = () => {
+    if (!canPerformReviewActions) return;
+    const cutNo = activeCueIdx + 1;
+    setRejectError(null);
+    setActivePanel("regen");
+    setSelectedCutNos((prev) =>
+      prev.includes(cutNo) ? prev : [...prev, cutNo].sort((a, b) => a - b),
+    );
+    window.requestAnimationFrame(() => {
+      document.getElementById(`cut-prompt-input-${cutNo}`)?.focus();
+    });
   };
 
   const handleSaveSubtitles = async () => {
@@ -1155,6 +1183,32 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             </div>
           </div>
 
+          {/* v2.14 Player-Synced Cut Revision Bar (영상 재생 중 타임라인 보며 바로 5초 컷 수정 요청) */}
+          {canPerformReviewActions && activeCue && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#0F3D75]/20 bg-[#F4F7FB] px-4 py-2.5 text-xs">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#0F3D75] px-2 py-0.5 font-bold text-white">
+                  <Clock className="h-3 w-3" aria-hidden="true" />
+                  현재 {activeCueIdx + 1}컷
+                </span>
+                <span className="tnum font-semibold text-[#0F172A]">
+                  {formatDurationTimecode(activeCue.startSec)} ~ {formatDurationTimecode(activeCue.endSec)}
+                </span>
+                <span className="tnum text-[#475569]">
+                  (재생 위치 {formatPreciseTimecode(currentSec)})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenCurrentCutRevision}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 font-semibold text-[#0F3D75] shadow-2xs ring-1 ring-[#0F3D75]/25 transition hover:bg-[#0F3D75] hover:text-white"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                이 구간({activeCueIdx + 1}컷) 수정 프롬프트 작성
+              </button>
+            </div>
+          )}
+
           {/* Collapsible Original Request Info */}
           <div className="surface-panel overflow-hidden text-sm">
             <button
@@ -1596,6 +1650,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                             type="button"
                             aria-pressed={selected}
                             onClick={() => {
+                              seekTo(c.startSec);
                               setSelectedCutNos((prev) =>
                                 prev.includes(cutNo)
                                   ? prev.filter((n) => n !== cutNo)
@@ -1613,19 +1668,114 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         );
                       })}
                     </div>
+
+                    {/* v2.14 선택된 5초 컷별 수정 프롬프트 입력 (좌측 플레이어 보며 작성) */}
+                    {selectedCutNos.length > 0 && (
+                      <div className="space-y-2.5 border-t hairline pt-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                          <span className="font-semibold text-[#0F172A]">
+                            선택 구간 수정 프롬프트 (좌측 영상 보며 지시 입력)
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-[#475569]">
+                            표준: 5초 컷 단위 · 초단위 정밀 편집은 Pro 확장
+                          </span>
+                        </div>
+                        {selectedCutNos.map((cutNo) => {
+                          const cue = activeCues[cutNo - 1];
+                          const sceneMeta = selectedProposalObj?.scenes.find(
+                            (s) => s.sceneNo === cutNo,
+                          );
+                          const val = cutPrompts[cutNo] ?? "";
+                          return (
+                            <div
+                              key={cutNo}
+                              className="space-y-1.5 rounded-lg border hairline bg-[#F8FAFC] p-2.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <label
+                                  htmlFor={`cut-prompt-input-${cutNo}`}
+                                  className="tnum text-xs font-bold text-[#0F3D75]"
+                                >
+                                  {cutNo}컷 ({cue ? `${cue.startSec}~${cue.endSec}초` : "5초"}) 수정
+                                  지시
+                                </label>
+                                {cue && (
+                                  <button
+                                    type="button"
+                                    onClick={() => seekTo(cue.startSec)}
+                                    className="cursor-pointer text-[11px] font-semibold text-[#475569] hover:text-[#0F3D75] hover:underline"
+                                  >
+                                    해당 구간 재생 위치로 이동
+                                  </button>
+                                )}
+                              </div>
+                              {sceneMeta?.visualPromptEn && (
+                                <p className="line-clamp-1 text-[11px] text-[#64748B]">
+                                  현재 장면 프롬프트: {sceneMeta.visualPromptEn}
+                                </p>
+                              )}
+                              <textarea
+                                id={`cut-prompt-input-${cutNo}`}
+                                rows={2}
+                                maxLength={1000}
+                                value={val}
+                                onChange={(e) =>
+                                  setCutPrompts((prev) => ({ ...prev, [cutNo]: e.target.value }))
+                                }
+                                placeholder={`예: ${cutNo}컷을 어두운 실내 대신 밝은 낮 캠퍼스 드론 샷으로 바꾸고 학생 표정을 밝게`}
+                                className="w-full resize-none rounded-md border hairline-strong bg-white px-2.5 py-1.5 text-xs text-[#0F172A] focus:border-[#0F3D75]"
+                              />
+                              <div className="flex flex-wrap gap-1">
+                                {[
+                                  "더 밝은 낮 자연광으로",
+                                  "역동적인 카메라 줌·트래킹",
+                                  "대학생 표정·제스처 자연스럽게",
+                                  "캠퍼스 건물·실습실 배경 강조",
+                                ].map((chip) => (
+                                  <button
+                                    key={chip}
+                                    type="button"
+                                    onClick={() =>
+                                      setCutPrompts((prev) => {
+                                        const cur = (prev[cutNo] ?? "").trim();
+                                        return {
+                                          ...prev,
+                                          [cutNo]: cur ? `${cur}, ${chip}` : chip,
+                                        };
+                                      })
+                                    }
+                                    className="cursor-pointer rounded-full border hairline bg-white px-2 py-0.5 text-[10px] font-medium text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75]"
+                                  >
+                                    + {chip}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     <button
                       type="button"
                       disabled={
                         selectedCutNos.length === 0 || selectedCutsOverBudget || submittingRegen
                       }
-                      onClick={() =>
+                      onClick={() => {
+                        const filteredPrompts: Record<number, string> = {};
+                        for (const n of selectedCutNos) {
+                          const v = (cutPrompts[n] ?? "").trim();
+                          if (v) filteredPrompts[n] = v;
+                        }
                         setPendingRegen({
                           target: "CLIPS",
                           sceneNos: selectedCutNos,
+                          cutPrompts:
+                            Object.keys(filteredPrompts).length > 0 ? filteredPrompts : undefined,
                           label: `선택한 ${selectedCutNos.length}개 장면 (${selectedCutNos.map((n) => `${n}컷`).join("·")}) 다시 만들기`,
                           costUsd: selectedCutsCost,
-                        })
-                      }
+                        });
+                      }}
                       className="flex h-9 w-full cursor-pointer items-center justify-between rounded-lg bg-[#0F3D75] px-3 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-[#6B7280]"
                     >
                       <span>
@@ -1746,6 +1896,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </button>
                     )}
 
+                    {isDownloadableStatus && !hasMp4DownloadPermission && (
+                      <span className="inline-flex items-center rounded-lg border hairline bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-[#64748B]">
+                        MP4 로컬 다운로드는 관리자 전용 보안 정책으로 제한됨
+                      </span>
+                    )}
+
                     {currentUser?.role !== "REVIEWER" && (
                       <button
                         type="button"
@@ -1859,7 +2015,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           setPendingAction(null);
           if (act?.type === "approve") await executeApprove();
           else if (act?.type === "reject") await executeReject();
-          else if (act?.type === "regen") await executeRegen(act.target, act.sceneNos);
+          else if (act?.type === "regen")
+            await executeRegen(act.target, act.sceneNos, act.cutPrompts);
           else if (act?.type === "navigate") navigateAwayCleanly(act.href);
           else if (act?.type === "back") {
             const hasSentinel =
@@ -1879,7 +2036,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           setPendingAction(null);
           if (act?.type === "approve") await executeApprove();
           else if (act?.type === "reject") await executeReject();
-          else if (act?.type === "regen") await executeRegen(act.target, act.sceneNos);
+          else if (act?.type === "regen")
+            await executeRegen(act.target, act.sceneNos, act.cutPrompts);
           else if (act?.type === "navigate") navigateAwayCleanly(act.href);
           else if (act?.type === "back") {
             const hasSentinel =
@@ -1904,9 +2062,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         confirmLabel="재생성 시작"
         onConfirm={async () => {
           if (!pendingRegen) return;
-          const { target, sceneNos } = pendingRegen;
+          const { target, sceneNos, cutPrompts: pendingCutPrompts } = pendingRegen;
           setPendingRegen(null);
-          requestRegenWithGuard(target, sceneNos);
+          requestRegenWithGuard(target, sceneNos, pendingCutPrompts);
         }}
       />
     </div>

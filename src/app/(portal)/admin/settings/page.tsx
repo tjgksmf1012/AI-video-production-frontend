@@ -22,23 +22,175 @@ import {
   getTodayKstStr,
 } from "@/lib/utils/date";
 import {
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSION_MATRIX_ROWS,
+  sanitizeRolePermissions,
+} from "@/lib/utils/permissions";
+import {
   CNSU_DEPARTMENTS,
   ROLE_LABEL,
   type AdmissionSchedule,
   type AuditLogItem,
+  type RoleFeatureKey,
+  type RolePermissionsMatrix,
   type SystemPolicy,
   type UserRole,
   type UserSummary,
 } from "@/types/domain";
 
-const PERMISSION_ROWS = [
-  { feature: "영상 제작 요청 · 임시저장", REQUESTER: true, REVIEWER: false, ADMIN: true },
-  { feature: "자동 생성 규칙 관리", REQUESTER: false, REVIEWER: false, ADMIN: true },
-  { feature: "실패 단계 수동 재시도", REQUESTER: false, REVIEWER: false, ADMIN: true },
-  { feature: "검수 승인 · 수정요청 · 부분재생성", REQUESTER: false, REVIEWER: true, ADMIN: true },
-  { feature: "배포 실행 · 예약 · 취소", REQUESTER: false, REVIEWER: false, ADMIN: true },
-  { feature: "사용자 · 일정 · 비용 정책 관리", REQUESTER: false, REVIEWER: false, ADMIN: true },
-];
+function RolePermissionMatrixCard({
+  policy,
+  onSave,
+}: {
+  policy: SystemPolicy;
+  onSave: (next: SystemPolicy) => Promise<boolean>;
+}) {
+  const initialMatrix = useMemo(
+    () => sanitizeRolePermissions(policy.rolePermissions),
+    [policy.rolePermissions],
+  );
+  const [draft, setDraft] = useState<RolePermissionsMatrix>(initialMatrix);
+  const [saving, setSaving] = useState(false);
+
+  const isDirty = useMemo(
+    () => JSON.stringify(draft) !== JSON.stringify(initialMatrix),
+    [draft, initialMatrix],
+  );
+
+  const toggleFlag = (role: "REQUESTER" | "REVIEWER", key: RoleFeatureKey) => {
+    setDraft((prev) => ({
+      ...prev,
+      [role]: {
+        ...prev[role],
+        [key]: !prev[role][key],
+      },
+    }));
+  };
+
+  const handleSavePermissions = async () => {
+    if (saving || !isDirty) return;
+    setSaving(true);
+    try {
+      await onSave({
+        ...policy,
+        rolePermissions: sanitizeRolePermissions(draft),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="surface-panel space-y-4 p-6 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-base font-bold text-[#111827]">역할별 권한 설정</h2>
+          <InfoTip
+            label="역할별 권한 체크박스 안내"
+            text="체크박스를 변경한 뒤 ‘권한 저장’을 누르면 백엔드 API와 포털 화면 권한에 즉시 반영됩니다. MP4 로컬 다운로드는 외부 유출 방지를 위해 기본적으로 관리자 전용으로 잠겨 있습니다."
+          />
+        </div>
+        <span className="rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+          실시간 서버 반영
+        </span>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left">
+          <caption className="sr-only">역할별 시스템 기능 접근 권한 편집표</caption>
+          <thead>
+            <tr className="border-b hairline text-[13px] text-[#4B5563]">
+              <th scope="col" className="py-2.5 pr-3 font-semibold">
+                기능
+              </th>
+              <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 text-center font-semibold">
+                요청자
+              </th>
+              <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 text-center font-semibold">
+                검수자
+              </th>
+              <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 text-center font-semibold">
+                관리자
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-hairline text-[13px]">
+            {PERMISSION_MATRIX_ROWS.map((row) => {
+              const locked = Boolean(row.adminOnlyLocked);
+              return (
+                <tr key={row.key} className="hover:bg-[#F8FAFC]">
+                  <td className="py-2.5 pr-3">
+                    <div className="font-medium text-[#111827]">{row.label}</div>
+                    <div className="text-[11px] text-[#64748B]">{row.hint}</div>
+                  </td>
+                  {(["REQUESTER", "REVIEWER"] as const).map((role) => {
+                    const checked = draft[role][row.key];
+                    const roleKo = role === "REQUESTER" ? "요청자" : "검수자";
+                    return (
+                      <td key={role} className="px-2.5 py-2.5 text-center">
+                        <label className="inline-flex min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`${roleKo} ${row.label} 권한`}
+                            checked={checked}
+                            disabled={locked || saving}
+                            title={
+                              locked
+                                ? "보안상 관리자 전용으로 고정된 권한입니다."
+                                : `${roleKo}에게 ${row.label} 권한 ${checked ? "허용됨" : "제한됨"}`
+                            }
+                            onChange={() => toggleFlag(role, row.key)}
+                            className="h-4 w-4 cursor-pointer accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-35"
+                          />
+                        </label>
+                      </td>
+                    );
+                  })}
+                  <td className="px-2.5 py-2.5 text-center">
+                    <label className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`관리자 ${row.label} 권한 (고정)`}
+                        checked={true}
+                        disabled={true}
+                        title="관리자는 모든 권한을 항상 유지합니다."
+                        className="h-4 w-4 accent-[#0F3D75] opacity-70"
+                      />
+                    </label>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-3">
+        <span className="text-[11px] text-[#64748B]">
+          기본 보안: MP4 다운로드는 관리자 전용 · 대형 대학용 부관리자 확장 설계 반영
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => setDraft(sanitizeRolePermissions(DEFAULT_ROLE_PERMISSIONS))}
+            className="h-8 cursor-pointer rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-45"
+          >
+            기본값 복원
+          </button>
+          <button
+            type="button"
+            disabled={!isDirty || saving}
+            onClick={() => void handleSavePermissions()}
+            className="h-8 cursor-pointer rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {saving ? "저장 중…" : "권한 저장"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 type SettingsTab = "users" | "schedules" | "policy";
 type AuditCategory = "ALL" | "USER" | "SCHEDULE" | "POLICY" | "WORKFLOW";
@@ -125,6 +277,7 @@ function PolicyForm({
             aiWatermarkEnabled: effectiveWmEnabled,
             enforceAiWatermark: wmEnforced,
             aiWatermarkText: wmText.trim(),
+            rolePermissions: policy.rolePermissions,
           });
         } finally {
           setSaving(false);
@@ -1256,6 +1409,12 @@ function AdminSettingsInner() {
                 </span>
                 <span>{EXCHANGE_RATE_LABEL}</span>
               </div>
+              <div className="rounded-lg border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-[11px] leading-relaxed text-[#475569]">
+                <strong className="text-[#0F172A]">비용 산정 · 과금 기준 (1차 확정):</strong>{" "}
+                프롬프트 코치(로컬 GPU Ollama) · 한국어 음성(Kling 네이티브) · 자막 재합성(FFmpeg) ={" "}
+                <strong className="text-[#157347]">$0</strong> / Kling 영상 클립 720p $0.084·초(30초 약 $2.52) · 1080p $0.118·초.
+                체험 패키지($90, 720p 약 20편) 선검증 후 공동 운영($500, 180일) 전환 기준.
+              </div>
             </div>
 
             {/* Keyed Policy Form */}
@@ -1263,64 +1422,12 @@ function AdminSettingsInner() {
           </div>
 
           <div className="space-y-5 lg:col-span-6">
-            {/* Permission Matrix (Accessible Legend + Clean Mobile Spacing) */}
-            <div className="surface-panel p-6 text-sm">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-[#111827]">역할별 권한</h2>
-                <span className="text-xs text-[#64748B]" aria-hidden="true">
-                  ● 허용 · — 제한
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
-                  <caption className="sr-only">역할별 시스템 기능 접근 권한표</caption>
-                  <thead>
-                    <tr className="border-b hairline text-[13px] text-[#4B5563]">
-                      <th scope="col" className="py-2.5 pr-3 font-semibold">
-                        기능
-                      </th>
-                      <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 text-center font-semibold">
-                        요청자
-                      </th>
-                      <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 text-center font-semibold">
-                        검수자
-                      </th>
-                      <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 text-center font-semibold">
-                        관리자
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-hairline text-[13px]">
-                    {PERMISSION_ROWS.map((row) => (
-                      <tr key={row.feature}>
-                        <td className="py-2.5 pr-3 font-medium text-[#111827]">{row.feature}</td>
-                        <td
-                          className="px-2.5 py-2.5 text-center"
-                          title={row.REQUESTER ? "허용" : "제한"}
-                        >
-                          <span aria-hidden="true">{row.REQUESTER ? "●" : "—"}</span>
-                          <span className="sr-only">{row.REQUESTER ? "허용" : "제한"}</span>
-                        </td>
-                        <td
-                          className="px-2.5 py-2.5 text-center"
-                          title={row.REVIEWER ? "허용" : "제한"}
-                        >
-                          <span aria-hidden="true">{row.REVIEWER ? "●" : "—"}</span>
-                          <span className="sr-only">{row.REVIEWER ? "허용" : "제한"}</span>
-                        </td>
-                        <td
-                          className="px-2.5 py-2.5 text-center text-[#0F3D75]"
-                          title={row.ADMIN ? "허용" : "제한"}
-                        >
-                          <span aria-hidden="true">{row.ADMIN ? "●" : "—"}</span>
-                          <span className="sr-only">{row.ADMIN ? "허용" : "제한"}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            {/* Interactive Role Permission Matrix (v2.14 — DB 영속화 + 백엔드 권한 연동) */}
+            <RolePermissionMatrixCard
+              key={JSON.stringify(policy.rolePermissions ?? DEFAULT_ROLE_PERMISSIONS)}
+              policy={policy}
+              onSave={updatePolicy}
+            />
 
             {/* Full Audit Log Explorer */}
             <div className="surface-panel space-y-4 p-6 text-sm">

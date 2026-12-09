@@ -1,6 +1,17 @@
 "use client";
 
-import { Copy, Download, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Copy,
+  Download,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -23,6 +34,14 @@ import {
   usdToKrwRounded,
 } from "@/lib/utils/date";
 import {
+  classifyRequestGroup,
+  defaultSortDirectionFor,
+  sortRequestItems,
+  type RequestGroupTab,
+  type RequestSortKey,
+  type SortDirection,
+} from "@/lib/utils/permissions";
+import {
   CNSU_DEPARTMENTS,
   REQUEST_STATUS_META,
   TTS_VOICES,
@@ -32,6 +51,12 @@ import {
 } from "@/types/domain";
 
 const ALL_STATUSES = Object.keys(REQUEST_STATUS_META) as RequestStatus[];
+const TRIGGER_TOPIC_PRESETS = [
+  "원서접수 일정 안내",
+  "학과·실습실 소개",
+  "면접 장소·전형 안내",
+  "캠퍼스·기숙사 이용방법",
+] as const;
 
 function RequestsPageInner() {
   const router = useRouter();
@@ -61,6 +86,9 @@ function RequestsPageInner() {
 
   const activeTab =
     searchParams.get("tab") === "triggers" && currentUser?.role === "ADMIN" ? "triggers" : "list";
+  const rawGroup = searchParams.get("group");
+  const groupTab: RequestGroupTab =
+    rawGroup === "drafting" || rawGroup === "production" ? rawGroup : "all";
   const rawStatus = searchParams.get("status");
   const statusFilter: RequestStatus | "ALL" =
     rawStatus && (ALL_STATUSES as string[]).includes(rawStatus)
@@ -71,8 +99,13 @@ function RequestsPageInner() {
     rawDept && (CNSU_DEPARTMENTS as readonly string[]).includes(rawDept) ? rawDept : "ALL";
   const urlQuery = searchParams.get("q") || "";
   const rawSort = searchParams.get("sort");
-  const sortBy: "latest" | "date" | "cost" =
-    rawSort === "date" || rawSort === "cost" ? rawSort : "latest";
+  const sortBy: RequestSortKey =
+    rawSort === "date" || rawSort === "cost" || rawSort === "title" || rawSort === "status"
+      ? rawSort
+      : "latest";
+  const rawDir = searchParams.get("dir");
+  const sortDir: SortDirection =
+    rawDir === "asc" || rawDir === "desc" ? rawDir : defaultSortDirectionFor(sortBy);
   const pageSize = ([10, 20, 50].includes(Number(searchParams.get("size")))
     ? Number(searchParams.get("size"))
     : 10) as 10 | 20 | 50;
@@ -93,7 +126,7 @@ function RequestsPageInner() {
   }
 
   // 선택 상태: 페이지·필터·정렬·페이지크기 변경 시 완전 초기화
-  const selectionScopeKey = `${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${sortBy}|${page}|${pageSize}`;
+  const selectionScopeKey = `${groupTab}|${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${sortBy}|${sortDir}|${page}|${pageSize}`;
   const [selectionState, setSelectionState] = useState<{
     scopeKey: string;
     ids: number[];
@@ -149,15 +182,11 @@ function RequestsPageInner() {
   const isTrigOffsetInvalid =
     !Number.isInteger(parsedTrigOffset) || parsedTrigOffset < 0 || parsedTrigOffset > 90;
 
-  const filtered = useMemo(() => {
+  const baseScopedRows = useMemo(() => {
     let rows =
       currentUser?.role === "REQUESTER"
         ? requests.filter((r) => r.requesterId === currentUser.id)
         : [...requests];
-
-    if (statusFilter !== "ALL") {
-      rows = rows.filter((r) => r.status === statusFilter);
-    }
     if (deptFilter !== "ALL") {
       rows = rows.filter((r) => r.dept === deptFilter);
     }
@@ -167,21 +196,57 @@ function RequestsPageInner() {
         `${r.title} ${r.dept} ${r.requesterName}`.toLowerCase().includes(q),
       );
     }
-
-    if (sortBy === "cost") rows.sort((a, b) => b.totalCostUsd - a.totalCostUsd);
-    else if (sortBy === "date")
-      rows.sort((a, b) => (a.desiredPublishDate || "").localeCompare(b.desiredPublishDate || ""));
-    else rows.sort((a, b) => b.id - a.id);
-
     return rows;
-  }, [requests, currentUser, statusFilter, deptFilter, debouncedQuery, sortBy]);
+  }, [requests, currentUser, deptFilter, debouncedQuery]);
+
+  const groupCounts = useMemo(() => {
+    let drafting = 0;
+    let production = 0;
+    for (const r of baseScopedRows) {
+      if (classifyRequestGroup(r.status) === "drafting") drafting++;
+      else production++;
+    }
+    return { all: baseScopedRows.length, drafting, production };
+  }, [baseScopedRows]);
+
+  const filtered = useMemo(() => {
+    let rows = baseScopedRows;
+    if (groupTab !== "all") {
+      rows = rows.filter((r) => classifyRequestGroup(r.status) === groupTab);
+    }
+    if (statusFilter !== "ALL") {
+      rows = rows.filter((r) => r.status === statusFilter);
+    }
+    return sortRequestItems(rows, sortBy, sortDir);
+  }, [baseScopedRows, groupTab, statusFilter, sortBy, sortDir]);
+
+  const toggleColumnSort = (col: RequestSortKey) => {
+    if (sortBy === col) {
+      const nextDir: SortDirection = sortDir === "asc" ? "desc" : "asc";
+      updateParams({ sort: col, dir: nextDir, page: "1" });
+    } else {
+      const nextDir = defaultSortDirectionFor(col);
+      updateParams({ sort: col, dir: nextDir, page: "1" });
+    }
+  };
+
+  const renderSortIcon = (col: RequestSortKey) => {
+    if (sortBy !== col) {
+      return <ArrowUpDown className="h-3.5 w-3.5 text-[#94A3B8]" aria-hidden="true" />;
+    }
+    return sortDir === "asc" ? (
+      <ArrowUp className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+    );
+  };
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const start = (safePage - 1) * pageSize;
   const pageItems = filtered.slice(start, start + pageSize);
 
-  const effectiveScopeKey = `${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${sortBy}|${safePage}|${pageSize}`;
+  const effectiveScopeKey = `${groupTab}|${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${sortBy}|${sortDir}|${safePage}|${pageSize}`;
   const selectedIds = useMemo(() => {
     if (selectionState.scopeKey !== effectiveScopeKey) return new Set<number>();
     const validIds = new Set(pageItems.filter((r) => canDeleteRequest(r, currentUser)).map((r) => r.id));
@@ -203,12 +268,15 @@ function RequestsPageInner() {
     deletableOnPage.length > 0 && deletableOnPage.every((r) => selectedIds.has(r.id));
 
   const hasFilters =
-    statusFilter !== "ALL" || deptFilter !== "ALL" || debouncedQuery.trim() !== "";
+    groupTab !== "all" ||
+    statusFilter !== "ALL" ||
+    deptFilter !== "ALL" ||
+    debouncedQuery.trim() !== "";
 
   const handleResetFilters = () => {
     setSearchInput("");
     setDebouncedQuery("");
-    updateParams({ status: null, dept: null, q: null, page: "1" });
+    updateParams({ group: null, status: null, dept: null, q: null, page: "1" });
   };
 
   // 목록 복제도 새 요청 스튜디오(?duplicate=)로 진입해 이탈 시 유령 DRAFT 생성 방지
@@ -346,15 +414,20 @@ function RequestsPageInner() {
 
   const getActionLabel = (r: (typeof pageItems)[number]) => {
     if (canEditRequest(r, currentUser)) {
-      return r.status === "PROPOSAL_READY" ? "시안" : "수정";
+      if (r.status === "DRAFT") return "이어서 편집";
+      if (r.status === "PROPOSAL_READY") return "시안 선택";
+      return "수정·재제출";
     }
     if (
       r.status === "REVIEW_PENDING" &&
       (currentUser?.role === "REVIEWER" || currentUser?.role === "ADMIN")
     ) {
-      return "검수";
+      return "검수하기";
     }
-    return "보기";
+    if (r.status === "QUEUED" || r.status === "GENERATING" || r.status === "FAILED") {
+      return "진행 보기";
+    }
+    return "결과 보기";
   };
 
   return (
@@ -403,7 +476,7 @@ function RequestsPageInner() {
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
-                자동 생성 규칙 ({triggers.length})
+                일정 알림 · 초안 예약 ({triggers.length})
               </button>
             )}
           </div>
@@ -429,7 +502,7 @@ function RequestsPageInner() {
               className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              규칙 추가
+              일정 알림 추가
             </button>
           )}
         </div>
@@ -443,6 +516,75 @@ function RequestsPageInner() {
           aria-labelledby="tab-requests-list"
           className="space-y-4"
         >
+          {/* v2.14 Quick Stage Group Tabs (작성·임시저장 편집 화면 vs 제작·검수·배포 화면 명확 분리) */}
+          <div
+            role="group"
+            aria-label="작업 성격별 빠른 분류"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-[#F8FAFC] p-1.5"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  {
+                    id: "all" as const,
+                    label: "전체",
+                    count: groupCounts.all,
+                    desc: "모든 요청 보기",
+                  },
+                  {
+                    id: "drafting" as const,
+                    label: "작성 · 임시저장 · 시안",
+                    count: groupCounts.drafting,
+                    desc: "편집 스튜디오 화면으로 열림",
+                  },
+                  {
+                    id: "production" as const,
+                    label: "제작 · 검수 · 배포",
+                    count: groupCounts.production,
+                    desc: "진행 현황 · 검수실 화면으로 열림",
+                  },
+                ] as const
+              ).map((g) => {
+                const active = groupTab === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    aria-pressed={active}
+                    title={g.desc}
+                    onClick={() =>
+                      updateParams({
+                        group: g.id === "all" ? null : g.id,
+                        status: null,
+                        page: "1",
+                      })
+                    }
+                    className={`tnum inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[0.8125rem] font-semibold transition ${
+                      active
+                        ? "bg-[#0F3D75] text-white shadow-2xs"
+                        : "bg-transparent text-[#334155] hover:bg-white hover:text-[#0F172A]"
+                    }`}
+                  >
+                    <span>{g.label}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
+                        active ? "bg-white/20 text-white" : "bg-slate-200/80 text-[#475569]"
+                      }`}
+                    >
+                      {g.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="hidden px-2 text-xs text-[#64748B] xl:inline">
+              {groupTab === "drafting"
+                ? "임시저장·시안·반려 항목을 누르면 제작 스튜디오(편집 화면)로 이동합니다."
+                : groupTab === "production"
+                  ? "제작 중·검수·배포 항목을 누르면 진행 추적·검수실(플레이어 화면)로 이동합니다."
+                  : "표 제목·상태·비용·희망 배포일 헤더를 눌러 바로 정렬할 수 있습니다."}
+            </span>
+          </div>
           {/* Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -508,12 +650,21 @@ function RequestsPageInner() {
               <Select
                 aria-label="정렬 기준"
                 value={sortBy}
-                onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
+                onChange={(e) => {
+                  const nextSort = e.target.value as RequestSortKey;
+                  updateParams({
+                    sort: nextSort === "latest" ? null : nextSort,
+                    dir: null,
+                    page: "1",
+                  });
+                }}
                 wrapperClassName="w-36"
               >
                 <option value="latest">최신순</option>
                 <option value="date">배포 예정일순</option>
                 <option value="cost">비용 높은순</option>
+                <option value="status">상태 단계순</option>
+                <option value="title">제목 가나다순</option>
               </Select>
             </div>
 
@@ -778,8 +929,21 @@ function RequestsPageInner() {
                       </label>
                     </th>
                   )}
-                  <th scope="col" className="px-4 py-3.5 font-medium">
-                    제목
+                  <th
+                    scope="col"
+                    aria-sort={
+                      sortBy === "title" ? (sortDir === "asc" ? "ascending" : "descending") : "none"
+                    }
+                    className="px-4 py-3 font-medium"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort("title")}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
+                    >
+                      <span>제목</span>
+                      {renderSortIcon("title")}
+                    </button>
                   </th>
                   <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-medium">
                     학과 · 요청자
@@ -787,14 +951,53 @@ function RequestsPageInner() {
                   <th scope="col" className="hidden whitespace-nowrap px-4 py-3.5 font-medium lg:table-cell">
                     길이 · 비율
                   </th>
-                  <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-medium">
-                    상태
+                  <th
+                    scope="col"
+                    aria-sort={
+                      sortBy === "status" ? (sortDir === "asc" ? "ascending" : "descending") : "none"
+                    }
+                    className="whitespace-nowrap px-4 py-3 font-medium"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort("status")}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
+                    >
+                      <span>상태</span>
+                      {renderSortIcon("status")}
+                    </button>
                   </th>
-                  <th scope="col" className="hidden whitespace-nowrap px-4 py-3.5 text-right font-medium lg:table-cell">
-                    추정 비용
+                  <th
+                    scope="col"
+                    aria-sort={
+                      sortBy === "cost" ? (sortDir === "asc" ? "ascending" : "descending") : "none"
+                    }
+                    className="hidden whitespace-nowrap px-4 py-3 text-right font-medium lg:table-cell"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort("cost")}
+                      className="inline-flex cursor-pointer items-center justify-end gap-1 rounded px-1 py-0.5 hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
+                    >
+                      <span>추정 비용</span>
+                      {renderSortIcon("cost")}
+                    </button>
                   </th>
-                  <th scope="col" className="hidden whitespace-nowrap px-4 py-3.5 text-right font-medium xl:table-cell">
-                    희망 배포일
+                  <th
+                    scope="col"
+                    aria-sort={
+                      sortBy === "date" ? (sortDir === "asc" ? "ascending" : "descending") : "none"
+                    }
+                    className="hidden whitespace-nowrap px-4 py-3 text-right font-medium xl:table-cell"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort("date")}
+                      className="inline-flex cursor-pointer items-center justify-end gap-1 rounded px-1 py-0.5 hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
+                    >
+                      <span>희망 배포일</span>
+                      {renderSortIcon("date")}
+                    </button>
                   </th>
                   <th scope="col" className="sticky-action-col whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-medium">
                     작업
@@ -857,7 +1060,14 @@ function RequestsPageInner() {
                               />
                             </div>
                             <div className="min-w-0">
-                              <span className="line-clamp-1 hover:underline">{r.title}</span>
+                              <div className="flex items-center gap-1.5">
+                                {r.status === "DRAFT" && (
+                                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-[#475569] ring-1 ring-slate-200">
+                                    임시저장
+                                  </span>
+                                )}
+                                <span className="line-clamp-1 hover:underline">{r.title}</span>
+                              </div>
                               <div className="tnum mt-0.5 text-xs font-normal text-[#475569] lg:hidden">
                                 {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"}{" "}
                                 · v{r.currentVersion}
@@ -990,12 +1200,22 @@ function RequestsPageInner() {
           aria-labelledby="tab-requests-triggers"
           className="space-y-4"
         >
-          <div className="flex items-center gap-2 text-sm text-[#475569]">
-            <span>입시 일정 기준일 전에 영상 제작 요청을 자동으로 생성합니다.</span>
-            <InfoTip
-              label="자동 생성 규칙"
-              text="입시 일정은 시스템 설정의 입시 일정 탭에서 관리합니다. 활성(ON) 상태인 규칙만 자동 실행됩니다."
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-[#F8FAFC] px-4 py-3 text-sm text-[#475569]">
+            <div className="flex items-center gap-2">
+              <span>
+                입시 일정 기준일 D-n 전에 담당자에게 알림을 보내고 홍보영상 초안(DRAFT)을 자동 준비합니다.
+              </span>
+              <InfoTip
+                label="일정 알림 · 초안 예약 안내"
+                text="기준 입시 일정은 ‘시스템 설정 > 입시 일정’에서 관리합니다. 상세 프롬프트·등장인물·장면 구성은 생성된 초안을 ‘새 영상 만들기(S03)’ 스튜디오에서 편집하며, 영상 렌더링 완료 알림은 제작 완료 시 별도로 발송됩니다."
+              />
+            </div>
+            <Link
+              href="/requests/new"
+              className="shrink-0 text-xs font-semibold text-[#0F3D75] hover:underline"
+            >
+              상세 프롬프트 규칙은 ‘새 영상 만들기’에서 설정 →
+            </Link>
           </div>
 
           {/* Mobile Cards (< md) — 375px 가로 넘침 0건 */}
@@ -1161,7 +1381,7 @@ function RequestsPageInner() {
         open={triggerModalOpen}
         onClose={() => setTriggerModalOpen(false)}
         returnFocusSelector="#add-trigger-btn"
-        title={editingTriggerId ? "자동 생성 규칙 수정" : "자동 생성 규칙 추가"}
+        title={editingTriggerId ? "입시 일정 알림 · 초안 예약 수정" : "입시 일정 알림 · 초안 예약 추가"}
       >
         <form onSubmit={handleSaveTrigger} noValidate className="space-y-4 text-sm">
           <div>
@@ -1169,7 +1389,7 @@ function RequestsPageInner() {
               htmlFor="trig-name"
               className="mb-1.5 block text-[0.8125rem] font-medium text-[#334155]"
             >
-              규칙명
+              일정 알림 · 초안 예약명 (포함 주제)
             </label>
             <input
               id="trig-name"
@@ -1183,9 +1403,26 @@ function RequestsPageInner() {
                 setTrigName(e.target.value);
                 if (trigError) setTrigError(null);
               }}
-              placeholder="예: 정시 모집 7일 전 안내"
+              placeholder="예: 2027 정시 원서접수 7일 전 · 면접 장소·전형 안내"
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
             />
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-[#64748B]">포함 주제 빠른 입력:</span>
+              {TRIGGER_TOPIC_PRESETS.map((topic) => (
+                <button
+                  key={topic}
+                  type="button"
+                  onClick={() => {
+                    const schedPrefix = selectedSchedule ? `${selectedSchedule.name} · ` : "";
+                    setTrigName(`${schedPrefix}${topic}`);
+                    if (trigError) setTrigError(null);
+                  }}
+                  className="cursor-pointer rounded-full border hairline-strong bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-medium text-[#334155] hover:border-[#0F3D75] hover:text-[#0F3D75]"
+                >
+                  + {topic}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div>

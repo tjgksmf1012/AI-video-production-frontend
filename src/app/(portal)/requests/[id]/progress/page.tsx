@@ -22,6 +22,7 @@ import { IS_DEMO_MODE } from "@/lib/config";
 import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { formatKrwApprox, formatKrwWithUsd, formatUsd } from "@/lib/utils/date";
+import { hasRolePermission } from "@/lib/utils/permissions";
 import {
   PIPELINE_STEPS,
   TTS_VOICES,
@@ -253,7 +254,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
               다음 단계 (개발)
             </button>
           )}
-          {req.status === "FAILED" && currentUser?.role === "ADMIN" && (
+          {req.status === "FAILED" && hasRolePermission(currentUser?.role, "retryFailed", policy) && (
             <button
               type="button"
               disabled={retrying || overCostLimit}
