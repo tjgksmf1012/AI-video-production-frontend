@@ -198,8 +198,14 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
             </div>
             <div className="space-y-1.5 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[#475569]">기획 LLM ({status.providers.geminiModel})</span>
-                <StatusPill ok={status.providers.geminiConfigured} okLabel="키 설정됨" failLabel="미설정" />
+                <span className="text-[#475569]">
+                  프롬프트 LLM ({status.providers.llmProvider === "ollama" ? "로컬 GPU" : status.providers.llmProvider} · {status.providers.llmModel})
+                </span>
+                <StatusPill
+                  ok={status.providers.llmConfigured}
+                  okLabel={status.providers.llmProvider === "ollama" ? "연결됨" : "키 설정됨"}
+                  failLabel={status.providers.llmProvider === "ollama" ? "미실행" : "미설정"}
+                />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#475569]">
@@ -208,12 +214,14 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                 <StatusPill ok={status.providers.klingConfigured} okLabel="키 설정됨" failLabel="미설정" />
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[#475569]">한국어 TTS (Chirp 3)</span>
-                <StatusPill ok={status.providers.ttsConfigured} okLabel="키 설정됨" failLabel="미설정" />
+                <span className="text-[#475569]">한국어 음성 · 립싱크</span>
+                <StatusPill ok={true} okLabel="Kling 네이티브 통합" failLabel="미설정" />
               </div>
               <div className="flex items-center justify-between gap-2 border-t hairline pt-1.5 text-[11px] text-[#64748B]">
-                <span>립싱크 스위치</span>
-                <span className="font-mono font-semibold text-[#334155]">{status.lipsyncMode}</span>
+                <span>음성 모드</span>
+                <span className="font-mono font-semibold text-[#334155]">
+                  {status.providers.nativeAudioMode || status.lipsyncMode}
+                </span>
               </div>
             </div>
           </div>

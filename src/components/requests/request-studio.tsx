@@ -2,14 +2,20 @@
 
 import {
   ArrowLeft,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Circle,
   ExternalLink,
   FileText,
   FolderOpen,
   Image as ImageIcon,
+  MessageSquare,
   Play,
+  Send,
+  ShieldCheck,
+  Sparkles,
   Square,
   Upload,
   X,
@@ -24,7 +30,12 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import type { ClarifyQuestionDto } from "@/lib/api";
+import type {
+  ClarifyQuestionDto,
+  ClarifyResponse,
+  PromptInterviewTurn,
+  PromptSlotStatus,
+} from "@/lib/api";
 import { resolveMediaUrl, sanitizeFileName } from "@/lib/config";
 import { buildSmartProposals, canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
@@ -37,6 +48,7 @@ import {
   getTodayKstStr,
 } from "@/lib/utils/date";
 import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
+import { SLOT_CATEGORY_META } from "@/lib/utils/prompt-coach";
 import {
   ASPECT_RATIOS,
   BGM_PRESETS,
@@ -102,54 +114,6 @@ const CNSU_PRESETS = [
     dur: 30 as VideoDurationSec,
     script:
       "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과와 작업치료학과는 면접 80%로 여러분의 잠재력을 봅니다. 최신 현장 실습실과 전액장학금 혜택 속에 칠갑산 캠퍼스에서 현장 전문가의 꿈을 시작하세요.",
-  },
-];
-
-const CLARIFY_QUESTIONS = [
-  {
-    id: "q1",
-    question: "1. 가장 강조할 핵심 강점은 무엇인가요?",
-    mode: "multi" as const,
-    maxSelect: 3,
-    hint: "최대 3개 선택",
-    chips: [
-      "등록금 0원 (전액장학금)",
-      "공직·취업 높은 합격률",
-      "최신 실습실·기숙사",
-      "면접 중심 선발",
-    ],
-  },
-  {
-    id: "q2",
-    question: "2. 영상 분위기는 어느 쪽이 좋을까요?",
-    mode: "single" as const,
-    maxSelect: 1,
-    hint: "1개 선택",
-    chips: ["신뢰감 있는 공식 안내", "빠르고 경쾌한 숏폼", "따뜻한 캠퍼스 감성"],
-  },
-  {
-    id: "q3",
-    question: "3. 마무리 행동 유도(CTA)는 무엇인가요?",
-    mode: "single" as const,
-    maxSelect: 1,
-    hint: "1개 선택",
-    chips: ["입학처 홈페이지 확인", "수시 원서접수 일정 강조", "입시설명회 신청"],
-  },
-  {
-    id: "q4",
-    question: "4. 인물이 직접 말하는 영상으로 제작할까요?",
-    mode: "single" as const,
-    maxSelect: 1,
-    hint: "1개 선택",
-    chips: ["아니오 · 성우 내레이션 + 자막 중심 (권장)", "예 · 주인공이 직접 말하는 영상"],
-  },
-  {
-    id: "q5",
-    question: "5. 영상 주인공은 어떻게 설정할까요?",
-    mode: "single" as const,
-    maxSelect: 1,
-    hint: "1개 선택",
-    chips: ["AI 자동 추천", "대학생(여)", "대학생(남)", "고3 수험생(여)", "고3 수험생(남)"],
   },
 ];
 
@@ -308,13 +272,23 @@ export function RequestStudio({
 
   const [documents, setDocuments] = useState<RequestDocument[]>(existing?.documents ?? []);
   const [photos, setPhotos] = useState<RequestPhoto[]>(existing?.photos ?? []);
+  const [photoConsentConfirmed, setPhotoConsentConfirmed] = useState(
+    Boolean(existing?.photos && existing.photos.length > 0),
+  );
   const [fileError, setFileError] = useState<string | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<RequestPhoto | null>(null);
 
-  // Step 2 clarify state
-  const [clarifyQuestions, setClarifyQuestions] = useState<ClarifyQuestionDto[]>(() =>
-    isMockMode ? CLARIFY_QUESTIONS.map((q) => ({ ...q, chips: [...q.chips] })) : [],
-  );
+  // Step 2 multi-turn 10-slot AI prompt coach state (v2.13)
+  const [clarifyQuestions, setClarifyQuestions] = useState<ClarifyQuestionDto[]>([]);
+  const [coachSlots, setCoachSlots] = useState<PromptSlotStatus[]>([]);
+  const [coachTurn, setCoachTurn] = useState(1);
+  const [coachMaxTurns, setCoachMaxTurns] = useState(5);
+  const [coachScore, setCoachScore] = useState(0);
+  const [coachReady, setCoachReady] = useState(false);
+  const [coachMessage, setCoachMessage] = useState("");
+  const [refinedPromptPreview, setRefinedPromptPreview] = useState("");
+  const [interviewTurns, setInterviewTurns] = useState<PromptInterviewTurn[]>([]);
+  const [coachFreeText, setCoachFreeText] = useState("");
   const [extraExtractedFacts, setExtraExtractedFacts] = useState<string[]>([]);
   const [selectedFacts, setSelectedFacts] = useState<string[]>(() =>
     existing?.selectedFacts?.length
@@ -744,14 +718,12 @@ export function RequestStudio({
     currentUser.role !== "REVIEWER" &&
     (!existing || canEditRequest(existing, currentUser));
 
-  // 실서버 모드에서 /edit?step=2 직접 진입 또는 임시저장 복원으로 Step 2에 도달했을 때 보충 질문 자동 로드
-  // (React 19 StrictMode 이중 마운트 및 응답 전 단계 이동에서도 loadingClarify 고착 방지)
+  // Step 2 진입 시(실서버·Mock 모두) 10개 항목 프롬프트 코치 1턴 자동 진단
   useEffect(() => {
     if (
       !hasAccess ||
-      isMockMode ||
       step !== 2 ||
-      clarifyQuestions.length > 0 ||
+      coachSlots.length > 0 ||
       step2AutoFetchedRef.current
     ) {
       return;
@@ -762,13 +734,17 @@ export function RequestStudio({
     (async () => {
       setLoadingClarify(true);
       try {
-        let targetId = draftRequestIdRef.current ?? existing?.id;
+        let targetId = draftRequestIdRef.current ?? existing?.id ?? 0;
         let targetDocIds = documents.map((d) => d.id);
-        if (!targetId) {
+        if (!isMockMode && !targetId) {
           const ensured = await ensureServerDraftId();
           if (cancelled || seqRef.current !== seq || !ensured) return;
           targetId = ensured.id;
           targetDocIds = ensured.documents.map((d) => d.id);
+        }
+        const initialSlots: Record<string, string> = {};
+        for (const [k, vals] of Object.entries(qaSelected)) {
+          if (vals.length > 0) initialSlots[k] = vals.join(", ");
         }
         const res = await fetchClarifyQuestions(targetId, {
           title: title.trim() || "작성 중인 입시 홍보영상",
@@ -776,25 +752,22 @@ export function RequestStudio({
           purpose: purpose.trim(),
           durationSec,
           documentIds: targetDocIds,
+          draftPrompt: scriptMode === "MANUAL" ? scriptText.trim() : purpose.trim(),
+          aspectRatio,
+          resolution,
+          bgmPreset,
+          subtitleStyle,
+          photoCount: photos.length,
+          currentSlots: initialSlots,
+          conversation: [],
         });
         if (cancelled || seqRef.current !== seq) return;
         if (!res.ok) {
           showToast(res.error, { type: "error" });
           return;
         }
-        // 성공 응답일 때만 자동 로드 완료 표시(일시 오류 시 재진입 재시도 허용)
         step2AutoFetchedRef.current = true;
-        setClarifyQuestions(res.data.questions);
-        if (res.data.extractedFacts?.length) {
-          setExtraExtractedFacts(res.data.extractedFacts);
-          const brandNewFacts = res.data.extractedFacts.filter(
-            (f) => !seenServerFactsRef.current.has(f),
-          );
-          res.data.extractedFacts.forEach((f) => seenServerFactsRef.current.add(f));
-          if (brandNewFacts.length > 0) {
-            setSelectedFacts((prev) => Array.from(new Set([...prev, ...brandNewFacts])));
-          }
-        }
+        applyCoachResponse(res.data, true);
       } finally {
         if (seqRef.current === seq) {
           setLoadingClarify(false);
@@ -808,7 +781,7 @@ export function RequestStudio({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasAccess, isMockMode, step, clarifyQuestions.length]);
+  }, [hasAccess, isMockMode, step, coachSlots.length]);
 
   if (!hasAccess) {
     const canViewExisting = Boolean(existing && currentUser && canViewRequest(existing, currentUser));
@@ -1083,9 +1056,13 @@ export function RequestStudio({
     }
   };
 
-  /** 로컬 모드: URL.createObjectURL / 실서버 모드: POST /uploads/presign → S3 PUT */
+  /** 로컬 모드: URL.createObjectURL / 실서버 모드: POST /uploads/presign → PUT (EXIF 자동 제거) */
   const handlePhotoFiles = async (files: FileList | null) => {
     if (!files || files.length === 0 || uploadingPhoto) return;
+    if (!photoConsentConfirmed) {
+      setFileError("개인 사진 업로드 전 '초상권 동의 완료' 확인란에 체크해 주세요.");
+      return;
+    }
     setFileError(null);
     const validFiles: File[] = [];
     const seenNames = new Set(photos.map((p) => p.name.toLowerCase()));
@@ -1397,6 +1374,130 @@ export function RequestStudio({
     }
   };
 
+  const applyCoachResponse = (data: ClarifyResponse, appendAssistantTurn: boolean) => {
+    setClarifyQuestions(data.questions ?? []);
+    if (data.slots && data.slots.length > 0) {
+      setCoachSlots(data.slots);
+      setQaSelected((prev) => {
+        const next = { ...prev };
+        for (const s of data.slots!) {
+          if (s.filled && s.value.trim()) {
+            next[s.key] = [s.value.trim()];
+          }
+        }
+        return next;
+      });
+    }
+    if (typeof data.turn === "number") setCoachTurn(data.turn);
+    if (typeof data.maxTurns === "number") setCoachMaxTurns(data.maxTurns);
+    if (typeof data.completionScore === "number") setCoachScore(data.completionScore);
+    if (typeof data.readyForGeneration === "boolean") setCoachReady(data.readyForGeneration);
+    const msg = data.assistantMessage || data.extractedSummary || "";
+    if (msg) {
+      setCoachMessage(msg);
+      if (appendAssistantTurn) {
+        setInterviewTurns((prev) => {
+          if (prev.length > 0 && prev[prev.length - 1].role === "assistant" && prev[prev.length - 1].content === msg) {
+            return prev;
+          }
+          return [...prev, { role: "assistant", content: msg }];
+        });
+      }
+    }
+    if (data.refinedPromptPreview) {
+      setRefinedPromptPreview(data.refinedPromptPreview);
+    }
+    if (data.extractedFacts?.length) {
+      setExtraExtractedFacts(data.extractedFacts);
+      const brandNewFacts = data.extractedFacts.filter(
+        (f) => !seenServerFactsRef.current.has(f),
+      );
+      data.extractedFacts.forEach((f) => seenServerFactsRef.current.add(f));
+      if (brandNewFacts.length > 0) {
+        setSelectedFacts((prev) => Array.from(new Set([...prev, ...brandNewFacts])));
+      }
+    }
+  };
+
+  const runPromptCoachTurn = async (opts?: { autoFillRemaining?: boolean; freeText?: string }) => {
+    if (loadingClarify) return;
+    const seq = ++clarifyAutoFetchSeqRef.current;
+    setLoadingClarify(true);
+    try {
+      let targetId = draftRequestIdRef.current ?? existing?.id ?? 0;
+      let targetDocIds = documents.map((d) => d.id);
+      if (!isMockMode && !targetId) {
+        const ensured = await ensureServerDraftId();
+        if (!ensured || clarifyAutoFetchSeqRef.current !== seq) return;
+        targetId = ensured.id;
+        targetDocIds = ensured.documents.map((d) => d.id);
+      }
+
+      const mergedSlots: Record<string, string> = {};
+      for (const s of coachSlots) {
+        if (s.filled && s.value.trim()) mergedSlots[s.key] = s.value.trim();
+      }
+      const userAnswerParts: string[] = [];
+      for (const q of clarifyQuestions) {
+        const picked = qaSelected[q.id] ?? [];
+        if (picked.length > 0) {
+          mergedSlots[q.id] = picked.join(", ");
+          userAnswerParts.push(`${q.id}: ${picked.join(", ")}`);
+        }
+      }
+      const free = (opts?.freeText ?? coachFreeText).trim();
+      if (free) {
+        userAnswerParts.push(free);
+      }
+
+      const nextConversation: PromptInterviewTurn[] = [...interviewTurns];
+      if (opts?.autoFillRemaining) {
+        nextConversation.push({ role: "user", content: "남은 항목을 AI 추천 기준으로 자동 완성해 주세요." });
+      } else if (userAnswerParts.length > 0) {
+        nextConversation.push({ role: "user", content: userAnswerParts.join(" / ") });
+      }
+
+      if (nextConversation.length > interviewTurns.length) {
+        setInterviewTurns(nextConversation);
+      }
+
+      const res = await fetchClarifyQuestions(targetId, {
+        title: title.trim() || "작성 중인 입시 홍보영상",
+        dept,
+        purpose: purpose.trim(),
+        durationSec,
+        documentIds: targetDocIds,
+        draftPrompt: scriptMode === "MANUAL" ? scriptText.trim() : purpose.trim(),
+        aspectRatio,
+        resolution,
+        bgmPreset,
+        subtitleStyle,
+        photoCount: photos.length,
+        autoFillRemaining: Boolean(opts?.autoFillRemaining),
+        currentSlots: mergedSlots,
+        conversation: nextConversation,
+      });
+      if (clarifyAutoFetchSeqRef.current !== seq) return;
+      if (!res.ok) {
+        showToast(res.error, { type: "error" });
+        return;
+      }
+      step2AutoFetchedRef.current = true;
+      applyCoachResponse(res.data, true);
+      setCoachFreeText("");
+      markDirty();
+      if (res.data.readyForGeneration) {
+        showToast("프롬프트 필수 항목이 모두 완성되었습니다! 3가지 시안을 만들어 보세요.", {
+          type: "success",
+        });
+      }
+    } finally {
+      if (clarifyAutoFetchSeqRef.current === seq) {
+        setLoadingClarify(false);
+      }
+    }
+  };
+
   const goToStep = async (target: 1 | 2 | 3) => {
     if (busyUpload) {
       showToast("파일 업로드·삭제가 완료된 뒤 이동해 주세요.", { type: "warning" });
@@ -1409,44 +1510,10 @@ export function RequestStudio({
     if (!validateStep1()) return;
 
     if (target === 2) {
-      if (!isMockMode) {
-        if (loadingClarify) return;
-        const seq = ++clarifyAutoFetchSeqRef.current;
-        setLoadingClarify(true);
-        try {
-          const ensured = await ensureServerDraftId();
-          if (!ensured || clarifyAutoFetchSeqRef.current !== seq) return;
-          const res = await fetchClarifyQuestions(ensured.id, {
-            title: title.trim(),
-            dept,
-            purpose: purpose.trim(),
-            durationSec,
-            documentIds: ensured.documents.map((d) => d.id),
-          });
-          if (clarifyAutoFetchSeqRef.current !== seq) return;
-          if (!res.ok) {
-            showToast(res.error, { type: "error" });
-            return;
-          }
-          step2AutoFetchedRef.current = true;
-          setClarifyQuestions(res.data.questions);
-          if (res.data.extractedFacts?.length) {
-            setExtraExtractedFacts(res.data.extractedFacts);
-            const brandNewFacts = res.data.extractedFacts.filter(
-              (f) => !seenServerFactsRef.current.has(f),
-            );
-            res.data.extractedFacts.forEach((f) => seenServerFactsRef.current.add(f));
-            if (brandNewFacts.length > 0) {
-              setSelectedFacts((prev) => Array.from(new Set([...prev, ...brandNewFacts])));
-            }
-          }
-        } finally {
-          if (clarifyAutoFetchSeqRef.current === seq) {
-            setLoadingClarify(false);
-          }
-        }
-      }
       changeStep(2);
+      if (coachSlots.length === 0) {
+        await runPromptCoachTurn();
+      }
       return;
     }
 
@@ -2361,7 +2428,16 @@ export function RequestStudio({
                       <button
                         type="button"
                         disabled={uploadingPhoto || photos.length >= 6}
-                        onClick={() => photoInputRef.current?.click()}
+                        onClick={() => {
+                          if (!photoConsentConfirmed) {
+                            setFileError(
+                              "개인 사진 업로드 전 '초상권 동의 완료' 확인란에 체크해 주세요.",
+                            );
+                            return;
+                          }
+                          setFileError(null);
+                          photoInputRef.current?.click();
+                        }}
                         className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#0F3D75] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Upload className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2379,6 +2455,26 @@ export function RequestStudio({
                         e.target.value = "";
                       }}
                     />
+                  </div>
+
+                  {/* 초상권 동의 확인 및 무손실 EXIF 자동 제거 보안 안내 (v2.13) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs">
+                    <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[#111827]">
+                      <input
+                        type="checkbox"
+                        checked={photoConsentConfirmed}
+                        onChange={(e) => {
+                          setPhotoConsentConfirmed(e.target.checked);
+                          if (e.target.checked) setFileError(null);
+                        }}
+                        className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-[#0F3D75]"
+                      />
+                      <span>업로드할 사진의 인물 초상권·사용 동의를 확인했습니다 (필수)</span>
+                    </label>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      GPS·EXIF 자동 제거 + 서명 URL 보호
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -2459,7 +2555,16 @@ export function RequestStudio({
                         type="button"
                         disabled={uploadingPhoto}
                         aria-busy={uploadingPhoto}
-                        onClick={() => photoInputRef.current?.click()}
+                        onClick={() => {
+                          if (!photoConsentConfirmed) {
+                            setFileError(
+                              "개인 사진 업로드 전 '초상권 동의 완료' 확인란에 체크해 주세요.",
+                            );
+                            return;
+                          }
+                          setFileError(null);
+                          photoInputRef.current?.click();
+                        }}
                         aria-label="사진 파일 올리기 또는 끌어다 놓기"
                         className={`flex aspect-video cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                           photoDragging
@@ -2494,9 +2599,14 @@ export function RequestStudio({
                   type="button"
                   disabled={loadingClarify || generatingProposals || busyUpload}
                   onClick={() => goToStep(2)}
-                  className="h-11 w-full cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#EEF2F6] disabled:cursor-wait disabled:opacity-60 md:w-auto"
+                  className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#EEF2F6] disabled:cursor-wait disabled:opacity-60 md:w-auto"
                 >
-                  {loadingClarify ? "AI 질문 생성 중…" : "AI 질문으로 구체화 (선택)"}
+                  <Sparkles className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
+                  <span>
+                    {loadingClarify
+                      ? "AI 프롬프트 점검 중…"
+                      : "AI 프롬프트 코치 · 10항목 점검"}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -2874,11 +2984,28 @@ export function RequestStudio({
           </div>
         )}
 
-        {/* STEP 2: OPTIONAL AI CLARIFICATION */}
+        {/* STEP 2: MULTI-TURN 10-SLOT AI PROMPT COACH (v2.13) */}
         {step === 2 && (
-          <div className="mx-auto max-w-3xl space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold tracking-tight">AI 보충 질문 (선택)</h2>
+          <div className="mx-auto max-w-4xl space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight text-[#111827]">
+                  <Sparkles className="h-5 w-5 text-[#0F3D75]" aria-hidden="true" />
+                  <span>AI 프롬프트 코치 · 10개 항목 점검</span>
+                </h2>
+                <span className="tnum rounded-full border hairline bg-white px-2.5 py-0.5 text-xs font-semibold text-[#475569]">
+                  Turn {coachTurn}/{coachMaxTurns}
+                </span>
+                <span
+                  className={`tnum rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                    coachReady
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-[#0F3D75]/10 text-[#0F3D75]"
+                  }`}
+                >
+                  완성도 {coachScore}%
+                </span>
+              </div>
               <button
                 type="button"
                 disabled={loadingClarify || generatingProposals || busyUpload || estOverCostLimit}
@@ -2888,6 +3015,102 @@ export function RequestStudio({
               >
                 건너뛰기 <span aria-hidden="true">→</span>
               </button>
+            </div>
+
+            {/* 10-Slot Completion Dashboard */}
+            <div className="surface-panel space-y-4 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-[#111827]">
+                    Kling 영상 프롬프트 10개 핵심 항목 체크리스트
+                  </div>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    {coachReady
+                      ? "필수 항목이 모두 채워졌습니다. 완성된 프롬프트로 3가지 시안을 바로 생성할 수 있습니다."
+                      : "로컬 GPU LLM이 부족한 항목을 질문으로 채워 Kling 영상 품질과 일관성을 높여줍니다."}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    Object.entries(SLOT_CATEGORY_META) as [
+                      keyof typeof SLOT_CATEGORY_META,
+                      (typeof SLOT_CATEGORY_META)[keyof typeof SLOT_CATEGORY_META],
+                    ][]
+                  ).map(([catKey, meta]) => {
+                    const items = coachSlots.filter((s) => s.category === catKey);
+                    const done = items.filter((s) => s.filled).length;
+                    return (
+                      <span
+                        key={catKey}
+                        className={`tnum rounded-md border px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                      >
+                        {meta.shortLabel} {done}/{items.length || 0}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Progress bar */}
+              <div
+                className="h-2 w-full overflow-hidden rounded-full bg-slate-200"
+                role="progressbar"
+                aria-label="프롬프트 완성도"
+                aria-valuenow={coachScore}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    coachReady ? "bg-emerald-600" : "bg-[#0F3D75]"
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(0, coachScore))}%` }}
+                />
+              </div>
+
+              {coachSlots.length > 0 && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {coachSlots.map((slot) => (
+                    <div
+                      key={slot.key}
+                      className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs transition ${
+                        slot.filled
+                          ? "border-emerald-200 bg-emerald-50/50"
+                          : slot.required
+                            ? "border-amber-200 bg-amber-50/40"
+                            : "hairline bg-[#F8FAFC]"
+                      }`}
+                    >
+                      {slot.filled ? (
+                        <CheckCircle2
+                          className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Circle
+                          className={`mt-0.5 h-4 w-4 shrink-0 ${
+                            slot.required ? "text-amber-500" : "text-slate-400"
+                          }`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-[#111827]">{slot.label}</span>
+                          {slot.required && !slot.filled && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[10px] font-bold text-amber-800">
+                              필수
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-[#475569]">
+                          {slot.filled ? slot.value : slot.hint}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {allDocFacts.length > 0 && (
@@ -2933,22 +3156,70 @@ export function RequestStudio({
               </div>
             )}
 
+            {/* Multi-turn Coach Conversation Log */}
+            {(interviewTurns.length > 0 || coachMessage) && (
+              <div className="surface-panel space-y-2.5 p-4">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F3D75]">
+                  <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>AI 프롬프트 코치 대화 기록</span>
+                </div>
+                <div className="max-h-48 space-y-2 overflow-y-auto pr-1 text-[13px]">
+                  {interviewTurns.length > 0 ? (
+                    interviewTurns.map((turn, idx) => (
+                      <div
+                        key={`${turn.role}-${idx}`}
+                        className={`flex ${
+                          turn.role === "user" ? "justify-end" : "justify-start"
+                        }`}
+                      >
+                        <div
+                          className={`max-w-[85%] rounded-xl px-3.5 py-2 leading-relaxed ${
+                            turn.role === "user"
+                              ? "bg-[#0F3D75] text-white"
+                              : "border hairline bg-[#F8FAFC] text-[#111827]"
+                          }`}
+                        >
+                          {turn.content}
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="rounded-xl border hairline bg-[#F8FAFC] px-3.5 py-2 text-[#111827]">
+                      {coachMessage}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Ready Banner or Current Missing-Slot Questions */}
+            {coachReady && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <span>
+                    프롬프트 핵심 항목이 모두 준비되었습니다! 아래 Kling 프롬프트 요약을 확인하고
+                    3가지 시안을 만들어 보세요.
+                  </span>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-4">
-              {loadingClarify && clarifyQuestions.length === 0 ? (
+              {loadingClarify && coachSlots.length === 0 ? (
                 <div
                   role="status"
                   aria-busy="true"
                   className="surface-panel space-y-3 p-6 text-center text-sm text-[#475569]"
                 >
-                  <div className="mx-auto h-5 w-48 animate-pulse rounded bg-[#E2E8F0]" />
+                  <div className="mx-auto h-5 w-56 animate-pulse rounded bg-[#E2E8F0]" />
                   <div className="mx-auto h-10 w-full max-w-md animate-pulse rounded-lg bg-[#F1F5F9]" />
                   <p className="text-xs font-medium text-[#64748B]">
-                    AI 보충 질문을 생성하는 중입니다…
+                    로컬 AI 프롬프트 코치가 10개 항목을 분석하는 중입니다…
                   </p>
-                </div>
-              ) : clarifyQuestions.length === 0 ? (
-                <div className="surface-panel p-8 text-center text-sm text-[#4B5563]">
-                  추가로 필요한 보충 질문이 없습니다. 바로 3가지 시안을 만들어 보세요.
                 </div>
               ) : (
                 clarifyQuestions.map((q) => {
@@ -3046,6 +3317,76 @@ export function RequestStudio({
               )}
             </div>
 
+            {/* Free-text Reply & Next Turn Controls */}
+            <div className="surface-panel space-y-3 p-4">
+              <label
+                htmlFor="coach-free-text"
+                className="block text-xs font-bold text-[#334155]"
+              >
+                추가 요청 · 직접 답변 입력 (선택)
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="coach-free-text"
+                  type="text"
+                  value={coachFreeText}
+                  onChange={(e) => setCoachFreeText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !loadingClarify) {
+                      e.preventDefault();
+                      void runPromptCoachTurn();
+                    }
+                  }}
+                  placeholder="예: 대학생 2명이 최신 AI 실습실에서 밝게 대화하는 장면, 부드러운 줌인 카메라"
+                  className="h-10 flex-1 rounded-lg border hairline-strong bg-white px-3 text-sm text-[#111827] focus:border-[#0F3D75]"
+                />
+                <button
+                  type="button"
+                  disabled={loadingClarify || generatingProposals}
+                  onClick={() => void runPromptCoachTurn()}
+                  className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-wait disabled:opacity-55"
+                >
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{loadingClarify ? "점검 중…" : "답변 반영하고 다음 점검"}</span>
+                </button>
+              </div>
+              {!coachReady && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[#64748B]">
+                  <span>모든 항목을 직접 고르기 번거롭다면 AI 추천으로 한 번에 완성할 수 있습니다.</span>
+                  <button
+                    type="button"
+                    disabled={loadingClarify || generatingProposals}
+                    onClick={() => void runPromptCoachTurn({ autoFillRemaining: true })}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.05] px-3 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/10 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>남은 항목 AI 추천으로 자동 완성</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Live Refined Kling Prompt Preview */}
+            {refinedPromptPreview && (
+              <details
+                open={coachReady}
+                className="surface-panel overflow-hidden border hairline text-xs"
+              >
+                <summary className="flex cursor-pointer list-none items-center justify-between bg-[#F8FAFC] px-4 py-3 font-bold text-[#111827]">
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
+                    <span>실시간 완성 Kling 프롬프트 프리뷰</span>
+                  </span>
+                  <span className="rounded-full bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                    Kling 네이티브 음성 통합 · 로컬 LLM 무료
+                  </span>
+                </summary>
+                <pre className="whitespace-pre-wrap border-t hairline bg-[#0F172A] p-4 font-mono text-[11px] leading-relaxed text-slate-100">
+                  {refinedPromptPreview}
+                </pre>
+              </details>
+            )}
+
             <div className="hidden justify-between pt-2 text-sm md:flex">
               <button
                 type="button"
@@ -3062,7 +3403,11 @@ export function RequestStudio({
                 onClick={goGenerateProposals}
                 className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-55"
               >
-                {generatingProposals ? "3가지 시안 생성 중…" : "3가지 시안 만들기"}
+                {generatingProposals
+                  ? "3가지 시안 생성 중…"
+                  : coachReady
+                    ? "완성된 프롬프트로 3가지 시안 만들기"
+                    : "지금 내용으로 3가지 시안 만들기"}
                 {!generatingProposals && <span aria-hidden="true"> →</span>}
               </button>
             </div>

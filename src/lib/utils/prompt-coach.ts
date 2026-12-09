@@ -1,0 +1,358 @@
+import type {
+  ClarifyQuestionDto,
+  ClarifyRequestPayload,
+  ClarifyResponse,
+  PromptSlotCategory,
+  PromptSlotStatus,
+} from "@/lib/api/types";
+
+export const SLOT_CATEGORY_META: Record<
+  PromptSlotCategory,
+  { label: string; shortLabel: string; badgeClass: string }
+> = {
+  PLAN: {
+    label: "기획 · 메시지",
+    shortLabel: "기획",
+    badgeClass: "bg-sky-50 text-[#0F3D75] border-sky-200",
+  },
+  CAST_AUDIO: {
+    label: "인물 · Kling 음성",
+    shortLabel: "인물·음성",
+    badgeClass: "bg-violet-50 text-violet-800 border-violet-200",
+  },
+  VISUAL: {
+    label: "장면 · 연출",
+    shortLabel: "장면·연출",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  SPEC_SAFETY: {
+    label: "규격 · 안전",
+    shortLabel: "규격·안전",
+    badgeClass: "bg-emerald-50 text-[#157347] border-emerald-200",
+  },
+};
+
+interface LocalSlotSpec {
+  key: string;
+  category: PromptSlotCategory;
+  label: string;
+  required: boolean;
+  hint: string;
+  question: string;
+  mode: "single" | "multi";
+  maxSelect: number;
+  chips: string[];
+  defaultValue: string;
+}
+
+const LOCAL_SPECS: LocalSlotSpec[] = [
+  {
+    key: "targetAudience",
+    category: "PLAN",
+    label: "타깃 시청자",
+    required: true,
+    hint: "예: 고3 수험생, 학부모, 특성화고·성인학습자",
+    question: "타깃 시청자 — 누구에게 말할 영상인가요?",
+    mode: "single",
+    maxSelect: 1,
+    chips: ["고3 수험생 (수시·정시)", "수험생 및 학부모", "특성화고 졸업예정자", "성인학습자·재직자"],
+    defaultValue: "고3 수험생 (수시·정시)",
+  },
+  {
+    key: "keyStrengths",
+    category: "PLAN",
+    label: "핵심 소구점 · 팩트",
+    required: true,
+    hint: "예: 등록금 0원(전액장학금), 취업률, 최신 실습실",
+    question: "핵심 소구점 · 팩트 — 가장 강조할 강점을 1~3개 골라 주세요.",
+    mode: "multi",
+    maxSelect: 3,
+    chips: [
+      "등록금 0원 (전액장학금)",
+      "공직·취업 높은 합격률",
+      "최신 실습실·장비",
+      "신축 기숙사·면접 중심 선발",
+    ],
+    defaultValue: "등록금 0원 (전액장학금), 최신 실습실·취업 지원",
+  },
+  {
+    key: "callToAction",
+    category: "PLAN",
+    label: "영상 목적 · 마무리 CTA",
+    required: true,
+    hint: "예: 2027 수시 원서접수 안내, 입학설명회 신청",
+    question: "영상 목적 · 마무리 CTA — 마지막 5초 행동 유도를 골라 주세요.",
+    mode: "single",
+    maxSelect: 1,
+    chips: [
+      "2027 수시 원서접수 일정 강조",
+      "입학처 홈페이지 확인 유도",
+      "입시설명회·학과 체험 신청",
+      "학과 브랜드 인지도 홍보",
+    ],
+    defaultValue: "2027 수시 원서접수 일정 강조",
+  },
+  {
+    key: "charactersAndOutfit",
+    category: "CAST_AUDIO",
+    label: "등장인물 & 복장",
+    required: true,
+    hint: "예: 대학생(여) 과잠, 학과 실습복, 교수+학생 (교복 자동 금지)",
+    question: "등장인물 & 복장 — 주인공 구성과 복장을 정해 주세요.",
+    mode: "single",
+    maxSelect: 1,
+    chips: [
+      "대학생(여) · 캐주얼 사복/과잠",
+      "대학생(남) · 캐주얼 사복/과잠",
+      "학과 특화 실습복 (조리·경찰·소방·실습가운)",
+      "교수님+대학생 멘토링",
+      "인물 없이 캠퍼스·실습 장비 중심",
+    ],
+    defaultValue: "대학생(여) · 캐주얼 사복/과잠",
+  },
+  {
+    key: "voiceAndDialogueStyle",
+    category: "CAST_AUDIO",
+    label: "말하는 방식 & 대사 톤 (Kling 네이티브)",
+    required: true,
+    hint: "Kling 네이티브 한국어 음성 연출 및 말투",
+    question: "말하는 방식 & 대사 톤 — Kling 네이티브 한국어 음성 스타일을 골라 주세요.",
+    mode: "single",
+    maxSelect: 1,
+    chips: [
+      "1컷 전경 무음 + 본론 주인공 직접 말하기 (밝고 경쾌한 톤)",
+      "주인공 직접 말하기 · 신뢰감 있는 공식 안내 톤",
+      "친근한 선배 브이로그 · 따뜻한 대화 톤",
+      "대사 최소화 · 캠퍼스 분위기 및 자막 중심",
+    ],
+    defaultValue: "1컷 전경 무음 + 본론 주인공 직접 말하기 (밝고 경쾌한 톤)",
+  },
+  {
+    key: "sceneFlowAndLocations",
+    category: "VISUAL",
+    label: "장면 흐름 · 공간 & 사진 활용",
+    required: true,
+    hint: "예: 캠퍼스 드론 오프닝 → 실습실 → 학생 생활·엔딩",
+    question: "장면 흐름 · 공간 — 영상이 어떤 공간 순서로 전개되면 좋을까요?",
+    mode: "single",
+    maxSelect: 1,
+    chips: [
+      "캠퍼스 드론 오프닝 → 첨단 실습실 → 학생 생활·엔딩",
+      "실습실 현장 클로즈업 → 교수 멘토링 → 원서접수 엔딩",
+      "캠퍼스 등교길 → 도서관·기숙사 → 잔디밭 인터뷰",
+      "업로드한 캠퍼스·실습실 사진 순서 중심 구성",
+    ],
+    defaultValue: "캠퍼스 드론 오프닝 → 첨단 실습실 → 학생 생활·엔딩",
+  },
+  {
+    key: "lightingAndMood",
+    category: "VISUAL",
+    label: "조명 · 시간대 · 색감 분위기",
+    required: false,
+    hint: "예: 따뜻한 골든아워 아침 햇살, 맑은 낮 자연광",
+    question: "조명 · 색감 분위기 — 전 컷에 통일할 시간대와 색감을 선택해 주세요.",
+    mode: "single",
+    maxSelect: 1,
+    chips: [
+      "따뜻한 골든아워 아침 햇살 (시네마틱)",
+      "청량하고 맑은 낮 자연광",
+      "모던하고 세련된 실내 실습실 조명",
+      "캠퍼스 저녁 감성·축제 조명",
+    ],
+    defaultValue: "따뜻한 골든아워 아침 햇살 (시네마틱)",
+  },
+  {
+    key: "cameraWork",
+    category: "VISUAL",
+    label: "카메라 구도 · 움직임",
+    required: false,
+    hint: "예: 드론 오프닝 + 트래킹 + 실습 클로즈업",
+    question: "카메라 구도 · 움직임 — 선호하는 촬영 스타일을 골라 주세요.",
+    mode: "single",
+    maxSelect: 1,
+    chips: [
+      "드론 오프닝 + 부드러운 짐벌 트래킹 + 줌아웃 엔딩",
+      "인물 아이레벨 미디엄샷 + 실습 클로즈업 중심",
+      "빠른 컷 전환의 트렌디 숏폼 무빙",
+      "안정적인 고정/슬로우 팬 공식 홍보 스타일",
+    ],
+    defaultValue: "드론 오프닝 + 부드러운 짐벌 트래킹 + 줌아웃 엔딩",
+  },
+  {
+    key: "formatAndBgm",
+    category: "SPEC_SAFETY",
+    label: "포맷 · 길이 · BGM 규격",
+    required: true,
+    hint: "1단계 제작 설정에서 자동 반영",
+    question: "",
+    mode: "single",
+    maxSelect: 1,
+    chips: [],
+    defaultValue: "16:9 · 20초 · 720p",
+  },
+  {
+    key: "safetyAndCompliance",
+    category: "SPEC_SAFETY",
+    label: "금지 규칙 & AI 기본법 표기",
+    required: true,
+    hint: "교복·문자·로고 금지 + AI 기본법 자동 반영",
+    question: "",
+    mode: "single",
+    maxSelect: 1,
+    chips: [],
+    defaultValue: "교복·깨진문자·로고 금지 자동 주입 · 2026 AI 기본법 제31조 표기",
+  },
+];
+
+/** 로컬 Mock 모드용 10개 항목 다중 턴 프롬프트 코치 시뮬레이터 (백엔드 PromptChecklistSupport와 동일 규격) */
+export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): ClarifyResponse {
+  const slotsMap: Record<string, string> = { ...(payload.currentSlots ?? {}) };
+  const userMsgs = (payload.conversation ?? [])
+    .filter((t) => t.role === "user")
+    .map((t) => t.content);
+  const corpus = [payload.title, payload.purpose, payload.draftPrompt ?? "", ...userMsgs]
+    .join("\n")
+    .toLowerCase();
+
+  if (!slotsMap.targetAudience) {
+    if (/성인학습자|만학도|재직자/.test(corpus)) slotsMap.targetAudience = "성인학습자·재직자";
+    else if (/특성화고/.test(corpus)) slotsMap.targetAudience = "특성화고 졸업예정자";
+    else if (/학부모/.test(corpus)) slotsMap.targetAudience = "수험생 및 학부모";
+    else if (/고3|수험생|수시|정시/.test(corpus)) slotsMap.targetAudience = "고3 수험생 (수시·정시)";
+  }
+  if (!slotsMap.keyStrengths) {
+    const found: string[] = [];
+    if (/장학금|등록금|0원/.test(corpus)) found.push("등록금 0원 (전액장학금)");
+    if (/취업|공직|공무원|합격/.test(corpus)) found.push("공직·취업 높은 합격률");
+    if (/실습|장비|최신/.test(corpus)) found.push("최신 실습실·장비");
+    if (/기숙사|면접/.test(corpus)) found.push("신축 기숙사·면접 중심 선발");
+    if (found.length > 0) slotsMap.keyStrengths = found.join(", ");
+  }
+  if (!slotsMap.callToAction) {
+    if (/설명회|체험/.test(corpus)) slotsMap.callToAction = "입시설명회·학과 체험 신청";
+    else if (/원서|모집|수시|지원/.test(corpus)) slotsMap.callToAction = "2027 수시 원서접수 일정 강조";
+    else if (/홈페이지|입학처/.test(corpus)) slotsMap.callToAction = "입학처 홈페이지 확인 유도";
+  }
+  if (!slotsMap.charactersAndOutfit) {
+    if (/인물 없|장비 중심/.test(corpus)) slotsMap.charactersAndOutfit = "인물 없이 캠퍼스·실습 장비 중심";
+    else if (/실습복|조리복|제복|가운/.test(corpus))
+      slotsMap.charactersAndOutfit = "학과 특화 실습복 (조리·경찰·소방·실습가운)";
+    else if (/교수|멘토링/.test(corpus)) slotsMap.charactersAndOutfit = "교수님+대학생 멘토링";
+    else if (/남학생|대학생\(남\)|남자/.test(corpus))
+      slotsMap.charactersAndOutfit = "대학생(남) · 캐주얼 사복/과잠";
+    else if (/여학생|대학생\(여\)|과잠|사복|대학생/.test(corpus))
+      slotsMap.charactersAndOutfit = "대학생(여) · 캐주얼 사복/과잠";
+  }
+  if (!slotsMap.voiceAndDialogueStyle) {
+    if (/브이로그|선배/.test(corpus))
+      slotsMap.voiceAndDialogueStyle = "친근한 선배 브이로그 · 따뜻한 대화 톤";
+    else if (/직접 말|립싱크|경쾌|활기/.test(corpus))
+      slotsMap.voiceAndDialogueStyle = "1컷 전경 무음 + 본론 주인공 직접 말하기 (밝고 경쾌한 톤)";
+    else if (/공식|신뢰|차분/.test(corpus))
+      slotsMap.voiceAndDialogueStyle = "주인공 직접 말하기 · 신뢰감 있는 공식 안내 톤";
+    else if (/자막 중심|무음/.test(corpus))
+      slotsMap.voiceAndDialogueStyle = "대사 최소화 · 캠퍼스 분위기 및 자막 중심";
+  }
+  if (!slotsMap.sceneFlowAndLocations) {
+    if (/드론|실습실|강의실|캠퍼스|기숙사/.test(corpus)) {
+      slotsMap.sceneFlowAndLocations =
+        "캠퍼스 드론 오프닝 → 첨단 실습실 → 학생 생활·엔딩" +
+        (payload.photoCount ? ` (참조 사진 ${payload.photoCount}장 활용)` : "");
+    }
+  }
+  if (!slotsMap.lightingAndMood) {
+    if (/골든아워|아침|햇살/.test(corpus))
+      slotsMap.lightingAndMood = "따뜻한 골든아워 아침 햇살 (시네마틱)";
+    else if (/저녁|축제|전구/.test(corpus)) slotsMap.lightingAndMood = "캠퍼스 저녁 감성·축제 조명";
+    else if (/모던|실내|블루/.test(corpus))
+      slotsMap.lightingAndMood = "모던하고 세련된 실내 실습실 조명";
+    else if (/자연광|맑은|청량/.test(corpus)) slotsMap.lightingAndMood = "청량하고 맑은 낮 자연광";
+  }
+  if (!slotsMap.cameraWork) {
+    if (/드론|트래킹|짐벌|줌아웃/.test(corpus))
+      slotsMap.cameraWork = "드론 오프닝 + 부드러운 짐벌 트래킹 + 줌아웃 엔딩";
+    else if (/클로즈업|미디엄/.test(corpus))
+      slotsMap.cameraWork = "인물 아이레벨 미디엄샷 + 실습 클로즈업 중심";
+  }
+
+  const cutCount = payload.durationSec === 15 ? 3 : payload.durationSec === 20 ? 4 : 6;
+  slotsMap.formatAndBgm = `${payload.aspectRatio ?? "16:9"} · ${payload.durationSec}초(5초×${cutCount}컷) · ${payload.resolution ?? "720p"} · BGM(${payload.bgmPreset ?? "campus_bright"})`;
+  slotsMap.safetyAndCompliance = `교복·깨진문자·로고 금지 자동 주입 · 자막(${payload.subtitleStyle ?? "clean_white"}) · 2026 AI 기본법 제31조 표기`;
+
+  if (payload.autoFillRemaining) {
+    for (const s of LOCAL_SPECS) {
+      if (!slotsMap[s.key]?.trim()) slotsMap[s.key] = s.defaultValue;
+    }
+  }
+
+  const slots: PromptSlotStatus[] = LOCAL_SPECS.map((s) => {
+    const val = slotsMap[s.key]?.trim() ?? "";
+    return {
+      key: s.key,
+      category: s.category,
+      label: s.label,
+      required: s.required,
+      filled: Boolean(val),
+      value: val,
+      hint: s.hint,
+    };
+  });
+
+  const filledCount = slots.filter((s) => s.filled).length;
+  const missingReq = LOCAL_SPECS.filter((s) => s.required && !slotsMap[s.key]?.trim());
+  const missingOpt = LOCAL_SPECS.filter((s) => !s.required && !slotsMap[s.key]?.trim());
+  const turn = Math.min(5, userMsgs.length + 1);
+  const readyForGeneration =
+    missingReq.length === 0 || Boolean(payload.autoFillRemaining) || turn >= 5;
+  const completionScore = Math.round((filledCount / LOCAL_SPECS.length) * 100);
+
+  const prioritized = [...missingReq, ...missingOpt].slice(0, 2);
+  const questions: ClarifyQuestionDto[] = prioritized.map((s) => ({
+    id: s.key,
+    question: s.question,
+    mode: s.mode,
+    maxSelect: s.maxSelect,
+    hint: s.mode === "multi" ? `최대 ${s.maxSelect}개 선택 또는 직접 입력` : "1개 선택 또는 직접 입력",
+    chips: s.chips,
+  }));
+
+  const assistantMessage =
+    readyForGeneration && missingOpt.length === 0
+      ? "10개 항목이 모두 구체화되었습니다! 완성 프롬프트를 확인하고 바로 3가지 시안·Kling 제작으로 넘어가실 수 있습니다."
+      : readyForGeneration
+        ? `필수 항목이 모두 채워져 바로 제작할 수 있습니다 (${filledCount}/10). 선택 항목(${missingOpt.map((m) => m.label).join(", ")})까지 다듬거나 바로 시안을 만들어 보세요.`
+        : `현재 프롬프트 완성도 ${filledCount}/10입니다. Kling 영상 퀄리티를 높이기 위해 [${missingReq
+            .slice(0, 2)
+            .map((m) => m.label)
+            .join(", ")}] 항목을 먼저 구체화해 볼까요?`;
+
+  const previewLines = [
+    "[Kling 4.0 네이티브 한국어 음성 통합 프롬프트 초안]",
+    `• 주제/학과: ${payload.dept} — ${payload.title}`,
+    `• 규격: ${slotsMap.formatAndBgm}`,
+    slotsMap.targetAudience ? `• 타깃: ${slotsMap.targetAudience}` : null,
+    slotsMap.keyStrengths ? `• 핵심 강점: ${slotsMap.keyStrengths}` : null,
+    slotsMap.charactersAndOutfit ? `• 인물/복장: ${slotsMap.charactersAndOutfit}` : null,
+    slotsMap.voiceAndDialogueStyle
+      ? `• Kling 음성/톤: ${slotsMap.voiceAndDialogueStyle} (컷당 공백제외 ≤21자)`
+      : null,
+    slotsMap.sceneFlowAndLocations ? `• 장면 흐름: ${slotsMap.sceneFlowAndLocations}` : null,
+    slotsMap.lightingAndMood ? `• 조명/색감: ${slotsMap.lightingAndMood}` : null,
+    slotsMap.cameraWork ? `• 카메라 연출: ${slotsMap.cameraWork}` : null,
+    slotsMap.callToAction ? `• 마무리 CTA: ${slotsMap.callToAction}` : null,
+    `• 안전 규칙: ${slotsMap.safetyAndCompliance}`,
+  ].filter(Boolean);
+
+  return {
+    extractedSummary: assistantMessage,
+    extractedFacts: [],
+    questions,
+    turn,
+    maxTurns: 5,
+    completionScore,
+    readyForGeneration,
+    assistantMessage,
+    slots,
+    refinedPromptPreview: previewLines.join("\n"),
+  };
+}

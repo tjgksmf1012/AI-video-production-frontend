@@ -118,6 +118,23 @@ export interface PresignPhotoResponse {
   headers?: Record<string, string>;
 }
 
+export type PromptSlotCategory = "PLAN" | "CAST_AUDIO" | "VISUAL" | "SPEC_SAFETY";
+
+export interface PromptSlotStatus {
+  key: string;
+  category: PromptSlotCategory;
+  label: string;
+  required: boolean;
+  filled: boolean;
+  value: string;
+  hint: string;
+}
+
+export interface PromptInterviewTurn {
+  role: "assistant" | "user";
+  content: string;
+}
+
 export interface ClarifyQuestionDto {
   id: string;
   question: string;
@@ -133,12 +150,28 @@ export interface ClarifyRequestPayload {
   purpose: string;
   durationSec: VideoDurationSec;
   documentIds: string[];
+  draftPrompt?: string;
+  aspectRatio?: AspectRatioCode;
+  resolution?: VideoResolution;
+  bgmPreset?: BgmPresetCode;
+  subtitleStyle?: SubtitleStyleCode;
+  photoCount?: number;
+  autoFillRemaining?: boolean;
+  currentSlots?: Record<string, string>;
+  conversation?: PromptInterviewTurn[];
 }
 
 export interface ClarifyResponse {
   extractedSummary?: string;
   extractedFacts?: string[];
   questions: ClarifyQuestionDto[];
+  turn?: number;
+  maxTurns?: number;
+  completionScore?: number;
+  readyForGeneration?: boolean;
+  assistantMessage?: string;
+  slots?: PromptSlotStatus[];
+  refinedPromptPreview?: string;
 }
 
 export interface GenerateProposalsPayload {
@@ -250,12 +283,13 @@ export interface SystemRuntimeStatus {
   aiMode: string;
   lipsyncMode: string;
   providers: {
-    geminiConfigured: boolean;
-    geminiModel: string;
+    llmProvider: string;
+    llmModel: string;
+    llmConfigured: boolean;
     klingConfigured: boolean;
     klingAuthMode: "jwt" | "bearer" | "none" | string;
     klingModel: string;
-    ttsConfigured: boolean;
+    nativeAudioMode: string;
   };
   ffmpeg: {
     available: boolean;

@@ -15,6 +15,7 @@
 
 | 날짜 | 커밋 / 범위 | 내용 |
 | --- | --- | --- |
+| 2026-12-09 | Google TTS 제거 · 로컬 GPU `Ollama` 10항목 프롬프트 코치 · 보안 3종 (`v2.13`) | 12/8~12/9 확정사항 풀스택 반영: 외부 Google TTS 영구 제거(`KlingNativeAudioAdapter` `$0` 단일화) · 유료 Gemini 기본 제거 및 로컬 GPU `Ollama`/OpenAI 호환 `/chat/completions` 10항목(4분류) 다중 턴 프롬프트 코치(반복 질문·AI 자동 완성·실시간 Kling 프롬프트 프리뷰) · 보안 3종(HMAC-SHA256 만료 서명 미디어 URL 미서명 `403` 차단 · 무손실 바이너리 EXIF/GPS/XMP 자동 제거 + 초상권 동의 체크 · 메모리 바운드 API Rate Limiter `429`) · S08 `v2.13`/Ollama/Kling 네이티브 진단 갱신(백엔드 테스트 87/87 · 프론트 Vitest 20/20 · 라이브 풀스택 E2E 0에러 검증) |
 | 2026-12-07 | 10차 풀스택 통합 QA 전수 패치 (`v2.12`) | 37건(P0 1·P1 12·P2 15·P3 9) 일괄 패치: 백엔드 Kling SSRF/리다이렉트 차단·전 Live 어댑터 스트리밍 상한(`BoundedHttpReader`)·Gemini 2.5 `thought` 파트 필터·FFmpeg 클린 마스터(`-raw.mp4`) 자막 이중소각 제거 및 `aresample`/2·3입력 `amix` `:normalize=0`·워커 풀 분리/하트비트·예산 단일 CTE MVCC·`HEAD /files/**` 200 및 FD 누수 해소(테스트 82/82 통과) + 프론트 공개 뷰어 폴백/단축키/끝 시점 자막/`externalUrl` 보안·검수실 9:16 배지 겹침 `0px`/이탈 가드 경합 해소·`SystemRuntimeCard` 경합/`확인 불가`·CSP `https://cnsu.ac.kr` 루트 허용·비인증 `/auth/me` 401 제거·Vitest(`jsdom` + RTL) 18/18 통과 및 라이브 E2E 재검증 완료 |
 | 2026-12-07 | 실AI 어댑터·공개 뷰어·런타임 진단·Vitest CI (`v2.11`) | `app.ai.mode=live` 실외부 AI 어댑터 3종(Gemini 기획·Kling JWT/Bearer I2V·Google Cloud TTS) + `MediaStorageService` 스토리지 추상화 + `$0` 자막 FFmpeg 실재합성·BGM 3종 실연결·대표 썸네일 자동 추출(백엔드 테스트 81/81 통과) + 비인증 공개 영상 뷰어(`/shorts/[id]`)·임베드 코드 + S08 관리자 AI·서버 런타임 진단 패널 + 프론트 Vitest 자동 테스트 CI 편입 및 라이브 E2E 검증 |
 | 2026-12-07 | 9차 풀스택 통합 QA 전수 패치 (`v2.10`) | 35건(P1 14·P2 13·P3 8, P0 0건 유지) 일괄 패치: 백엔드 HTTP `Range`(`206 Partial Content`) O(1) 스트리밍·단조 ms 토큰 폐기·마지막 관리자 행 락·비활성화 JWT 즉시 무효화·`.hwpx` 본문/팩트 실추출·NUL 방어·`retryFailed`/`cancel`/완료 컷 무과금 재사용·월 예산 중복 예약 해소·`generateProposals` 락 분리·256-stripe 멱등 락·FFmpeg `yuv420p`/무음 오디오 폴백(테스트 73/73 통과) + 프론트 대시보드 즉시 동기화·`popstate` 센티넬 1회 뒤로가기 탈출·스튜디오 Step 2/3/업로드·삭제 잠금·상대경로 업로드 허용·구 토큰 401 세션 보호·모달 클립보드/포커스 복원 및 라이브 풀스택 E2E 6개 시나리오 0에러 검증 |
@@ -80,7 +81,7 @@ npm run build
 ## 문서 목록
 
 ### 문서 변경 이력 (패치노트)
-- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.12`)](./docs/00_문서_변경이력_패치노트.md)
+- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.13`)](./docs/00_문서_변경이력_패치노트.md)
 
 ### 공식 프로젝트 산출물 (원본 6종 최신화 · 2026-12-05)
 - [3주 개발계획서 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_시스템_3주_개발계획서.docx) · [3주 개발계획서 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템__3주_개발계획서.pdf)

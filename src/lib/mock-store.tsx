@@ -73,6 +73,7 @@ import {
   type GenerateProposalsPayload,
 } from "@/lib/api";
 import { buildPublicShareUrl, getNextPublicationId, sanitizeFileName, USE_MOCK_API } from "@/lib/config";
+import { evaluateLocalPromptCoach } from "@/lib/utils/prompt-coach";
 import {
   addDays,
   formatKstNow,
@@ -132,7 +133,7 @@ const CAMPUS_IMAGES = CAMPUS_PHOTO_LIBRARY.map((p) => p.imageUrl);
 
 const STEP_KO_NAME: Record<PipelineStep, string> = {
   SCRIPT: "장면별 대본 나누기",
-  TTS: "안내 목소리 녹음",
+  TTS: "Kling 네이티브 음성 설정",
   CLIPS: "AI 장면 영상 만들기",
   SUBTITLE: "한글 자막 시간 맞추기",
   COMPOSE: "배경음악·자막 하나로 합치기",
@@ -208,7 +209,7 @@ function makeSteps(
   const clipCost = calcVideoClipsCostUsd(durationSec, resolution);
   const previews: Record<PipelineStep, string> = {
     SCRIPT: `5초 × ${cutCount}장면 대본과 화면 구성을 완료했습니다.`,
-    TTS: `한국어 안내 음성 녹음을 완료했습니다. (약 ${(durationSec - 0.6).toFixed(1)}초)`,
+    TTS: `Kling 네이티브 한국어 음성 지시어 설정을 완료했습니다. (약 ${(durationSec - 0.6).toFixed(1)}초)`,
     CLIPS: `5초 × ${cutCount}장면(${resolution === "1080p" ? "고화질" : "일반 화질"}) AI 영상 제작을 완료했습니다.`,
     SUBTITLE: "장면별 한글 자막 시간 맞춤을 완료했습니다.",
     COMPOSE: `장면 전환 효과와 ${durationSec}초 배경음악, 선명한 한글 자막을 하나로 합쳤습니다.`,
@@ -2606,9 +2607,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
       return {
         ok: true,
-        data: {
-          questions: [],
-        },
+        data: evaluateLocalPromptCoach(payload),
       };
     },
     [],

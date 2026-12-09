@@ -124,7 +124,7 @@ export const ROLE_LABEL: Record<UserRole, string> = {
 
 export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }[] = [
   { key: "SCRIPT", label: "1. 장면별 대본 나누기", short: "기획" },
-  { key: "TTS", label: "2. 안내 목소리 녹음", short: "음성" },
+  { key: "TTS", label: "2. Kling 네이티브 음성 설정", short: "음성" },
   { key: "CLIPS", label: "3. AI 장면 영상 만들기", short: "영상" },
   { key: "SUBTITLE", label: "4. 한글 자막 시간 맞추기", short: "자막" },
   { key: "COMPOSE", label: "5. 배경음악·자막 하나로 합치기", short: "완성" },

@@ -15,18 +15,19 @@ vi.mock("@/lib/api/admin", () => ({
 
 function makeStatus(overrides?: Partial<SystemRuntimeStatus>): SystemRuntimeStatus {
   return {
-    appVersion: "v2.12",
-    serverTimeKst: "2026-12-07 22:00:00",
+    appVersion: "v2.13",
+    serverTimeKst: "2026-12-09 15:00:00",
     javaVersion: "21.0.13",
     aiMode: "stub",
     lipsyncMode: "kling-native",
     providers: {
-      geminiConfigured: false,
-      geminiModel: "gemini-2.5-flash",
+      llmProvider: "ollama",
+      llmModel: "qwen2.5:7b",
+      llmConfigured: true,
       klingConfigured: false,
       klingAuthMode: "none",
       klingModel: "kling-v2-master",
-      ttsConfigured: false,
+      nativeAudioMode: "kling-native",
     },
     ffmpeg: {
       available: true,
@@ -109,12 +110,14 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     const bgmLabel = screen.getByText("1 / 3 준비됨");
     expect(bgmLabel.className).toContain("text-[#B45309]");
 
-    // Manual refresh updates cleanly
-    getAdminSystemStatusApiMock.mockResolvedValueOnce(makeStatus({ appVersion: "v2.12" }));
+    // Manual refresh updates cleanly and displays v2.13 Ollama + Kling native audio rows
+    getAdminSystemStatusApiMock.mockResolvedValueOnce(makeStatus({ appVersion: "v2.13" }));
     fireEvent.click(refreshBtn);
     await waitFor(() => {
       expect(screen.getByText("3 / 3 준비됨")).toBeTruthy();
     });
     expect(screen.getByText("3 / 3 준비됨").className).toContain("text-[#157347]");
+    expect(screen.getByText(/로컬 GPU/)).toBeTruthy();
+    expect(screen.getByText("Kling 네이티브 통합")).toBeTruthy();
   });
 });

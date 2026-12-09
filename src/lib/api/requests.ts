@@ -214,7 +214,7 @@ export async function generateClarifyQuestionsApi(
   const res = await apiFetch<ClarifyResponse>(`/requests/${requestId}/clarify`, {
     method: "POST",
     body: payload,
-    timeoutMs: 45_000,
+    timeoutMs: 65_000,
   });
   return {
     ...res,
@@ -222,6 +222,7 @@ export async function generateClarifyQuestionsApi(
     questions: Array.isArray(res.questions)
       ? res.questions.map((q) => ({ ...q, chips: Array.isArray(q.chips) ? q.chips : [] }))
       : [],
+    slots: Array.isArray(res.slots) ? res.slots : [],
   };
 }
 
