@@ -22,7 +22,7 @@ function makeStatus(overrides?: Partial<SystemRuntimeStatus>): SystemRuntimeStat
     lipsyncMode: "kling-native",
     providers: {
       llmProvider: "ollama",
-      llmModel: "qwen2.5:7b",
+      llmModel: "exaone3.5:7.8b",
       llmConfigured: true,
       klingConfigured: false,
       klingAuthMode: "none",
@@ -127,7 +127,7 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
         aiMode: "stub",
         providers: {
           llmProvider: "ollama",
-          llmModel: "qwen2.5:7b",
+          llmModel: "exaone3.5:7.8b",
           llmConfigured: true,
           llmMode: "live",
           klingConfigured: false,
