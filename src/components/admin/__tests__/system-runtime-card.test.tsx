@@ -120,4 +120,27 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     expect(screen.getByText(/로컬 GPU/)).toBeTruthy();
     expect(screen.getByText("Kling 네이티브 통합")).toBeTruthy();
   });
+
+  it("displays hybrid badge when llmMode is live while aiMode is stub", async () => {
+    getAdminSystemStatusApiMock.mockResolvedValueOnce(
+      makeStatus({
+        aiMode: "stub",
+        providers: {
+          llmProvider: "ollama",
+          llmModel: "qwen2.5:7b",
+          llmConfigured: true,
+          llmMode: "live",
+          klingConfigured: false,
+          klingAuthMode: "none",
+          klingModel: "kling-v2-master",
+          nativeAudioMode: "kling-native",
+        },
+      }),
+    );
+
+    render(<SystemRuntimeCard isMockMode={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("LLM 실연동 · 영상 STUB")).toBeTruthy();
+    });
+  });
 });

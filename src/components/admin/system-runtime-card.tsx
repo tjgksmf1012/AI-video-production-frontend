@@ -144,10 +144,16 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
               className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
                 status.aiMode === "live"
                   ? "bg-emerald-50 text-[#157347]"
-                  : "bg-[#E8EFF8] text-[#0F3D75]"
+                  : status.providers.llmMode === "live"
+                    ? "bg-teal-50 text-teal-800"
+                    : "bg-[#E8EFF8] text-[#0F3D75]"
               }`}
             >
-              {status.aiMode === "live" ? "LIVE 실연동" : "STUB 테스트 모드"}
+              {status.aiMode === "live"
+                ? "LIVE 실연동"
+                : status.providers.llmMode === "live"
+                  ? "LLM 실연동 · 영상 STUB"
+                  : "STUB 테스트 모드"}
             </span>
           )}
           {status && (

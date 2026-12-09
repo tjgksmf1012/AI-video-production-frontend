@@ -287,6 +287,7 @@ export interface SystemRuntimeStatus {
     llmProvider: string;
     llmModel: string;
     llmConfigured: boolean;
+    llmMode?: string;
     klingConfigured: boolean;
     klingAuthMode: "jwt" | "bearer" | "none" | string;
     klingModel: string;
