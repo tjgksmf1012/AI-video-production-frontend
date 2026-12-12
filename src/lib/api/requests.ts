@@ -195,11 +195,13 @@ function inferImageContentType(file: File): string {
 
 export async function uploadPhotoAssetApi(
   file: File,
+  portraitConsentConfirmed?: boolean,
 ): Promise<{ publicUrl: string; fileKey?: string }> {
   const presigned = await presignPhotoUploadApi({
     fileName: file.name,
     contentType: inferImageContentType(file),
     sizeBytes: file.size,
+    portraitConsentConfirmed,
   });
   await uploadToPresignedUrl(presigned.uploadUrl, file, presigned.headers);
   return { publicUrl: presigned.publicUrl, fileKey: presigned.fileKey };

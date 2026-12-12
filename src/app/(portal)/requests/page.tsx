@@ -23,7 +23,7 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import { canDeleteRequest, canEditRequest, useAppStore } from "@/lib/mock-store";
+import { canDeleteRequest, canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { downloadCsv } from "@/lib/utils/csv";
 import {
   formatDurationTimecode,
@@ -36,6 +36,7 @@ import {
 import {
   classifyRequestGroup,
   defaultSortDirectionFor,
+  hasRolePermission,
   sortRequestItems,
   type RequestGroupTab,
   type RequestSortKey,
@@ -67,6 +68,7 @@ function RequestsPageInner() {
     requests,
     schedules,
     triggers,
+    policy,
     refreshServerData,
     deleteRequestsBulk,
     cancelRequest,
@@ -183,10 +185,7 @@ function RequestsPageInner() {
     !Number.isInteger(parsedTrigOffset) || parsedTrigOffset < 0 || parsedTrigOffset > 90;
 
   const baseScopedRows = useMemo(() => {
-    let rows =
-      currentUser?.role === "REQUESTER"
-        ? requests.filter((r) => r.requesterId === currentUser.id)
-        : [...requests];
+    let rows = requests.filter((r) => canViewRequest(r, currentUser, policy));
     if (deptFilter !== "ALL") {
       rows = rows.filter((r) => r.dept === deptFilter);
     }
@@ -197,7 +196,7 @@ function RequestsPageInner() {
       );
     }
     return rows;
-  }, [requests, currentUser, deptFilter, debouncedQuery]);
+  }, [requests, currentUser, policy, deptFilter, debouncedQuery]);
 
   const groupCounts = useMemo(() => {
     let drafting = 0;
@@ -249,9 +248,11 @@ function RequestsPageInner() {
   const effectiveScopeKey = `${groupTab}|${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${sortBy}|${sortDir}|${safePage}|${pageSize}`;
   const selectedIds = useMemo(() => {
     if (selectionState.scopeKey !== effectiveScopeKey) return new Set<number>();
-    const validIds = new Set(pageItems.filter((r) => canDeleteRequest(r, currentUser)).map((r) => r.id));
+    const validIds = new Set(
+      pageItems.filter((r) => canDeleteRequest(r, currentUser, policy)).map((r) => r.id),
+    );
     return new Set(selectionState.ids.filter((id) => validIds.has(id)));
-  }, [selectionState, effectiveScopeKey, pageItems, currentUser]);
+  }, [selectionState, effectiveScopeKey, pageItems, currentUser, policy]);
 
   const setSelectedIdsForScope = (next: Set<number>) => {
     setSelectionState({ scopeKey: effectiveScopeKey, ids: Array.from(next) });
@@ -262,8 +263,10 @@ function RequestsPageInner() {
     [pageItems, selectedIds],
   );
 
-  const canSelectAny = currentUser?.role !== "REVIEWER";
-  const deletableOnPage = pageItems.filter((r) => canDeleteRequest(r, currentUser));
+  const canCreateRequest = hasRolePermission(currentUser?.role, "createRequest", policy);
+  const canReviewVideo = hasRolePermission(currentUser?.role, "reviewVideo", policy);
+  const canSelectAny = canCreateRequest;
+  const deletableOnPage = pageItems.filter((r) => canDeleteRequest(r, currentUser, policy));
   const allDeletableSelected =
     deletableOnPage.length > 0 && deletableOnPage.every((r) => selectedIds.has(r.id));
 
@@ -413,15 +416,12 @@ function RequestsPageInner() {
   };
 
   const getActionLabel = (r: (typeof pageItems)[number]) => {
-    if (canEditRequest(r, currentUser)) {
+    if (canEditRequest(r, currentUser, policy)) {
       if (r.status === "DRAFT") return "이어서 편집";
       if (r.status === "PROPOSAL_READY") return "시안 선택";
       return "수정·재제출";
     }
-    if (
-      r.status === "REVIEW_PENDING" &&
-      (currentUser?.role === "REVIEWER" || currentUser?.role === "ADMIN")
-    ) {
+    if (r.status === "REVIEW_PENDING" && canReviewVideo) {
       return "검수하기";
     }
     if (r.status === "QUEUED" || r.status === "GENERATING" || r.status === "FAILED") {
@@ -802,7 +802,7 @@ function RequestsPageInner() {
               </div>
             ) : (
               pageItems.map((r) => {
-                const deletable = canDeleteRequest(r, currentUser);
+                const deletable = canDeleteRequest(r, currentUser, policy);
                 return (
                   <div key={r.id} className="surface-panel space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2.5">
@@ -825,7 +825,7 @@ function RequestsPageInner() {
                           </label>
                         )}
                         <Link
-                          href={getSmartRequestRoute(r, currentUser?.role)}
+                          href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                           className="flex min-w-0 items-center gap-3"
                         >
                           <div className="w-16 shrink-0 overflow-hidden rounded">
@@ -868,13 +868,13 @@ function RequestsPageInner() {
                       </span>
                       <div className="flex items-center gap-3">
                         <Link
-                          href={getSmartRequestRoute(r, currentUser?.role)}
+                          href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                           aria-label={`${r.title} ${getActionLabel(r)}`}
                           className="inline-flex h-8 items-center font-semibold text-[#0F3D75]"
                         >
                           {getActionLabel(r)}
                         </Link>
-                        {currentUser?.role !== "REVIEWER" && (
+                        {canCreateRequest && (
                           <button
                             type="button"
                             aria-label={`${r.title} 복제`}
@@ -885,7 +885,7 @@ function RequestsPageInner() {
                             복제
                           </button>
                         )}
-                        {r.status === "QUEUED" && currentUser?.role !== "REVIEWER" && (
+                        {r.status === "QUEUED" && canCreateRequest && (
                           <button
                             type="button"
                             aria-label={`${r.title} 대기 취소`}
@@ -1016,7 +1016,7 @@ function RequestsPageInner() {
                   </tr>
                 ) : (
                   pageItems.map((r) => {
-                    const deletable = canDeleteRequest(r, currentUser);
+                    const deletable = canDeleteRequest(r, currentUser, policy);
                     const costPending = r.totalCostUsd <= 0;
                     return (
                       <tr key={r.id} className="group transition hover:bg-[#F8FAFC]">
@@ -1046,7 +1046,7 @@ function RequestsPageInner() {
                         )}
                         <td className="px-4 py-3.5">
                           <Link
-                            href={getSmartRequestRoute(r, currentUser?.role)}
+                            href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                             className="inline-flex items-center gap-3 font-semibold text-[#0F172A] hover:text-[#0F3D75]"
                           >
                             <div className="w-16 shrink-0 overflow-hidden rounded">
@@ -1111,13 +1111,13 @@ function RequestsPageInner() {
                         <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[0.8125rem] group-hover:bg-[#F8FAFC]">
                           <div className="inline-flex items-center gap-2.5">
                             <Link
-                              href={getSmartRequestRoute(r, currentUser?.role)}
+                              href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                               aria-label={`${r.title} ${getActionLabel(r)}`}
                               className="inline-flex h-8 items-center rounded-md px-2 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/8 hover:underline"
                             >
                               {getActionLabel(r)}
                             </Link>
-                            {currentUser?.role !== "REVIEWER" && (
+                            {canCreateRequest && (
                               <button
                                 type="button"
                                 aria-label={`${r.title} 복제`}
@@ -1129,7 +1129,7 @@ function RequestsPageInner() {
                                 복제
                               </button>
                             )}
-                            {r.status === "QUEUED" && currentUser?.role !== "REVIEWER" && (
+                            {r.status === "QUEUED" && canCreateRequest && (
                               <button
                                 type="button"
                                 aria-label={`${r.title} 대기 취소`}

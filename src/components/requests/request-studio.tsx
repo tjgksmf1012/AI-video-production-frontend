@@ -48,6 +48,7 @@ import {
   getTodayKstStr,
 } from "@/lib/utils/date";
 import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
+import { hasRolePermission } from "@/lib/utils/permissions";
 import { SLOT_CATEGORY_META } from "@/lib/utils/prompt-coach";
 import {
   ASPECT_RATIOS,
@@ -120,11 +121,11 @@ const CNSU_PRESETS = [
 const PHOTO_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#4A3F35"];
 
 const DEFAULT_MOCK_QA_SELECTED: Record<string, string[]> = {
-  q1: ["등록금 0원 (전액장학금)"],
-  q2: ["신뢰감 있는 공식 안내"],
-  q3: ["입학처 홈페이지 확인"],
-  q4: ["아니오 · 성우 내레이션 + 자막 중심 (권장)"],
-  q5: ["AI 자동 추천"],
+  keyStrengths: ["등록금 0원 (전액장학금)"],
+  lightingAndMood: ["신뢰감 있는 공식 안내"],
+  callToAction: ["입학처 홈페이지 확인"],
+  voiceAndDialogueStyle: ["1컷 전경 무음 + 본론 주인공 직접 말하기 (밝고 경쾌한 톤)"],
+  charactersAndOutfit: ["AI 자동 추천"],
 };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -273,7 +274,11 @@ export function RequestStudio({
   const [documents, setDocuments] = useState<RequestDocument[]>(existing?.documents ?? []);
   const [photos, setPhotos] = useState<RequestPhoto[]>(existing?.photos ?? []);
   const [photoConsentConfirmed, setPhotoConsentConfirmed] = useState(
-    Boolean(existing?.photos && existing.photos.length > 0),
+    Boolean(
+      existing?.photos?.some(
+        (p) => Boolean(p.imageUrl) && !p.imageUrl?.startsWith("/samples/"),
+      ),
+    ),
   );
   const [fileError, setFileError] = useState<string | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<RequestPhoto | null>(null);
@@ -370,7 +375,7 @@ export function RequestStudio({
     const applySource = (src: ContentRequestItem) => {
       if (cancelled) return;
       duplicateAppliedRef.current = true;
-      if (!canViewRequest(src, currentUser)) {
+      if (!canViewRequest(src, currentUser, policy)) {
         showToast("복제할 요청에 접근할 권한이 없습니다.", { type: "warning" });
         window.history.replaceState(null, "", "/requests/new");
         return;
@@ -448,7 +453,7 @@ export function RequestStudio({
       cancelled = true;
       controller.abort();
     };
-  }, [existing, currentUser, requests, isMockMode, refreshRequest, policy.enforceAiWatermark, showToast]);
+  }, [existing, currentUser, requests, isMockMode, refreshRequest, policy, showToast]);
 
   // 복구 가능한 자동 임시저장본 확인 (신규 작성 및 수정 모드 모두 지원)
   useEffect(() => {
@@ -713,10 +718,11 @@ export function RequestStudio({
     };
   }, [guardActive, dirty, pathname]);
 
+  const canCreateRequest = hasRolePermission(currentUser?.role, "createRequest", policy);
   const hasAccess =
     currentUser &&
-    currentUser.role !== "REVIEWER" &&
-    (!existing || canEditRequest(existing, currentUser));
+    canCreateRequest &&
+    (!existing || canEditRequest(existing, currentUser, policy));
 
   // Step 2 진입 시(실서버·Mock 모두) 10개 항목 프롬프트 코치 1턴 자동 진단
   useEffect(() => {
@@ -784,10 +790,12 @@ export function RequestStudio({
   }, [hasAccess, isMockMode, step, coachSlots.length]);
 
   if (!hasAccess) {
-    const canViewExisting = Boolean(existing && currentUser && canViewRequest(existing, currentUser));
+    const canViewExisting = Boolean(
+      existing && currentUser && canViewRequest(existing, currentUser, policy),
+    );
     const smartTarget =
       canViewExisting && existing && currentUser
-        ? getSmartRequestRoute(existing, currentUser.role)
+        ? getSmartRequestRoute(existing, currentUser.role, policy, currentUser.id)
         : null;
     const showRescueCta = Boolean(
       smartTarget && existing && !smartTarget.startsWith(`/requests/${existing.id}/edit`),
@@ -805,8 +813,8 @@ export function RequestStudio({
             {showRescueCta ? "이미 제작·검수가 진행 중인 요청입니다" : "접근 권한이 없습니다"}
           </h1>
           <p className="text-sm text-[#4B5563]">
-            {currentUser?.role === "REVIEWER"
-              ? "검수자 계정은 영상 제작·수정 권한이 없습니다."
+            {!canCreateRequest
+              ? "현재 역할에는 영상 제작·수정 권한이 없습니다."
               : showRescueCta
                 ? "이 요청은 현재 편집할 수 없는 단계입니다. 아래 버튼으로 진행 현황이나 완성 영상을 바로 확인해 보세요."
                 : "이 요청을 수정할 권한이 없거나 이미 제작·배포가 진행된 상태입니다."}
@@ -1103,7 +1111,7 @@ export function RequestStudio({
     try {
       const added: RequestPhoto[] = [];
       for (const f of validFiles) {
-        const res = await uploadPhoto(f);
+        const res = await uploadPhoto(f, photoConsentConfirmed);
         if (!res.ok) {
           setFileError(res.error);
           continue;
@@ -1202,7 +1210,7 @@ export function RequestStudio({
   const cutCount = getCutCountForDuration(durationSec);
   const charLen = countSpeechChars(scriptText);
   const estSec = estimateSpeechSec(scriptText);
-  const estProposalCost = 0.01;
+  const estProposalCost = 0;
   const estSingleCutCost = calcVideoClipsCostUsd(VIDEO_CUT_SEC, resolution);
   const estVideoCost = calcVideoClipsCostUsd(durationSec, resolution);
   const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
@@ -1442,7 +1450,8 @@ export function RequestStudio({
         const picked = qaSelected[q.id] ?? [];
         if (picked.length > 0) {
           mergedSlots[q.id] = picked.join(", ");
-          userAnswerParts.push(`${q.id}: ${picked.join(", ")}`);
+          const slotLabel = coachSlots.find((s) => s.key === q.id)?.label ?? q.question;
+          userAnswerParts.push(`${slotLabel}: ${picked.join(", ")}`);
         }
       }
       const free = (opts?.freeText ?? coachFreeText).trim();
@@ -2954,7 +2963,7 @@ export function RequestStudio({
                       <InfoTip
                         align="right"
                         label="예상 비용 안내"
-                        text={`기획 AI로 3안을 먼저 구성(${formatUsd(estProposalCost)})한 뒤, 선택한 1안만 ${resolution}(${durationSec}초) 영상으로 생성합니다. 완성 후 특정 1장면만 다시 만들 때는 ${formatKrwApprox(estSingleCutCost)}(${formatUsd(estSingleCutCost)})이 예상됩니다. (${EXCHANGE_RATE_LABEL})`}
+                        text={`교내 무료 로컬 AI로 3안을 먼저 구성(${formatUsd(estProposalCost)})한 뒤, 선택한 1안만 ${resolution}(${durationSec}초) 영상으로 생성합니다. 완성 후 특정 1장면만 다시 만들 때는 ${formatKrwApprox(estSingleCutCost)}(${formatUsd(estSingleCutCost)})이 예상됩니다. (${EXCHANGE_RATE_LABEL})`}
                       />
                     </div>
                     <span
@@ -2969,7 +2978,7 @@ export function RequestStudio({
                     <span>
                       {existingAccumulatedCost > 0
                         ? `기존 ${formatUsd(existingAccumulatedCost)} + 추가 ${formatUsd(estPendingAddCost)}`
-                        : `기획 ${formatUsd(estProposalCost)} + 영상(${resolution}) ${formatUsd(estVideoCost)}`}
+                        : `기획 AI 무료 (${formatUsd(estProposalCost)}) + 영상(${resolution}) ${formatUsd(estVideoCost)}`}
                     </span>
                     <span>총 {formatUsd(estProjectedTotalCost)}</span>
                   </div>
@@ -3350,7 +3359,7 @@ export function RequestStudio({
                   <span>{loadingClarify ? "점검 중…" : "답변 반영하고 다음 점검"}</span>
                 </button>
               </div>
-              {!coachReady && (
+              {coachScore < 100 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[#64748B]">
                   <span>모든 항목을 직접 고르기 번거롭다면 AI 추천으로 한 번에 완성할 수 있습니다.</span>
                   <button

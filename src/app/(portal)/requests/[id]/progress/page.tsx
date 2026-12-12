@@ -33,7 +33,7 @@ import {
 
 export default function RequestProgressPage() {
   const params = useParams<{ id: string }>();
-  const { currentUser, isMockMode, requests, refreshRequest } = useAppStore();
+  const { currentUser, isMockMode, requests, policy, refreshRequest } = useAppStore();
 
   const numericId = Number(params.id);
   const isValidId = Number.isInteger(numericId) && numericId > 0;
@@ -84,12 +84,12 @@ export default function RequestProgressPage() {
     );
   }
 
-  if (!canViewRequest(req, currentUser)) {
+  if (!canViewRequest(req, currentUser, policy)) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
         <h1 className="text-lg font-bold text-[#111827]">열람 권한이 없습니다</h1>
         <p className="text-sm text-[#475569]">
-          요청자 계정은 본인이 등록한 영상 요청의 진행 현황만 확인할 수 있습니다.
+          현재 권한으로는 본인이 등록한 영상 요청의 진행 현황만 확인할 수 있습니다.
         </p>
         <Link
           href="/requests"
@@ -165,7 +165,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const doneCount = safeSteps.filter((s) => s.status === "DONE").length;
   const estRemainingSec = isRunning ? Math.max(10, (5 - doneCount) * 28) : 0;
   const progressPct = Math.round((doneCount / 5) * 100);
-  const canEditThis = canEditRequest(req, currentUser);
+  const canEditThis = canEditRequest(req, currentUser, policy);
   const isFreeRetryStep =
     failedStep?.step === "TTS" ||
     failedStep?.step === "SUBTITLE" ||

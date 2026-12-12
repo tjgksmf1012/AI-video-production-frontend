@@ -25,9 +25,10 @@ import { ScrollToTopButton } from "@/components/ui/scroll-to-top";
 import { ToastViewport } from "@/components/ui/toast-viewport";
 import { getRememberLoginPreference } from "@/lib/api/client";
 import { IS_DEMO_MODE, PORTAL_META, sanitizeInternalPath } from "@/lib/config";
-import { useAppStore } from "@/lib/mock-store";
+import { canViewRequest, useAppStore } from "@/lib/mock-store";
 import { cn } from "@/lib/utils/cn";
 import { canNavigateTo } from "@/lib/utils/nav-guard";
+import { hasRolePermission } from "@/lib/utils/permissions";
 import { ROLE_LABEL, type UserRole } from "@/types/domain";
 
 function getPageTitleForPath(pathname: string): string {
@@ -53,6 +54,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     sessionExpired,
     clearSessionExpired,
     requests,
+    policy,
     notifications,
     refreshNotifications,
     markNotificationRead,
@@ -120,8 +122,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
   const isStudioPath =
     pathname === "/requests/new" || /^\/requests\/[^/]+\/edit$/.test(pathname);
-  // 검수자(REVIEWER)가 스튜디오 경로 진입 시에는 권한 안내와 함께 상단 GNB를 유지해 고립 방지
-  const isFocusStudio = isStudioPath && currentUser?.role !== "REVIEWER";
+  const canCreateRequest = hasRolePermission(currentUser?.role, "createRequest", policy);
+  const canReviewVideo = hasRolePermission(currentUser?.role, "reviewVideo", policy);
+  // 제작 권한이 없는 계정이 스튜디오 경로 진입 시에는 권한 안내와 함께 상단 GNB를 유지해 고립 방지
+  const isFocusStudio = isStudioPath && canCreateRequest;
 
   useEffect(() => {
     document.title = getPageTitleForPath(pathname);
@@ -196,11 +200,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
   if (!currentUser) return null;
 
   const mustForceChangePw = Boolean(currentUser.mustChangePassword);
-  const reviewPendingList = requests.filter((r) => r.status === "REVIEW_PENDING");
-  const generatingList = requests.filter((r) => {
-    if (currentUser.role === "REQUESTER" && r.requesterId !== currentUser.id) return false;
-    return r.status === "GENERATING" || r.status === "QUEUED";
-  });
+  const visibleRequests = requests.filter((r) => canViewRequest(r, currentUser, policy));
+  const reviewPendingList = visibleRequests.filter((r) => r.status === "REVIEW_PENDING");
+  const generatingList = visibleRequests.filter(
+    (r) => r.status === "GENERATING" || r.status === "QUEUED",
+  );
   const unreadCount = notifications.filter((n) => !n.read).length;
   const firstReviewHref = reviewPendingList[0]
     ? `/requests/${reviewPendingList[0].id}/review`
@@ -218,7 +222,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
       label: "제작 현황",
       match: (p) => p === "/requests" || (p.startsWith("/requests/") && !p.endsWith("/review")),
     },
-    ...(currentUser.role === "REVIEWER" || currentUser.role === "ADMIN"
+    ...(canReviewVideo
       ? [
           {
             href: firstReviewHref,
@@ -705,7 +709,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 </DropdownMenu.Portal>
               </DropdownMenu.Root>
 
-              {currentUser.role !== "REVIEWER" && (
+              {canCreateRequest && (
                 <Link
                   href="/requests/new"
                   className="inline-flex h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] sm:px-3 md:h-9 md:gap-1.5 md:px-3.5 md:text-[0.8125rem]"
@@ -1008,7 +1012,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
         open={cmdOpen && !mustForceChangePw && !sessionExpired}
         onClose={() => setCmdOpen(false)}
       />
-      {!isFocusStudio && <ScrollToTopButton offsetBottomClass="bottom-6" />}
+      {!isFocusStudio && <ScrollToTopButton offsetBottomClass="bottom-16" />}
       <ToastViewport />
     </div>
   );

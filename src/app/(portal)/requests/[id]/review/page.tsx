@@ -79,7 +79,7 @@ function buildWebVttText(cues: SubtitleCue[]): string {
 
 export default function RequestReviewPage() {
   const params = useParams<{ id: string }>();
-  const { currentUser, isMockMode, requests, refreshRequest } = useAppStore();
+  const { currentUser, isMockMode, requests, policy, refreshRequest } = useAppStore();
   const numericId = Number(params.id);
   const isValidId = Number.isInteger(numericId) && numericId > 0;
   const req = requests.find((r) => String(r.id) === params.id);
@@ -128,12 +128,12 @@ export default function RequestReviewPage() {
     );
   }
 
-  if (!canViewRequest(req, currentUser)) {
+  if (!canViewRequest(req, currentUser, policy)) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
         <h1 className="text-lg font-bold text-[#111827]">열람 권한이 없습니다</h1>
         <p className="text-sm text-[#4B5563]">
-          요청자 계정은 본인이 등록한 영상만 검수실에서 확인할 수 있습니다.
+          현재 권한으로는 본인이 등록한 영상만 검수실에서 확인할 수 있습니다.
         </p>
         <Link
           href="/requests"
@@ -250,12 +250,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const bypassPopstateRef = useRef(false);
   const guardPushedRef = useRef(false);
   const leavingPageRef = useRef(false);
-  const [mediaDurationSec, setMediaDurationSec] = useState<number | null>(null);
+  const [mediaDuration, setMediaDuration] = useState<{ url: string; sec: number } | null>(null);
 
-  // 검수 대기열 (연속 처리를 위한 큐)
+  // 검수 대기열 (연속 처리를 위한 큐 — 열람 가능한 요청만 포함)
   const reviewQueue = useMemo(
-    () => requests.filter((r) => r.status === "REVIEW_PENDING"),
-    [requests],
+    () =>
+      requests.filter(
+        (r) => r.status === "REVIEW_PENDING" && canViewRequest(r, currentUser, policy),
+      ),
+    [requests, currentUser, policy],
   );
   const queueIdx = reviewQueue.findIndex((r) => r.id === req.id);
   const prevQueueItem = queueIdx > 0 ? reviewQueue[queueIdx - 1] : null;
@@ -270,9 +273,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const useNativeVideo = Boolean(resolvedVideoUrl && !videoLoadFailed);
   const resolvedThumbUrl = resolveMediaUrl(activeVersionObj?.thumbnailUrl || req.thumbImageUrl);
   const hasRealVideoLoaded = Boolean(
-    useNativeVideo && mediaDurationSec && Number.isFinite(mediaDurationSec) && mediaDurationSec > 0,
+    useNativeVideo &&
+      resolvedVideoUrl &&
+      mediaDuration?.url === resolvedVideoUrl &&
+      Number.isFinite(mediaDuration.sec) &&
+      mediaDuration.sec > 0,
   );
-  const totalSec = hasRealVideoLoaded ? (mediaDurationSec as number) : req.durationSec;
+  const totalSec = hasRealVideoLoaded
+    ? (mediaDuration as { url: string; sec: number }).sec
+    : req.durationSec;
 
   const prevVersionObj = useMemo(() => {
     const idx = req.versions.findIndex((v) => v.version === selectedVersion);
@@ -354,9 +363,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     return () => stopVoicePreview();
   }, []);
 
-  // 키보드 단축키: Space (togglePlay), ←/→ (2초 이동 — 플레이어 내부 버튼 포커스 시에도 좌우 탐색 허용)
+  // 키보드 단축키: Space (togglePlay), ←/→ (2초 이동 — 브라우저 조합키 Alt/Ctrl/Meta 및 입력 요소는 항상 통과)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (target.isContentEditable) return;
@@ -484,7 +494,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     hasRolePermission(currentUser?.role, "reviewVideo", policy) &&
     req.status === "REVIEW_PENDING";
   const canPerformReviewActions = canReview && isLatestVersion;
-  const canEditThis = canEditRequest(req, currentUser);
+  const isSelfOwnRequest = Boolean(
+    currentUser && currentUser.role !== "ADMIN" && currentUser.id === req.requesterId,
+  );
+  const canEditThis = canEditRequest(req, currentUser, policy);
+  const canCreateRequest = hasRolePermission(currentUser?.role, "createRequest", policy);
   const hasMp4DownloadPermission = hasRolePermission(currentUser?.role, "downloadMp4", policy);
   const isDownloadableStatus =
     req.status === "REVIEW_PENDING" ||
@@ -545,6 +559,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   );
 
   const handleVersionSwitch = (version: number) => {
+    if (version === selectedVersion) return;
     stopVoicePreview();
     if (videoRef.current) {
       videoRef.current.pause();
@@ -552,7 +567,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
     currentSecRef.current = 0;
     setSelectedVersion(version);
-    setMediaDurationSec(null);
     setCurrentSec(0);
     setPlaying(false);
     if (version !== latestVersionNum) {
@@ -656,7 +670,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         return;
       }
       setActivePanel("none");
-      if (currentUser?.role === "REVIEWER" && fallbackNextQueueItem) {
+      if (
+        hasRolePermission(currentUser?.role, "reviewVideo", policy) &&
+        currentUser?.role !== "ADMIN" &&
+        fallbackNextQueueItem
+      ) {
         navigateAwayCleanly(`/requests/${fallbackNextQueueItem.id}/review`);
       } else {
         navigateAwayCleanly("/requests");
@@ -814,7 +832,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   return (
     <div className="space-y-5">
       {/* Review Queue Continuous Navigation Bar */}
-      {(currentUser?.role === "REVIEWER" || currentUser?.role === "ADMIN") &&
+      {hasRolePermission(currentUser?.role, "reviewVideo", policy) &&
         reviewQueue.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border hairline bg-white px-4 py-2.5 text-[13px] shadow-2xs">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
@@ -983,7 +1001,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     onLoadedMetadata={(e) => {
                       const dur = e.currentTarget.duration;
                       if (Number.isFinite(dur) && dur > 0) {
-                        setMediaDurationSec(+dur.toFixed(1));
+                        setMediaDuration({ url: resolvedVideoUrl, sec: +dur.toFixed(1) });
                       }
                     }}
                     onTimeUpdate={(e) => {
@@ -991,7 +1009,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       setCurrentSec(e.currentTarget.currentTime);
                     }}
                     onError={() => {
-                      setMediaDurationSec(null);
+                      setMediaDuration(null);
                       setVideoLoadErrorUrl(resolvedVideoUrl);
                     }}
                     onEnded={() => setPlaying(false)}
@@ -1527,15 +1545,22 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               {/* Primary Bottom Approve CTA (Eliminates Scroll-back) */}
               <button
                 type="button"
-                disabled={!isLatestVersion || submittingReview}
+                disabled={!isLatestVersion || submittingReview || isSelfOwnRequest}
+                title={
+                  isSelfOwnRequest
+                    ? "본인이 작성한 영상은 직접 승인할 수 없습니다."
+                    : undefined
+                }
                 onClick={handleApproveClick}
                 className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {submittingReview
                   ? "승인 처리 중…"
-                  : currentUser?.role === "ADMIN"
-                    ? "승인하고 배포로 넘기기"
-                    : "검수 승인 완료"}
+                  : isSelfOwnRequest
+                    ? "본인 요청은 직접 승인 불가 (타 검수자 승인 필요)"
+                    : currentUser?.role === "ADMIN"
+                      ? "승인하고 배포로 넘기기"
+                      : "검수 승인 완료"}
               </button>
 
               <div className="grid grid-cols-2 gap-2.5 font-semibold">
@@ -1911,7 +1936,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </span>
                     )}
 
-                    {currentUser?.role !== "REVIEWER" && (
+                    {canCreateRequest && (
                       <button
                         type="button"
                         onClick={() => router.push(`/requests/new?duplicate=${req.id}`)}

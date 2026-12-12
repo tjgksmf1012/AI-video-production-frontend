@@ -8,7 +8,8 @@ import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import { useAppStore } from "@/lib/mock-store";
+import { canViewRequest, useAppStore } from "@/lib/mock-store";
+import { hasRolePermission } from "@/lib/utils/permissions";
 import {
   EXCHANGE_RATE_LABEL,
   diffDaysFromTodayKst,
@@ -42,14 +43,14 @@ export default function DashboardPage() {
   }, [isMockMode, currentUserId, mustChangePw, refreshServerData]);
 
   const visibleRequests = useMemo(() => {
-    const base =
-      currentUser?.role === "REQUESTER"
-        ? requests.filter((r) => r.requesterId === currentUser.id)
-        : requests;
+    const base = requests.filter((r) => canViewRequest(r, currentUser, policy));
     return [...base].sort(
       (a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || "") || b.id - a.id,
     );
-  }, [requests, currentUser]);
+  }, [requests, currentUser, policy]);
+
+  const canCreateRequest = hasRolePermission(currentUser?.role, "createRequest", policy);
+  const canReviewVideo = hasRolePermission(currentUser?.role, "reviewVideo", policy);
 
   const counts = useMemo(() => {
     const localGenerating = visibleRequests.filter((r) => r.status === "GENERATING").length;
@@ -113,7 +114,7 @@ export default function DashboardPage() {
     budgetPctRaw >= 100 ? "danger" : budgetPctRaw >= 80 ? "warning" : "normal";
 
   const actionFocus = useMemo(() => {
-    if (currentUser?.role === "REVIEWER") {
+    if (currentUser?.role === "REVIEWER" && canReviewVideo) {
       const target = visibleRequests.find((r) => r.status === "REVIEW_PENDING");
       return {
         headline: `검수 대기 ${counts.review}건`,
@@ -152,7 +153,7 @@ export default function DashboardPage() {
       };
     }
     const rejected = visibleRequests.find((r) => r.status === "REJECTED");
-    if (rejected) {
+    if (rejected && canCreateRequest) {
       return {
         headline: `수정 요청 ${counts.rejected}건 · 만드는 중 ${counts.generating}건`,
         cta: "수정하러 가기",
@@ -161,10 +162,10 @@ export default function DashboardPage() {
     }
     return {
       headline: `내 요청 ${visibleRequests.length}건 · 완료 ${counts.published}건`,
-      cta: "새 영상 만들기",
-      href: "/requests/new",
+      cta: canCreateRequest ? "새 영상 만들기" : "제작 현황",
+      href: canCreateRequest ? "/requests/new" : "/requests",
     };
-  }, [currentUser, visibleRequests, counts]);
+  }, [currentUser, visibleRequests, counts, canReviewVideo, canCreateRequest]);
 
   return (
     <div className="space-y-8">
@@ -338,7 +339,7 @@ export default function DashboardPage() {
           ) : (
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t hairline pt-4 text-[0.8125rem] text-[#475569]">
               <span>
-                {currentUser?.role === "REVIEWER"
+                {canReviewVideo && !canCreateRequest
                   ? "검수 대기 영상을 순서대로 확인하고, 오타 자막은 추가 비용 없이 바로 수정할 수 있습니다."
                   : counts.rejected > 0
                     ? "수정 요청된 영상이 있습니다. 반려 의견을 반영해 다시 제출해 주세요."
@@ -477,7 +478,7 @@ export default function DashboardPage() {
         {recentEight.length === 0 ? (
           <div className="surface-panel flex flex-col items-center justify-center gap-3 py-16 text-center">
             <div className="text-base font-medium text-[#475569]">아직 등록된 요청이 없습니다.</div>
-            {currentUser?.role !== "REVIEWER" && (
+            {canCreateRequest && (
               <Link
                 href="/requests/new"
                 className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white"
@@ -492,7 +493,7 @@ export default function DashboardPage() {
             {recentEight.map((r) => (
               <Link
                 key={r.id}
-                href={getSmartRequestRoute(r, currentUser?.role)}
+                href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                 className="surface-panel surface-card-hover group flex flex-col overflow-hidden"
               >
                 <VideoThumbnail
@@ -528,7 +529,7 @@ export default function DashboardPage() {
             {recentEight.map((r) => (
               <Link
                 key={r.id}
-                href={getSmartRequestRoute(r, currentUser?.role)}
+                href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                 className="group flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition hover:bg-[#F8FAFC]"
               >
                 <div className="flex min-w-0 items-center gap-4">

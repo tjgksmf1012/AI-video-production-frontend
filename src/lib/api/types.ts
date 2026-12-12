@@ -109,6 +109,7 @@ export interface PresignPhotoPayload {
   fileName: string;
   contentType: string;
   sizeBytes: number;
+  portraitConsentConfirmed?: boolean;
 }
 
 export interface PresignPhotoResponse {

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { getSmartRequestRoute } from "@/components/layout/command-palette";
+import {
+  buildSmartProposals,
+  canDeleteRequest,
+  canEditRequest,
+  canViewRequest,
+} from "@/lib/mock-store";
 import {
   classifyRequestGroup,
   DEFAULT_ROLE_PERMISSIONS,
@@ -7,7 +14,7 @@ import {
   sanitizeRolePermissions,
   sortRequestItems,
 } from "@/lib/utils/permissions";
-import type { ContentRequestItem, SystemPolicy } from "@/types/domain";
+import type { ContentRequestItem, SystemPolicy, UserSummary } from "@/types/domain";
 
 function makeReq(overrides: Partial<ContentRequestItem>): ContentRequestItem {
   return {
@@ -125,5 +132,84 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
     expect(sortRequestItems(rows, "cost", "asc").map((r) => r.id)).toEqual([20, 30, 10]);
     expect(sortRequestItems(rows, "date", "asc").map((r) => r.id)).toEqual([20, 30, 10]);
     expect(sortRequestItems(rows, "latest", "desc").map((r) => r.id)).toEqual([30, 20, 10]);
+  });
+
+  it("applies policy rolePermissions dynamically to canView/canEdit/canDelete and smart routing (QA11 P1-3)", () => {
+    const reviewer: UserSummary = {
+      id: 2,
+      name: "이민호",
+      dept: "입학홍보처",
+      email: "reviewer@cnsu.ac.kr",
+      role: "REVIEWER",
+      status: "ACTIVE",
+      failedLoginCount: 0,
+      lastLoginAt: "2026-12-12 10:00",
+    };
+    const ownDraft = makeReq({ id: 50, requesterId: 2, status: "DRAFT" });
+    const ownReviewPending = makeReq({ id: 51, requesterId: 2, status: "REVIEW_PENDING" });
+    const otherDraft = makeReq({ id: 52, requesterId: 99, status: "DRAFT" });
+
+    const defaultPolicy: SystemPolicy = {
+      costLimitUsd: 10,
+      monthlyBudgetUsd: 150,
+      aiWatermarkEnabled: true,
+      enforceAiWatermark: true,
+      aiWatermarkText: "AI 제작",
+      rolePermissions: DEFAULT_ROLE_PERMISSIONS,
+    };
+    expect(canEditRequest(ownDraft, reviewer, defaultPolicy)).toBe(false);
+    expect(canDeleteRequest(ownDraft, reviewer, defaultPolicy)).toBe(false);
+    expect(canViewRequest(otherDraft, reviewer, defaultPolicy)).toBe(true);
+    expect(getSmartRequestRoute(ownDraft, "REVIEWER", defaultPolicy, reviewer.id)).toBe(
+      "/requests/50/review",
+    );
+
+    const reviewerCanCreatePolicy: SystemPolicy = {
+      ...defaultPolicy,
+      rolePermissions: {
+        ...DEFAULT_ROLE_PERMISSIONS,
+        REVIEWER: {
+          ...DEFAULT_ROLE_PERMISSIONS.REVIEWER,
+          createRequest: true,
+          reviewVideo: false,
+        },
+      },
+    };
+    expect(canEditRequest(ownDraft, reviewer, reviewerCanCreatePolicy)).toBe(true);
+    expect(canDeleteRequest(ownDraft, reviewer, reviewerCanCreatePolicy)).toBe(true);
+    // 비관리자 REVIEWER는 REVIEW_PENDING 상태 삭제 불가 (P1-2 동기화)
+    expect(canDeleteRequest(ownReviewPending, reviewer, reviewerCanCreatePolicy)).toBe(false);
+    // reviewVideo=false이면 타인 초안 열람 차단 (P1-1 동기화)
+    expect(canViewRequest(otherDraft, reviewer, reviewerCanCreatePolicy)).toBe(false);
+    expect(getSmartRequestRoute(ownDraft, "REVIEWER", reviewerCanCreatePolicy, reviewer.id)).toBe(
+      "/requests/50/edit",
+    );
+  });
+
+  it("reads 10-slot voiceAndDialogueStyle keys in mock buildSmartProposals (QA11 P3-7)", () => {
+    const talking = buildSmartProposals({
+      title: "컴퓨터공학과 홍보",
+      dept: "컴퓨터공학과",
+      purpose: "전액장학금 안내",
+      durationSec: 15,
+      qaSelected: {
+        keyStrengths: ["등록금 0원 (전액장학금)"],
+        voiceAndDialogueStyle: ["1컷 전경 무음 + 본론 주인공 직접 말하기 (밝고 경쾌한 톤)"],
+        charactersAndOutfit: ["대학생(여) · 캐주얼 사복/과잠"],
+      },
+    });
+    expect(talking).toHaveLength(3);
+    expect(talking[0].scenes[1].visualPromptEn).toContain("says in Korean");
+
+    const silent = buildSmartProposals({
+      title: "컴퓨터공학과 홍보",
+      dept: "컴퓨터공학과",
+      purpose: "전액장학금 안내",
+      durationSec: 15,
+      qaSelected: {
+        voiceAndDialogueStyle: ["대사 최소화 · 캠퍼스 분위기 및 자막 중심"],
+      },
+    });
+    expect(silent[0].scenes[1].visualPromptEn).not.toContain("says in Korean");
   });
 });

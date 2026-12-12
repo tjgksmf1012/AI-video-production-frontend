@@ -6,16 +6,25 @@ import { useCallback, useMemo, useState } from "react";
 
 import { StatusBadge } from "@/components/requests/status-badge";
 import { Modal } from "@/components/ui/modal";
-import { useAppStore } from "@/lib/mock-store";
+import { canViewRequest, useAppStore } from "@/lib/mock-store";
 import { canNavigateTo } from "@/lib/utils/nav-guard";
-import type { ContentRequestItem, UserRole } from "@/types/domain";
+import { hasRolePermission } from "@/lib/utils/permissions";
+import type { ContentRequestItem, SystemPolicy, UserRole } from "@/types/domain";
 
-export function getSmartRequestRoute(req: ContentRequestItem, role?: UserRole): string {
+export function getSmartRequestRoute(
+  req: ContentRequestItem,
+  role?: UserRole,
+  policy?: SystemPolicy | null,
+  userId?: number,
+): string {
+  const canCreate = hasRolePermission(role, "createRequest", policy);
+  const canOpenEditor =
+    canCreate && (role === "ADMIN" || userId === undefined || req.requesterId === userId);
   if (req.status === "DRAFT" || req.status === "REJECTED") {
-    return role === "REVIEWER" ? `/requests/${req.id}/review` : `/requests/${req.id}/edit`;
+    return canOpenEditor ? `/requests/${req.id}/edit` : `/requests/${req.id}/review`;
   }
   if (req.status === "PROPOSAL_READY") {
-    return role === "REVIEWER" ? `/requests/${req.id}/progress` : `/requests/${req.id}/edit?step=3`;
+    return canOpenEditor ? `/requests/${req.id}/edit?step=3` : `/requests/${req.id}/progress`;
   }
   if (
     req.status === "QUEUED" ||
@@ -51,7 +60,7 @@ export function CommandPalette({
 
 function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
-  const { requests, currentUser } = useAppStore();
+  const { requests, currentUser, policy } = useAppStore();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
 
@@ -63,7 +72,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
   const quickActions = useMemo<PaletteEntry[]>(() => {
     const items: PaletteEntry[] = [];
-    if (currentUser?.role !== "REVIEWER") {
+    if (hasRolePermission(currentUser?.role, "createRequest", policy)) {
       items.push({
         key: "act-new",
         label: "+ 새 영상 만들기",
@@ -99,13 +108,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     return items.filter((item) =>
       `${item.label} ${item.sublabel ?? ""}`.toLowerCase().includes(q),
     );
-  }, [currentUser, query]);
+  }, [currentUser, policy, query]);
 
   const matchedRequests = useMemo<PaletteEntry[]>(() => {
-    const scoped =
-      currentUser?.role === "REQUESTER"
-        ? requests.filter((r) => r.requesterId === currentUser.id)
-        : requests;
+    const scoped = requests.filter((r) => canViewRequest(r, currentUser, policy));
     const q = query.trim().toLowerCase();
     const list = q
       ? scoped
@@ -117,10 +123,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       key: `req-${r.id}`,
       label: r.title,
       sublabel: r.dept,
-      href: getSmartRequestRoute(r, currentUser?.role),
+      href: getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id),
       request: r,
     }));
-  }, [query, requests, currentUser]);
+  }, [query, requests, currentUser, policy]);
 
   const allEntries = useMemo(
     () => [...quickActions, ...matchedRequests],

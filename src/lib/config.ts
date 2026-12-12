@@ -17,7 +17,7 @@ export const PORTAL_META = {
   departmentName: "입학홍보처",
   address: "충청남도 청양군 청양읍 학사길 55",
   phone: "041-635-6600",
-  version: "v1.0",
+  version: "v2.15.2",
 } as const;
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;

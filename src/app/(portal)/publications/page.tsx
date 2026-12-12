@@ -52,6 +52,7 @@ function PublicationsPageInner() {
     refreshRequest,
     publishRequest,
     cancelPublication,
+    unpublishPublication,
     resolveVideoDownloadUrl,
     showToast,
   } = useAppStore();
@@ -76,6 +77,7 @@ function PublicationsPageInner() {
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [pendingCancelPub, setPendingCancelPub] = useState<PublicationRecord | null>(null);
+  const [pendingUnpublishPub, setPendingUnpublishPub] = useState<PublicationRecord | null>(null);
 
   const immediateRadioRef = useRef<HTMLButtonElement>(null);
   const scheduledRadioRef = useRef<HTMLButtonElement>(null);
@@ -652,6 +654,16 @@ function PublicationsPageInner() {
                         예약 취소
                       </button>
                     )}
+                    {p.status === "PUBLISHED" && (
+                      <button
+                        type="button"
+                        aria-label={`${p.requestTitle} 게시 내리기`}
+                        onClick={() => setPendingUnpublishPub(p)}
+                        className="inline-flex h-8 cursor-pointer items-center px-1.5 font-semibold text-[#C81E1E]"
+                      >
+                        게시 내리기
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -791,6 +803,16 @@ function PublicationsPageInner() {
                               예약 취소
                             </button>
                           )}
+                          {p.status === "PUBLISHED" && (
+                            <button
+                              type="button"
+                              aria-label={`${p.requestTitle} 게시 내리기`}
+                              onClick={() => setPendingUnpublishPub(p)}
+                              className="cursor-pointer px-1 font-medium text-[#C81E1E] hover:underline"
+                            >
+                              게시 내리기
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -853,6 +875,19 @@ function PublicationsPageInner() {
         onConfirm={async () => {
           if (pendingCancelPub) await cancelPublication(pendingCancelPub.id);
           setPendingCancelPub(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingUnpublishPub)}
+        onClose={() => setPendingUnpublishPub(null)}
+        title="홈페이지 공개 게시를 내리시겠습니까?"
+        message={`‘${pendingUnpublishPub?.requestTitle ?? ""}’의 외부 공개 링크(/shorts/${pendingUnpublishPub?.requestId ?? ""}) 접근을 즉시 차단하고 배포 대기 상태로 되돌립니다.`}
+        confirmLabel="게시 내리기"
+        danger
+        onConfirm={async () => {
+          if (pendingUnpublishPub) await unpublishPublication(pendingUnpublishPub.id);
+          setPendingUnpublishPub(null);
         }}
       />
     </div>

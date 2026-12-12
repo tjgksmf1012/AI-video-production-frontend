@@ -55,7 +55,15 @@ export default function PublicShortViewerPage() {
   const rawId = params?.id ?? "";
   const numericId = parsePositiveSafeId(rawId);
 
-  const { currentUser, isMockMode, requests, publications, policy, showToast } = useAppStore();
+  const {
+    currentUser,
+    isMockMode,
+    requests,
+    publications,
+    policy,
+    resolveVideoDownloadUrl,
+    showToast,
+  } = useAppStore();
   const canDownloadPublicMp4 = hasRolePermission(currentUser?.role, "downloadMp4", policy);
 
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -253,14 +261,14 @@ export default function PublicShortViewerPage() {
           if (videoRef.current) videoRef.current.muted = next;
           return next;
         });
-      } else if (e.key === "c" || e.key === "C") {
+      } else if (!hasRealVideoLoaded && (e.key === "c" || e.key === "C")) {
         e.preventDefault();
         setShowCaptions((prev) => !prev);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [data, togglePlay]);
+  }, [data, togglePlay, hasRealVideoLoaded]);
 
   const activeCue = useMemo(
     () => selectActiveCue(data?.cues ?? [], currentSec),
@@ -312,12 +320,21 @@ export default function PublicShortViewerPage() {
     if (!data || (!data.videoUrl && !isMockMode) || downloading) return;
     setDownloading(true);
     try {
+      let resolvedUrl = resolveMediaUrl(data.videoUrl);
+      if (!isMockMode && currentUser) {
+        const linkRes = await resolveVideoDownloadUrl(data.requestId, data.version);
+        if (!linkRes.ok) {
+          showToast(linkRes.error, { type: "error" });
+          return;
+        }
+        resolvedUrl = resolveMediaUrl(linkRes.downloadUrl) ?? resolvedUrl;
+      }
       await downloadVideoAsset({
         title: data.title,
         dept: data.dept,
         durationSec: data.durationSec,
         version: data.version,
-        videoUrl: data.videoUrl ?? undefined,
+        videoUrl: resolvedUrl ?? undefined,
         aspectRatio: data.aspectRatio,
         allowClientFallback: isMockMode,
       });
@@ -532,20 +549,30 @@ export default function PublicShortViewerPage() {
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setShowCaptions((prev) => !prev)}
-                      aria-label={showCaptions ? "자막 끄기" : "자막 켜기"}
-                      aria-pressed={showCaptions}
-                      className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold ${
-                        showCaptions
-                          ? "bg-white/20 text-white"
-                          : "bg-white/5 text-slate-400 hover:bg-white/10"
-                      }`}
-                    >
-                      <Subtitles className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>자막</span>
-                    </button>
+                    {hasRealVideoLoaded ? (
+                      <span
+                        title="최종 배포 MP4에 한글 자막이 포함되어 있습니다."
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/10 px-2.5 text-xs font-medium text-slate-200"
+                      >
+                        <Subtitles className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>자막 포함</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowCaptions((prev) => !prev)}
+                        aria-label={showCaptions ? "자막 끄기" : "자막 켜기"}
+                        aria-pressed={showCaptions}
+                        className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold ${
+                          showCaptions
+                            ? "bg-white/20 text-white"
+                            : "bg-white/5 text-slate-400 hover:bg-white/10"
+                        }`}
+                      >
+                        <Subtitles className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>자막</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -629,7 +656,7 @@ export default function PublicShortViewerPage() {
                       className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-45"
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>MP4 (관리자)</span>
+                      <span>MP4 저장</span>
                     </button>
                   )}
                 </div>

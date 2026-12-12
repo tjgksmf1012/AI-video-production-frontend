@@ -42,6 +42,12 @@ export async function cancelPublicationApi(pubId: number): Promise<PublicationRe
   });
 }
 
+export async function unpublishPublicationApi(pubId: number): Promise<PublicationRecord | void> {
+  return apiFetch<PublicationRecord | void>(`/publications/${pubId}/unpublish`, {
+    method: "POST",
+  });
+}
+
 /** 비인증 공개 배포 영상 조회 (/api/v1/public/publications/{requestId}) */
 export async function getPublicPublicationApi(
   requestId: number,

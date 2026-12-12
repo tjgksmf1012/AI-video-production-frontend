@@ -58,6 +58,7 @@ import {
   toggleUserStatusApi,
   TOKEN_LOCAL_KEY,
   unlockUserApi,
+  unpublishPublicationApi,
   updatePolicyApi,
   updateProposalApi,
   updateRequestApi,
@@ -363,13 +364,28 @@ export function buildSmartProposals(params: {
   const aspectRatio: AspectRatioCode = params.aspectRatio ?? "16:9";
   const cutCount = getCutCountForDuration(durationSec);
   const facts = params.selectedFacts?.filter(Boolean) ?? [];
-  const q1 = params.qaSelected?.q1 ?? [];
-  const q2 = params.qaSelected?.q2 ?? [];
-  const q3 = params.qaSelected?.q3 ?? [];
-  const q4 = params.qaSelected?.q4 ?? [];
-  const q5 = params.qaSelected?.q5 ?? [];
+  const q1 = params.qaSelected?.keyStrengths ?? params.qaSelected?.q1 ?? [];
+  const q2 = params.qaSelected?.lightingAndMood ?? params.qaSelected?.q2 ?? [];
+  const q3 = params.qaSelected?.callToAction ?? params.qaSelected?.q3 ?? [];
+  const q4 = params.qaSelected?.voiceAndDialogueStyle ?? params.qaSelected?.q4 ?? [];
+  const q5 = params.qaSelected?.charactersAndOutfit ?? params.qaSelected?.q5 ?? [];
 
-  const isTalkingVideo = Boolean(q4[0]?.startsWith("예"));
+  const voiceCombined = q4.join(" ").trim();
+  const isExplicitSilent =
+    voiceCombined.startsWith("아니오") ||
+    voiceCombined.includes("대사 최소화") ||
+    voiceCombined.includes("자막 중심") ||
+    voiceCombined.includes("자막만") ||
+    voiceCombined.includes("BGM만");
+  const isTalkingVideo = Boolean(
+    voiceCombined &&
+      !isExplicitSilent &&
+      (voiceCombined.startsWith("예") ||
+        voiceCombined.includes("직접 말") ||
+        voiceCombined.includes("주인공") ||
+        voiceCombined.includes("대화") ||
+        voiceCombined.includes("인터뷰")),
+  );
   const protagonistSpec = q5[0] ?? "AI 자동 추천";
   const isMaleProtagonist = protagonistSpec.includes("남");
   const isHighSchoolProtagonist = protagonistSpec.includes("고3");
@@ -1344,17 +1360,28 @@ const INITIAL_AUDITS: AuditLogItem[] = [
   },
 ];
 
-/** 역할·상태별 열람 가능 여부 (REQUESTER는 본인 요청만 열람) */
-export function canViewRequest(req: ContentRequestItem, user: UserSummary | null): boolean {
+/** 역할·정책·상태별 열람 가능 여부 (ADMIN 또는 검수 권한이 활성화된 REVIEWER는 전체, 그 외는 본인 요청만 열람) */
+export function canViewRequest(
+  req: ContentRequestItem,
+  user: UserSummary | null,
+  policy?: SystemPolicy | null,
+): boolean {
   if (!user) return false;
-  if (user.role === "ADMIN" || user.role === "REVIEWER") return true;
+  if (user.role === "ADMIN") return true;
+  if (user.role === "REVIEWER" && hasRolePermission("REVIEWER", "reviewVideo", policy)) {
+    return true;
+  }
   return req.requesterId === user.id;
 }
 
-/** 역할·상태별 삭제 가능 여부 */
-export function canDeleteRequest(req: ContentRequestItem, user: UserSummary | null): boolean {
+/** 역할·정책·상태별 삭제 가능 여부 */
+export function canDeleteRequest(
+  req: ContentRequestItem,
+  user: UserSummary | null,
+  policy?: SystemPolicy | null,
+): boolean {
   if (!user) return false;
-  if (user.role === "REVIEWER") return false;
+  if (!hasRolePermission(user.role, "createRequest", policy)) return false;
   if (
     req.status === "QUEUED" ||
     req.status === "GENERATING" ||
@@ -1370,10 +1397,14 @@ export function canDeleteRequest(req: ContentRequestItem, user: UserSummary | nu
   );
 }
 
-/** 역할·상태별 편집 가능 여부 */
-export function canEditRequest(req: ContentRequestItem, user: UserSummary | null): boolean {
+/** 역할·정책·상태별 편집 가능 여부 */
+export function canEditRequest(
+  req: ContentRequestItem,
+  user: UserSummary | null,
+  policy?: SystemPolicy | null,
+): boolean {
   if (!user) return false;
-  if (user.role === "REVIEWER") return false;
+  if (!hasRolePermission(user.role, "createRequest", policy)) return false;
   const editableStatus: RequestStatus[] = ["DRAFT", "PROPOSAL_READY", "REJECTED"];
   if (!editableStatus.includes(req.status)) return false;
   if (user.role === "ADMIN") return true;
@@ -1546,6 +1577,7 @@ interface AppStoreValue {
   deleteDocument: (requestId: number, docId: string) => Promise<boolean>;
   uploadPhoto: (
     file: File,
+    portraitConsentConfirmed?: boolean,
   ) => Promise<{ ok: true; publicUrl: string } | { ok: false; error: string }>;
   fetchClarifyQuestions: (
     requestId: number,
@@ -1602,6 +1634,7 @@ interface AppStoreValue {
     scheduledAt: string | null,
   ) => Promise<{ ok: boolean; error?: string }>;
   cancelPublication: (pubId: number) => Promise<void>;
+  unpublishPublication: (pubId: number) => Promise<void>;
 
   // Notifications
   refreshNotifications: () => Promise<void>;
@@ -2266,8 +2299,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const createOrUpdateRequest: AppStoreValue["createOrUpdateRequest"] = useCallback(
     async (input) => {
-      if (!currentUser || currentUser.role === "REVIEWER") {
-        return { ok: false, error: "검수자 계정은 영상 제작·수정 권한이 없습니다." };
+      if (!currentUser || !hasRolePermission(currentUser.role, "createRequest", policy)) {
+        return { ok: false, error: "현재 역할에는 영상 제작·수정 권한이 없습니다." };
       }
 
       const resolvedResolution: VideoResolution = input.resolution ?? "720p";
@@ -2378,7 +2411,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (!existing) {
           return { ok: false, error: "수정할 요청을 찾을 수 없습니다." };
         }
-        if (!canEditRequest(existing, currentUser)) {
+        if (!canEditRequest(existing, currentUser, policy)) {
           return { ok: false, error: "이 요청을 수정할 권한이 없습니다." };
         }
         const nextTotalCost = +(
@@ -2584,20 +2617,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [showToast],
   );
 
-  const uploadPhoto: AppStoreValue["uploadPhoto"] = useCallback(async (file) => {
-    if (!USE_MOCK_API) {
-      try {
-        const res = await uploadPhotoAssetApi(file);
-        return { ok: true, publicUrl: res.publicUrl };
-      } catch (err) {
-        return {
-          ok: false,
-          error: extractErrorMessage(err, "사진 업로드에 실패했습니다."),
-        };
+  const uploadPhoto: AppStoreValue["uploadPhoto"] = useCallback(
+    async (file, portraitConsentConfirmed) => {
+      if (!USE_MOCK_API) {
+        try {
+          const res = await uploadPhotoAssetApi(file, portraitConsentConfirmed);
+          return { ok: true, publicUrl: res.publicUrl };
+        } catch (err) {
+          return {
+            ok: false,
+            error: extractErrorMessage(err, "사진 업로드에 실패했습니다."),
+          };
+        }
       }
-    }
-    return { ok: true, publicUrl: URL.createObjectURL(file) };
-  }, []);
+      return { ok: true, publicUrl: URL.createObjectURL(file) };
+    },
+    [],
+  );
 
   const fetchClarifyQuestions: AppStoreValue["fetchClarifyQuestions"] = useCallback(
     async (requestId, payload) => {
@@ -2678,8 +2714,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const duplicateRequest = useCallback(
     async (id: number): Promise<ContentRequestItem | null> => {
-      if (!currentUser || currentUser.role === "REVIEWER") {
-        showToast("검수자 계정은 요청을 복제할 수 없습니다.", { type: "warning" });
+      if (!currentUser || !hasRolePermission(currentUser.role, "createRequest", policy)) {
+        showToast("현재 역할에는 요청을 복제할 권한이 없습니다.", { type: "warning" });
         return null;
       }
 
@@ -2700,7 +2736,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       const src = requests.find((r) => r.id === id);
-      if (!src || !canViewRequest(src, currentUser)) {
+      if (!src || !canViewRequest(src, currentUser, policy)) {
         showToast("해당 요청을 복제할 권한이 없거나 찾을 수 없습니다.", { type: "warning" });
         return null;
       }
@@ -2754,6 +2790,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     },
     [
       currentUser,
+      policy,
       requests,
       appendAudit,
       showToast,
@@ -2766,7 +2803,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const deleteRequestsBulk = useCallback(
     async (ids: number[]) => {
       const deletableItems = requests.filter(
-        (r) => ids.includes(r.id) && canDeleteRequest(r, currentUser),
+        (r) => ids.includes(r.id) && canDeleteRequest(r, currentUser, policy),
       );
       const deletableIds = deletableItems.map((r) => r.id);
       if (deletableIds.length === 0) {
@@ -2809,6 +2846,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [
       requests,
       currentUser,
+      policy,
       appendAudit,
       showToast,
       invalidateServerFreshness,
@@ -2818,7 +2856,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const cancelRequest = useCallback(
     async (id: number) => {
-      if (!currentUser || currentUser.role === "REVIEWER") {
+      if (!currentUser || !hasRolePermission(currentUser.role, "createRequest", policy)) {
         showToast("요청을 취소할 권한이 없습니다.", { type: "warning" });
         return;
       }
@@ -2882,6 +2920,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     },
     [
       currentUser,
+      policy,
       requests,
       appendAudit,
       showToast,
@@ -3067,6 +3106,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
       const target = requests.find((r) => r.id === id);
+      if (target && !canViewRequest(target, currentUser, policy)) {
+        showToast("이 요청의 자막을 수정할 권한이 없습니다.", { type: "warning" });
+        return false;
+      }
       if (target && target.status !== "REVIEW_PENDING") {
         showToast("검수 대기 상태에서만 자막을 수정할 수 있습니다.", { type: "warning" });
         return false;
@@ -3135,6 +3178,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
       const target = requests.find((r) => r.id === id);
+      if (target && !canViewRequest(target, currentUser, policy)) {
+        showToast("이 요청을 검수할 권한이 없습니다.", { type: "warning" });
+        return false;
+      }
+      if (
+        decision === "APPROVED" &&
+        currentUser.role !== "ADMIN" &&
+        target &&
+        target.requesterId === currentUser.id
+      ) {
+        showToast("본인이 작성한 영상은 직접 승인할 수 없습니다. 다른 검수자 또는 관리자에게 요청해 주세요.", {
+          type: "warning",
+        });
+        return false;
+      }
       if (target && target.status !== "REVIEW_PENDING") {
         showToast("검수 대기 상태의 영상만 처리할 수 있습니다.", { type: "warning" });
         return false;
@@ -3227,6 +3285,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       const req = requests.find((r) => r.id === id);
+      if (req && !canViewRequest(req, currentUser, policy)) {
+        const msg = "이 요청의 부분 재생성을 실행할 권한이 없습니다.";
+        showToast(msg, { type: "warning" });
+        return { ok: false, error: msg };
+      }
       if (req && req.status !== "REVIEW_PENDING") {
         const msg = "검수 대기 상태에서만 부분 재생성을 요청할 수 있습니다.";
         showToast(msg, { type: "warning" });
@@ -3693,6 +3756,68 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       currentUser,
       publications,
       requests,
+      refreshAuditLogs,
+      appendAudit,
+      showToast,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+    ],
+  );
+
+  const unpublishPublication = useCallback(
+    async (pubId: number) => {
+      if (currentUser?.role !== "ADMIN") {
+        showToast("관리자만 공개 게시를 내릴 수 있습니다.", { type: "warning" });
+        return;
+      }
+      const target = publications.find((p) => p.id === pubId);
+
+      if (!USE_MOCK_API) {
+        try {
+          await unpublishPublicationApi(pubId);
+          const now = formatKstNow();
+          setPublications((prev) =>
+            prev.map((p) => (p.id === pubId ? { ...p, status: "CANCELED" } : p)),
+          );
+          if (target) {
+            setRequests((prev) =>
+              prev.map((r) =>
+                r.id === target.requestId && r.status === "PUBLISHED"
+                  ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
+                  : r,
+              ),
+            );
+          }
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
+          void refreshAuditLogs();
+          showToast("홈페이지 공개 게시를 내렸습니다. 필요 시 배포 대기에서 다시 게시할 수 있습니다.", {
+            type: "success",
+          });
+        } catch (err) {
+          showToast(extractErrorMessage(err, "공개 게시 내리기에 실패했습니다."), { type: "error" });
+        }
+        return;
+      }
+
+      if (!target || target.status !== "PUBLISHED") return;
+      const now = formatKstNow();
+      setPublications((prev) =>
+        prev.map((p) => (p.id === pubId ? { ...p, status: "CANCELED" } : p)),
+      );
+      setRequests((prev) =>
+        prev.map((r) =>
+          r.id === target.requestId && r.status === "PUBLISHED"
+            ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
+            : r,
+        ),
+      );
+      appendAudit("배포 게시 내리기", target.requestTitle);
+      showToast("홈페이지 공개 게시를 내렸습니다.", { type: "success" });
+    },
+    [
+      currentUser,
+      publications,
       refreshAuditLogs,
       appendAudit,
       showToast,
@@ -4184,6 +4309,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       deleteTrigger,
       publishRequest,
       cancelPublication,
+      unpublishPublication,
       refreshNotifications,
       markNotificationRead,
       markAllNotificationsRead,
@@ -4242,6 +4368,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       deleteTrigger,
       publishRequest,
       cancelPublication,
+      unpublishPublication,
       refreshNotifications,
       markNotificationRead,
       markAllNotificationsRead,
