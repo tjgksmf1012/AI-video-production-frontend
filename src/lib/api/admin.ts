@@ -4,6 +4,7 @@ import {
   type AuditListQuery,
   type CreatedUserResponse,
   type CreateUserPayload,
+  type KlingQuota,
   type ListApiResponse,
   type SystemRuntimeStatus,
   type TempPasswordResponse,
@@ -138,6 +139,15 @@ export async function listAuditLogsApi(query?: AuditListQuery): Promise<AuditLog
 export async function getAdminSystemStatusApi(signal?: AbortSignal): Promise<SystemRuntimeStatus> {
   return apiFetch<SystemRuntimeStatus>("/admin/system-status", {
     method: "GET",
+    signal,
+  });
+}
+
+/** Kling 남은 유닛 (서버 5분 캐시, refresh=true면 즉시 다시 조회) */
+export async function getKlingQuotaApi(refresh = false, signal?: AbortSignal): Promise<KlingQuota> {
+  return apiFetch<KlingQuota>("/admin/system-status/kling-quota", {
+    method: "GET",
+    params: { refresh: refresh ? true : undefined },
     signal,
   });
 }

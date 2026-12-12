@@ -3,8 +3,8 @@
 import { Activity, Cpu, HardDrive, RefreshCw, Server, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getAdminSystemStatusApi } from "@/lib/api/admin";
-import type { SystemRuntimeStatus } from "@/lib/api/types";
+import { getAdminSystemStatusApi, getKlingQuotaApi } from "@/lib/api/admin";
+import type { KlingQuota, SystemRuntimeStatus } from "@/lib/api/types";
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -37,6 +37,27 @@ export function formatDiskFreeSummary(usableBytes: number, totalBytes: number): 
   return `${formatBytes(clampedUsable)} (${freePct}%)`;
 }
 
+const QUOTA_LOAD_FAILED: KlingQuota = {
+  state: "ERROR",
+  remainingUnits: 0,
+  totalUnits: 0,
+  packs: [],
+  checkedAtKst: "",
+  message: "남은 유닛을 불러오지 못했습니다.",
+};
+
+/** Kling 남은 유닛 표시 문구 (조회 실패·키 없음은 상태 문구로) */
+export function formatKlingQuota(quota: KlingQuota | null): { text: string; tone: "ok" | "warn" | "muted" } {
+  if (!quota) return { text: "확인 중…", tone: "muted" };
+  if (quota.state === "NOT_CONFIGURED") return { text: "키 없음", tone: "muted" };
+  if (quota.state !== "OK") return { text: "조회 실패", tone: "warn" };
+  if (quota.totalUnits <= 0) return { text: "사용 중인 패키지 없음", tone: "warn" };
+  const remaining = Math.round(quota.remainingUnits * 10) / 10;
+  const total = Math.round(quota.totalUnits * 10) / 10;
+  const low = quota.remainingUnits < Math.max(30, quota.totalUnits * 0.1);
+  return { text: `${remaining.toLocaleString("ko-KR")} / ${total.toLocaleString("ko-KR")} 유닛`, tone: low ? "warn" : "ok" };
+}
+
 function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; failLabel: string }) {
   return (
     <span
@@ -57,6 +78,21 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
   const [status, setStatus] = useState<SystemRuntimeStatus | null>(null);
   const [loading, setLoading] = useState(!isMockMode);
   const [error, setError] = useState<string | null>(null);
+  const [quota, setQuota] = useState<KlingQuota | null>(null);
+
+  // 남은 유닛은 상태 진단과 따로 불러와서, 조회가 실패해도 다른 진단 정보는 그대로 보여 줌
+  const loadQuota = useCallback(
+    async (refresh: boolean, signal?: AbortSignal) => {
+      if (isMockMode) return;
+      try {
+        const res = await getKlingQuotaApi(refresh, signal);
+        if (!signal?.aborted) setQuota(res);
+      } catch {
+        if (!signal?.aborted) setQuota(QUOTA_LOAD_FAILED);
+      }
+    },
+    [isMockMode],
+  );
 
   const requestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -69,6 +105,7 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
     abortRef.current = ctrl;
     setLoading(true);
     setError(null);
+    void loadQuota(true, ctrl.signal);
     try {
       const res = await getAdminSystemStatusApi(ctrl.signal);
       if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
@@ -83,7 +120,7 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
         setLoading(false);
       }
     }
-  }, [isMockMode]);
+  }, [isMockMode, loadQuota]);
 
   useEffect(() => {
     if (isMockMode) return;
@@ -91,6 +128,14 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    (async () => {
+      try {
+        const q = await getKlingQuotaApi(false, ctrl.signal);
+        if (!ctrl.signal.aborted) setQuota(q);
+      } catch {
+        if (!ctrl.signal.aborted) setQuota(QUOTA_LOAD_FAILED);
+      }
+    })();
     (async () => {
       try {
         const res = await getAdminSystemStatusApi(ctrl.signal);
@@ -233,6 +278,34 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                   }
                 />
               </div>
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className="text-[#475569]"
+                  title={
+                    quota?.packs?.length
+                      ? quota.packs
+                          .map((p) => `${p.name} (${p.status}${p.expiresAtKst ? ` · ~${p.expiresAtKst}` : ""})`)
+                          .join("\n")
+                      : quota?.message
+                  }
+                >
+                  Kling 남은 유닛
+                </span>
+                <span
+                  className={`tnum font-semibold ${
+                    formatKlingQuota(quota).tone === "ok"
+                      ? "text-[#157347]"
+                      : formatKlingQuota(quota).tone === "warn"
+                        ? "text-[#B45309]"
+                        : "text-[#64748B]"
+                  }`}
+                >
+                  {formatKlingQuota(quota).text}
+                </span>
+              </div>
+              {quota?.state === "OK" && (
+                <p className="text-[11px] text-[#64748B]">최대 12시간 늦게 반영될 수 있어요 · 조회 {quota.checkedAtKst}</p>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#475569]">한국어 음성 · 립싱크</span>
                 <StatusPill ok={true} okLabel="Kling 네이티브 통합" failLabel="미설정" />

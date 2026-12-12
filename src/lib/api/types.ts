@@ -278,6 +278,26 @@ export interface PublicPublicationDetail {
 }
 
 // ---------- Admin ----------
+/** GET /admin/system-status/kling-quota — Kling 리소스 패키지 남은 유닛 (최대 12시간 늦게 반영) */
+export interface KlingQuotaPack {
+  name: string;
+  tier: string;
+  applicableModels: string;
+  totalQuantity: number;
+  remainingQuantity: number;
+  status: string;
+  expiresAtKst: string;
+}
+
+export interface KlingQuota {
+  state: "OK" | "NOT_CONFIGURED" | "ERROR";
+  remainingUnits: number;
+  totalUnits: number;
+  packs: KlingQuotaPack[];
+  checkedAtKst: string;
+  message: string;
+}
+
 export interface SystemRuntimeStatus {
   appVersion: string;
   serverTimeKst: string;
