@@ -1836,9 +1836,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const refreshDashboardSummary = useCallback(async () => {
     if (USE_MOCK_API) return;
+    const gen = hydrationGenRef.current;
     try {
       const summary = await getDashboardSummaryApi();
-      setDashboardSummary(summary);
+      if (hydrationGenRef.current === gen) {
+        setDashboardSummary(summary);
+      }
     } catch {
       // ignore background refresh errors
     }
@@ -1846,9 +1849,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const refreshAuditLogs = useCallback(async () => {
     if (USE_MOCK_API) return;
+    const gen = hydrationGenRef.current;
     try {
       const list = await listAuditLogsApi();
-      setAudits(list);
+      if (hydrationGenRef.current === gen) {
+        setAudits(list);
+      }
     } catch {
       // ignore background refresh errors
     }
@@ -1856,9 +1862,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const refreshNotifications = useCallback(async () => {
     if (USE_MOCK_API) return;
+    const gen = hydrationGenRef.current;
     try {
       const list = await listNotificationsApi();
-      setNotifications(list);
+      if (hydrationGenRef.current === gen) {
+        setNotifications(list);
+      }
     } catch {
       // ignore background refresh errors
     }
@@ -1960,7 +1969,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (!USE_MOCK_API) {
-        if (e.key === TOKEN_LOCAL_KEY) {
+        // e.key === null은 localStorage.clear() 호출 시 발생 — 타 탭 강제 로그아웃 누락 방지 (QA14 P2-7)
+        if (e.key === TOKEN_LOCAL_KEY || e.key === null) {
           const nextToken = syncAccessTokenFromStorage();
           if (!nextToken) {
             hydrationGenRef.current += 1;
@@ -1976,8 +1986,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             setNotifications([]);
             setAudits([]);
           } else {
+            const gen = ++hydrationGenRef.current;
             getMeApi()
               .then((me) => {
+                if (hydrationGenRef.current !== gen || syncAccessTokenFromStorage() !== nextToken) {
+                  return;
+                }
                 setCurrentUser(me);
                 setSessionExpired(false);
                 void hydrateFromServer(me);
@@ -2241,8 +2255,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
       if (!currentUser) return { ok: false, error: "로그인 상태를 확인할 수 없습니다." };
-      if (newPassword.length < 8 || newPassword.length > 100) {
-        return { ok: false, error: "새 비밀번호는 8~100자 사이로 입력해 주세요." };
+      if (newPassword.length < 8 || newPassword.length > 72) {
+        return { ok: false, error: "새 비밀번호는 8~72자 사이로 입력해 주세요." };
+      }
+      if (new TextEncoder().encode(newPassword).length > 72) {
+        return {
+          ok: false,
+          error: "새 비밀번호는 영문 최대 72자(한글 포함 시 72바이트) 이하로 입력해 주세요.",
+        };
       }
       if (/\s/.test(newPassword)) {
         return { ok: false, error: "비밀번호에는 공백을 포함할 수 없습니다." };

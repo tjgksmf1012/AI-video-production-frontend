@@ -134,6 +134,28 @@ function RequestsPageInner() {
     ids: number[];
   }>({ scopeKey: selectionScopeKey, ids: [] });
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [cancelingId, setCancelingId] = useState<number | null>(null);
+  const [togglingTriggerId, setTogglingTriggerId] = useState<number | null>(null);
+
+  const handleCancelQueued = async (id: number) => {
+    if (cancelingId !== null) return;
+    setCancelingId(id);
+    try {
+      await cancelRequest(id);
+    } finally {
+      setCancelingId(null);
+    }
+  };
+
+  const handleToggleTrigger = async (id: number) => {
+    if (togglingTriggerId !== null) return;
+    setTogglingTriggerId(id);
+    try {
+      await toggleTrigger(id);
+    } finally {
+      setTogglingTriggerId(null);
+    }
+  };
 
   const updateParams = useCallback(
     (patch: Record<string, string | null>) => {
@@ -885,16 +907,19 @@ function RequestsPageInner() {
                             복제
                           </button>
                         )}
-                        {r.status === "QUEUED" && canCreateRequest && (
-                          <button
-                            type="button"
-                            aria-label={`${r.title} 대기 취소`}
-                            onClick={() => void cancelRequest(r.id)}
-                            className="inline-flex h-8 cursor-pointer items-center font-semibold text-[#C81E1E]"
-                          >
-                            취소
-                          </button>
-                        )}
+                        {r.status === "QUEUED" &&
+                          canCreateRequest &&
+                          (currentUser?.role === "ADMIN" || r.requesterId === currentUser?.id) && (
+                            <button
+                              type="button"
+                              disabled={cancelingId === r.id}
+                              aria-label={`${r.title} 대기 취소`}
+                              onClick={() => void handleCancelQueued(r.id)}
+                              className="inline-flex h-8 cursor-pointer items-center font-semibold text-[#C81E1E] disabled:opacity-45"
+                            >
+                              {cancelingId === r.id ? "취소 중…" : "취소"}
+                            </button>
+                          )}
                       </div>
                     </div>
                   </div>
@@ -1129,16 +1154,19 @@ function RequestsPageInner() {
                                 복제
                               </button>
                             )}
-                            {r.status === "QUEUED" && canCreateRequest && (
-                              <button
-                                type="button"
-                                aria-label={`${r.title} 대기 취소`}
-                                onClick={() => void cancelRequest(r.id)}
-                                className="inline-flex h-8 cursor-pointer items-center rounded-md px-2 font-medium text-[#C81E1E] hover:bg-red-50"
-                              >
-                                취소
-                              </button>
-                            )}
+                            {r.status === "QUEUED" &&
+                              canCreateRequest &&
+                              (currentUser?.role === "ADMIN" || r.requesterId === currentUser?.id) && (
+                                <button
+                                  type="button"
+                                  disabled={cancelingId === r.id}
+                                  aria-label={`${r.title} 대기 취소`}
+                                  onClick={() => void handleCancelQueued(r.id)}
+                                  className="inline-flex h-8 cursor-pointer items-center rounded-md px-2 font-medium text-[#C81E1E] hover:bg-red-50 disabled:opacity-45"
+                                >
+                                  {cancelingId === r.id ? "취소 중…" : "취소"}
+                                </button>
+                              )}
                           </div>
                         </td>
                       </tr>
@@ -1239,10 +1267,11 @@ function RequestsPageInner() {
                       </div>
                       <button
                         type="button"
+                        disabled={togglingTriggerId === t.id}
                         aria-label={`${t.name} 규칙 활성화 토글 (현재 ${t.active ? "ON" : "OFF"})`}
                         aria-pressed={t.active}
-                        onClick={() => void toggleTrigger(t.id)}
-                        className={`min-h-[32px] shrink-0 cursor-pointer rounded-full px-3 py-1 text-xs font-bold ${
+                        onClick={() => void handleToggleTrigger(t.id)}
+                        className={`min-h-[32px] shrink-0 cursor-pointer rounded-full px-3 py-1 text-xs font-bold disabled:opacity-45 ${
                           t.active
                             ? "bg-[#E7F5EE] text-[#065F46]"
                             : "bg-slate-200 text-[#334155]"
@@ -1333,10 +1362,11 @@ function RequestsPageInner() {
                         <td className="whitespace-nowrap px-4 py-3.5">
                           <button
                             type="button"
+                            disabled={togglingTriggerId === t.id}
                             aria-label={`${t.name} 규칙 활성화 토글 (현재 ${t.active ? "ON" : "OFF"})`}
-                            onClick={() => void toggleTrigger(t.id)}
+                            onClick={() => void handleToggleTrigger(t.id)}
                             aria-pressed={t.active}
-                            className={`cursor-pointer rounded-full px-3 py-1 text-xs font-bold ${
+                            className={`cursor-pointer rounded-full px-3 py-1 text-xs font-bold disabled:opacity-45 ${
                               t.active
                                 ? "bg-[#E7F5EE] text-[#065F46]"
                                 : "bg-slate-200 text-[#334155]"

@@ -1,12 +1,32 @@
 import type { NextConfig } from "next";
 
 const apiOrigin = (() => {
+  const raw = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080/api/v1").trim();
+  // 상대 프록시 경로('/api/v1')는 'self'가 이미 포괄하므로 운영 CSP에 localhost:8080을 넣지 않음 (QA14 P3-3)
+  if (raw.startsWith("/")) return "";
   try {
-    return new URL(process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080/api/v1").origin;
+    return new URL(raw).origin;
   } catch {
     return "http://localhost:8080";
   }
 })();
+
+const uploadOrigin = (() => {
+  const raw = process.env.NEXT_PUBLIC_UPLOAD_ORIGIN?.trim();
+  if (!raw || raw.startsWith("/")) return "";
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return "";
+  }
+})();
+
+const imgSrc = ["'self'", "data:", "blob:", "https:", apiOrigin].filter(Boolean).join(" ");
+const mediaSrc = ["'self'", "blob:", "https:", apiOrigin].filter(Boolean).join(" ");
+const devConnectSrc = ["'self'", "https:", "http://localhost:*", "http://127.0.0.1:*", apiOrigin]
+  .filter(Boolean)
+  .join(" ");
+const prodConnectSrc = ["'self'", apiOrigin, uploadOrigin].filter(Boolean).join(" ");
 
 const isDev = process.env.NODE_ENV !== "production";
 
@@ -15,11 +35,9 @@ const baseCspDirectives = [
   isDev ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
-  `img-src 'self' data: blob: https: ${apiOrigin}`,
-  `media-src 'self' blob: https: ${apiOrigin}`,
-  isDev
-    ? `connect-src 'self' https: http://localhost:* http://127.0.0.1:* ${apiOrigin}`
-    : `connect-src 'self' https: ${apiOrigin}`,
+  `img-src ${imgSrc}`,
+  `media-src ${mediaSrc}`,
+  isDev ? `connect-src ${devConnectSrc}` : `connect-src ${prodConnectSrc}`,
   "frame-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",

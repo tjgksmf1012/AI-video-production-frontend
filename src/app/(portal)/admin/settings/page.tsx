@@ -503,6 +503,17 @@ function AdminSettingsInner() {
     schedules: null,
     policy: null,
   });
+  const [unlockingUserId, setUnlockingUserId] = useState<number | null>(null);
+
+  const handleUnlockUser = async (userId: number) => {
+    if (unlockingUserId !== null) return;
+    setUnlockingUserId(userId);
+    try {
+      await unlockUser(userId);
+    } finally {
+      setUnlockingUserId(null);
+    }
+  };
 
   const setTab = (next: SettingsTab, moveFocus = false) => {
     const nextUrl = next === "users" ? "/admin/settings" : `/admin/settings?tab=${next}`;
@@ -984,11 +995,12 @@ function AdminSettingsInner() {
                       {u.status === "LOCKED" && (
                         <button
                           type="button"
+                          disabled={unlockingUserId === u.id}
                           aria-label={`${u.name} 계정 잠금 해제`}
-                          onClick={() => unlockUser(u.id)}
-                          className="min-h-8 cursor-pointer rounded-md bg-[#0F3D75] px-2.5 py-1 font-semibold text-white"
+                          onClick={() => void handleUnlockUser(u.id)}
+                          className="min-h-8 cursor-pointer rounded-md bg-[#0F3D75] px-2.5 py-1 font-semibold text-white disabled:opacity-45"
                         >
-                          잠금 해제
+                          {unlockingUserId === u.id ? "해제 중…" : "잠금 해제"}
                         </button>
                       )}
                       {!isSelf && (
@@ -1117,12 +1129,13 @@ function AdminSettingsInner() {
                           {u.status === "LOCKED" && (
                             <button
                               type="button"
+                              disabled={unlockingUserId === u.id}
                               aria-label={`${u.name} 계정 잠금 해제`}
-                              onClick={() => unlockUser(u.id)}
-                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-2.5 font-semibold text-white hover:bg-[#0A2E5C]"
+                              onClick={() => void handleUnlockUser(u.id)}
+                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-2.5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-45"
                             >
                               <LockOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                              잠금 해제
+                              {unlockingUserId === u.id ? "해제 중…" : "잠금 해제"}
                             </button>
                           )}
                           {!isSelf && (
@@ -1759,10 +1772,14 @@ function AdminSettingsInner() {
         }}
       />
 
-      {/* One-Time Temp Password Display Modal (Honest HTTP-Safe Copy) */}
+      {/* One-Time Temp Password Display Modal (Honest HTTP-Safe Copy · preventClose guards accidental backdrop/ESC dismiss) */}
       <Modal
         open={Boolean(issuedTempPassword)}
-        onClose={() => setIssuedTempPassword(null)}
+        preventClose
+        onClose={() => {
+          setIssuedTempPassword(null);
+          setTempPwCopied(false);
+        }}
         title="임시 비밀번호 발급 완료"
         description="보안상 이 창을 닫으면 임시 비밀번호를 다시 확인할 수 없습니다."
       >
@@ -1802,10 +1819,13 @@ function AdminSettingsInner() {
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => setIssuedTempPassword(null)}
+                onClick={() => {
+                  setIssuedTempPassword(null);
+                  setTempPwCopied(false);
+                }}
                 className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
               >
-                확인
+                확인 후 닫기
               </button>
             </div>
           </div>

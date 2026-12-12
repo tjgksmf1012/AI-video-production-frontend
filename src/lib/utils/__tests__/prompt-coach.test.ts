@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { buildSmartProposals } from "@/lib/mock-store";
-import { evaluateLocalPromptCoach, SLOT_CATEGORY_META } from "@/lib/utils/prompt-coach";
+import {
+  evaluateLocalPromptCoach,
+  sanitizeClarifyAnswersForApi,
+  sanitizeConversationForApi,
+  sanitizeSelectedFactsForApi,
+  SLOT_CATEGORY_META,
+} from "@/lib/utils/prompt-coach";
 import { CAMPUS_PHOTO_LIBRARY, type RequestPhoto } from "@/types/domain";
 
 describe("10-Slot Multi-Turn AI Prompt Coach (v2.13)", () => {
@@ -144,5 +150,43 @@ describe("10-Slot Multi-Turn AI Prompt Coach (v2.13)", () => {
     );
     expect(labCut).toBeDefined();
     expect(labCut?.visualPromptEn).toContain("blur background banners");
+  });
+
+  it("caps clarifyAnswers, conversation, and selectedFacts to backend DTO validation limits (QA13 FE-P0-3)", () => {
+    const oversizedQa: Record<string, string[]> = {
+      legacyQ1: ["값1"],
+      emptySlot: [],
+      targetAudience: ["고3 수험생", "고3 수험생", "a".repeat(250)],
+      keyStrengths: ["장학금"],
+      callToAction: ["원서접수"],
+      charactersAndOutfit: ["대학생 사복"],
+      voiceAndDialogueStyle: ["밝은 톤"],
+      sceneFlowAndLocations: ["드론 오프닝"],
+      lightingAndMood: ["자연광"],
+      cameraWork: ["짐벌"],
+      formatAndBgm: ["30초"],
+      safetyAndCompliance: ["교복 금지"],
+      extraKey11: ["초과키"],
+    };
+    const safeQa = sanitizeClarifyAnswersForApi(oversizedQa);
+    expect(Object.keys(safeQa)).toHaveLength(10);
+    expect(safeQa.emptySlot).toBeUndefined();
+    expect(safeQa.targetAudience).toHaveLength(2);
+    expect(safeQa.targetAudience[1].length).toBe(200);
+    expect(safeQa.safetyAndCompliance).toEqual(["교복 금지"]);
+
+    const longConv = Array.from({ length: 24 }, (_, idx) => ({
+      role: (idx % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+      content: `${idx}-` + "x".repeat(1200),
+    }));
+    const safeConv = sanitizeConversationForApi(longConv);
+    expect(safeConv).toHaveLength(16);
+    expect(safeConv[0].content.startsWith("8-")).toBe(true);
+    expect(safeConv[0].content.length).toBe(1000);
+
+    const manyFacts = Array.from({ length: 30 }, (_, idx) => `팩트${idx}-` + "y".repeat(250));
+    const safeFacts = sanitizeSelectedFactsForApi(manyFacts);
+    expect(safeFacts).toHaveLength(20);
+    expect(safeFacts[0].length).toBe(200);
   });
 });

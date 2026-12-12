@@ -46,15 +46,19 @@ const QUOTA_LOAD_FAILED: KlingQuota = {
   message: "남은 유닛을 불러오지 못했습니다.",
 };
 
-/** Kling 남은 유닛 표시 문구 (조회 실패·키 없음은 상태 문구로) */
+/** Kling 남은 유닛 표시 문구 (조회 실패·키 없음·비정상 수치 NaN은 상태 문구로) */
 export function formatKlingQuota(quota: KlingQuota | null): { text: string; tone: "ok" | "warn" | "muted" } {
   if (!quota) return { text: "확인 중…", tone: "muted" };
   if (quota.state === "NOT_CONFIGURED") return { text: "키 없음", tone: "muted" };
   if (quota.state !== "OK") return { text: "조회 실패", tone: "warn" };
+  if (!Number.isFinite(quota.remainingUnits) || !Number.isFinite(quota.totalUnits)) {
+    return { text: "조회 실패", tone: "warn" };
+  }
   if (quota.totalUnits <= 0) return { text: "사용 중인 패키지 없음", tone: "warn" };
-  const remaining = Math.round(quota.remainingUnits * 10) / 10;
+  const clampedRemaining = Math.max(0, quota.remainingUnits);
+  const remaining = Math.round(clampedRemaining * 10) / 10;
   const total = Math.round(quota.totalUnits * 10) / 10;
-  const low = quota.remainingUnits < Math.max(30, quota.totalUnits * 0.1);
+  const low = clampedRemaining < Math.max(30, quota.totalUnits * 0.1);
   return { text: `${remaining.toLocaleString("ko-KR")} / ${total.toLocaleString("ko-KR")} 유닛`, tone: low ? "warn" : "ok" };
 }
 
@@ -77,25 +81,31 @@ function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; 
 export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
   const [status, setStatus] = useState<SystemRuntimeStatus | null>(null);
   const [loading, setLoading] = useState(!isMockMode);
+  const [quotaLoading, setQuotaLoading] = useState(!isMockMode);
   const [error, setError] = useState<string | null>(null);
   const [quota, setQuota] = useState<KlingQuota | null>(null);
+
+  const requestSeqRef = useRef(0);
+  const quotaSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   // 남은 유닛은 상태 진단과 따로 불러와서, 조회가 실패해도 다른 진단 정보는 그대로 보여 줌
   const loadQuota = useCallback(
     async (refresh: boolean, signal?: AbortSignal) => {
       if (isMockMode) return;
+      const qSeq = ++quotaSeqRef.current;
+      setQuotaLoading(true);
       try {
         const res = await getKlingQuotaApi(refresh, signal);
-        if (!signal?.aborted) setQuota(res);
+        if (qSeq === quotaSeqRef.current && !signal?.aborted) setQuota(res);
       } catch {
-        if (!signal?.aborted) setQuota(QUOTA_LOAD_FAILED);
+        if (qSeq === quotaSeqRef.current && !signal?.aborted) setQuota(QUOTA_LOAD_FAILED);
+      } finally {
+        if (qSeq === quotaSeqRef.current && !signal?.aborted) setQuotaLoading(false);
       }
     },
     [isMockMode],
   );
-
-  const requestSeqRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
 
   const fetchStatus = useCallback(async () => {
     if (isMockMode) return;
@@ -125,15 +135,18 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
   useEffect(() => {
     if (isMockMode) return;
     const seq = ++requestSeqRef.current;
+    const qSeq = ++quotaSeqRef.current;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     (async () => {
       try {
         const q = await getKlingQuotaApi(false, ctrl.signal);
-        if (!ctrl.signal.aborted) setQuota(q);
+        if (qSeq === quotaSeqRef.current && !ctrl.signal.aborted) setQuota(q);
       } catch {
-        if (!ctrl.signal.aborted) setQuota(QUOTA_LOAD_FAILED);
+        if (qSeq === quotaSeqRef.current && !ctrl.signal.aborted) setQuota(QUOTA_LOAD_FAILED);
+      } finally {
+        if (qSeq === quotaSeqRef.current && !ctrl.signal.aborted) setQuotaLoading(false);
       }
     })();
     (async () => {
@@ -154,6 +167,7 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
       }
     })();
     return () => {
+      abortRef.current?.abort();
       ctrl.abort();
     };
   }, [isMockMode]);
@@ -177,6 +191,9 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
       </div>
     );
   }
+
+  const refreshing = loading || quotaLoading;
+  const quotaDisplay = formatKlingQuota(quota);
 
   return (
     <div className="surface-panel space-y-4 p-6 text-sm">
@@ -215,12 +232,12 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
           )}
           <button
             type="button"
-            disabled={loading}
+            disabled={refreshing}
             onClick={() => void fetchStatus()}
             className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-45"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+              className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
               aria-hidden="true"
             />
             <span>새로고침</span>
@@ -293,18 +310,23 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                 </span>
                 <span
                   className={`tnum font-semibold ${
-                    formatKlingQuota(quota).tone === "ok"
+                    quotaDisplay.tone === "ok"
                       ? "text-[#157347]"
-                      : formatKlingQuota(quota).tone === "warn"
+                      : quotaDisplay.tone === "warn"
                         ? "text-[#B45309]"
                         : "text-[#64748B]"
                   }`}
                 >
-                  {formatKlingQuota(quota).text}
+                  {quotaDisplay.text}
                 </span>
               </div>
               {quota?.state === "OK" && (
                 <p className="text-[11px] text-[#64748B]">최대 12시간 늦게 반영될 수 있어요 · 조회 {quota.checkedAtKst}</p>
+              )}
+              {quota?.state === "ERROR" && quota.message && (
+                <p role="status" className="text-[11px] text-[#B45309]">
+                  {quota.message}
+                </p>
               )}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#475569]">한국어 음성 · 립싱크</span>

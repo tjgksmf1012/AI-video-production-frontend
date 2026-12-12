@@ -284,8 +284,8 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
     if (res.status === 401 && !skipAuthEvent && typeof window !== "undefined") {
       const currentToken = getStoredAccessToken();
-      // 비밀번호 변경·재로그인 직후 이전 토큰으로 출발했던 지연 요청의 401이 새 세션을 끊지 않도록 토큰 일치 여부 확인
-      if (!authToken || !currentToken || authToken === currentToken) {
+      // 미인증 선행 요청이나 이전 세션 토큰의 지연 401이 방금 발급된 새 세션을 지우지 않도록 정확히 일치할 때만 만료 처리 (QA13 FE-P1-2)
+      if (Boolean(authToken) && authToken === currentToken) {
         clearStoredAccessToken();
         window.dispatchEvent(new CustomEvent("cnsu:session-expired"));
       }

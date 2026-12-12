@@ -1,6 +1,6 @@
 # Admission Shorts Studio — 충남도립대학교 입시 홍보영상 자동 제작 포털 (Frontend)
 
-충남도립대학교 입학홍보처 및 학과 담당자가 입시 홍보영상(기본 **30초 = 5초×6컷**, 15·20·30초 선택 · `16:9` 가로형 / `9:16` 쇼츠형 · `720p` / `1080p`)을 **요청 입력·공식 캠퍼스 실사 사진 첨부 → 로컬 GPU AI 프롬프트 코치(`Ollama exaone3.5:7.8b`, `$0`) → 3안 시안 비교·컷별 실사 자동 매핑 → `Kling 4.0 / 4.0 Flash` 다중 참조 영상·네이티브 한국어 음성 생성 → 검수(`$0` 자막 교정 · 컷별 부분 재생성) → 대학 홈페이지 배포**까지 한 곳에서 처리하는 **Next.js 16** 포털입니다. *(현재 버전: **`v2.16`**)*
+충남도립대학교 입학홍보처 및 학과 담당자가 입시 홍보영상(기본 **30초 = 5초×6컷**, 15·20·30초 선택 · `16:9` 가로형 / `9:16` 쇼츠형 · `720p` / `1080p`)을 **요청 입력·공식 캠퍼스 실사 사진 첨부 → 로컬 GPU AI 프롬프트 코치(`Ollama exaone3.5:7.8b`, `$0`) → 3안 시안 비교·컷별 실사 자동 매핑 → `Kling 4.0 / 4.0 Flash` 다중 참조 영상·네이티브 한국어 음성 생성 → 검수(`$0` 자막 교정 · 컷별 부분 재생성) → 대학 홈페이지 배포**까지 한 곳에서 처리하는 **Next.js 16** 포털입니다. *(현재 버전: **`v2.16.2`**)*
 
 - **라이브 미리보기 (Vercel 자동 배포)**: https://admission-shorts-studio.vercel.app
 
@@ -10,8 +10,8 @@
 
 | 영역 | 저장소 | 기술 스택 |
 | --- | --- | --- |
-| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`30/30` 통과) |
-| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V5`), Spring Security (JWT), 로컬 GPU LLM(`Ollama` `exaone3.5:7.8b`), `Kling 4.0 / 4.0 Flash`(네이티브 음성·다중 참조), FFmpeg (`115/115` 통과) |
+| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`31/31` 통과) |
+| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V6`), Spring Security (JWT), 로컬 GPU LLM(`Ollama` `exaone3.5:7.8b`), `Kling 4.0 / 4.0 Flash`(네이티브 음성·다중 참조), FFmpeg (`144/144` 통과) |
 
 ---
 
@@ -72,7 +72,7 @@ NEXT_PUBLIC_DEMO_MODE=false
 브라우저에서 **`http://localhost:3000`**에 접속해 백엔드 최초 시드 계정(`admin@cnsu.ac.kr` 등 — 비밀번호는 백엔드 `.env`의 `APP_SEED_PASSWORD` 또는 백엔드 최초 시작 로그에 1회 출력된 랜덤 비밀번호)으로 로그인합니다.
 
 - **권장 첫 테스트 동선**:
-  1. **S08 시스템 설정 (`/admin/settings` → `비용·정책·권한` 탭)**: `AI · 서버 런타임 진단` 카드에서 `v2.16` · `프롬프트 LLM 연결됨` · `Kling 남은 유닛` · `FFmpeg` 상태 확인
+  1. **S08 시스템 설정 (`/admin/settings` → `비용·정책·권한` 탭)**: `AI · 서버 런타임 진단` 카드에서 `v2.16.2` · `프롬프트 LLM 연결됨` · `Kling 남은 유닛` · `FFmpeg` 상태 확인
   2. **S03 새 영상 만들기 (`/requests/new`)**: 기본 `30초(5초×6컷)` 확인 → **`공식 사진함`**에서 충남도립대 공식 실사 4장 선택 → 2단계 **AI 프롬프트 코치** 대화 및 사진 설명 반영 확인 → 3단계 **3안 시안 · 6컷 실사 자동 매핑** 확인
 
 ---
@@ -135,7 +135,8 @@ npm run build
 
 | 날짜 | 버전 / 범위 | 내용 |
 | --- | --- | --- |
-| 2026-12-12 | **`v2.16`** + PR #2·#3 통합 | 신규 제작 기본 길이 **`30초(5초×6컷)`** 상향 · 실제 충남도립대 공식 실사 4장 양쪽 저장소 내장 · `V5` `request_assets(scene_tag, description)` · Step 1 카드별 역할/설명 & **Step 2 코치 사진 스트립** · 30초 6컷 자동 `photoId` 매핑 · Kling 4.0 `omni-video` 다중 참조(`@ref_1` 장소 + `@ref_2` 인물) 및 실습실 `shallow depth of field` 가드 · 사용자 추가 시 1회용 임시 비밀번호 모달(PR #2) · S08 Kling 남은 유닛 표시(PR #3) |
+| 2026-12-12 | **`v2.16.1` ~ `v2.16.2`** (13·14차 QA 패치) | **자율 적대적 풀스택 QA 46건 전수 패치** — Step 1→2 실제 업로드 사진 유실(FE-P0-1) 및 `/clarify` 중복 호출(FE-P0-2) 완전 해소 · `autoDraft` 서명 URL·`photoId` 재동기화 · 72 UTF-8 바이트 비밀번호 가드 · 멀티탭 `localStorage.clear()` 및 `hydrationGenRef` 레이스 차단 · S08 1회용 임시 비밀번호 모달 `preventClose` · CSV 수식 인젝션 방어 확장 · 프로덕션 CSP 강화 · 검수실 자가 승인 버튼·뒤로가기 가드 보강 · 모바일 `390×844` 터치 타깃 개선 · 백엔드 `V6` 업로드 소유권·월 예산 원장 연동 |
+| 2026-12-12 | `v2.16` + PR #2·#3 통합 | 신규 제작 기본 길이 **`30초(5초×6컷)`** 상향 · 실제 충남도립대 공식 실사 4장 양쪽 저장소 내장 · `V5` `request_assets(scene_tag, description)` · Step 1 카드별 역할/설명 & **Step 2 코치 사진 스트립** · 30초 6컷 자동 `photoId` 매핑 · Kling 4.0 `omni-video` 다중 참조(`@ref_1` 장소 + `@ref_2` 인물) 및 실습실 `shallow depth of field` 가드 · 사용자 추가 시 1회용 임시 비밀번호 모달(PR #2) · S08 Kling 남은 유닛 표시(PR #3) |
 | 2026-12-12 | `v2.15.2` (11차 QA 패치) | P0 1·P1 7·P2 7·P3 7 총 22건 전수 패치: HMAC 서명 오라클·`-raw.mp4` 차단 · S08 권한 매트릭스 풀스택 일관화 · S06 활성 버전 재클릭 이중 자막 제거 · 초상권 서버 강제 · `POST /publications/{id}/unpublish` 게시 내리기 · 테스트 `.env` 격리 |
 | 2026-12-12 | `v2.15` ~ `v2.15.1` | Kling 4.0 / 4.0 Flash 공식 글로벌 API(`api-singapore.klingai.com`, Bearer 키, `/omni-video`, `GET /tasks`) 전면 전환 · Kling 4.0 Flash 1호 풀 E2E(`#381`) + `$0` 자막 재합성 + `@ref_1` 1컷 부분재생성 실연동 검증 |
 | 2026-12-10 | `v2.14.1` | RTX 4070(8GB) 1:1 실측 벤치마크로 **`exaone3.5:7.8b` 기본 로컬 LLM 확정** · `APP_LLM_MODE=live` 독립 스위치 · S08 하이브리드 배지 |
@@ -146,10 +147,10 @@ npm run build
 
 ---
 
-## 문서 목록 (총 22종 · 양쪽 저장소 동기화)
+## 문서 목록 (총 23종 · 양쪽 저장소 동기화)
 
 ### 문서 변경 이력 (패치노트)
-- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.16`)](./docs/00_문서_변경이력_패치노트.md)
+- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.16.2`)](./docs/00_문서_변경이력_패치노트.md)
 
 ### 공식 프로젝트 산출물 (9종 · `v2.13` 최신화)
 - **[인쇄용 기능명세 및 추진 현황 보고서 — A4 5장 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_기능명세_및_추진보고서_v2.13.docx)** · **[바로 인쇄용 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_기능명세_및_추진보고서_v2.13.pdf)**
@@ -160,7 +161,7 @@ npm run build
 - [화면설계서 화면목록 · 항목정의 (XLSX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_화면설계서_화면목록_항목정의_20261202.xlsx)
 - [화면설계서 와이어프레임 (PPTX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_화면설계서_와이어프레임_20261202.pptx)
 
-### 개발 · 연동 · 운영 기술 문서 (12종)
+### 개발 · 연동 · 운영 기술 문서 (13종)
 - [01. Spring Boot 4.2.0 백엔드 연동 요청서](./docs/01_SpringBoot_백엔드_연동_요청서.md)
 - [02. PostgreSQL Flyway DDL 및 Spring Boot DTO 가이드](./docs/02_PostgreSQL_Flyway_DDL_및_SpringBoot_DTO_가이드.md)
 - [03. AI 영상생성 모델 비교 및 파이프라인 가이드 (`Kling 4.0` · `Ollama exaone3.5:7.8b`)](./docs/03_AI_영상생성_모델비교_및_파이프라인_가이드.md)
@@ -168,5 +169,5 @@ npm run build
 - [05. 학교 상시 가동 서버 PC 배포 및 운영 가이드](./docs/05_학교서버_배포_및_운영_가이드.md)
 - [06. PostgreSQL 17개 테이블 1장 요약 치트시트 (팀원 암기용)](./docs/06_DB_17개_테이블_1장_요약_치트시트.md)
 - [07. 자막 STT · 로컬 VLM 검수 · BM 과금 및 확장 아이디어 조사보고서](./docs/07_자막STT_VLM검수_및_BM확장_조사보고서.md)
-- **PostgreSQL Flyway DDL (`V1`~`V5`, `V1` 17테이블 무변경)**:
-  - [`V1__init.sql`](./docs/sql/V1__init.sql) · [`V2__system_policy_role_permissions.sql`](./docs/sql/V2__system_policy_role_permissions.sql) · [`V3__users_locked_until.sql`](./docs/sql/V3__users_locked_until.sql) · [`V4__users_token_cutoff.sql`](./docs/sql/V4__users_token_cutoff.sql) · [`V5__request_assets_scene_meta.sql`](./docs/sql/V5__request_assets_scene_meta.sql)
+- **PostgreSQL Flyway DDL (`V1`~`V6`, `V1` 17테이블 무변경)**:
+  - [`V1__init.sql`](./docs/sql/V1__init.sql) · [`V2__system_policy_role_permissions.sql`](./docs/sql/V2__system_policy_role_permissions.sql) · [`V3__users_locked_until.sql`](./docs/sql/V3__users_locked_until.sql) · [`V4__users_token_cutoff.sql`](./docs/sql/V4__users_token_cutoff.sql) · [`V5__request_assets_scene_meta.sql`](./docs/sql/V5__request_assets_scene_meta.sql) · [`V6__security_and_cost_hardening.sql`](./docs/sql/V6__security_and_cost_hardening.sql)

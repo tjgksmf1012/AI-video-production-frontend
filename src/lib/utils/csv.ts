@@ -1,4 +1,6 @@
-const FORMULA_PREFIX_RE = /^\s*[=+\-@\t\r]/;
+import { sanitizeFileName } from "@/lib/config";
+
+const FORMULA_PREFIX_RE = /^[\s\u0000-\u001F\u007F]*[=+\-@\t\r|]/;
 
 export function neutralizeCsvCell(val: string | number): string {
   const raw = String(val ?? "");
@@ -15,7 +17,7 @@ export function downloadCsv(filename: string, headers: string[], rows: (string |
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = sanitizeFileName(filename, "export.csv");
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

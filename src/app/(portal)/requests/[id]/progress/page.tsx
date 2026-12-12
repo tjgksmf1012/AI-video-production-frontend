@@ -105,7 +105,7 @@ export default function RequestProgressPage() {
 }
 
 function RequestProgressView({ req }: { req: ContentRequestItem }) {
-  const { currentUser, policy, advanceRequestStep, retryFailedJob } = useAppStore();
+  const { currentUser, policy, sessionExpired, advanceRequestStep, retryFailedJob } = useAppStore();
   const [logsOpen, setLogsOpen] = useState(false);
   const [playingVoice, setPlayingVoice] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -114,10 +114,10 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const reqId = req.id;
   const isRunning = req.status === "GENERATING" || req.status === "QUEUED";
 
-  // 5초 주기 자동 폴링 (직전 요청 완료 전 중복 틱 억제, 401 재로그인 시 currentUser 변경에 맞춰 자동 재개)
+  // 5초 주기 자동 폴링 (직전 요청 완료 전 중복 틱 억제, 401 세션 만료 중 일시 중지 후 재로그인 시 자동 재개 — QA13 FE-P2-3)
   const currentUserId = currentUser?.id ?? null;
   useEffect(() => {
-    if (!reqId || !isRunning || !currentUserId) return;
+    if (!reqId || !isRunning || !currentUserId || sessionExpired) return;
     let stopped = false;
     let inFlight = false;
     let activeCtrl: AbortController | null = null;
@@ -151,7 +151,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
       activeCtrl?.abort();
       window.clearInterval(timer);
     };
-  }, [reqId, isRunning, advanceRequestStep, currentUserId]);
+  }, [reqId, isRunning, advanceRequestStep, currentUserId, sessionExpired]);
 
   useEffect(() => {
     return () => stopVoicePreview();
@@ -166,8 +166,9 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const estRemainingSec = isRunning ? Math.max(10, (5 - doneCount) * 28) : 0;
   const progressPct = Math.round((doneCount / 5) * 100);
   const canEditThis = canEditRequest(req, currentUser, policy);
+  const clipsDone = stepByKey.get("CLIPS")?.status === "DONE";
   const isFreeRetryStep =
-    failedStep?.step === "TTS" ||
+    (failedStep?.step === "TTS" && clipsDone) ||
     failedStep?.step === "SUBTITLE" ||
     failedStep?.step === "COMPOSE";
   const overCostLimit = !isFreeRetryStep && req.totalCostUsd >= policy.costLimitUsd;

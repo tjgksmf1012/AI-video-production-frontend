@@ -6,6 +6,7 @@ import {
   resolveMediaUrl,
   sanitizeFileName,
   sanitizeInternalPath,
+  stripMediaSignatureQuery,
 } from "@/lib/config";
 import { neutralizeCsvCell } from "@/lib/utils/csv";
 import { formatDurationTimecode, formatKrwApprox, formatUsd } from "@/lib/utils/date";
@@ -45,19 +46,37 @@ describe("Security & URL Guards (config.ts)", () => {
     );
   });
 
-  it("sanitizes filenames and builds canonical share URL", () => {
+  it("sanitizes filenames, strips ephemeral media HMAC signatures, and builds canonical share URL", () => {
     expect(sanitizeFileName("학과\u202E안내/2027:최종?.mp4")).toBe("학과안내_2027_최종_.mp4");
     expect(sanitizeFileName("   ", "fallback.mp4")).toBe("fallback.mp4");
     expect(buildPublicShareUrl(42)).toBe("https://ipsi.cnsu.ac.kr/shorts/42");
+    expect(
+      stripMediaSignatureQuery("/api/v1/files/photos/abc123.jpg?exp=1799999999&sig=SIG_ONE"),
+    ).toBe("/api/v1/files/photos/abc123.jpg");
+    expect(
+      stripMediaSignatureQuery(
+        "http://localhost:8080/api/v1/files/photos/abc123.jpg?exp=1800000005&sig=SIG_TWO",
+      ),
+    ).toBe("/api/v1/files/photos/abc123.jpg");
+    expect(stripMediaSignatureQuery("/samples/campus/cnsu-campus-summer.jpg")).toBe(
+      "/samples/campus/cnsu-campus-summer.jpg",
+    );
   });
 });
 
 describe("CSV Formula Injection Defense (csv.ts)", () => {
-  it("neutralizes Excel formula prefixes and quotes embedded commas/quotes", () => {
+  it("neutralizes Excel/Calc formula prefixes including control chars and pipe, and quotes embedded commas/quotes", () => {
     expect(neutralizeCsvCell("=CMD|' /C calc'!A0")).toBe("'=CMD|' /C calc'!A0");
     expect(neutralizeCsvCell("+1+1")).toBe("'+1+1");
     expect(neutralizeCsvCell("-100")).toBe("'-100");
     expect(neutralizeCsvCell("@SUM(A1:A2)")).toBe("'@SUM(A1:A2)");
+    expect(neutralizeCsvCell("\u0000=HYPERLINK(\"http://evil.invalid\")")).toBe(
+      "'\u0000=HYPERLINK(\"\"http://evil.invalid\"\")".replace(
+        /^'/,
+        '"\'',
+      ) + '"',
+    );
+    expect(neutralizeCsvCell("|/bin/sh")).toBe("'|/bin/sh");
     expect(neutralizeCsvCell('충남도립대, "수시" 모집')).toBe('"충남도립대, ""수시"" 모집"');
     expect(neutralizeCsvCell("일반 텍스트")).toBe("일반 텍스트");
   });

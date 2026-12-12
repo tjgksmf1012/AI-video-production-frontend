@@ -220,6 +220,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         cutPrompts?: Record<number, string>;
       }
     | { type: "navigate"; href: string }
+    | { type: "version"; version: number }
     | { type: "back" }
   >(null);
   const [pendingRegen, setPendingRegen] = useState<null | {
@@ -558,7 +559,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     [activeCues, prevVersionObj],
   );
 
-  const handleVersionSwitch = (version: number) => {
+  const applyVersionSwitch = (version: number) => {
     if (version === selectedVersion) return;
     stopVoicePreview();
     if (videoRef.current) {
@@ -572,6 +573,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     if (version !== latestVersionNum) {
       setActivePanel("none");
     }
+  };
+
+  const handleVersionSwitch = (version: number) => {
+    if (version === selectedVersion) return;
+    if (cuesDirty) {
+      setPendingAction({ type: "version", version });
+      return;
+    }
+    applyVersionSwitch(version);
   };
 
   const toggleMute = () => {
@@ -599,8 +609,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const handleInsertTimestamp = () => {
     const tag = `[${currentTimecode}] `;
     setComment((prev) => {
-      if (!prev.trim()) return tag;
-      return prev.endsWith(" ") || prev.endsWith("\n") ? `${prev}${tag}` : `${prev}\n${tag}`;
+      const next = !prev.trim()
+        ? tag
+        : prev.endsWith(" ") || prev.endsWith("\n")
+          ? `${prev}${tag}`
+          : `${prev}\n${tag}`;
+      return next.slice(0, 2000);
     });
     window.requestAnimationFrame(() => {
       commentTextareaRef.current?.focus();
@@ -608,10 +622,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   };
 
   const executeApprove = async () => {
-    if (submittingReview || !canPerformReviewActions) return;
+    if (submittingReview || !canPerformReviewActions || isSelfOwnRequest) return;
     setSubmittingReview(true);
     try {
-      const ok = await submitReview(req.id, "APPROVED", undefined, comment);
+      const ok = await submitReview(req.id, "APPROVED", undefined, comment.trim().slice(0, 2000));
       if (!ok) {
         leavingPageRef.current = false;
         bypassPopstateRef.current = false;
@@ -630,6 +644,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   };
 
   const handleApproveClick = () => {
+    if (isSelfOwnRequest) {
+      showToast("본인이 작성한 영상은 직접 승인할 수 없습니다.", { type: "warning" });
+      return;
+    }
     if (!canPerformReviewActions) {
       showToast(`최신 버전(v${latestVersionNum})에서만 승인할 수 있습니다.`, { type: "warning" });
       return;
@@ -663,7 +681,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setRejectError(null);
     setSubmittingReview(true);
     try {
-      const ok = await submitReview(req.id, "REJECTED", reasonCode, comment.trim());
+      const ok = await submitReview(req.id, "REJECTED", reasonCode, comment.trim().slice(0, 2000));
       if (!ok) {
         leavingPageRef.current = false;
         bypassPopstateRef.current = false;
@@ -945,16 +963,24 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           {canReview && (
             <button
               type="button"
-              disabled={!isLatestVersion || submittingReview}
-              title={!isLatestVersion ? `최신 버전(v${latestVersionNum})에서만 승인할 수 있습니다.` : undefined}
+              disabled={!isLatestVersion || submittingReview || isSelfOwnRequest}
+              title={
+                isSelfOwnRequest
+                  ? "본인이 작성한 영상은 직접 승인할 수 없습니다."
+                  : !isLatestVersion
+                    ? `최신 버전(v${latestVersionNum})에서만 승인할 수 있습니다.`
+                    : undefined
+              }
               onClick={handleApproveClick}
               className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {submittingReview
                 ? "처리 중…"
-                : currentUser?.role === "ADMIN"
-                  ? "승인하고 배포로 넘기기"
-                  : "검수 승인 완료"}
+                : isSelfOwnRequest
+                  ? "본인 요청 승인 불가"
+                  : currentUser?.role === "ADMIN"
+                    ? "승인하고 배포로 넘기기"
+                    : "검수 승인 완료"}
             </button>
           )}
           {req.status === "REJECTED" && canEditThis && (
@@ -1521,6 +1547,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   ref={commentTextareaRef}
                   id="review-comment"
                   rows={2}
+                  maxLength={2000}
                   disabled={!isLatestVersion}
                   value={comment}
                   aria-invalid={Boolean(rejectError && comment.trim().length < 4)}
@@ -1772,9 +1799,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                                     onClick={() =>
                                       setCutPrompts((prev) => {
                                         const cur = (prev[cutNo] ?? "").trim();
+                                        const next = cur ? `${cur}, ${chip}` : chip;
                                         return {
                                           ...prev,
-                                          [cutNo]: cur ? `${cur}, ${chip}` : chip,
+                                          [cutNo]: next.slice(0, 1000),
                                         };
                                       })
                                     }
@@ -1798,7 +1826,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       onClick={() => {
                         const filteredPrompts: Record<number, string> = {};
                         for (const n of selectedCutNos) {
-                          const v = (cutPrompts[n] ?? "").trim();
+                          const v = (cutPrompts[n] ?? "").trim().slice(0, 1000);
                           if (v) filteredPrompts[n] = v;
                         }
                         setPendingRegen({
@@ -2041,7 +2069,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized);
           if (!ok) return;
           const act = pendingAction;
-          if (act) {
+          if (act && act.type !== "version") {
             leavingPageRef.current = true;
             bypassPopstateRef.current = true;
           }
@@ -2052,6 +2080,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           else if (act?.type === "regen")
             await executeRegen(act.target, act.sceneNos, act.cutPrompts);
           else if (act?.type === "navigate") navigateAwayCleanly(act.href);
+          else if (act?.type === "version") applyVersionSwitch(act.version);
           else if (act?.type === "back") {
             const hasSentinel =
               guardPushedRef.current || Boolean(window.history.state?.cnsuReviewGuard);
@@ -2062,7 +2091,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         }}
         onSecondary={async () => {
           const act = pendingAction;
-          if (act) {
+          if (act && act.type !== "version") {
             leavingPageRef.current = true;
             bypassPopstateRef.current = true;
           }
@@ -2073,6 +2102,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           else if (act?.type === "regen")
             await executeRegen(act.target, act.sceneNos, act.cutPrompts);
           else if (act?.type === "navigate") navigateAwayCleanly(act.href);
+          else if (act?.type === "version") applyVersionSwitch(act.version);
           else if (act?.type === "back") {
             const hasSentinel =
               guardPushedRef.current || Boolean(window.history.state?.cnsuReviewGuard);

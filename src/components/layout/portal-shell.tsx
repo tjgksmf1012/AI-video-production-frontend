@@ -256,8 +256,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
       setPwError("현재 비밀번호를 입력해 주세요.");
       return;
     }
-    if (newPw.length < 8 || newPw.length > 100) {
-      setPwError("새 비밀번호는 8~100자 사이로 입력해 주세요.");
+    if (newPw.length < 8 || newPw.length > 72) {
+      setPwError("새 비밀번호는 8~72자 사이로 입력해 주세요.");
+      return;
+    }
+    if (new TextEncoder().encode(newPw).length > 72) {
+      setPwError("새 비밀번호는 영문 최대 72자(한글 포함 시 72바이트) 이하로 입력해 주세요.");
       return;
     }
     if (/\s/.test(newPw)) {
@@ -555,7 +559,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                                 const targetId = Number(reqMatch[1]);
                                 const targetReq = requests.find((r) => r.id === targetId);
                                 if (targetReq) {
-                                  dest = getSmartRequestRoute(targetReq, currentUser.role);
+                                  dest = getSmartRequestRoute(targetReq, currentUser.role, policy, currentUser.id);
                                 } else if (isMockMode) {
                                   showToast("삭제되었거나 찾을 수 없는 요청입니다.", {
                                     type: "warning",
@@ -859,7 +863,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               required
               aria-required="true"
               minLength={8}
-              maxLength={100}
+              maxLength={72}
               aria-invalid={Boolean(pwError)}
               aria-describedby={pwError ? "pw-form-error" : undefined}
               value={newPw}
@@ -884,7 +888,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               required
               aria-required="true"
               minLength={8}
-              maxLength={100}
+              maxLength={72}
               aria-invalid={Boolean(pwError)}
               aria-describedby={pwError ? "pw-form-error" : undefined}
               value={confirmPw}

@@ -216,7 +216,7 @@ export async function generateClarifyQuestionsApi(
   const res = await apiFetch<ClarifyResponse>(`/requests/${requestId}/clarify`, {
     method: "POST",
     body: payload,
-    timeoutMs: 90_000,
+    timeoutMs: 110_000,
   });
   return {
     ...res,

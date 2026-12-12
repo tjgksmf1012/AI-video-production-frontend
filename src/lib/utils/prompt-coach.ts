@@ -2,10 +2,89 @@ import type {
   ClarifyQuestionDto,
   ClarifyRequestPayload,
   ClarifyResponse,
+  PromptInterviewTurn,
   PromptSlotCategory,
   PromptSlotStatus,
 } from "@/lib/api/types";
 import { getPhotoSceneTagLabel } from "@/types/domain";
+
+/** 백엔드 10개 프롬프트 코치 정규 슬롯 키(우선 보존 순서) */
+export const CANONICAL_COACH_SLOT_KEYS = [
+  "targetAudience",
+  "keyStrengths",
+  "callToAction",
+  "charactersAndOutfit",
+  "voiceAndDialogueStyle",
+  "sceneFlowAndLocations",
+  "lightingAndMood",
+  "cameraWork",
+  "formatAndBgm",
+  "safetyAndCompliance",
+] as const;
+
+/**
+ * 백엔드 검증 제약(@Size max=10 keys, max=10 values/key, max=200 chars/value)을 위반해
+ * HTTP 400이 발생하지 않도록 clarifyAnswers를 정규화합니다 (QA13 FE-P0-3).
+ */
+export function sanitizeClarifyAnswersForApi(
+  qa: Record<string, string[]> | undefined | null,
+): Record<string, string[]> {
+  if (!qa || typeof qa !== "object") return {};
+  const entries = Object.entries(qa)
+    .map(([rawKey, rawVals]) => {
+      const key = rawKey.trim().slice(0, 64);
+      const vals = Array.isArray(rawVals)
+        ? Array.from(
+            new Set(
+              rawVals
+                .map((v) => String(v ?? "").trim().slice(0, 200))
+                .filter(Boolean),
+            ),
+          ).slice(0, 10)
+        : [];
+      return [key, vals] as const;
+    })
+    .filter(([k, vals]) => Boolean(k) && vals.length > 0);
+
+  const canonicalRank = new Map<string, number>(
+    CANONICAL_COACH_SLOT_KEYS.map((k, idx) => [k, idx]),
+  );
+  entries.sort(([a], [b]) => {
+    const ra = canonicalRank.get(a) ?? 999;
+    const rb = canonicalRank.get(b) ?? 999;
+    return ra - rb;
+  });
+
+  const out: Record<string, string[]> = {};
+  for (const [k, vals] of entries.slice(0, 10)) {
+    out[k] = vals;
+  }
+  return out;
+}
+
+/** 백엔드 ClarifyRequestDto.conversation(@Size max=16, content max=1000) 제약에 맞춰 최근 16턴만 안전 전송 */
+export function sanitizeConversationForApi(
+  turns: readonly PromptInterviewTurn[] | undefined | null,
+): PromptInterviewTurn[] {
+  if (!Array.isArray(turns)) return [];
+  return turns
+    .map((t) => ({
+      role: t.role === "assistant" ? ("assistant" as const) : ("user" as const),
+      content: String(t.content ?? "").trim().slice(0, 1000),
+    }))
+    .filter((t) => t.content.length > 0)
+    .slice(-16);
+}
+
+/** 백엔드 selectedFacts(@Size max=20, item max=200) 제약에 맞춰 중복 제거·상한 정규화 */
+export function sanitizeSelectedFactsForApi(
+  facts: readonly string[] | undefined | null,
+): string[] {
+  if (!Array.isArray(facts)) return [];
+  return Array.from(
+    new Set(facts.map((f) => String(f ?? "").trim().slice(0, 200)).filter(Boolean)),
+  ).slice(0, 20);
+}
 
 export const SLOT_CATEGORY_META: Record<
   PromptSlotCategory,

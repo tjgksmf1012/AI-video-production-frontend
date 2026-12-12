@@ -634,7 +634,7 @@ function PublicationsPageInner() {
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
                       MP4
                     </button>
-                    {p.externalUrl && (
+                    {p.status === "PUBLISHED" && p.externalUrl && (
                       <button
                         type="button"
                         aria-label={`${p.requestTitle} URL 복사`}
@@ -773,7 +773,7 @@ function PublicationsPageInner() {
                             <Download className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>MP4</span>
                           </button>
-                          {p.externalUrl && (
+                          {p.status === "PUBLISHED" && p.externalUrl && (
                             <button
                               type="button"
                               aria-label={`${p.requestTitle} 게시 URL 복사`}

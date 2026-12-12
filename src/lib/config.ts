@@ -17,7 +17,7 @@ export const PORTAL_META = {
   departmentName: "입학홍보처",
   address: "충청남도 청양군 청양읍 학사길 55",
   phone: "041-635-6600",
-  version: "v2.16",
+  version: "v2.16.2",
 } as const;
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
@@ -99,6 +99,28 @@ export function resolveMediaUrl(url?: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * 내부 미디어 서명 URL(`/api/v1/files/...?...`)에서 일회성 HMAC 만료 쿼리(`?exp=...&sig=...`)를 제거해
+ * 동일 파일 비교·동기화(사진 재서명 불일치 방지)에 사용할 정규 키를 반환합니다 (QA13 FE-P0-1).
+ */
+export function stripMediaSignatureQuery(url?: string | null): string {
+  if (!url) return "";
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/api/v1/files/")) {
+    return trimmed.split(/[?#]/, 1)[0];
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.pathname.startsWith("/api/v1/files/")) {
+      return parsed.pathname;
+    }
+  } catch {
+    // 상대 경로 또는 비-URL 문자열은 원형 유지
+  }
+  return trimmed;
 }
 
 /** 대학 홈페이지 쇼츠 배포 URL 단일 생성 규칙 (백엔드 PublicationService `/shorts/{requestId}`와 통일) */

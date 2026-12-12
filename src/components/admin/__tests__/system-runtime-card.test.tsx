@@ -102,10 +102,12 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     expect(getKlingQuotaApiMock).not.toHaveBeenCalled();
   });
 
-  it("formats Kling remaining units with low-balance warning and fallbacks", () => {
+  it("formats Kling remaining units with low-balance warning, NaN guard, and fallbacks", () => {
     expect(formatKlingQuota(null).text).toBe("확인 중…");
     expect(formatKlingQuota(makeQuota({ state: "NOT_CONFIGURED" })).text).toBe("키 없음");
     expect(formatKlingQuota(makeQuota({ state: "ERROR" })).tone).toBe("warn");
+    expect(formatKlingQuota(makeQuota({ remainingUnits: Number.NaN })).text).toBe("조회 실패");
+    expect(formatKlingQuota(makeQuota({ totalUnits: Number.POSITIVE_INFINITY })).text).toBe("조회 실패");
     expect(formatKlingQuota(makeQuota())).toEqual({ text: "622 / 637 유닛", tone: "ok" });
     expect(formatKlingQuota(makeQuota({ remainingUnits: 20 })).tone).toBe("warn");
   });

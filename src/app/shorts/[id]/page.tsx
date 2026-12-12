@@ -54,6 +54,10 @@ export default function PublicShortViewerPage() {
   const params = useParams<{ id: string }>();
   const rawId = params?.id ?? "";
   const numericId = parsePositiveSafeId(rawId);
+  return <PublicShortViewerContent key={String(numericId)} numericId={numericId} />;
+}
+
+function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
   const {
     currentUser,
