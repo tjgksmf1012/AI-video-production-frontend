@@ -775,6 +775,11 @@ function AdminSettingsInner() {
         return;
       }
       setUserModalOpen(false);
+      if (res.tempPassword) {
+        // 계정마다 다른 1회용 임시 비밀번호를 비밀번호 초기화와 같은 창으로 한 번만 보여 줌
+        setTempPwCopied(false);
+        setIssuedTempPassword({ tempPassword: res.tempPassword, name: trimmedName, email: normEmail });
+      }
     } finally {
       setSubmittingUser(false);
     }
@@ -1791,7 +1796,7 @@ function AdminSettingsInner() {
               </div>
             </div>
             <p className="text-xs text-[#4B5563]">
-              발급된 임시 비밀번호는 교내 이메일({issuedTempPassword.email})로도 자동 발송되며,
+              이 임시 비밀번호를 담당자({issuedTempPassword.email})에게 직접 전달해 주세요.
               사용자는 첫 로그인 후 비밀번호를 반드시 변경해야 합니다.
             </p>
             <div className="flex justify-end">
