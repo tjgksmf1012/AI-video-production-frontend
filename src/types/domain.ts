@@ -31,15 +31,16 @@ export type RejectReasonCode =
   | "OTHER";
 
 /**
- * 영상 AI(12/4 확정: Kling 울트라+ 영상·립싱크 통합) 기준 예상 초당 API 단가 (USD)
- * - 720p 표준: $0.084 / 초 (Kling 3.0 Standard 오디오 Off 조사 기준, 30초 약 $2.52)
- * - 1080p 고화질: $0.118 / 초 (고화질 추정 단가, 실제 학교 지원 결제 확정 시 조정)
- * - 기획/장면 분할 LLM (Claude Pro / ChatGPT): 약 $0.01 / 요청
+ * 영상 AI(Kling 4.0 / 4.0 Flash 공식 글로벌 API · 네이티브 한국어 음성 통합) 기준 초당 API 단가 (USD)
+ * - Kling 4.0 720p: 1.0 Unit/초 ($0.157/초, 15초 약 $2.36 / 30초 약 $4.71)
+ * - Kling 4.0 1080p: 1.5 Units/초 ($0.235/초, 15초 약 $3.53 / 30초 약 $7.05)
+ * - Kling 4.0 Flash 720p (저비용 테스트): 0.6 Units/초 ($0.094/초, 15초 약 $1.41)
+ * - 프롬프트 코치(로컬 GPU Ollama exaone3.5:7.8b) · 한국어 음성(Kling 네이티브) = $0
  */
 export const VIDEO_AI_RATES_USD_PER_SEC = {
-  preview360p: 0.023,
-  "720p": 0.084,
-  "1080p": 0.118,
+  preview360p: 0.094,
+  "720p": 0.157,
+  "1080p": 0.235,
 } as const;
 
 export const VIDEO_CUT_SEC = 5;
@@ -83,8 +84,8 @@ export const VIDEO_RESOLUTIONS: {
   ratePerSecUsd: number;
   desc: string;
 }[] = [
-  { code: "720p", label: "일반 화질 (추천)", ratePerSecUsd: 0.084, desc: "720p · 약 $0.084/초" },
-  { code: "1080p", label: "고화질 (큰 화면용)", ratePerSecUsd: 0.118, desc: "1080p · 약 $0.118/초" },
+  { code: "720p", label: "일반 화질 (추천)", ratePerSecUsd: 0.157, desc: "720p · $0.157/초 (Flash $0.094)" },
+  { code: "1080p", label: "고화질 (큰 화면용)", ratePerSecUsd: 0.235, desc: "1080p · $0.235/초 (Kling 4.0)" },
 ];
 
 export const ASPECT_RATIOS: { code: AspectRatioCode; label: string; short: string }[] = [

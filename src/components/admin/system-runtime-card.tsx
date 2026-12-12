@@ -215,9 +215,23 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#475569]">
-                  Kling 영상 ({status.providers.klingAuthMode === "jwt" ? "JWT" : status.providers.klingAuthMode === "bearer" ? "Bearer" : status.providers.klingModel})
+                  Kling 영상 ({status.providers.klingModel}
+                  {status.providers.klingAuthMode === "bearer"
+                    ? " · Bearer"
+                    : status.providers.klingAuthMode === "jwt"
+                      ? " · JWT"
+                      : ""}
+                  )
                 </span>
-                <StatusPill ok={status.providers.klingConfigured} okLabel="키 설정됨" failLabel="미설정" />
+                <StatusPill
+                  ok={status.providers.klingConfigured}
+                  okLabel="키 설정됨"
+                  failLabel={
+                    status.providers.klingAuthMode === "legacy-jwt-unsupported"
+                      ? "4.0 Bearer 키 필요"
+                      : "미설정"
+                  }
+                />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#475569]">한국어 음성 · 립싱크</span>

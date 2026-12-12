@@ -15,8 +15,8 @@ vi.mock("@/lib/api/admin", () => ({
 
 function makeStatus(overrides?: Partial<SystemRuntimeStatus>): SystemRuntimeStatus {
   return {
-    appVersion: "v2.14",
-    serverTimeKst: "2026-12-09 15:00:00",
+    appVersion: "v2.15",
+    serverTimeKst: "2026-12-12 11:30:00",
     javaVersion: "21.0.13",
     aiMode: "stub",
     lipsyncMode: "kling-native",
@@ -26,7 +26,7 @@ function makeStatus(overrides?: Partial<SystemRuntimeStatus>): SystemRuntimeStat
       llmConfigured: true,
       klingConfigured: false,
       klingAuthMode: "none",
-      klingModel: "kling-v2-master",
+      klingModel: "kling-4.0",
       nativeAudioMode: "kling-native",
     },
     ffmpeg: {
@@ -131,8 +131,8 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
           llmConfigured: true,
           llmMode: "live",
           klingConfigured: false,
-          klingAuthMode: "none",
-          klingModel: "kling-v2-master",
+          klingAuthMode: "legacy-jwt-unsupported",
+          klingModel: "kling-4.0",
           nativeAudioMode: "kling-native",
         },
       }),
@@ -141,6 +141,7 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     render(<SystemRuntimeCard isMockMode={false} />);
     await waitFor(() => {
       expect(screen.getByText("LLM 실연동 · 영상 STUB")).toBeTruthy();
+      expect(screen.getByText("4.0 Bearer 키 필요")).toBeTruthy();
     });
   });
 });

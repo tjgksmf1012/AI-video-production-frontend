@@ -1410,10 +1410,10 @@ function AdminSettingsInner() {
                 <span>{EXCHANGE_RATE_LABEL}</span>
               </div>
               <div className="rounded-lg border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-[11px] leading-relaxed text-[#475569]">
-                <strong className="text-[#0F172A]">비용 산정 · 과금 기준 (1차 확정):</strong>{" "}
-                프롬프트 코치(로컬 GPU Ollama) · 한국어 음성(Kling 네이티브) · 자막 재합성(FFmpeg) ={" "}
-                <strong className="text-[#157347]">$0</strong> / Kling 영상 클립 720p $0.084·초(30초 약 $2.52) · 1080p $0.118·초.
-                체험 패키지($90, 720p 약 20편) 선검증 후 공동 운영($500, 180일) 전환 기준.
+                <strong className="text-[#0F172A]">비용 산정 · 과금 기준 (Kling 4.0 공식 단가):</strong>{" "}
+                프롬프트 코치(로컬 GPU Ollama exaone3.5:7.8b) · 한국어 음성(Kling 네이티브) · 자막 재합성(FFmpeg) ={" "}
+                <strong className="text-[#157347]">$0</strong> / Kling 4.0 720p $0.157·초(1.0 Unit · 15초 $2.36) · 1080p $0.235·초(1.5 Units) ·
+                저비용 테스트용 Flash 720p $0.094·초(0.6 Units). 3인 개별 Trial 패키지(각 637 Units · 30일 · 동시 5건) 기준.
               </div>
             </div>
 
