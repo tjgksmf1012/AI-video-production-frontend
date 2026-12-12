@@ -2,6 +2,7 @@ import { apiFetch } from "@/lib/api/client";
 import {
   unwrapListResponse,
   type AuditListQuery,
+  type CreatedUserResponse,
   type CreateUserPayload,
   type ListApiResponse,
   type SystemRuntimeStatus,
@@ -45,8 +46,8 @@ export async function listUsersApi(): Promise<UserSummary[]> {
   return unwrapListResponse(res);
 }
 
-export async function createUserApi(payload: CreateUserPayload): Promise<UserSummary> {
-  return apiFetch<UserSummary>("/admin/users", {
+export async function createUserApi(payload: CreateUserPayload): Promise<CreatedUserResponse> {
+  return apiFetch<CreatedUserResponse>("/admin/users", {
     method: "POST",
     body: payload,
   });

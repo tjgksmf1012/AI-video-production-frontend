@@ -1700,6 +1700,8 @@ interface AppStoreValue {
   addUser: (u: { name: string; dept: string; email: string; role: UserRole }) => Promise<{
     ok: boolean;
     error?: string;
+    /** 새 계정의 1회용 임시 비밀번호 (화면에 한 번만 보여 줌) */
+    tempPassword?: string;
   }>;
   updateUser: (id: number, patch: { name: string; dept: string; role: UserRole }) => Promise<boolean>;
   unlockUser: (id: number) => Promise<void>;
@@ -3925,12 +3927,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             email: u.email.trim().toLowerCase(),
             role: u.role,
           });
-          setUsers((prev) => [...prev, created]);
+          // 임시 비밀번호는 목록 상태에 남기지 않고 호출한 화면에만 한 번 전달
+          const { tempPassword, ...summary } = created;
+          setUsers((prev) => [...prev, summary]);
           void refreshAuditLogs();
-          showToast("사용자를 등록했습니다. 초기 비밀번호를 담당자에게 안내해 주세요.", {
+          showToast("사용자를 등록했습니다. 임시 비밀번호를 담당자에게 안내해 주세요.", {
             type: "success",
           });
-          return { ok: true };
+          return { ok: true, tempPassword };
         } catch (err) {
           return {
             ok: false,
@@ -3966,8 +3970,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         [normEmail]: hashLocalCredential(normEmail, "cnsu2027!"),
       }));
       appendAudit("사용자 추가", `${u.name} (${normEmail})`);
-      showToast("사용자를 등록했습니다. 초기 비밀번호를 담당자에게 안내해 주세요.", { type: "success" });
-      return { ok: true };
+      showToast("사용자를 등록했습니다. 임시 비밀번호를 담당자에게 안내해 주세요.", { type: "success" });
+      return { ok: true, tempPassword: "cnsu2027!" };
     },
     [currentUser, users, refreshAuditLogs, appendAudit, showToast],
   );

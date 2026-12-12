@@ -338,6 +338,14 @@ export interface TempPasswordResponse {
   email: string;
 }
 
+/**
+ * POST /admin/users 응답: 사용자 요약 + 1회용 임시 비밀번호.
+ * 임시 비밀번호는 이 응답에서만 한 번 받을 수 있습니다(구버전 서버는 보내지 않을 수 있어 선택값).
+ */
+export type CreatedUserResponse = import("@/types/domain").UserSummary & {
+  tempPassword?: string;
+};
+
 export interface AuditListQuery {
   q?: string;
   page?: number;
