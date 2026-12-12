@@ -59,6 +59,8 @@ import {
   countSpeechChars,
   estimateSpeechSec,
   getCutCountForDuration,
+  getPhotoSceneTagLabel,
+  PHOTO_SCENE_TAGS,
   REJECT_REASONS,
   SCRIPT_CHAR_LIMITS,
   SCRIPT_CHARS_PER_SEC,
@@ -70,6 +72,7 @@ import {
   type AspectRatioCode,
   type BgmPresetCode,
   type ContentRequestItem,
+  type PhotoSceneTag,
   type ProposalVariant,
   type RequestDocument,
   type RequestPhoto,
@@ -141,6 +144,28 @@ function extractFileExt(filename: string): string {
 
 function defaultPublishDate(): string {
   return addDays(getTodayKstStr(), 7);
+}
+
+function inferDefaultSceneTag(fileName: string): PhotoSceneTag {
+  const lower = fileName.toLowerCase();
+  if (/캠퍼스|전경|본관|항공|드론|교정|campus|aerial|drone/.test(lower)) return "CAMPUS_AERIAL";
+  if (/강의실|실습|컴퓨터|랩|iot|아두이노|게임|3d|조리|lab|class/.test(lower))
+    return "CLASSROOM_LAB";
+  if (/인물|선배|학생|교수|모델|얼굴|person|portrait|char/.test(lower)) return "CHARACTER";
+  if (/특강|행사|설명회|축제|event/.test(lower)) return "EVENT";
+  return "FACILITY";
+}
+
+function toApiPhotos(list: RequestPhoto[]): RequestPhoto[] {
+  return list.slice(0, 6).map((p) => ({
+    id: p.id,
+    name: p.name,
+    color: p.color,
+    imageUrl: p.imageUrl && !p.imageUrl.startsWith("blob:") ? p.imageUrl : undefined,
+    role: p.role,
+    sceneTag: p.sceneTag,
+    description: p.description?.trim() ? p.description.trim().slice(0, 300) : undefined,
+  }));
 }
 
 function sanitizeProposalsPhotoRefs(
@@ -248,11 +273,11 @@ export function RequestStudio({
   const [docDragging, setDocDragging] = useState(false);
   const [photoDragging, setPhotoDragging] = useState(false);
 
-  // Step 1 form state
+  // Step 1 form state (v2.16: 30초 6컷 기본화)
   const [title, setTitle] = useState(existing?.title ?? "");
   const [dept, setDept] = useState(existing?.dept ?? currentUser?.dept ?? "입학홍보처");
   const [purpose, setPurpose] = useState(existing?.purpose ?? "");
-  const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 20);
+  const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 30);
   const [resolution, setResolution] = useState<VideoResolution>(existing?.resolution ?? "720p");
   const [aspectRatio, setAspectRatio] = useState<AspectRatioCode>(existing?.aspectRatio ?? "16:9");
   const [bgmPreset, setBgmPreset] = useState<BgmPresetCode>(
@@ -318,8 +343,9 @@ export function RequestStudio({
           title: existing?.title ?? "",
           dept,
           purpose: existing?.purpose ?? "",
-          durationSec: existing?.durationSec ?? 20,
+          durationSec: existing?.durationSec ?? 30,
           aspectRatio: existing?.aspectRatio ?? "16:9",
+          photos: existing?.photos,
         })
       : [];
   });
@@ -490,6 +516,8 @@ export function RequestStudio({
               name: p.name,
               role: p.role,
               imageUrl: p.imageUrl ?? "",
+              sceneTag: p.sceneTag ?? "",
+              description: p.description ?? "",
             }));
 
           const differsFromExisting =
@@ -766,6 +794,7 @@ export function RequestStudio({
           photoCount: photos.length,
           currentSlots: initialSlots,
           conversation: [],
+          photos: toApiPhotos(photos),
         });
         if (cancelled || seqRef.current !== seq) return;
         if (!res.ok) {
@@ -1119,14 +1148,17 @@ export function RequestStudio({
         if (res.publicUrl.startsWith("blob:")) {
           objectUrlsRef.current.push(res.publicUrl);
         }
+        const safeUploadedName = sanitizeFileName(f.name, "photo.jpg");
         added.push({
           id: `ph-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: sanitizeFileName(f.name, "photo.jpg"),
+          name: safeUploadedName,
           color: PHOTO_COLORS[(photos.length + added.length) % PHOTO_COLORS.length],
           ...(res.publicUrl.startsWith("blob:")
             ? { dataUrl: res.publicUrl }
             : { imageUrl: res.publicUrl }),
           role: "I2V_REF",
+          sceneTag: inferDefaultSceneTag(safeUploadedName),
+          description: "",
         });
       }
 
@@ -1171,10 +1203,20 @@ export function RequestStudio({
         color: item.color,
         imageUrl: item.imageUrl,
         role: "I2V_REF",
+        sceneTag: item.sceneTag,
+        description: item.description,
       },
     ]);
     markDirty();
     showToast(`‘${item.name}’ 사진을 추가했습니다.`, { type: "success" });
+  };
+
+  const updatePhotoMeta = (
+    photoId: string,
+    patch: Partial<Pick<RequestPhoto, "sceneTag" | "description">>,
+  ) => {
+    setPhotos((prev) => prev.map((item) => (item.id === photoId ? { ...item, ...patch } : item)));
+    markDirty();
   };
 
   const movePhoto = (idx: number, dir: -1 | 1) => {
@@ -1334,6 +1376,7 @@ export function RequestStudio({
         scriptText,
         selectedFacts,
         clarifyAnswers: qaSelected,
+        photos: toApiPhotos(photos),
       });
       if (!res.ok) {
         showToast(res.error, { type: "error" });
@@ -1343,9 +1386,16 @@ export function RequestStudio({
         showToast("생성된 시안이 없습니다. 잠시 후 다시 시도해 주세요.", { type: "warning" });
         return;
       }
-      const validIds = new Set(
-        (ensured.photos.length > 0 ? ensured.photos : photos).map((p) => p.id),
-      );
+      // 서버가 사진 동기화 시 발급한 정규 DB photoId와 LLM 자동 배치 photoId를 정확히 일치시킴
+      let canonicalPhotos = ensured.photos.length > 0 ? ensured.photos : photos;
+      if (!isMockMode && ensured.id > 0) {
+        const refreshed = await refreshRequest(ensured.id);
+        if (refreshed?.photos) {
+          canonicalPhotos = refreshed.photos;
+          setPhotos(refreshed.photos);
+        }
+      }
+      const validIds = new Set(canonicalPhotos.map((p) => p.id));
       const cleanProposals = sanitizeProposalsPhotoRefs(res.proposals, validIds);
       setProposals(cleanProposals);
       setSelectedPropId(cleanProposals[0].id);
@@ -1485,6 +1535,7 @@ export function RequestStudio({
         autoFillRemaining: Boolean(opts?.autoFillRemaining),
         currentSlots: mergedSlots,
         conversation: nextConversation,
+        photos: toApiPhotos(photos),
       });
       if (clarifyAutoFetchSeqRef.current !== seq) return;
       if (!res.ok) {
@@ -2429,10 +2480,10 @@ export function RequestStudio({
                       <button
                         type="button"
                         onClick={() => setPhotoLibraryOpen(true)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-white px-2 py-1 text-xs font-semibold text-[#111827] hover:bg-[#EEF2F6]"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.06] px-2.5 py-1 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12"
                       >
                         <FolderOpen className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
-                        <span>공용 사진함</span>
+                        <span>공식 사진함</span>
                       </button>
                       <button
                         type="button"
@@ -2453,17 +2504,6 @@ export function RequestStudio({
                         <span>추가</span>
                       </button>
                     </div>
-                    <input
-                      ref={photoInputRef}
-                      type="file"
-                      multiple
-                      accept="image/jpeg,image/png,image/webp"
-                      className="hidden"
-                      onChange={(e) => {
-                        void handlePhotoFiles(e.target.files);
-                        e.target.value = "";
-                      }}
-                    />
                   </div>
 
                   {/* 초상권 동의 확인 및 무손실 EXIF 자동 제거 보안 안내 (v2.13) */}
@@ -2486,108 +2526,180 @@ export function RequestStudio({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  <p className="text-[11px] leading-relaxed text-[#475569]">
+                    실제 충남도립대 캠퍼스·실습실 사진을 선택하고 역할·한 줄 설명을 적으면{" "}
+                    <strong className="font-semibold text-[#0F3D75]">
+                      2단계 AI 코치와 3단계 컷 배치·Kling 4.0 참조(@ref)
+                    </strong>
+                    에 자동 반영됩니다.
+                  </p>
+
+                  <div className="space-y-2.5">
                     {photos.map((p, idx) => {
                       const imgSrc = resolveMediaUrl(p.dataUrl || p.imageUrl);
                       return (
                         <div
                           key={p.id}
-                          className="group relative aspect-video overflow-hidden rounded-lg border hairline"
-                          style={{ backgroundColor: p.color }}
+                          className="surface-inset space-y-2 rounded-xl border hairline p-2.5"
                         >
-                          <button
-                            type="button"
-                            onClick={() => setLightboxPhoto(p)}
-                            aria-label={`${p.name} 크게 보기`}
-                            className="block h-full w-full cursor-pointer text-left"
-                          >
-                            {imgSrc ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={imgSrc}
-                                alt={p.name}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <VideoThumbnail
-                                seed={idx + 1}
-                                baseColor={p.color}
-                                durationSec={durationSec}
-                                compact
-                              />
-                            )}
-                            {idx === 0 && (
-                              <span className="absolute top-1 left-1 z-10 rounded bg-[#0F3D75]/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                                대표
-                              </span>
-                            )}
-                            <span className="absolute inset-x-0 bottom-0 truncate bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white">
-                              {idx + 1}. {p.name}
-                            </span>
-                          </button>
-                          {/* 항상 접근 가능한 28px 터치 컨트롤 */}
-                          <div className="absolute top-1 right-1 z-10 flex gap-1">
-                            {idx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => movePhoto(idx, -1)}
-                                aria-label={`${p.name} 앞으로 이동`}
-                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded bg-black/75 text-white hover:bg-[#0F3D75]"
-                              >
-                                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                            )}
-                            {idx < photos.length - 1 && (
-                              <button
-                                type="button"
-                                onClick={() => movePhoto(idx, 1)}
-                                aria-label={`${p.name} 뒤로 이동`}
-                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded bg-black/75 text-white hover:bg-[#0F3D75]"
-                              >
-                                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                            )}
+                          <div className="flex items-start gap-2.5">
                             <button
                               type="button"
-                              onClick={() => removePhoto(p)}
-                              aria-label={`${p.name} 삭제`}
-                              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded bg-black/75 text-white hover:bg-[#C81E1E]"
+                              onClick={() => setLightboxPhoto(p)}
+                              aria-label={`${p.name} 크게 보기`}
+                              className="relative aspect-video w-24 shrink-0 cursor-pointer overflow-hidden rounded-lg border hairline"
+                              style={{ backgroundColor: p.color }}
                             >
-                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              {imgSrc ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={imgSrc}
+                                  alt={p.name}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <VideoThumbnail
+                                  seed={idx + 1}
+                                  baseColor={p.color}
+                                  durationSec={durationSec}
+                                  compact
+                                />
+                              )}
+                              {idx === 0 && (
+                                <span className="absolute top-1 left-1 z-10 rounded bg-[#0F3D75]/90 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                                  대표
+                                </span>
+                              )}
                             </button>
+
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span
+                                  title={p.name}
+                                  className="truncate text-xs font-semibold text-[#111827]"
+                                >
+                                  {idx + 1}. {p.name}
+                                </span>
+                                <div className="flex shrink-0 items-center gap-0.5">
+                                  {idx > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => movePhoto(idx, -1)}
+                                      aria-label={`${p.name} 앞으로 이동`}
+                                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75]"
+                                    >
+                                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                  {idx < photos.length - 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => movePhoto(idx, 1)}
+                                      aria-label={`${p.name} 뒤로 이동`}
+                                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75]"
+                                    >
+                                      <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => removePhoto(p)}
+                                    aria-label={`${p.name} 삭제`}
+                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#64748B] hover:border-red-300 hover:text-[#C81E1E]"
+                                  >
+                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <label htmlFor={`photo-tag-${p.id}`} className="sr-only">
+                                  {p.name} 장면 역할
+                                </label>
+                                <select
+                                  id={`photo-tag-${p.id}`}
+                                  value={p.sceneTag ?? "CAMPUS_AERIAL"}
+                                  onChange={(e) =>
+                                    updatePhotoMeta(p.id, {
+                                      sceneTag: e.target.value as PhotoSceneTag,
+                                    })
+                                  }
+                                  className="h-7 rounded-md border hairline-strong bg-white px-2 text-[11px] font-semibold text-[#0F3D75] focus:border-[#0F3D75]"
+                                >
+                                  {PHOTO_SCENE_TAGS.map((tag) => (
+                                    <option key={tag.code} value={tag.code}>
+                                      {tag.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <span className="text-[10px] text-[#64748B]">
+                                  {PHOTO_SCENE_TAGS.find((t) => t.code === (p.sceneTag ?? "CAMPUS_AERIAL"))
+                                    ?.hint ?? ""}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label htmlFor={`photo-desc-${p.id}`} className="sr-only">
+                              {p.name} 한 줄 설명
+                            </label>
+                            <input
+                              id={`photo-desc-${p.id}`}
+                              type="text"
+                              maxLength={300}
+                              value={p.description ?? ""}
+                              onChange={(e) =>
+                                updatePhotoMeta(p.id, { description: e.target.value })
+                              }
+                              placeholder="사진 설명 (예: 예지관 2211호 IoT 실습실, 학생 실습 분위기)"
+                              className="h-8 w-full rounded-md border hairline bg-white px-2.5 text-xs text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F3D75]"
+                            />
                           </div>
                         </div>
                       );
                     })}
                     {photos.length < 6 && (
-                      <button
-                        type="button"
-                        disabled={uploadingPhoto}
-                        aria-busy={uploadingPhoto}
-                        onClick={() => {
-                          if (!photoConsentConfirmed) {
-                            setFileError(
-                              "개인 사진 업로드 전 '초상권 동의 완료' 확인란에 체크해 주세요.",
-                            );
-                            return;
-                          }
-                          setFileError(null);
-                          photoInputRef.current?.click();
-                        }}
-                        aria-label="사진 파일 올리기 또는 끌어다 놓기"
-                        className={`flex aspect-video cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${
-                          photoDragging
-                            ? "border-[#0F3D75] bg-white text-[#0F3D75]"
-                            : "hairline-strong text-[#4B5563] hover:bg-[#F8FAFC]"
-                        }`}
-                      >
-                        <span aria-hidden="true" className="text-base leading-none">
-                          +
-                        </span>
-                        <span>
-                          {uploadingPhoto ? "업로드 중…" : photoDragging ? "여기에 놓기" : "올리기"}
-                        </span>
-                      </button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPhotoLibraryOpen(true)}
+                          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-[#0F3D75]/[0.04] py-3.5 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/10"
+                        >
+                          <FolderOpen className="h-4 w-4" aria-hidden="true" />
+                          <span>충남도립대 공식 사진함</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploadingPhoto}
+                          aria-busy={uploadingPhoto}
+                          onClick={() => {
+                            if (!photoConsentConfirmed) {
+                              setFileError(
+                                "개인 사진 업로드 전 '초상권 동의 완료' 확인란에 체크해 주세요.",
+                              );
+                              return;
+                            }
+                            setFileError(null);
+                            photoInputRef.current?.click();
+                          }}
+                          aria-label="사진 파일 올리기 또는 끌어다 놓기"
+                          className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed py-3.5 text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${
+                            photoDragging
+                              ? "border-[#0F3D75] bg-white text-[#0F3D75]"
+                              : "hairline-strong text-[#4B5563] hover:bg-[#F8FAFC]"
+                          }`}
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            {uploadingPhoto
+                              ? "업로드 중…"
+                              : photoDragging
+                                ? "여기에 놓기"
+                                : "내 사진 올리기"}
+                          </span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -3165,6 +3277,181 @@ export function RequestStudio({
               </div>
             )}
 
+            {/* Step 2 Interactive Reference Photos Strip (v2.16) */}
+            <div className="surface-panel space-y-3 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ImageIcon className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
+                  <span className="text-sm font-bold text-[#111827]">
+                    첨부 참조 사진 · AI 코치 &amp; Kling @ref 연동
+                  </span>
+                  <span className="tnum rounded-full bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-bold text-[#0F3D75]">
+                    {photos.length}/6장
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setPhotoLibraryOpen(true)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.06] px-2.5 py-1 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>공식 사진함</span>
+                  </button>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border hairline bg-[#F8FAFC] px-2 py-1 text-[11px] font-medium text-[#334155]">
+                    <input
+                      type="checkbox"
+                      checked={photoConsentConfirmed}
+                      onChange={(e) => {
+                        setPhotoConsentConfirmed(e.target.checked);
+                        if (e.target.checked) setFileError(null);
+                      }}
+                      className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 accent-[#0F3D75]"
+                    />
+                    <span>초상권 동의</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto || photos.length >= 6}
+                    onClick={() => {
+                      if (!photoConsentConfirmed) {
+                        setFileError(
+                          "개인 사진 업로드 전 '초상권 동의' 확인란에 체크해 주세요.",
+                        );
+                        showToast("개인 사진 업로드 전 '초상권 동의' 확인란에 체크해 주세요.", {
+                          type: "warning",
+                        });
+                        return;
+                      }
+                      setFileError(null);
+                      photoInputRef.current?.click();
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-white px-2.5 py-1 font-semibold text-[#111827] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{uploadingPhoto ? "업로드 중…" : "사진 추가"}</span>
+                  </button>
+                </div>
+              </div>
+              {fileError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-[#C81E1E]"
+                >
+                  {fileError}
+                </div>
+              )}
+
+              {photos.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed hairline-strong bg-[#F8FAFC] px-4 py-3 text-xs text-[#475569]">
+                  <span>
+                    실제 충남도립대 캠퍼스·강의실 사진을 첨부하면 AI 코치가 사진 설명을 프롬프트에
+                    녹이고, 3단계 컷별로 자동 배치해 실제 학교 모습으로 영상을 생성합니다.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPhotoLibraryOpen(true)}
+                    className="shrink-0 cursor-pointer font-semibold text-[#0F3D75] hover:underline"
+                  >
+                    공식 사진 4장 둘러보기 →
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {photos.map((p, idx) => {
+                      const imgSrc = resolveMediaUrl(p.dataUrl || p.imageUrl);
+                      return (
+                        <div
+                          key={p.id}
+                          className="flex items-start gap-2.5 rounded-lg border hairline bg-[#F8FAFC] p-2.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setLightboxPhoto(p)}
+                            aria-label={`${p.name} 크게 보기`}
+                            className="relative aspect-video w-20 shrink-0 cursor-pointer overflow-hidden rounded-md border hairline"
+                            style={{ backgroundColor: p.color }}
+                          >
+                            {imgSrc ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={imgSrc}
+                                alt={p.name}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <VideoThumbnail
+                                seed={idx + 1}
+                                baseColor={p.color}
+                                durationSec={durationSec}
+                                compact
+                              />
+                            )}
+                            <span className="tnum absolute top-0.5 left-0.5 rounded bg-black/75 px-1 py-0.2 text-[9px] font-bold text-white">
+                              #{idx + 1}
+                            </span>
+                          </button>
+
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                title={p.name}
+                                className="truncate text-xs font-semibold text-[#111827]"
+                              >
+                                {p.name}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => removePhoto(p)}
+                                aria-label={`${p.name} 삭제`}
+                                className="shrink-0 cursor-pointer rounded p-0.5 text-[#64748B] hover:text-[#C81E1E]"
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                            <select
+                              aria-label={`${p.name} 역할 선택`}
+                              value={p.sceneTag ?? "CAMPUS_AERIAL"}
+                              onChange={(e) =>
+                                updatePhotoMeta(p.id, {
+                                  sceneTag: e.target.value as PhotoSceneTag,
+                                })
+                              }
+                              className="h-7 w-full rounded border hairline-strong bg-white px-2 text-[11px] font-semibold text-[#0F3D75] focus:border-[#0F3D75]"
+                            >
+                              {PHOTO_SCENE_TAGS.map((tag) => (
+                                <option key={tag.code} value={tag.code}>
+                                  {tag.label}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              maxLength={300}
+                              aria-label={`${p.name} 설명 입력`}
+                              value={p.description ?? ""}
+                              onChange={(e) =>
+                                updatePhotoMeta(p.id, { description: e.target.value })
+                              }
+                              placeholder="이 사진의 장소·분위기 설명 입력"
+                              className="h-7 w-full rounded border hairline bg-white px-2 text-[11px] text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F3D75]"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-[#64748B]">
+                    Tip: 사진 설명을 고친 뒤 아래{" "}
+                    <strong className="font-semibold text-[#334155]">답변 반영하고 다음 점검</strong>을
+                    누르거나, 채팅으로 “1번 여름 본관 사진은 1컷 드론 오프닝, 3번 게임실습실은 3컷에
+                    넣어줘”처럼 요청하면 프롬프트에 바로 반영됩니다.
+                  </p>
+                </div>
+              )}
+            </div>
+
             {/* Multi-turn Coach Conversation Log */}
             {(interviewTurns.length > 0 || coachMessage) && (
               <div className="surface-panel space-y-2.5 p-4">
@@ -3346,7 +3633,7 @@ export function RequestStudio({
                       void runPromptCoachTurn();
                     }
                   }}
-                  placeholder="예: 대학생 2명이 최신 AI 실습실에서 밝게 대화하는 장면, 부드러운 줌인 카메라"
+                  placeholder="예: 1번 여름 본관 사진은 1컷 드론 오프닝, 3번 게임실습실은 3컷 실습 장면에 넣고 여학생 선배가 밝게 안내"
                   className="h-10 flex-1 rounded-lg border hairline-strong bg-white px-3 text-sm text-[#111827] focus:border-[#0F3D75]"
                 />
                 <button
@@ -3782,10 +4069,22 @@ export function RequestStudio({
                               <option value="">AI가 장면에 맞춰 자동 생성</option>
                               {photos.map((ph) => (
                                 <option key={ph.id} value={ph.id}>
-                                  학교 사진: {ph.name}
+                                  [{getPhotoSceneTagLabel(ph.sceneTag)}] {ph.name}
                                 </option>
                               ))}
                             </Select>
+                            {mapped && (
+                              <div className="mt-1.5 flex items-start gap-1.5 rounded-md border border-[#0F3D75]/15 bg-[#0F3D75]/[0.04] px-2.5 py-1.5 text-[11px] leading-snug text-[#334155]">
+                                <span className="shrink-0 rounded bg-[#0F3D75] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                  {getPhotoSceneTagLabel(mapped.sceneTag)}
+                                </span>
+                                <span className="line-clamp-2">
+                                  {mapped.description?.trim()
+                                    ? mapped.description
+                                    : `${mapped.name} · Kling 4.0 @ref_1 실사 참조`}
+                                </span>
+                              </div>
+                            )}
                           </div>
 
                           {/* Collapsible Advanced Visual Prompt */}
@@ -3931,15 +4230,28 @@ export function RequestStudio({
         )}
       </div>
 
-      {/* Campus Public Photo Library Modal */}
+      {/* Always-mounted Hidden Photo File Input (Step 1 & Step 2 shared) */}
+      <input
+        ref={photoInputRef}
+        type="file"
+        multiple
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          void handlePhotoFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
+
+      {/* Campus Official Photo Library Modal */}
       <Modal
         open={photoLibraryOpen}
         onClose={() => setPhotoLibraryOpen(false)}
-        title="충남도립대 공용 사진함"
-        description="원하는 학교 공식 사진을 선택하면 영상 장면에 바로 배치할 수 있습니다."
-        maxWidthClass="max-w-2xl"
+        title="충남도립대 공식 사진함"
+        description="실제 충남도립대학교 캠퍼스·실습실 공식 사진(상단 4장)과 샘플 사진을 선택하면 역할·설명이 자동 채워지고 Kling 4.0 영상 생성에 바로 참조됩니다."
+        maxWidthClass="max-w-3xl"
       >
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
           {CAMPUS_PHOTO_LIBRARY.map((item, idx) => {
             const added = photos.some((p) => p.name === item.name);
             return (
@@ -3948,20 +4260,37 @@ export function RequestStudio({
                 type="button"
                 disabled={added}
                 onClick={() => addFromLibrary(item)}
-                className="group cursor-pointer overflow-hidden rounded-xl border hairline text-left transition hover:border-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-55"
+                className={`group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left transition hover:border-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-55 ${
+                  item.official ? "border-[#0F3D75]/35 bg-[#F8FBFF]" : "hairline bg-white"
+                }`}
               >
-                <VideoThumbnail
-                  seed={idx + 20}
-                  baseColor={item.color}
-                  imageUrl={item.imageUrl}
-                  durationSec={20}
-                  compact
-                />
-                <div className="p-2.5">
-                  <div className="truncate text-[13px] font-semibold text-[#111827]">
-                    {item.name}
+                <div className="relative">
+                  <VideoThumbnail
+                    seed={idx + 20}
+                    baseColor={item.color}
+                    imageUrl={item.imageUrl}
+                    durationSec={30}
+                    compact
+                  />
+                  {item.official && (
+                    <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                      공식 실사
+                    </span>
+                  )}
+                  <span className="absolute top-1.5 right-1.5 z-10 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    {getPhotoSceneTagLabel(item.sceneTag)}
+                  </span>
+                </div>
+                <div className="flex flex-1 flex-col justify-between space-y-1.5 p-2.5">
+                  <div className="space-y-1">
+                    <div className="truncate text-[13px] font-semibold text-[#111827]">
+                      {item.name}
+                    </div>
+                    <p className="line-clamp-2 text-[11px] leading-snug text-[#475569]">
+                      {item.description}
+                    </p>
                   </div>
-                  <div className="mt-0.5 flex items-center justify-between text-xs text-[#6B7280]">
+                  <div className="flex items-center justify-between pt-1 text-xs text-[#6B7280]">
                     <span>{item.category}</span>
                     <span className="font-semibold text-[#0F3D75]">
                       {added ? "추가됨" : "+ 선택"}
@@ -3982,30 +4311,42 @@ export function RequestStudio({
         maxWidthClass="max-w-lg"
       >
         {lightboxPhoto && (
-          <div
-            className="flex aspect-video items-center justify-center overflow-hidden rounded-lg text-base font-bold text-white"
-            style={{ backgroundColor: lightboxPhoto.color }}
-          >
-            {(() => {
-              const safeLightboxSrc = resolveMediaUrl(
-                lightboxPhoto.dataUrl || lightboxPhoto.imageUrl,
-              );
-              return safeLightboxSrc ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={safeLightboxSrc}
-                  alt={lightboxPhoto.name}
-                  className="h-full w-full object-contain"
-                />
-              ) : (
-                <VideoThumbnail
-                  seed={7}
-                  baseColor={lightboxPhoto.color}
-                  durationSec={durationSec}
-                  labelOverlay={lightboxPhoto.name}
-                />
-              );
-            })()}
+          <div className="space-y-3">
+            <div
+              className="flex aspect-video items-center justify-center overflow-hidden rounded-lg text-base font-bold text-white"
+              style={{ backgroundColor: lightboxPhoto.color }}
+            >
+              {(() => {
+                const safeLightboxSrc = resolveMediaUrl(
+                  lightboxPhoto.dataUrl || lightboxPhoto.imageUrl,
+                );
+                return safeLightboxSrc ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={safeLightboxSrc}
+                    alt={lightboxPhoto.name}
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <VideoThumbnail
+                    seed={7}
+                    baseColor={lightboxPhoto.color}
+                    durationSec={durationSec}
+                    labelOverlay={lightboxPhoto.name}
+                  />
+                );
+              })()}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#334155]">
+              <span className="rounded-md bg-[#0F3D75]/10 px-2 py-0.5 font-semibold text-[#0F3D75]">
+                {getPhotoSceneTagLabel(lightboxPhoto.sceneTag)}
+              </span>
+              <span>
+                {lightboxPhoto.description?.trim()
+                  ? lightboxPhoto.description
+                  : "설명이 아직 입력되지 않았습니다."}
+              </span>
+            </div>
           </div>
         )}
       </Modal>

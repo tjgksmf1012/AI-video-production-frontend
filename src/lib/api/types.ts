@@ -160,6 +160,7 @@ export interface ClarifyRequestPayload {
   autoFillRemaining?: boolean;
   currentSlots?: Record<string, string>;
   conversation?: PromptInterviewTurn[];
+  photos?: RequestPhoto[];
 }
 
 export interface ClarifyResponse {
@@ -187,6 +188,7 @@ export interface GenerateProposalsPayload {
   scriptText: string;
   selectedFacts: string[];
   clarifyAnswers: Record<string, string[]>;
+  photos?: RequestPhoto[];
 }
 
 export interface GenerateProposalsResponse {

@@ -342,9 +342,49 @@ function formatCutRange(idx: number): string {
   return `00:${start}~00:${end}`;
 }
 
+function inferAutoPhotoForCut(
+  sceneNo: number,
+  cutCount: number,
+  label: string,
+  narrationKo: string,
+  visualPromptEn: string,
+  photos?: RequestPhoto[],
+): RequestPhoto | null {
+  if (!photos || photos.length === 0) return null;
+  const aerials = photos.filter((p) => p.sceneTag === "CAMPUS_AERIAL");
+  const labs = photos.filter((p) => p.sceneTag === "CLASSROOM_LAB");
+  const facilities = photos.filter((p) => p.sceneTag === "FACILITY");
+  const characters = photos.filter((p) => p.sceneTag === "CHARACTER");
+  const events = photos.filter((p) => p.sceneTag === "EVENT");
+
+  if (sceneNo === 1) {
+    return aerials[0] ?? photos[0];
+  }
+  if (sceneNo === cutCount) {
+    return aerials[1] ?? aerials[0] ?? characters[0] ?? facilities[0] ?? photos[photos.length - 1];
+  }
+
+  const hay = `${label} ${narrationKo} ${visualPromptEn}`.toLowerCase();
+  if (/실습|강의|랩|iot|아두이노|게임|3d|컴퓨터|코딩|lab|studio|equipment/.test(hay) && labs.length > 0) {
+    return labs[(sceneNo - 2) % labs.length];
+  }
+  if (/기숙사|생활관|도서관|복지|dormitory|library/.test(hay) && facilities.length > 0) {
+    return facilities[(sceneNo - 2) % facilities.length];
+  }
+  if (/특강|행사|설명회|축제|event/.test(hay) && events.length > 0) {
+    return events[(sceneNo - 2) % events.length];
+  }
+
+  const nonAerials = [...labs, ...facilities, ...events, ...characters];
+  if (nonAerials.length > 0) {
+    return nonAerials[(sceneNo - 2) % nonAerials.length];
+  }
+  return photos[(sceneNo - 1) % photos.length];
+}
+
 /**
- * 기획 LLM(Claude Pro / ChatGPT) 장면 분할 결과를 시뮬레이션 (단독 시연 모드 전용):
- * 영상 총 길이(15s→3컷, 20s→4컷, 30s→6컷)에 맞춰 5초 단위 N컷(한글 대본 + 영문 Kling 프롬프트)을 생성합니다.
+ * 기획 LLM(로컬 Ollama exaone3.5:7.8b) 장면 분할 결과를 시뮬레이션 (단독 시연 모드 전용):
+ * 영상 총 길이(15s→3컷, 20s→4컷, 30s→6컷)에 맞춰 5초 단위 N컷(한글 대본 + 영문 Kling 프롬프트 + 자동 사진 매핑)을 생성합니다.
  */
 export function buildSmartProposals(params: {
   title: string;
@@ -356,6 +396,7 @@ export function buildSmartProposals(params: {
   scriptText?: string;
   selectedFacts?: string[];
   qaSelected?: Record<string, string[]>;
+  photos?: RequestPhoto[];
 }): ProposalVariant[] {
   const safeTitle = params.title.trim() || "입시 홍보영상";
   const dept = params.dept?.trim() || "충남도립대학교";
@@ -511,16 +552,30 @@ export function buildSmartProposals(params: {
           : `Korean university student (${isMaleProtagonist ? "male" : "female"})`;
         visualEn = `${visualEn} ${speakerPronoun} (${personaDesc}) says in Korean, friendly tone: "${narration}" / ${speakerVoiceProfile} / clear Korean speech, precise lip sync, one speaker only, no subtitles, quiet room tone.`;
       }
+      const matchedPhoto = inferAutoPhotoForCut(
+        idx + 1,
+        cutCount,
+        label,
+        narration,
+        visualEn,
+        params.photos,
+      );
+      if (
+        matchedPhoto?.sceneTag === "CLASSROOM_LAB" &&
+        !visualEn.toLowerCase().includes("blur background banners")
+      ) {
+        visualEn = `${visualEn} Use shallow depth of field to softly blur background banners and screen text so no warped text appears, without copying bystanders' faces.`;
+      }
       return {
         sceneNo: idx + 1,
         durationSec: VIDEO_CUT_SEC,
         timeRangeLabel: formatCutRange(idx),
         label,
-        bg: bp.bg,
-        imageUrl: bp.img,
+        bg: matchedPhoto?.color ?? bp.bg,
+        imageUrl: matchedPhoto?.imageUrl ?? matchedPhoto?.dataUrl ?? bp.img,
         narrationKo: narration,
         visualPromptEn: visualEn,
-        photoId: null,
+        photoId: matchedPhoto?.id ?? null,
       };
     });
 
@@ -2688,6 +2743,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         scriptText: payload.scriptText,
         selectedFacts: payload.selectedFacts,
         qaSelected: payload.clarifyAnswers,
+        photos: payload.photos,
       });
       return { ok: true, proposals: generated, generationCostUsd: 0.03 };
     },

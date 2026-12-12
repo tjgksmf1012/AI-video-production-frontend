@@ -5,6 +5,7 @@ import type {
   PromptSlotCategory,
   PromptSlotStatus,
 } from "@/lib/api/types";
+import { getPhotoSceneTagLabel } from "@/types/domain";
 
 export const SLOT_CATEGORY_META: Record<
   PromptSlotCategory,
@@ -188,7 +189,7 @@ const LOCAL_SPECS: LocalSlotSpec[] = [
     mode: "single",
     maxSelect: 1,
     chips: [],
-    defaultValue: "16:9 · 20초 · 720p",
+    defaultValue: "16:9 · 30초 · 720p",
   },
   {
     key: "safetyAndCompliance",
@@ -207,10 +208,15 @@ const LOCAL_SPECS: LocalSlotSpec[] = [
 /** 로컬 Mock 모드용 10개 항목 다중 턴 프롬프트 코치 시뮬레이터 (백엔드 PromptChecklistSupport와 동일 규격) */
 export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): ClarifyResponse {
   const slotsMap: Record<string, string> = { ...(payload.currentSlots ?? {}) };
+  const attachedPhotos = (payload.photos ?? []).filter(Boolean);
+  const photoCount = attachedPhotos.length > 0 ? attachedPhotos.length : (payload.photoCount ?? 0);
   const userMsgs = (payload.conversation ?? [])
     .filter((t) => t.role === "user")
     .map((t) => t.content);
-  const corpus = [payload.title, payload.purpose, payload.draftPrompt ?? "", ...userMsgs]
+  const photoCorpus = attachedPhotos
+    .map((p) => `${p.name} ${getPhotoSceneTagLabel(p.sceneTag)} ${p.description ?? ""}`)
+    .join("\n");
+  const corpus = [payload.title, payload.purpose, payload.draftPrompt ?? "", photoCorpus, ...userMsgs]
     .join("\n")
     .toLowerCase();
 
@@ -254,10 +260,16 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
       slotsMap.voiceAndDialogueStyle = "대사 최소화 · 캠퍼스 분위기 및 자막 중심";
   }
   if (!slotsMap.sceneFlowAndLocations) {
-    if (/드론|실습실|강의실|캠퍼스|기숙사/.test(corpus)) {
+    if (attachedPhotos.length > 0) {
+      const summary = attachedPhotos
+        .slice(0, 3)
+        .map((p) => `${getPhotoSceneTagLabel(p.sceneTag)}(${p.name.replace(/\.[^.]+$/, "")})`)
+        .join(" → ");
+      slotsMap.sceneFlowAndLocations = `첨부 사진 ${attachedPhotos.length}장 기반 구성: ${summary}`;
+    } else if (/드론|실습실|강의실|캠퍼스|기숙사/.test(corpus)) {
       slotsMap.sceneFlowAndLocations =
         "캠퍼스 드론 오프닝 → 첨단 실습실 → 학생 생활·엔딩" +
-        (payload.photoCount ? ` (참조 사진 ${payload.photoCount}장 활용)` : "");
+        (photoCount ? ` (참조 사진 ${photoCount}장 활용)` : "");
     }
   }
   if (!slotsMap.lightingAndMood) {
@@ -316,15 +328,35 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
     chips: s.chips,
   }));
 
+  const photoAck =
+    attachedPhotos.length > 0
+      ? `첨부하신 실제 사진 ${attachedPhotos.length}장(${attachedPhotos
+          .slice(0, 3)
+          .map((p) => p.name.replace(/\.[^.]+$/, ""))
+          .join(", ")}${attachedPhotos.length > 3 ? " 외" : ""})의 역할·설명을 프롬프트에 반영했습니다. `
+      : "";
+
   const assistantMessage =
-    readyForGeneration && missingOpt.length === 0
+    photoAck +
+    (readyForGeneration && missingOpt.length === 0
       ? "10개 항목이 모두 구체화되었습니다! 완성 프롬프트를 확인하고 바로 3가지 시안·Kling 제작으로 넘어가실 수 있습니다."
       : readyForGeneration
         ? `필수 항목이 모두 채워져 바로 제작할 수 있습니다 (${filledCount}/10). 선택 항목(${missingOpt.map((m) => m.label).join(", ")})까지 다듬거나 바로 시안을 만들어 보세요.`
         : `현재 프롬프트 완성도 ${filledCount}/10입니다. Kling 영상 퀄리티를 높이기 위해 [${missingReq
             .slice(0, 2)
             .map((m) => m.label)
-            .join(", ")}] 항목을 먼저 구체화해 볼까요?`;
+            .join(", ")}] 항목을 먼저 구체화해 볼까요?`);
+
+  const photoPreviewLines =
+    attachedPhotos.length > 0
+      ? [
+          `• 첨부 참조 사진(${attachedPhotos.length}장 · Kling @ref 연동):`,
+          ...attachedPhotos.map(
+            (p, idx) =>
+              `  ${idx + 1}) ${p.name} [${getPhotoSceneTagLabel(p.sceneTag)}]${p.description?.trim() ? ` — ${p.description.trim()}` : ""}`,
+          ),
+        ]
+      : [];
 
   const previewLines = [
     "[Kling 4.0 네이티브 한국어 음성 통합 프롬프트 초안]",
@@ -337,6 +369,7 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
       ? `• Kling 음성/톤: ${slotsMap.voiceAndDialogueStyle} (컷당 공백제외 ≤21자)`
       : null,
     slotsMap.sceneFlowAndLocations ? `• 장면 흐름: ${slotsMap.sceneFlowAndLocations}` : null,
+    ...photoPreviewLines,
     slotsMap.lightingAndMood ? `• 조명/색감: ${slotsMap.lightingAndMood}` : null,
     slotsMap.cameraWork ? `• 카메라 연출: ${slotsMap.cameraWork}` : null,
     slotsMap.callToAction ? `• 마무리 CTA: ${slotsMap.callToAction}` : null,

@@ -22,6 +22,56 @@ export type VideoResolution = "720p" | "1080p";
 export type AspectRatioCode = "16:9" | "9:16";
 export type BgmPresetCode = "campus_bright" | "acoustic_calm" | "trendy_beat" | "none";
 export type SubtitleStyleCode = "clean_white" | "highlight_yellow" | "navy_bar";
+export type PhotoSceneTag =
+  | "CAMPUS_AERIAL"
+  | "CLASSROOM_LAB"
+  | "FACILITY"
+  | "CHARACTER"
+  | "EVENT";
+
+export const PHOTO_SCENE_TAGS: {
+  code: PhotoSceneTag;
+  label: string;
+  short: string;
+  hint: string;
+}[] = [
+  {
+    code: "CAMPUS_AERIAL",
+    label: "캠퍼스 전경(드론)",
+    short: "캠퍼스 전경",
+    hint: "본관·운동장·항공 전경 (오프닝/엔딩)",
+  },
+  {
+    code: "CLASSROOM_LAB",
+    label: "강의실·실습실",
+    short: "강의실·실습실",
+    hint: "전공 수업·컴퓨터/장비 실습 현장",
+  },
+  {
+    code: "FACILITY",
+    label: "기숙사·시설",
+    short: "기숙사·시설",
+    hint: "생활관·도서관·복지·학생공간",
+  },
+  {
+    code: "CHARACTER",
+    label: "등장인물(선배)",
+    short: "등장인물",
+    hint: "전 컷 동일 인물 참조(@ref_2)",
+  },
+  {
+    code: "EVENT",
+    label: "행사·특강",
+    short: "행사·특강",
+    hint: "입시설명회·특강·캠퍼스 행사",
+  },
+];
+
+export function getPhotoSceneTagLabel(tag?: PhotoSceneTag | string | null): string {
+  if (!tag) return "캠퍼스 참조";
+  const found = PHOTO_SCENE_TAGS.find((t) => t.code === tag);
+  return found ? found.short : "캠퍼스 참조";
+}
 
 export type RejectReasonCode =
   | "SCRIPT_ERROR"
@@ -195,13 +245,71 @@ export const CNSU_DEPARTMENTS = [
   "스마트농생명학과",
 ] as const;
 
-export const CAMPUS_PHOTO_LIBRARY = [
+export interface CampusPhotoLibraryItem {
+  id: string;
+  name: string;
+  category: string;
+  color: string;
+  imageUrl: string;
+  sceneTag: PhotoSceneTag;
+  description: string;
+  official: boolean;
+}
+
+export const CAMPUS_PHOTO_LIBRARY: readonly CampusPhotoLibraryItem[] = [
+  {
+    id: "lib-cnsu-summer",
+    name: "충남도립대 본관·학생회관 (여름 항공).jpg",
+    category: "공식 캠퍼스",
+    color: "#1B365D",
+    imageUrl: "/samples/campus/cnsu-campus-summer.jpg",
+    sceneTag: "CAMPUS_AERIAL",
+    description:
+      "담쟁이 덩굴이 덮인 붉은 벽돌 본관, 학생회관, 푸른 산자락의 충남도립대학교 간판이 선명한 여름 캠퍼스 항공 전경",
+    official: true,
+  },
+  {
+    id: "lib-cnsu-spring",
+    name: "충남도립대 전체 캠퍼스 (봄 항공).jpg",
+    category: "공식 캠퍼스",
+    color: "#224468",
+    imageUrl: "/samples/campus/cnsu-campus-spring.jpg",
+    sceneTag: "CAMPUS_AERIAL",
+    description:
+      "벚꽃 핀 교정, 넓은 운동장, 기숙사, 해오름관, 칠갑산 자락이 한눈에 담긴 충남도립대학교 봄 전체 항공 전경",
+    official: true,
+  },
+  {
+    id: "lib-cnsu-game-lab",
+    name: "컴퓨터·게임 3D 실습실.jpg",
+    category: "공식 실습실",
+    color: "#1E4337",
+    imageUrl: "/samples/campus/cnsu-game-lab.jpg",
+    sceneTag: "CLASSROOM_LAB",
+    description:
+      "대형 모니터로 게임 디자인·3D 모델링을 실습하는 학생들과 교수님 수업 현장",
+    official: true,
+  },
+  {
+    id: "lib-cnsu-iot-lab",
+    name: "예지관 2211호 IoT·아두이노 실습실.jpg",
+    category: "공식 실습실",
+    color: "#1F3B4D",
+    imageUrl: "/samples/campus/cnsu-iot-lab.jpg",
+    sceneTag: "CLASSROOM_LAB",
+    description:
+      "깔끔한 대형 모니터가 배치된 예지관 2211호 컴퓨터 실습실의 IoT·아두이노 기초 실습 특강 현장",
+    official: true,
+  },
   {
     id: "lib-campus-autumn",
     name: "칠갑산_캠퍼스_전경.jpg",
     category: "캠퍼스",
     color: "#1B365D",
     imageUrl: "/samples/campus/campus-autumn.jpg",
+    sceneTag: "CAMPUS_AERIAL",
+    description: "가을 단풍이 어우러진 칠갑산 자락 캠퍼스 전경 샘플",
+    official: false,
   },
   {
     id: "lib-dormitory",
@@ -209,6 +317,9 @@ export const CAMPUS_PHOTO_LIBRARY = [
     category: "기숙사",
     color: "#2B3A4A",
     imageUrl: "/samples/campus/dormitory.jpg",
+    sceneTag: "FACILITY",
+    description: "쾌적한 신축 학생생활관(기숙사) 외관 및 휴식 공간",
+    official: false,
   },
   {
     id: "lib-ai-lab",
@@ -216,13 +327,19 @@ export const CAMPUS_PHOTO_LIBRARY = [
     category: "실습실",
     color: "#1E4337",
     imageUrl: "/samples/campus/ai-lab.jpg",
+    sceneTag: "CLASSROOM_LAB",
+    description: "최신 워크스테이션이 구비된 AI·소프트웨어 실습실",
+    official: false,
   },
   {
     id: "lib-library",
     name: "중앙도서관_열람실.jpg",
-    category: "캠퍼스",
+    category: "시설",
     color: "#2D3E50",
     imageUrl: "/samples/campus/library.jpg",
+    sceneTag: "FACILITY",
+    description: "따뜻한 채광의 중앙도서관 열람실 및 팀 스터디 공간",
+    official: false,
   },
   {
     id: "lib-kitchen",
@@ -230,6 +347,9 @@ export const CAMPUS_PHOTO_LIBRARY = [
     category: "실습실",
     color: "#4A3F35",
     imageUrl: "/samples/campus/culinary-lab.jpg",
+    sceneTag: "CLASSROOM_LAB",
+    description: "전문 조리·베이커리 장비를 갖춘 호텔조리제빵학과 실습실",
+    official: false,
   },
   {
     id: "lib-lecture",
@@ -237,6 +357,9 @@ export const CAMPUS_PHOTO_LIBRARY = [
     category: "강의실",
     color: "#1E3A5F",
     imageUrl: "/samples/campus/lecture-hall.jpg",
+    sceneTag: "CLASSROOM_LAB",
+    description: "토론식 세미나와 멘토링 수업이 이루어지는 강의실",
+    official: false,
   },
 ] as const;
 
@@ -259,6 +382,8 @@ export interface RequestPhoto {
   dataUrl?: string;
   imageUrl?: string;
   role: "I2V_REF" | "ENDING_CARD";
+  sceneTag?: PhotoSceneTag;
+  description?: string;
 }
 
 export interface RequestDocument {
