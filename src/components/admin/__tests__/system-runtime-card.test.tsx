@@ -3,15 +3,40 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   formatDiskFreeSummary,
+  formatKlingQuota,
   SystemRuntimeCard,
 } from "@/components/admin/system-runtime-card";
-import type { SystemRuntimeStatus } from "@/lib/api/types";
+import type { KlingQuota, SystemRuntimeStatus } from "@/lib/api/types";
 
 const getAdminSystemStatusApiMock = vi.fn();
+const getKlingQuotaApiMock = vi.fn();
 
 vi.mock("@/lib/api/admin", () => ({
   getAdminSystemStatusApi: (...args: unknown[]) => getAdminSystemStatusApiMock(...args),
+  getKlingQuotaApi: (...args: unknown[]) => getKlingQuotaApiMock(...args),
 }));
+
+function makeQuota(overrides?: Partial<KlingQuota>): KlingQuota {
+  return {
+    state: "OK",
+    remainingUnits: 622,
+    totalUnits: 637,
+    packs: [
+      {
+        name: "Trial-Video-Flagship-637Units",
+        tier: "flagship",
+        applicableModels: "Kling 4.0",
+        totalQuantity: 637,
+        remainingQuantity: 622,
+        status: "online",
+        expiresAtKst: "2027-01-10 23:59",
+      },
+    ],
+    checkedAtKst: "2026-12-12 16:40",
+    message: "",
+    ...overrides,
+  };
+}
 
 function makeStatus(overrides?: Partial<SystemRuntimeStatus>): SystemRuntimeStatus {
   return {
@@ -58,6 +83,7 @@ function makeStatus(overrides?: Partial<SystemRuntimeStatus>): SystemRuntimeStat
 afterEach(() => {
   cleanup();
   getAdminSystemStatusApiMock.mockReset();
+  getKlingQuotaApiMock.mockReset();
 });
 
 describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
@@ -73,6 +99,26 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     render(<SystemRuntimeCard isMockMode={true} />);
     expect(screen.getByText("로컬 목업 모드")).toBeTruthy();
     expect(getAdminSystemStatusApiMock).not.toHaveBeenCalled();
+    expect(getKlingQuotaApiMock).not.toHaveBeenCalled();
+  });
+
+  it("formats Kling remaining units with low-balance warning and fallbacks", () => {
+    expect(formatKlingQuota(null).text).toBe("확인 중…");
+    expect(formatKlingQuota(makeQuota({ state: "NOT_CONFIGURED" })).text).toBe("키 없음");
+    expect(formatKlingQuota(makeQuota({ state: "ERROR" })).tone).toBe("warn");
+    expect(formatKlingQuota(makeQuota())).toEqual({ text: "622 / 637 유닛", tone: "ok" });
+    expect(formatKlingQuota(makeQuota({ remainingUnits: 20 })).tone).toBe("warn");
+  });
+
+  it("shows Kling remaining units next to the AI adapter status", async () => {
+    getAdminSystemStatusApiMock.mockResolvedValue(makeStatus());
+    getKlingQuotaApiMock.mockResolvedValue(makeQuota());
+    render(<SystemRuntimeCard isMockMode={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("622 / 637 유닛")).toBeTruthy();
+    });
+    expect(screen.getByText("622 / 637 유닛").className).toContain("text-[#157347]");
+    expect(getKlingQuotaApiMock).toHaveBeenCalledWith(false, expect.anything());
   });
 
   it("disables refresh during initial load, displays '확인 불가' on 0 totalBytes, and styles partial BGM amber", async () => {
