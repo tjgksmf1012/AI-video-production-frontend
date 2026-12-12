@@ -258,7 +258,9 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                 <StatusPill ok={status.ffmpeg.available} okLabel="실행 가능" failLabel="미설치(스텁)" />
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[#475569]">한글 폰트 (Noto CJK)</span>
+                <span className="text-[#475569]">
+                  한글 폰트 ({status.ffmpeg.fontPath ? status.ffmpeg.fontPath.split(/[/\\]/).pop() : "CJK"})
+                </span>
                 <StatusPill ok={status.ffmpeg.fontExists} okLabel="정상 인식" failLabel="기본 폴백" />
               </div>
               <div className="flex items-center justify-between gap-2">

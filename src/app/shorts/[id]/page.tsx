@@ -172,10 +172,12 @@ export default function PublicShortViewerPage() {
     : undefined;
   const safeExternalUrl = sanitizeExternalHttpUrl(data?.externalUrl);
   const isFallbackActive = !resolvedVideoUrl || mediaErrorUrl === resolvedVideoUrl;
-  const durationSec =
-    resolvedVideoUrl && mediaDuration?.url === resolvedVideoUrl && mediaDuration.sec > 0
-      ? mediaDuration.sec
-      : (data?.durationSec ?? 20);
+  const hasRealVideoLoaded = Boolean(
+    !isFallbackActive && resolvedVideoUrl && mediaDuration?.url === resolvedVideoUrl && mediaDuration.sec > 0,
+  );
+  const durationSec = hasRealVideoLoaded
+    ? (mediaDuration as { url: string; sec: number }).sec
+    : (data?.durationSec ?? 20);
 
   // Fallback simulation timer when Mock mode, null videoUrl, or Stub MP4 decode fails (React 19 StrictMode pure)
   useEffect(() => {
@@ -456,15 +458,15 @@ export default function PublicShortViewerPage() {
                       </div>
                     )}
 
-                    {/* AI Basic Act Article 31 Watermark */}
-                    {data.showAiWatermark && data.aiWatermarkText && (
+                    {/* AI Basic Act Article 31 Watermark (실합성 MP4는 FFmpeg 소각 워터마크가 포함되므로 폴백 모드에서만 HTML 표시) */}
+                    {!hasRealVideoLoaded && data.showAiWatermark && data.aiWatermarkText && (
                       <div className="pointer-events-none absolute right-2.5 top-2.5 max-w-[78%] rounded-md bg-black/55 px-2.5 py-1 text-[10px] font-medium text-white/95 backdrop-blur-xs">
                         {data.aiWatermarkText}
                       </div>
                     )}
 
-                    {/* Synchronized Korean Subtitle Overlay */}
-                    {showCaptions && activeCue?.text && (
+                    {/* Synchronized Korean Subtitle Overlay (실합성 MP4는 FFmpeg 자막이 이미 소각되므로 폴백 모드에서만 HTML 표시) */}
+                    {!hasRealVideoLoaded && showCaptions && activeCue?.text && (
                       <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center">
                         <div
                           className={`max-w-[92%] rounded-lg px-3 py-1.5 text-center text-xs font-semibold leading-snug shadow sm:text-sm ${subtitleOverlayClass(data.subtitleStyle)}`}

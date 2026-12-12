@@ -269,10 +269,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const videoLoadFailed = Boolean(resolvedVideoUrl && videoLoadErrorUrl === resolvedVideoUrl);
   const useNativeVideo = Boolean(resolvedVideoUrl && !videoLoadFailed);
   const resolvedThumbUrl = resolveMediaUrl(activeVersionObj?.thumbnailUrl || req.thumbImageUrl);
-  const totalSec =
-    mediaDurationSec && Number.isFinite(mediaDurationSec) && mediaDurationSec > 0
-      ? mediaDurationSec
-      : req.durationSec;
+  const hasRealVideoLoaded = Boolean(
+    useNativeVideo && mediaDurationSec && Number.isFinite(mediaDurationSec) && mediaDurationSec > 0,
+  );
+  const totalSec = hasRealVideoLoaded ? (mediaDurationSec as number) : req.durationSec;
 
   const prevVersionObj = useMemo(() => {
     const idx = req.versions.findIndex((v) => v.version === selectedVersion);
@@ -1016,7 +1016,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   )
                 )}
 
-                <div className="relative z-10 flex h-full w-full flex-col justify-between bg-gradient-to-t from-black/75 via-black/15 to-black/35 p-3 sm:p-5">
+                <div
+                  className={`pointer-events-none relative z-10 flex h-full w-full flex-col justify-between p-3 sm:p-5 ${
+                    hasRealVideoLoaded
+                      ? ""
+                      : "bg-gradient-to-t from-black/75 via-black/15 to-black/35"
+                  }`}
+                >
                   <div
                     className={
                       aspectCode === "9:16"
@@ -1040,7 +1046,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         )}
                       </div>
                     )}
-                    {showWatermarkOverlay && (
+                    {/* 실합성 MP4는 FFmpeg가 AI 기본법 워터마크를 이미 소각하므로 스텁/폴백 모드에서만 HTML 오버레이 표시 */}
+                    {showWatermarkOverlay && !hasRealVideoLoaded && (
                       <span
                         className={
                           aspectCode === "9:16"
@@ -1053,16 +1060,18 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     )}
                   </div>
 
-                  {/* Bottom Subtitle Overlay */}
-                  <div className="text-center">
-                    <span
-                      className={`inline-block max-w-[94%] rounded-md bg-black/82 px-3.5 py-1.5 font-semibold leading-snug text-white shadow-sm ${
-                        aspectCode === "9:16" ? "text-xs sm:text-sm" : "text-sm sm:px-4 sm:py-2 sm:text-base"
-                      }`}
-                    >
-                      {activeCue?.text}
-                    </span>
-                  </div>
+                  {/* Bottom Subtitle Overlay: 실합성 MP4는 FFmpeg 자막이 이미 소각되어 이중 자막을 방지하며, 스텁 모드 또는 자막 수정 초안 미리보기 중에만 표시 */}
+                  {(!hasRealVideoLoaded || (isLatestVersion && cuesDirty)) && activeCue?.text && (
+                    <div className="text-center">
+                      <span
+                        className={`inline-block max-w-[94%] rounded-md bg-black/82 px-3.5 py-1.5 font-semibold leading-snug text-white shadow-sm ${
+                          aspectCode === "9:16" ? "text-xs sm:text-sm" : "text-sm sm:px-4 sm:py-2 sm:text-base"
+                        }`}
+                      >
+                        {hasRealVideoLoaded && cuesDirty ? `[수정 미리보기] ${activeCue.text}` : activeCue.text}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
