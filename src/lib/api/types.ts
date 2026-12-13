@@ -315,6 +315,8 @@ export interface SystemRuntimeStatus {
     klingAuthMode: "jwt" | "bearer" | "none" | string;
     klingModel: string;
     nativeAudioMode: string;
+    klingContinuousMode?: boolean;
+    klingMaxSingleClipSec?: number;
   };
   ffmpeg: {
     available: boolean;

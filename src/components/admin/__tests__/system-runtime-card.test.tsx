@@ -167,6 +167,7 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     expect(screen.getByText("3 / 3 준비됨").className).toContain("text-[#157347]");
     expect(screen.getByText(/로컬 GPU/)).toBeTruthy();
     expect(screen.getByText("Kling 네이티브 통합")).toBeTruthy();
+    expect(screen.getByText("연속 멀티샷 (최대 30초)")).toBeTruthy();
   });
 
   it("displays hybrid badge when llmMode is live while aiMode is stub", async () => {

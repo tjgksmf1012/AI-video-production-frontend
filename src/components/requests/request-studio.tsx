@@ -124,6 +124,16 @@ const CNSU_PRESETS = [
     script:
       "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과와 작업치료학과는 면접 80%로 여러분의 잠재력을 봅니다. 최신 현장 실습실과 전액장학금 혜택 속에 칠갑산 캠퍼스에서 현장 전문가의 꿈을 시작하세요.",
   },
+  {
+    label: "스토리 시나리오 (캠퍼스 드라마)",
+    dept: "컴퓨터공학과",
+    title: "등록금 고민 끝, 내 꿈을 찾은 하루 — 캠퍼스 스토리 시나리오",
+    purpose:
+      "1. 진로와 등록금 때문에 망설이던 수험생의 고민\n2. 충남도립대학교 캠퍼스 투어에서 선배와 첫 만남\n3. 컴퓨터·게임 3D 실습실과 예지관 IoT 실습실 직접 체험\n4. 전국 최초 전액장학금·신축 기숙사로 걱정 해소\n5. 확신에 찬 미소로 2027 수시 지원 결심 (기승전결 단편 드라마 스토리)",
+    dur: 30 as VideoDurationSec,
+    script:
+      "등록금도, 진로도 막막했던 그날. 충남도립대학교 캠퍼스에서 선배를 만났어요. 최신 3D 게임·IoT 실습실에서 직접 코드를 돌려보며 내 길이 보였죠. 전국 최초 전액장학금까지 든든하니까, 이제 고민 끝! 2027 수시, 충남도립대학교 컴퓨터공학과에서 시작해요.",
+  },
 ];
 
 const PHOTO_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#4A3F35"];
@@ -2967,8 +2977,13 @@ export function RequestStudio({
                   <div className="flex items-center gap-1.5">
                     <span className="font-semibold text-[#4B5563]">길이</span>
                     <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
-                      5초×{cutCount}컷
+                      연속 · {cutCount}구간
                     </span>
+                    <InfoTip
+                      align="right"
+                      label="연속 멀티샷 생성 안내"
+                      text="Kling 4.0 연속 멀티샷으로 5초마다 끊기지 않고 한 흐름으로 생성하며, 자막 교정과 검수실 구간별 수정은 5초 단위 그대로 정밀하게 지원합니다."
+                    />
                   </div>
                   <div
                     role="group"
@@ -3903,7 +3918,7 @@ export function RequestStudio({
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-xl font-bold tracking-tight">시안 선택</h2>
                 <span className="tnum rounded-full bg-[#0F3D75]/10 px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
-                  {durationSec}초 = 5초 × {activeProposal.scenes.length}컷 구성 · {resolution} ·{" "}
+                  {durationSec}초 연속 멀티샷 ({activeProposal.scenes.length}구간 · 5초 단위 편집) · {resolution} ·{" "}
                   {aspectRatio}
                 </span>
                 <InfoTip

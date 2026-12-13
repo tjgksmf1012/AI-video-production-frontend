@@ -333,6 +333,14 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                 <StatusPill ok={true} okLabel="Kling 네이티브 통합" failLabel="미설정" />
               </div>
               <div className="flex items-center justify-between gap-2 border-t hairline pt-1.5 text-[11px] text-[#64748B]">
+                <span>영상 생성 방식</span>
+                <span className="font-semibold text-[#0F3D75]">
+                  {status.providers.klingContinuousMode === false
+                    ? "5초 컷별 병렬"
+                    : `연속 멀티샷 (최대 ${status.providers.klingMaxSingleClipSec ?? 30}초)`}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
                 <span>음성 모드</span>
                 <span className="font-mono font-semibold text-[#334155]">
                   {status.providers.nativeAudioMode || status.lipsyncMode}
