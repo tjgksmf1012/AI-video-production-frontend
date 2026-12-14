@@ -59,10 +59,12 @@ function PublicationsPageInner() {
 
   const currentUserId = currentUser?.id;
   const currentUserRole = currentUser?.role;
+  const isAdmin = currentUserRole === "ADMIN";
+  const isReviewer = currentUserRole === "REVIEWER";
   useEffect(() => {
-    if (isMockMode || currentUserRole !== "ADMIN" || !currentUserId) return;
+    if (isMockMode || (!isAdmin && !isReviewer) || !currentUserId) return;
     void refreshServerData();
-  }, [isMockMode, currentUserId, currentUserRole, refreshServerData]);
+  }, [isMockMode, currentUserId, isAdmin, isReviewer, refreshServerData]);
 
   const pendingList = useMemo(
     () => requests.filter((r) => r.status === "PUBLISH_PENDING"),
@@ -74,10 +76,18 @@ function PublicationsPageInner() {
   const [scheduledAt, setScheduledAt] = useState(defaultFutureDateTimeLocal);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+  const [pubStatusFilter, setPubStatusFilter] = useState<"ALL" | PublicationRecord["status"]>("ALL");
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [pendingCancelPub, setPendingCancelPub] = useState<PublicationRecord | null>(null);
   const [pendingUnpublishPub, setPendingUnpublishPub] = useState<PublicationRecord | null>(null);
+
+  const isScheduledPast = useMemo(() => {
+    if (mode !== "SCHEDULED") return false;
+    if (!scheduledAt) return true;
+    return scheduledAt < getNowKstDateTimeLocal();
+  }, [mode, scheduledAt]);
 
   const immediateRadioRef = useRef<HTMLButtonElement>(null);
   const scheduledRadioRef = useRef<HTMLButtonElement>(null);
@@ -129,9 +139,12 @@ function PublicationsPageInner() {
 
   const filteredPubs = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
-    if (!q) return publications;
-    return publications.filter((p) => `${p.requestTitle} ${p.dept}`.toLowerCase().includes(q));
-  }, [publications, debouncedQuery]);
+    return publications.filter((p) => {
+      if (pubStatusFilter !== "ALL" && p.status !== pubStatusFilter) return false;
+      if (q && !`${p.requestTitle} ${p.dept}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [publications, debouncedQuery, pubStatusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredPubs.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -149,12 +162,12 @@ function PublicationsPageInner() {
       : "발행 시 자동 생성"
     : "발행 시 자동 생성";
 
-  if (currentUser?.role !== "ADMIN") {
+  if (!isAdmin && !isReviewer) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
-        <h1 className="text-lg font-bold text-[#111827]">관리자 전용 화면입니다</h1>
+        <h1 className="text-lg font-bold text-[#0F172A]">열람 권한이 없습니다</h1>
         <p className="text-sm text-[#475569]">
-          홈페이지 배포 및 예약 관리는 입학홍보처 관리자 계정에서만 이용할 수 있습니다.
+          홈페이지 배포 현황은 검수자 또는 입학홍보처 관리자 계정에서 확인할 수 있습니다.
         </p>
         <Link
           href="/"
@@ -277,24 +290,31 @@ function PublicationsPageInner() {
     <div className="space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <h1 className="text-2xl font-bold tracking-tight text-[#111827]">배포 관리</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+            {isAdmin ? "배포 관리" : "배포 현황 (열람 전용)"}
+          </h1>
           <InfoTip
-            label="배포 관리"
-            text="검수 승인된 영상을 홈페이지 게시용 URL로 발행하거나 영상 파일로 내려받습니다. YouTube·Instagram 자동 업로드는 추후 연동 예정입니다."
+            label={isAdmin ? "배포 관리" : "배포 현황"}
+            text={
+              isAdmin
+                ? "검수 승인된 영상을 홈페이지 게시용 URL로 발행하거나 영상 파일로 내려받습니다."
+                : "승인된 영상의 홈페이지 공개 여부와 링크를 확인할 수 있습니다. 게시 실행 및 내리기는 관리자 권한으로 처리됩니다."
+            }
           />
         </div>
         <button
           type="button"
           onClick={handleCsvExport}
-          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6]"
+          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#EEF2F6]"
         >
           <Download className="h-4 w-4" aria-hidden="true" />
-          이력 CSV
+          엑셀(CSV) 내려받기
         </button>
       </div>
 
-      {/* Pending Publications + Execution Panel */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {/* Pending Publications + Execution Panel (Admin only; Reviewer gets read-only status summary) */}
+      {isAdmin ? (
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         <section className="surface-panel p-6 lg:col-span-7">
           <div className="mb-4 flex items-center justify-between text-base">
             <h2 className="font-bold text-[#111827]">배포 대기 ({pendingList.length})</h2>
@@ -398,8 +418,11 @@ function PublicationsPageInner() {
                   </div>
                 </div>
               </div>
-              <div className="truncate rounded-md bg-white/90 px-2.5 py-1.5 font-mono text-xs text-[#334155] ring-1 ring-slate-900/10">
-                예정 URL: {plannedExternalUrl}
+              <div className="truncate rounded-md bg-white/90 px-2.5 py-1.5 text-xs text-[#334155] ring-1 ring-slate-900/10">
+                <span>예정 URL: </span>
+                <span className={plannedExternalUrl.startsWith("http") ? "font-mono" : ""}>
+                  {plannedExternalUrl}
+                </span>
               </div>
             </div>
           ) : (
@@ -410,12 +433,12 @@ function PublicationsPageInner() {
 
           <div className="space-y-2">
             <div className="text-[0.8125rem] font-semibold text-[#334155]">채널</div>
-            <div className="flex items-center justify-between gap-2 rounded-lg border hairline-strong bg-[#F8FAFC] px-3.5 py-2.5">
-              <span className="flex items-center gap-2 font-semibold text-[#111827]">
-                <Globe className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border hairline-strong bg-[#F8FAFC] px-3.5 py-2.5">
+              <span className="flex items-center gap-2 whitespace-nowrap font-semibold text-[#0F172A]">
+                <Globe className="h-4 w-4 shrink-0 text-[#0F3D75]" aria-hidden="true" />
                 <span>대학 홈페이지 (URL 발행)</span>
               </span>
-              <span className="shrink-0 rounded-full bg-[#E7F5EE] px-2.5 py-0.5 text-xs font-bold text-[#065F46]">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-[#E7F5EE] px-2.5 py-0.5 text-xs font-bold text-[#065F46]">
                 기본 연동 · 활성
               </span>
             </div>
@@ -445,8 +468,8 @@ function PublicationsPageInner() {
                 }}
                 className={`h-9 cursor-pointer rounded-md text-sm font-semibold transition ${
                   mode === "IMMEDIATE"
-                    ? "bg-white text-[#111827] shadow-xs"
-                    : "text-[#475569] hover:text-[#111827]"
+                    ? "bg-white text-[#0F172A] shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 즉시 배포
@@ -464,15 +487,15 @@ function PublicationsPageInner() {
                 }}
                 className={`h-9 cursor-pointer rounded-md text-sm font-semibold transition ${
                   mode === "SCHEDULED"
-                    ? "bg-white text-[#111827] shadow-xs"
-                    : "text-[#475569] hover:text-[#111827]"
+                    ? "bg-white text-[#0F172A] shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 예약 배포
               </button>
             </div>
             {mode === "SCHEDULED" && (
-              <div>
+              <div className="space-y-1.5">
                 <label htmlFor="pub-scheduled-at" className="sr-only">
                   예약 배포 일시
                 </label>
@@ -480,15 +503,32 @@ function PublicationsPageInner() {
                   id="pub-scheduled-at"
                   type="datetime-local"
                   min={getNowKstDateTimeLocal()}
-                  aria-invalid={Boolean(publishError)}
-                  aria-describedby={publishError ? "publish-error-alert" : undefined}
+                  aria-invalid={Boolean(publishError || isScheduledPast)}
+                  aria-describedby={
+                    isScheduledPast
+                      ? "publish-scheduled-past-error"
+                      : publishError
+                        ? "publish-error-alert"
+                        : undefined
+                  }
                   value={scheduledAt}
                   onChange={(e) => {
                     setScheduledAt(e.target.value);
                     setPublishError(null);
                   }}
-                  className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
+                  className={`tnum h-10 w-full rounded-lg border px-3.5 focus:border-[#0F3D75] ${
+                    isScheduledPast ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong"
+                  }`}
                 />
+                {isScheduledPast && (
+                  <p
+                    id="publish-scheduled-past-error"
+                    role="alert"
+                    className="text-xs font-medium text-[#C81E1E]"
+                  >
+                    예약 배포 일시는 현재 시각 이후로 선택해 주세요.
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -505,8 +545,8 @@ function PublicationsPageInner() {
 
           <button
             type="button"
-            disabled={!activeTargetId || publishing}
-            onClick={handlePublish}
+            disabled={!activeTargetId || publishing || isScheduledPast}
+            onClick={() => setPublishConfirmOpen(true)}
             className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {publishing
@@ -517,13 +557,20 @@ function PublicationsPageInner() {
           </button>
         </section>
       </div>
+      ) : (
+        <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs leading-relaxed text-[#0F3D75]">
+          검수자 권한으로 <strong>배포 현황을 열람</strong> 중입니다. 공개 완료된 영상의 링크 복사·공개 페이지 확인을 바로 이용할 수 있으며, 최종 홈페이지 게시 및 내리기는 입학홍보처 관리자가 처리합니다.
+        </div>
+      )}
 
       {/* Publication History */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-lg font-bold tracking-tight text-[#111827]">배포 이력</h2>
-            <div className="relative w-56">
+          <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
+            <h2 className="tnum text-lg font-bold tracking-tight text-[#0F172A]">
+              배포 이력 ({filteredPubs.length})
+            </h2>
+            <div className="relative w-full sm:w-56">
               <Search
                 aria-hidden="true"
                 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#475569]"
@@ -535,7 +582,7 @@ function PublicationsPageInner() {
                 id="pub-search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="콘텐츠·학과 검색"
+                placeholder="콘텐츠 · 학과 검색"
                 className="h-10 w-full rounded-lg border hairline-strong bg-white pr-8 pl-9 text-sm focus:border-[#0F3D75]"
               />
               {searchInput && (
@@ -543,12 +590,27 @@ function PublicationsPageInner() {
                   type="button"
                   aria-label="검색어 지우기"
                   onClick={resetSearch}
-                  className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
+                  className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>
+            <Select
+              aria-label="배포 상태 필터"
+              value={pubStatusFilter}
+              onChange={(e) => {
+                setPubStatusFilter(e.target.value as "ALL" | PublicationRecord["status"]);
+                updateParams({ page: "1" });
+              }}
+              wrapperClassName="w-full sm:w-36"
+            >
+              <option value="ALL">전체 상태</option>
+              <option value="PUBLISHED">배포 완료</option>
+              <option value="SCHEDULED">예약됨</option>
+              <option value="CANCELED">취소</option>
+              <option value="FAILED">실패</option>
+            </Select>
           </div>
           <div className="flex items-center gap-3">
             <span className="tnum whitespace-nowrap text-[0.8125rem] text-[#475569]">
@@ -624,16 +686,18 @@ function PublicationsPageInner() {
                         공개 뷰어
                       </Link>
                     )}
-                    <button
-                      type="button"
-                      disabled={downloadingKey === String(p.requestId)}
-                      aria-label={`${p.requestTitle} MP4 다운로드`}
-                      onClick={() => handleDownloadByRequestId(p.requestId, p.requestTitle, p.dept)}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 font-semibold disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      MP4
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        disabled={downloadingKey === String(p.requestId)}
+                        aria-label={`${p.requestTitle} MP4 다운로드`}
+                        onClick={() => handleDownloadByRequestId(p.requestId, p.requestTitle, p.dept)}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        MP4
+                      </button>
+                    )}
                     {p.status === "PUBLISHED" && p.externalUrl && (
                       <button
                         type="button"
@@ -641,10 +705,10 @@ function PublicationsPageInner() {
                         onClick={() => copyUrl(p.id, p.externalUrl!)}
                         className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 font-semibold"
                       >
-                        {copiedId === p.id ? "복사됨" : "URL"}
+                        {copiedId === p.id ? "복사됨" : "URL 복사"}
                       </button>
                     )}
-                    {p.status === "SCHEDULED" && (
+                    {isAdmin && p.status === "SCHEDULED" && (
                       <button
                         type="button"
                         aria-label={`${p.requestTitle} 예약 취소`}
@@ -654,7 +718,7 @@ function PublicationsPageInner() {
                         예약 취소
                       </button>
                     )}
-                    {p.status === "PUBLISHED" && (
+                    {isAdmin && p.status === "PUBLISHED" && (
                       <button
                         type="button"
                         aria-label={`${p.requestTitle} 게시 내리기`}
@@ -761,18 +825,20 @@ function PublicationsPageInner() {
                               <span>공개</span>
                             </Link>
                           )}
-                          <button
-                            type="button"
-                            aria-label={`${p.requestTitle} MP4 다운로드`}
-                            disabled={downloadingKey === String(p.requestId)}
-                            onClick={() =>
-                              handleDownloadByRequestId(p.requestId, p.requestTitle, p.dept)
-                            }
-                            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] disabled:opacity-45"
-                          >
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>MP4</span>
-                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              aria-label={`${p.requestTitle} MP4 다운로드`}
+                              disabled={downloadingKey === String(p.requestId)}
+                              onClick={() =>
+                                handleDownloadByRequestId(p.requestId, p.requestTitle, p.dept)
+                              }
+                              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] disabled:opacity-45"
+                            >
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>MP4</span>
+                            </button>
+                          )}
                           {p.status === "PUBLISHED" && p.externalUrl && (
                             <button
                               type="button"
@@ -793,7 +859,7 @@ function PublicationsPageInner() {
                               )}
                             </button>
                           )}
-                          {p.status === "SCHEDULED" && (
+                          {isAdmin && p.status === "SCHEDULED" && (
                             <button
                               type="button"
                               aria-label={`${p.requestTitle} 예약 배포 취소`}
@@ -803,7 +869,7 @@ function PublicationsPageInner() {
                               예약 취소
                             </button>
                           )}
-                          {p.status === "PUBLISHED" && (
+                          {isAdmin && p.status === "PUBLISHED" && (
                             <button
                               type="button"
                               aria-label={`${p.requestTitle} 게시 내리기`}
@@ -864,6 +930,32 @@ function PublicationsPageInner() {
           </nav>
         )}
       </section>
+
+      <ConfirmDialog
+        open={publishConfirmOpen}
+        onClose={() => setPublishConfirmOpen(false)}
+        title={
+          mode === "IMMEDIATE"
+            ? "대학 홈페이지에 즉시 공개 게시할까요?"
+            : "예약 배포 일정을 등록할까요?"
+        }
+        message={
+          activeTarget
+            ? [
+                `• 대상 영상: ${activeTarget.title} (${activeTarget.dept})`,
+                mode === "IMMEDIATE"
+                  ? "• 공개 범위: 즉시 외부 공개 링크(/shorts/" + activeTarget.id + ")가 활성화되어 수험생과 학부모가 열람할 수 있습니다."
+                  : `• 예약 일시: ${scheduledAt.replace("T", " ")} (KST)에 자동 공개됩니다.`,
+                "• 안내: 게시 후에도 이 화면에서 언제든 '게시 내리기'로 비공개 전환할 수 있습니다.",
+              ].join("\n")
+            : ""
+        }
+        confirmLabel={mode === "IMMEDIATE" ? "즉시 공개 게시" : "예약 등록"}
+        onConfirm={async () => {
+          setPublishConfirmOpen(false);
+          await handlePublish();
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingCancelPub)}

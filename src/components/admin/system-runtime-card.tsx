@@ -78,12 +78,27 @@ function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; 
   );
 }
 
-export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
+export function SystemRuntimeCard({
+  isMockMode,
+  onRuntimeChange,
+}: {
+  isMockMode: boolean;
+  onRuntimeChange?: (info: { status: SystemRuntimeStatus | null; quota: KlingQuota | null }) => void;
+}) {
   const [status, setStatus] = useState<SystemRuntimeStatus | null>(null);
   const [loading, setLoading] = useState(!isMockMode);
   const [quotaLoading, setQuotaLoading] = useState(!isMockMode);
   const [error, setError] = useState<string | null>(null);
   const [quota, setQuota] = useState<KlingQuota | null>(null);
+
+  const onRuntimeChangeRef = useRef(onRuntimeChange);
+  useEffect(() => {
+    onRuntimeChangeRef.current = onRuntimeChange;
+  }, [onRuntimeChange]);
+
+  useEffect(() => {
+    onRuntimeChangeRef.current?.({ status, quota });
+  }, [status, quota]);
 
   const requestSeqRef = useRef(0);
   const quotaSeqRef = useRef(0);
@@ -219,6 +234,17 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
             </span>
           )}
           {status && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                status.aiMode === "live"
+                  ? "bg-amber-50 text-[#92400E]"
+                  : "bg-slate-100 text-[#475569]"
+              }`}
+            >
+              {status.aiMode === "live" ? "영상 실과금 활성" : "영상 과금 없음"}
+            </span>
+          )}
+          {status && (
             <span className="tnum text-xs text-[#64748B]">
               {status.appVersion} · Java {status.javaVersion}
             </span>
@@ -262,12 +288,12 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
           <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
               <Sparkles className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
-              <span>AI 어댑터 · 키 상태</span>
+              <span>AI 엔진 · 키 상태</span>
             </div>
-            <div className="space-y-1.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[#475569]">
-                  프롬프트 LLM ({status.providers.llmProvider === "ollama" ? "로컬 GPU" : status.providers.llmProvider} · {status.providers.llmModel})
+            <div className="space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span className="min-w-0 text-[#475569]">
+                  대본 코치 ({status.providers.llmProvider === "ollama" ? "로컬 GPU" : status.providers.llmProvider})
                 </span>
                 <StatusPill
                   ok={status.providers.llmConfigured}
@@ -275,15 +301,9 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                   failLabel={status.providers.llmProvider === "ollama" ? "미실행" : "미설정"}
                 />
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[#475569]">
-                  Kling 영상 ({status.providers.klingModel}
-                  {status.providers.klingAuthMode === "bearer"
-                    ? " · Bearer"
-                    : status.providers.klingAuthMode === "jwt"
-                      ? " · JWT"
-                      : ""}
-                  )
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span className="min-w-0 text-[#475569]">
+                  Kling 영상 ({status.providers.klingModel})
                 </span>
                 <StatusPill
                   ok={status.providers.klingConfigured}
@@ -295,7 +315,7 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                   }
                 />
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span
                   className="text-[#475569]"
                   title={
@@ -328,11 +348,11 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                   {quota.message}
                 </p>
               )}
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="text-[#475569]">한국어 음성 · 립싱크</span>
                 <StatusPill ok={true} okLabel="Kling 네이티브 통합" failLabel="미설정" />
               </div>
-              <div className="flex items-center justify-between gap-2 border-t hairline pt-1.5 text-[11px] text-[#64748B]">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t hairline pt-1.5 text-[11px] text-[#64748B]">
                 <span>영상 생성 방식</span>
                 <span className="font-semibold text-[#0F3D75]">
                   {status.providers.klingContinuousMode === false
@@ -340,12 +360,16 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                     : `연속 멀티샷 (최대 ${status.providers.klingMaxSingleClipSec ?? 30}초)`}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
-                <span>음성 모드</span>
-                <span className="font-mono font-semibold text-[#334155]">
-                  {status.providers.nativeAudioMode || status.lipsyncMode}
-                </span>
-              </div>
+              <details className="pt-0.5 text-[11px] text-[#64748B]">
+                <summary className="cursor-pointer select-none font-medium text-[#475569] hover:text-[#0F3D75]">
+                  모델 · 인증 상세 보기
+                </summary>
+                <div className="mt-1.5 space-y-1 rounded-lg bg-white px-2.5 py-2 font-mono text-[11px] text-[#475569]">
+                  <div>LLM: {status.providers.llmProvider} / {status.providers.llmModel}</div>
+                  <div>Kling Auth: {status.providers.klingAuthMode || "none"}</div>
+                  <div>Audio: {status.providers.nativeAudioMode || status.lipsyncMode}</div>
+                </div>
+              </details>
             </div>
           </div>
 
@@ -353,20 +377,34 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
           <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
               <Cpu className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
-              <span>FFmpeg · 폰트 · BGM</span>
+              <span>FFmpeg · 자막 정렬 · BGM</span>
             </div>
-            <div className="space-y-1.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[#475569]">FFmpeg 바이너리</span>
+            <div className="space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span className="text-[#475569]">FFmpeg 영상 합성</span>
                 <StatusPill ok={status.ffmpeg.available} okLabel="실행 가능" failLabel="미설치(스텁)" />
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="text-[#475569]">
                   한글 폰트 ({status.ffmpeg.fontPath ? status.ffmpeg.fontPath.split(/[/\\]/).pop() : "CJK"})
                 </span>
                 <StatusPill ok={status.ffmpeg.fontExists} okLabel="정상 인식" failLabel="기본 폴백" />
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span className="text-[#475569]">자막 정밀 정렬 (whisper-gpu)</span>
+                <StatusPill
+                  ok={Boolean(status.ffmpeg.whisperModelReady)}
+                  okLabel={
+                    status.ffmpeg.subtitleAlignMode === "whisper-gpu"
+                      ? "GPU 정렬 활성"
+                      : status.ffmpeg.subtitleAlignMode === "whisper-cpu"
+                        ? "CPU 정렬 활성"
+                        : "준비됨"
+                  }
+                  failLabel="균등 분배 폴백"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="text-[#475569]">BGM 프리셋 오디오</span>
                 <span
                   className={`tnum font-semibold ${
@@ -377,9 +415,14 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
                 </span>
               </div>
               {status.ffmpeg.version && (
-                <p className="truncate border-t hairline pt-1.5 text-[11px] text-[#64748B]" title={status.ffmpeg.version}>
-                  {status.ffmpeg.version}
-                </p>
+                <details className="border-t hairline pt-1.5 text-[11px] text-[#64748B]">
+                  <summary className="cursor-pointer select-none font-medium text-[#475569] hover:text-[#0F3D75]">
+                    FFmpeg 버전 상세 보기
+                  </summary>
+                  <p className="mt-1 break-all rounded-lg bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#475569]">
+                    {status.ffmpeg.version}
+                  </p>
+                </details>
               )}
             </div>
           </div>
@@ -390,20 +433,20 @@ export function SystemRuntimeCard({ isMockMode }: { isMockMode: boolean }) {
               <HardDrive className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
               <span>스토리지 · 워커 큐</span>
             </div>
-            <div className="space-y-1.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
+            <div className="space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="text-[#475569]">업로드 사용량 ({status.storage.backend})</span>
                 <span className="tnum font-semibold text-[#0F172A]">
                   {formatBytes(status.storage.uploadsBytes)}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="text-[#475569]">디스크 여유 공간</span>
                 <span className="tnum font-semibold text-[#334155]">
                   {formatDiskFreeSummary(status.storage.usableBytes, status.storage.totalBytes)}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2 border-t hairline pt-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t hairline pt-1.5">
                 <span className="inline-flex items-center gap-1 text-[#475569]">
                   <Activity className="h-3 w-3 text-[#0F3D75]" aria-hidden="true" />
                   <span>스케줄러</span>

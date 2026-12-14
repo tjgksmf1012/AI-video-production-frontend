@@ -21,6 +21,7 @@ export async function logoutApi(): Promise<void> {
   try {
     await apiFetch<void>("/auth/logout", {
       method: "POST",
+      keepalive: true,
       skipAuthEvent: true,
     });
   } finally {

@@ -360,7 +360,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           )}
         </div>
 
-        {/* Connected Horizontal 5-Step Stepper (모바일에서도 1줄 유지) */}
+        {/* Connected Horizontal 5-Step Stepper (첫·마지막 원 중심 10%~90% 정확 정렬 — 돌출 원천 제거) */}
         <div
           role="progressbar"
           aria-label="영상 제작 5단계 진행률"
@@ -371,13 +371,13 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
         >
           <div
             aria-hidden="true"
-            className="absolute top-5 right-6 left-6 h-0.5 bg-[#E2E8F0]"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute top-5 left-6 h-0.5 bg-[#0F3D75] transition-all duration-300"
-            style={{ width: `calc(${Math.max(0, Math.min(100, (doneCount / 4) * 100))}% - 3rem)` }}
-          />
+            className="absolute top-5 right-[10%] left-[10%] h-0.5 overflow-hidden rounded-full bg-[#E2E8F0]"
+          >
+            <div
+              className="h-full bg-[#0F3D75] transition-all duration-300"
+              style={{ width: `${Math.max(0, Math.min(100, (Math.max(0, doneCount - 1) / 4) * 100))}%` }}
+            />
+          </div>
           <ol className="relative grid grid-cols-5 gap-2">
             {PIPELINE_STEPS.map((meta, idx) => {
               const st = stepByKey.get(meta.key);
@@ -508,11 +508,8 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                       )}
 
                       {isDone && st?.previewText && (
-                        <div className="surface-inset mt-1 flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 text-[0.8125rem]">
-                          <div className="text-[#111827]">
-                            <span className="mr-2 font-bold text-[#0F3D75]">완료</span>
-                            {st.previewText}
-                          </div>
+                        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] leading-relaxed text-[#475569]">
+                          <span>{st.previewText}</span>
                           {meta.key === "TTS" && (
                             <button
                               type="button"

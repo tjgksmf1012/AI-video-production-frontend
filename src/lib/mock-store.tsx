@@ -1833,6 +1833,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (pubRes.status === "fulfilled") setPublications(pubRes.value);
       if (usersRes.status === "fulfilled") setUsers(usersRes.value);
       if (auditRes.status === "fulfilled") setAudits(auditRes.value);
+    } else if (user.role === "REVIEWER") {
+      setTriggers([]);
+      setUsers([]);
+      setAudits([]);
+      const pubRes = await Promise.allSettled([listPublicationsApi()]);
+      if (gen !== hydrationGenRef.current) return;
+      if (pubRes[0].status === "fulfilled") setPublications(pubRes[0].value);
+      else setPublications([]);
     } else {
       setTriggers([]);
       setPublications([]);
@@ -2128,9 +2136,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (!USE_MOCK_API) {
         try {
           const res = await loginApi({ email: email.trim(), password, remember });
-          setCurrentUser(res.user);
           setSessionExpired(false);
           await hydrateFromServer(res.user);
+          setCurrentUser(res.user);
           return { ok: true };
         } catch (err) {
           const locked =

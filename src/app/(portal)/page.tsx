@@ -61,6 +61,9 @@ export default function DashboardPage() {
     const localPublishPending = visibleRequests.filter((r) => r.status === "PUBLISH_PENDING").length;
     const publishScheduled = visibleRequests.filter((r) => r.status === "PUBLISH_SCHEDULED").length;
     const localPublished = visibleRequests.filter((r) => r.status === "PUBLISHED").length;
+    const draftOrProposal = visibleRequests.filter(
+      (r) => r.status === "DRAFT" || r.status === "PROPOSAL_READY",
+    ).length;
     const thisMonth = getCurrentKstMonthStr();
     const localMonthlyCost = requests
       .filter((r) => (r.createdAt || r.updatedAt || "").startsWith(thisMonth))
@@ -88,12 +91,19 @@ export default function DashboardPage() {
       localPublishPending,
       publishScheduled,
       published,
+      draftOrProposal,
       monthlyCost,
     };
   }, [visibleRequests, requests, dashboardSummary]);
 
   const sortedSchedules = useMemo(() => {
-    return [...schedules].sort((a, b) => a.baseDate.localeCompare(b.baseDate));
+    const upcoming = schedules
+      .filter((s) => diffDaysFromTodayKst(s.baseDate) >= 0)
+      .sort((a, b) => a.baseDate.localeCompare(b.baseDate));
+    const past = schedules
+      .filter((s) => diffDaysFromTodayKst(s.baseDate) < 0)
+      .sort((a, b) => b.baseDate.localeCompare(a.baseDate));
+    return [...upcoming, ...past];
   }, [schedules]);
 
   const nextScheduleId = useMemo(() => {
@@ -101,11 +111,8 @@ export default function DashboardPage() {
     return upcoming?.id ?? null;
   }, [sortedSchedules]);
 
+  const isInitialLoading = !isMockMode && !dashboardSummary && requests.length === 0;
   const recentEight = visibleRequests.slice(0, 8);
-  const totalPipeline = Math.max(
-    1,
-    counts.generating + counts.review + counts.publishPending + counts.published,
-  );
   const budgetPctRaw = Math.round(
     (counts.monthlyCost / Math.max(1, policy.monthlyBudgetUsd)) * 100,
   );
@@ -161,11 +168,31 @@ export default function DashboardPage() {
       };
     }
     return {
-      headline: `내 요청 ${visibleRequests.length}건 · 완료 ${counts.published}건`,
+      headline:
+        counts.draftOrProposal > 0
+          ? `내 요청 ${visibleRequests.length}건 (작성 중 ${counts.draftOrProposal}건 포함)`
+          : `내 요청 ${visibleRequests.length}건 · 완료 ${counts.published}건`,
       cta: canCreateRequest ? "새 영상 만들기" : "제작 현황",
       href: canCreateRequest ? "/requests/new" : "/requests",
     };
   }, [currentUser, visibleRequests, counts, canReviewVideo, canCreateRequest]);
+
+  if (isInitialLoading) {
+    return (
+      <div role="status" aria-busy="true" className="space-y-8">
+        <span className="sr-only">대시보드 데이터를 불러오는 중입니다.</span>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="h-64 animate-pulse rounded-2xl bg-white lg:col-span-7" />
+          <div className="h-64 animate-pulse rounded-2xl bg-white lg:col-span-5" />
+        </div>
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="h-64 animate-pulse rounded-2xl bg-white" />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8">
@@ -261,29 +288,18 @@ export default function DashboardPage() {
                 </Link>
               ))}
             </div>
-            <div
-              role="img"
-              aria-label={`제작 단계 비율: 만드는 중 ${counts.generating}건, 검수 대기 ${counts.review}건, 배포 대기 ${counts.publishPending}건, 배포 완료 ${counts.published}건`}
-              className="flex h-2 w-full bg-[#E2E8F0]"
-            >
-              <div
-                style={{ width: `${(counts.generating / totalPipeline) * 100}%` }}
-                className="bg-[#0F3D75]"
-              />
-              <div
-                style={{ width: `${(counts.review / totalPipeline) * 100}%` }}
-                className="bg-[#B45309]"
-              />
-              <div
-                style={{ width: `${(counts.publishPending / totalPipeline) * 100}%` }}
-                className="bg-[#0F766E]"
-              />
-              <div
-                style={{ width: `${(counts.published / totalPipeline) * 100}%` }}
-                className="bg-[#157347]"
-              />
-            </div>
           </div>
+          {counts.draftOrProposal > 0 && (
+            <div className="tnum mt-2 flex items-center justify-between px-1 text-xs text-[#475569]">
+              <span>작성 중(임시저장 · 시안 선택) {counts.draftOrProposal}건 별도</span>
+              <Link
+                href="/requests?status=DRAFT"
+                className="font-semibold text-[#0F3D75] hover:underline"
+              >
+                작성 중 보기 →
+              </Link>
+            </div>
+          )}
 
           {/* Admin monthly budget footer OR Non-admin guidance footer */}
           {currentUser?.role === "ADMIN" ? (
@@ -343,7 +359,7 @@ export default function DashboardPage() {
                   ? "검수 대기 영상을 순서대로 확인하고, 오타 자막은 추가 비용 없이 바로 수정할 수 있습니다."
                   : counts.rejected > 0
                     ? "수정 요청된 영상이 있습니다. 반려 의견을 반영해 다시 제출해 주세요."
-                    : "모집요강 PDF와 캠퍼스 사진만 올리면 AI가 3가지 시안을 자동으로 구성해 드립니다."}
+                    : "제목과 알릴 내용을 적고 학교 사진을 고르면, AI가 3가지 영상 대본을 무료로 제안해 드립니다."}
               </span>
             </div>
           )}
@@ -358,7 +374,12 @@ export default function DashboardPage() {
               <InfoTip
                 label="2027 입시 일정"
                 align="right"
-                text="등록된 입시 일정 기준일 전에 맞춰 홍보영상 제작 요청을 자동으로 생성할 수 있습니다."
+                side="bottom"
+                text={
+                  currentUser?.role === "ADMIN"
+                    ? "등록된 입시 일정 기준일 전에 맞춰 홍보영상 제작 요청을 자동으로 생성할 수 있습니다."
+                    : "입학홍보처에 등록된 주요 입시 일정입니다. 마감일에 맞춰 미리 홍보영상을 준비해 보세요."
+                }
               />
             </div>
             {currentUser?.role === "ADMIN" && (
@@ -389,7 +410,7 @@ export default function DashboardPage() {
                       isNext
                         ? "bg-[#0F3D75]/[0.06] ring-1 ring-[#0F3D75]/20"
                         : isPast
-                          ? "bg-[#F1F5F9]"
+                          ? "bg-[#F1F5F9] opacity-65"
                           : "bg-[#F8FAFC]"
                     }`}
                   >
@@ -458,7 +479,7 @@ export default function DashboardPage() {
               }`}
             >
               <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-              <span>썸네일</span>
+              <span>카드 보기</span>
             </button>
             <button
               type="button"
@@ -508,6 +529,7 @@ export default function DashboardPage() {
                 <div className="flex flex-1 flex-col justify-between gap-2.5 p-4">
                   <div className="space-y-1">
                     <h3 className="line-clamp-2 text-[0.9375rem] leading-snug font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
+                      <span className="tnum mr-1.5 text-xs font-bold text-[#64748B]">#{r.id}</span>
                       {r.title}
                     </h3>
                     {r.purpose?.trim() && (
@@ -545,11 +567,12 @@ export default function DashboardPage() {
                   </div>
                   <div className="min-w-0">
                     <div className="truncate text-[0.9375rem] font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
+                      <span className="tnum mr-1.5 text-xs font-bold text-[#64748B]">#{r.id}</span>
                       {r.title}
                     </div>
                     <div className="tnum mt-0.5 text-[0.8125rem] text-[#475569]">
                       {r.dept} · {formatDurationTimecode(r.durationSec)} ·{" "}
-                      {r.aspectRatio ?? "16:9"} · v{r.currentVersion}
+                      {r.aspectRatio === "9:16" ? "세로형" : "가로형"} · {r.currentVersion}차본
                     </div>
                   </div>
                 </div>

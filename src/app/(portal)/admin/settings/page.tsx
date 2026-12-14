@@ -1,16 +1,30 @@
 "use client";
 
-import { Check, Copy, Download, KeyRound, LockOpen, Pencil, Plus } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  KeyRound,
+  Lock,
+  LockOpen,
+  Pencil,
+  Plus,
+  Search,
+  Server,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
-import { SystemRuntimeCard } from "@/components/admin/system-runtime-card";
+import { formatKlingQuota, SystemRuntimeCard } from "@/components/admin/system-runtime-card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
-import { listAuditLogsApi } from "@/lib/api/admin";
+import { getAdminSystemStatusApi, getKlingQuotaApi, listAuditLogsApi } from "@/lib/api/admin";
+import type { KlingQuota, SystemRuntimeStatus } from "@/lib/api/types";
+import { PORTAL_META } from "@/lib/config";
 import { useAppStore } from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
@@ -95,11 +109,66 @@ function RolePermissionMatrixCard({
         </span>
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Mobile Card List (명시적 라벨 토글 칩으로 열 헤더 소실 방지) */}
+      <div className="space-y-2.5 md:hidden">
+        {PERMISSION_MATRIX_ROWS.map((row) => {
+          const locked = Boolean(row.adminOnlyLocked);
+          return (
+            <div key={row.key} className="rounded-xl border hairline bg-[#F8FAFC] p-3.5 space-y-2.5">
+              <div>
+                <div className="text-[13px] font-semibold text-[#0F172A]">{row.label}</div>
+                <div className="text-xs text-[#64748B]">{row.hint}</div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {(["REQUESTER", "REVIEWER"] as const).map((role) => {
+                  const checked = draft[role][row.key];
+                  const roleKo = role === "REQUESTER" ? "요청자" : "검수자";
+                  if (locked) {
+                    return (
+                      <span
+                        key={role}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 px-2.5 text-xs font-medium text-[#475569]"
+                      >
+                        <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        {roleKo} 제한
+                      </span>
+                    );
+                  }
+                  return (
+                    <button
+                      key={role}
+                      type="button"
+                      role="switch"
+                      aria-checked={checked}
+                      disabled={saving}
+                      onClick={() => toggleFlag(role, row.key)}
+                      className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition ${
+                        checked
+                          ? "border-[#0F3D75] bg-[#E8EFF8] text-[#0F3D75]"
+                          : "border-slate-300 bg-white text-[#475569]"
+                      }`}
+                    >
+                      <span aria-hidden="true">{checked ? "✓" : "☐"}</span>
+                      {roleKo}
+                    </button>
+                  );
+                })}
+                <span className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#0F3D75]/25 bg-[#E8EFF8] px-2.5 text-xs font-semibold text-[#0F3D75]">
+                  <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  관리자 고정
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop Matrix Table (고대비 잠금 배지 적용) */}
+      <div className="hidden overflow-x-auto md:block">
         <table className="w-full border-collapse text-left">
           <caption className="sr-only">역할별 시스템 기능 접근 권한 편집표</caption>
           <thead>
-            <tr className="border-b hairline text-[13px] text-[#4B5563]">
+            <tr className="border-b hairline text-[13px] text-[#475569]">
               <th scope="col" className="py-2.5 pr-3 font-semibold">
                 기능
               </th>
@@ -120,7 +189,7 @@ function RolePermissionMatrixCard({
               return (
                 <tr key={row.key} className="hover:bg-[#F8FAFC]">
                   <td className="py-2.5 pr-3">
-                    <div className="font-medium text-[#111827]">{row.label}</div>
+                    <div className="font-medium text-[#0F172A]">{row.label}</div>
                     <div className="text-[11px] text-[#64748B]">{row.hint}</div>
                   </td>
                   {(["REQUESTER", "REVIEWER"] as const).map((role) => {
@@ -128,35 +197,40 @@ function RolePermissionMatrixCard({
                     const roleKo = role === "REQUESTER" ? "요청자" : "검수자";
                     return (
                       <td key={role} className="px-2.5 py-2.5 text-center">
-                        <label className="inline-flex min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center">
-                          <input
-                            type="checkbox"
-                            aria-label={`${roleKo} ${row.label} 권한`}
-                            checked={checked}
-                            disabled={locked || saving}
-                            title={
-                              locked
-                                ? "보안상 관리자 전용으로 고정된 권한입니다."
-                                : `${roleKo}에게 ${row.label} 권한 ${checked ? "허용됨" : "제한됨"}`
-                            }
-                            onChange={() => toggleFlag(role, row.key)}
-                            className="h-4 w-4 cursor-pointer accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-35"
-                          />
-                        </label>
+                        {locked ? (
+                          <span
+                            title="보안상 관리자 전용으로 고정된 권한입니다."
+                            aria-label={`${roleKo} ${row.label} 권한 제한 (관리자 전용 고정)`}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569]"
+                          >
+                            <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            제한
+                          </span>
+                        ) : (
+                          <label className="inline-flex min-h-[32px] min-w-[32px] cursor-pointer items-center justify-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`${roleKo} ${row.label} 권한`}
+                              checked={checked}
+                              disabled={saving}
+                              title={`${roleKo}에게 ${row.label} 권한 ${checked ? "허용됨" : "제한됨"}`}
+                              onChange={() => toggleFlag(role, row.key)}
+                              className="h-4 w-4 cursor-pointer accent-[#0F3D75]"
+                            />
+                          </label>
+                        )}
                       </td>
                     );
                   })}
                   <td className="px-2.5 py-2.5 text-center">
-                    <label className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center">
-                      <input
-                        type="checkbox"
-                        aria-label={`관리자 ${row.label} 권한 (고정)`}
-                        checked={true}
-                        disabled={true}
-                        title="관리자는 모든 권한을 항상 유지합니다."
-                        className="h-4 w-4 accent-[#0F3D75] opacity-70"
-                      />
-                    </label>
+                    <span
+                      title="관리자는 모든 권한을 항상 유지합니다."
+                      aria-label={`관리자 ${row.label} 권한 허용 (고정)`}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#0F3D75]/25 bg-[#E8EFF8] px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]"
+                    >
+                      <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      허용
+                    </span>
                   </td>
                 </tr>
               );
@@ -166,8 +240,8 @@ function RolePermissionMatrixCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-3">
-        <span className="text-[11px] text-[#64748B]">
-          기본 보안: MP4 다운로드는 관리자 전용 · 대형 대학용 부관리자 확장 설계 반영
+        <span className="text-xs text-[#64748B]">
+          기본 보안 정책: 원본 MP4 내려받기는 관리자 전용으로 고정됩니다.
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -262,13 +336,19 @@ function PolicyForm({
   const hasValidationErr = Boolean(
     costLimitErr || monthlyBudgetErr || crossBudgetErr || wmTextErr,
   );
+  const isPolicyDirty =
+    Number(costLimit.toFixed(2)) !== Number(policy.costLimitUsd.toFixed(2)) ||
+    Number(monthlyBudget.toFixed(2)) !== Number(policy.monthlyBudgetUsd.toFixed(2)) ||
+    effectiveWmEnabled !== policy.aiWatermarkEnabled ||
+    wmEnforced !== policy.enforceAiWatermark ||
+    wmText.trim() !== policy.aiWatermarkText.trim();
 
   return (
     <form
       noValidate
       onSubmit={async (e) => {
         e.preventDefault();
-        if (saving || hasValidationErr) return;
+        if (saving || hasValidationErr || !isPolicyDirty) return;
         setSaving(true);
         try {
           await onSave({
@@ -420,12 +500,15 @@ function PolicyForm({
         </div>
 
         <div>
-          <label
-            htmlFor="policy-wm-text"
-            className="mb-1 block text-xs font-medium text-[#475569]"
-          >
-            표기 문구
-          </label>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label
+              htmlFor="policy-wm-text"
+              className="text-xs font-medium text-[#475569]"
+            >
+              표기 문구
+            </label>
+            <span className="tnum text-xs text-[#64748B]">{wmText.length}/100자</span>
+          </div>
           <input
             id="policy-wm-text"
             maxLength={100}
@@ -450,13 +533,18 @@ function PolicyForm({
         </div>
       </div>
 
-      <button
-        type="submit"
-        disabled={saving || hasValidationErr}
-        className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {saving ? "저장 중…" : "정책 저장"}
-      </button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="submit"
+          disabled={saving || hasValidationErr || !isPolicyDirty}
+          className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          {saving ? "저장 중…" : "정책 저장"}
+        </button>
+        {!isPolicyDirty && !hasValidationErr && (
+          <span className="text-xs text-[#64748B]">변경된 설정이 없습니다</span>
+        )}
+      </div>
     </form>
   );
 }
@@ -504,6 +592,37 @@ function AdminSettingsInner() {
     policy: null,
   });
   const [unlockingUserId, setUnlockingUserId] = useState<number | null>(null);
+  const [runtimeStatus, setRuntimeStatus] = useState<SystemRuntimeStatus | null>(null);
+  const [klingQuota, setKlingQuota] = useState<KlingQuota | null>(null);
+
+  // User search & filter states
+  const [userQuery, setUserQuery] = useState("");
+  const [userRoleFilter, setUserRoleFilter] = useState<UserRole | "ALL">("ALL");
+  const [userStatusFilter, setUserStatusFilter] = useState<"ALL" | "ACTIVE" | "LOCKED" | "INACTIVE">("ALL");
+
+  useEffect(() => {
+    if (isMockMode || currentUserRole !== "ADMIN" || !currentUserId) return;
+    const ctrl = new AbortController();
+    void getAdminSystemStatusApi(ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setRuntimeStatus(res);
+      })
+      .catch(() => undefined);
+    void getKlingQuotaApi(false, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setKlingQuota(res);
+      })
+      .catch(() => undefined);
+    return () => ctrl.abort();
+  }, [isMockMode, currentUserId, currentUserRole]);
+
+  const handleRuntimeChange = useCallback(
+    (info: { status: SystemRuntimeStatus | null; quota: KlingQuota | null }) => {
+      if (info.status) setRuntimeStatus(info.status);
+      if (info.quota) setKlingQuota(info.quota);
+    },
+    [],
+  );
 
   const handleUnlockUser = async (userId: number) => {
     if (unlockingUserId !== null) return;
@@ -517,11 +636,7 @@ function AdminSettingsInner() {
 
   const setTab = (next: SettingsTab, moveFocus = false) => {
     const nextUrl = next === "users" ? "/admin/settings" : `/admin/settings?tab=${next}`;
-    if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", nextUrl);
-    } else {
-      router.replace(nextUrl, { scroll: false });
-    }
+    router.push(nextUrl, { scroll: false });
     if (moveFocus) {
       window.requestAnimationFrame(() => {
         tabRefs.current[next]?.focus();
@@ -570,6 +685,7 @@ function AdminSettingsInner() {
   // Schedule Add/Edit/Delete states
   const [scName, setScName] = useState("");
   const [scDate, setScDate] = useState("");
+  const [scError, setScError] = useState<string | null>(null);
   const [submittingSchedule, setSubmittingSchedule] = useState(false);
   const [pendingPastSchedule, setPendingPastSchedule] = useState<
     | { mode: "create"; name: string; date: string }
@@ -579,6 +695,7 @@ function AdminSettingsInner() {
   const [editingSchedule, setEditingSchedule] = useState<AdmissionSchedule | null>(null);
   const [editScName, setEditScName] = useState("");
   const [editScDate, setEditScDate] = useState("");
+  const [editScError, setEditScError] = useState<string | null>(null);
   const [submittingEditSchedule, setSubmittingEditSchedule] = useState(false);
   const [pendingDeleteSchedule, setPendingDeleteSchedule] = useState<AdmissionSchedule | null>(null);
 
@@ -662,6 +779,16 @@ function AdminSettingsInner() {
     !isMockMode && dashboardSummary
       ? Number(dashboardSummary.monthlySpentUsd) || 0
       : localTotalSpent;
+
+  const filteredUsers = useMemo(() => {
+    const q = userQuery.trim().toLowerCase();
+    return users.filter((u) => {
+      if (userRoleFilter !== "ALL" && u.role !== userRoleFilter) return false;
+      if (userStatusFilter !== "ALL" && u.status !== userStatusFilter) return false;
+      if (!q) return true;
+      return `${u.name} ${u.email} ${u.dept}`.toLowerCase().includes(q);
+    });
+  }, [users, userQuery, userRoleFilter, userStatusFilter]);
 
   if (currentUser?.role !== "ADMIN") {
     return (
@@ -799,10 +926,18 @@ function AdminSettingsInner() {
   const handleCreateSchedule = async (e: FormEvent) => {
     e.preventDefault();
     if (submittingSchedule) return;
+    setScError(null);
     const trimmed = scName.trim();
-    if (!trimmed || !scDate) return;
+    if (!trimmed) {
+      setScError("일정명을 입력해 주세요.");
+      return;
+    }
+    if (!scDate) {
+      setScError("기준일자를 선택해 주세요.");
+      return;
+    }
     if (trimmed.length > 100) {
-      showToast("일정명은 100자 이내로 입력해 주세요.", { type: "warning" });
+      setScError("일정명은 100자 이내로 입력해 주세요.");
       return;
     }
     if (scDate < todayKst) {
@@ -815,6 +950,7 @@ function AdminSettingsInner() {
       if (ok) {
         setScName("");
         setScDate("");
+        setScError(null);
       }
     } finally {
       setSubmittingSchedule(false);
@@ -823,11 +959,19 @@ function AdminSettingsInner() {
 
   const handleSaveEditSchedule = async (e: FormEvent) => {
     e.preventDefault();
-    if (submittingEditSchedule) return;
+    if (submittingEditSchedule || !editingSchedule) return;
+    setEditScError(null);
     const trimmed = editScName.trim();
-    if (!editingSchedule || !trimmed || !editScDate) return;
+    if (!trimmed) {
+      setEditScError("일정명을 입력해 주세요.");
+      return;
+    }
+    if (!editScDate) {
+      setEditScError("기준일자를 선택해 주세요.");
+      return;
+    }
     if (trimmed.length > 100) {
-      showToast("일정명은 100자 이내로 입력해 주세요.", { type: "warning" });
+      setEditScError("일정명은 100자 이내로 입력해 주세요.");
       return;
     }
     if (editScDate < todayKst) {
@@ -842,7 +986,10 @@ function AdminSettingsInner() {
     setSubmittingEditSchedule(true);
     try {
       const ok = await updateSchedule(editingSchedule.id, trimmed, editScDate);
-      if (ok) setEditingSchedule(null);
+      if (ok) {
+        setEditingSchedule(null);
+        setEditScError(null);
+      }
     } finally {
       setSubmittingEditSchedule(false);
     }
@@ -871,9 +1018,109 @@ function AdminSettingsInner() {
   };
 
   const sortedSchedules = [...schedules].sort((a, b) => a.baseDate.localeCompare(b.baseDate));
+  const lockedUsersCount = users.filter((u) => u.status === "LOCKED").length;
+  const topQuotaDisplay = formatKlingQuota(klingQuota);
 
   return (
     <div className="space-y-6">
+      {/* Permanent Top Operational & Budget Alert Strip */}
+      <section
+        aria-label="실시간 운영 요약"
+        className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border hairline bg-white px-4 py-3 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 font-bold text-[#0F172A]">
+            <Server className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+            {runtimeStatus?.appVersion ?? PORTAL_META.version}
+          </span>
+          <span className="text-slate-300" aria-hidden="true">|</span>
+          {runtimeStatus ? (
+            <span
+              className={`rounded-full px-2 py-0.5 font-semibold ${
+                runtimeStatus.aiMode === "live"
+                  ? "bg-emerald-50 text-[#157347]"
+                  : "bg-teal-50 text-teal-800"
+              }`}
+            >
+              {runtimeStatus.aiMode === "live"
+                ? "영상 LIVE (실과금)"
+                : runtimeStatus.providers.llmMode === "live"
+                  ? "LLM 실연동 · 영상 STUB (과금 없음)"
+                  : "STUB 테스트 (과금 없음)"}
+            </span>
+          ) : (
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-[#475569]">
+              {isMockMode ? "로컬 목업 모드" : "서버 상태 확인 중…"}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setTab("policy")}
+            className={`tnum inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold transition ${
+              isOverBudget
+                ? "bg-red-50 text-[#B91C1C] hover:bg-red-100"
+                : isWarnBudget
+                  ? "bg-amber-50 text-[#92400E] hover:bg-amber-100"
+                  : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+            }`}
+          >
+            월 예산 {rawBudgetPct}% ({formatKrwApprox(totalSpent)} / {formatKrwApprox(policy.monthlyBudgetUsd)})
+          </button>
+          {!isMockMode && klingQuota && klingQuota.state === "OK" && (
+            <button
+              type="button"
+              onClick={() => setTab("policy")}
+              className={`tnum inline-flex cursor-pointer items-center rounded-full px-2.5 py-0.5 font-semibold ${
+                topQuotaDisplay.tone === "warn"
+                  ? "bg-amber-50 text-[#92400E]"
+                  : "bg-emerald-50 text-[#157347]"
+              }`}
+            >
+              Kling {topQuotaDisplay.text}
+            </button>
+          )}
+          {runtimeStatus && (
+            <span
+              className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
+                runtimeStatus.ffmpeg.whisperModelReady
+                  ? "bg-emerald-50 text-[#157347]"
+                  : "bg-slate-100 text-[#64748B]"
+              }`}
+            >
+              {runtimeStatus.ffmpeg.whisperModelReady
+                ? `자막 정렬: ${runtimeStatus.ffmpeg.subtitleAlignMode || "whisper-gpu"}`
+                : "자막 정렬: 균등 분배"}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {runtimeStatus && runtimeStatus.scheduler.failedJobs > 0 && (
+            <button
+              type="button"
+              onClick={() => setTab("policy")}
+              className="tnum inline-flex cursor-pointer items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 font-semibold text-[#B91C1C] hover:bg-red-100"
+            >
+              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+              실패 작업 {runtimeStatus.scheduler.failedJobs}건
+            </button>
+          )}
+          {lockedUsersCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setTab("users");
+                setUserStatusFilter("LOCKED");
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-semibold text-[#92400E] hover:bg-amber-100"
+            >
+              <LockOpen className="h-3 w-3" aria-hidden="true" />
+              잠금 계정 {lockedUsersCount}건 확인 →
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* Header & KWCAG Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
         <div className="flex flex-wrap items-center gap-5 sm:gap-6">
@@ -937,10 +1184,95 @@ function AdminSettingsInner() {
           id="settings-panel-users"
           role="tabpanel"
           aria-labelledby="settings-tab-users"
+          className="space-y-4"
         >
+          {/* User Search & Filter Bar */}
+          <div className="surface-panel flex flex-col gap-3 p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="flex flex-1 flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+                  aria-hidden="true"
+                />
+                <label htmlFor="user-search-input" className="sr-only">
+                  사용자 이름, 이메일, 학과 검색
+                </label>
+                <input
+                  id="user-search-input"
+                  value={userQuery}
+                  onChange={(e) => setUserQuery(e.target.value)}
+                  placeholder="이름 · 이메일 · 학과 검색"
+                  className="h-9 w-full rounded-lg border hairline-strong bg-white pr-3 pl-8 text-xs focus:border-[#0F3D75]"
+                />
+              </div>
+              <div className="w-32">
+                <label htmlFor="user-role-filter" className="sr-only">
+                  역할 필터
+                </label>
+                <Select
+                  id="user-role-filter"
+                  compact
+                  wrapperClassName="w-full"
+                  value={userRoleFilter}
+                  onChange={(e) => setUserRoleFilter(e.target.value as UserRole | "ALL")}
+                >
+                  <option value="ALL">전체 역할</option>
+                  <option value="REQUESTER">요청자</option>
+                  <option value="REVIEWER">검수자</option>
+                  <option value="ADMIN">관리자</option>
+                </Select>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {(
+                [
+                  { id: "ALL", label: `전체 ${users.length}` },
+                  { id: "ACTIVE", label: `활성 ${users.filter((u) => u.status === "ACTIVE").length}` },
+                  { id: "LOCKED", label: `잠금됨 ${lockedUsersCount}` },
+                  { id: "INACTIVE", label: `비활성 ${users.filter((u) => u.status === "INACTIVE").length}` },
+                ] as const
+              ).map((st) => {
+                const active = userStatusFilter === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setUserStatusFilter(st.id)}
+                    className={`tnum h-8 cursor-pointer rounded-full px-3 font-semibold transition ${
+                      active
+                        ? "bg-[#0F3D75] text-white"
+                        : st.id === "LOCKED" && lockedUsersCount > 0
+                          ? "border border-amber-300 bg-amber-50 text-[#92400E] hover:bg-amber-100"
+                          : "border hairline bg-white text-[#475569] hover:bg-[#F8FAFC]"
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {filteredUsers.length === 0 ? (
+            <div className="surface-panel space-y-2.5 p-8 text-center text-sm text-[#475569]">
+              <p>조건에 맞는 사용자가 없습니다.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserQuery("");
+                  setUserRoleFilter("ALL");
+                  setUserStatusFilter("ALL");
+                }}
+                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#F8FAFC]"
+              >
+                필터 초기화
+              </button>
+            </div>
+          ) : (
+            <>
           {/* Mobile Cards */}
           <div className="space-y-3 md:hidden">
-            {users.map((u) => {
+            {filteredUsers.map((u) => {
               const isSelf = u.id === currentUser.id;
               const isLastActiveAdmin =
                 u.role === "ADMIN" && u.status === "ACTIVE" && activeAdminCount <= 1;
@@ -948,16 +1280,18 @@ function AdminSettingsInner() {
                 <div key={u.id} className="surface-panel space-y-3 p-4 text-sm">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-bold text-[#111827]">
-                        {u.name}{" "}
-                        <span className="text-xs font-medium text-[#4B5563]">· {u.dept}</span>
+                      <div className="flex flex-wrap items-center gap-1 font-bold text-[#0F172A]">
+                        <span className="max-w-[200px] truncate" title={u.name}>
+                          {u.name}
+                        </span>
+                        <span className="text-xs font-medium text-[#475569]">· {u.dept}</span>
                         {isSelf && (
-                          <span className="ml-1.5 rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F3D75]">
+                          <span className="rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F3D75]">
                             나
                           </span>
                         )}
                       </div>
-                      <div className="truncate text-xs text-[#4B5563]">{u.email}</div>
+                      <div className="truncate text-xs text-[#64748B]">{u.email}</div>
                     </div>
                     <span className="shrink-0 rounded bg-[#EEF2F6] px-2 py-0.5 text-xs font-semibold text-[#0F3D75]">
                       {ROLE_LABEL[u.role]}
@@ -974,7 +1308,7 @@ function AdminSettingsInner() {
                               ? "#157347"
                               : u.status === "LOCKED"
                                 ? "#C81E1E"
-                                : "#9CA3AF",
+                                : "#64748B",
                         }}
                       />
                       {u.status === "ACTIVE"
@@ -998,7 +1332,7 @@ function AdminSettingsInner() {
                           disabled={unlockingUserId === u.id}
                           aria-label={`${u.name} 계정 잠금 해제`}
                           onClick={() => void handleUnlockUser(u.id)}
-                          className="min-h-8 cursor-pointer rounded-md bg-[#0F3D75] px-2.5 py-1 font-semibold text-white disabled:opacity-45"
+                          className="min-h-8 cursor-pointer rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-[#92400E] hover:bg-amber-100 disabled:opacity-45"
                         >
                           {unlockingUserId === u.id ? "해제 중…" : "잠금 해제"}
                         </button>
@@ -1067,23 +1401,25 @@ function AdminSettingsInner() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline">
-                {users.map((u) => {
+                {filteredUsers.map((u) => {
                   const isSelf = u.id === currentUser.id;
                   const isLastActiveAdmin =
                     u.role === "ADMIN" && u.status === "ACTIVE" && activeAdminCount <= 1;
                   return (
                     <tr key={u.id} className="group hover:bg-[#F8FAFC]">
-                      <td className="px-4 py-3.5">
+                      <td className="max-w-[240px] px-4 py-3.5">
                         <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
-                          <span>{u.name}</span>
+                          <span className="max-w-[180px] truncate" title={u.name}>
+                            {u.name}
+                          </span>
                           {isSelf && (
-                            <span className="rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F3D75]">
+                            <span className="shrink-0 rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F3D75]">
                               나
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-[#64748B]">{u.dept}</div>
-                        <div className="mt-0.5 text-xs text-[#64748B] xl:hidden">{u.email}</div>
+                        <div className="truncate text-xs text-[#64748B]">{u.dept}</div>
+                        <div className="mt-0.5 truncate text-xs text-[#64748B] xl:hidden">{u.email}</div>
                       </td>
                       <td className="hidden px-4 py-3.5 text-[13px] text-[#475569] xl:table-cell">
                         {u.email}
@@ -1102,7 +1438,7 @@ function AdminSettingsInner() {
                                   ? "#157347"
                                   : u.status === "LOCKED"
                                     ? "#C81E1E"
-                                    : "#9CA3AF",
+                                    : "#64748B",
                             }}
                           />
                           {u.status === "ACTIVE"
@@ -1132,7 +1468,7 @@ function AdminSettingsInner() {
                               disabled={unlockingUserId === u.id}
                               aria-label={`${u.name} 계정 잠금 해제`}
                               onClick={() => void handleUnlockUser(u.id)}
-                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-2.5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-45"
+                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 font-semibold text-[#92400E] hover:bg-amber-100 disabled:opacity-45"
                             >
                               <LockOpen className="h-3.5 w-3.5" aria-hidden="true" />
                               {unlockingUserId === u.id ? "해제 중…" : "잠금 해제"}
@@ -1177,6 +1513,8 @@ function AdminSettingsInner() {
               </tbody>
             </table>
           </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1189,6 +1527,7 @@ function AdminSettingsInner() {
           className="space-y-5"
         >
           <form
+            noValidate
             onSubmit={handleCreateSchedule}
             className="surface-panel space-y-3 p-5 text-sm"
           >
@@ -1206,7 +1545,10 @@ function AdminSettingsInner() {
                   required
                   maxLength={100}
                   value={scName}
-                  onChange={(e) => setScName(e.target.value)}
+                  onChange={(e) => {
+                    setScName(e.target.value);
+                    if (scError) setScError(null);
+                  }}
                   placeholder="예: 2027 정시 추가모집"
                   className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
                 />
@@ -1223,7 +1565,10 @@ function AdminSettingsInner() {
                   required
                   type="date"
                   value={scDate}
-                  onChange={(e) => setScDate(e.target.value)}
+                  onChange={(e) => {
+                    setScDate(e.target.value);
+                    if (scError) setScError(null);
+                  }}
                   className={`tnum h-10 w-full rounded-lg border px-3.5 focus:border-[#0F3D75] sm:w-auto ${
                     isNewSchedulePast ? "border-amber-400 bg-amber-50/40" : "hairline-strong bg-white"
                   }`}
@@ -1238,6 +1583,11 @@ function AdminSettingsInner() {
                 {submittingSchedule ? "등록 중…" : "일정 등록"}
               </button>
             </div>
+            {scError && (
+              <p role="alert" className="text-xs font-medium text-[#C81E1E]">
+                {scError}
+              </p>
+            )}
             {isNewSchedulePast && (
               <p className="text-xs font-medium text-[#B45309]">
                 선택한 기준일자({scDate})는 오늘({todayKst})보다 이전 날짜입니다. 등록 시 확인 창이
@@ -1374,195 +1724,203 @@ function AdminSettingsInner() {
           id="settings-panel-policy"
           role="tabpanel"
           aria-labelledby="settings-tab-policy"
-          className="grid grid-cols-1 gap-6 lg:grid-cols-12"
+          className="space-y-6"
         >
-          <div className="space-y-5 lg:col-span-6">
-            {/* Monthly Cost Bar (Current KST Month, Actual Incurred Spend) */}
-            <div className="surface-panel space-y-3 p-6 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-bold text-[#111827]">
-                    이번 달 AI 비용 ({currentMonthPrefix})
-                  </h2>
-                  {isOverBudget && (
-                    <span className="rounded-full bg-[#FEE2E2] px-2.5 py-0.5 text-xs font-bold text-[#B91C1C]">
-                      예산 초과
+          {/* Top Balanced 2-Col Row (좌하단 공백 제거: 좌측 비용+정책 / 우측 역할별 권한) */}
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+            <div className="space-y-5 lg:col-span-5">
+              {/* Monthly Cost Bar (Current KST Month, Actual Incurred Spend) */}
+              <div className="surface-panel space-y-3 p-6 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-bold text-[#0F172A]">
+                      이번 달 AI 비용 ({currentMonthPrefix})
+                    </h2>
+                    {isOverBudget && (
+                      <span className="rounded-full bg-[#FEE2E2] px-2.5 py-0.5 text-xs font-bold text-[#B91C1C]">
+                        예산 초과
+                      </span>
+                    )}
+                    {isWarnBudget && (
+                      <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-bold text-[#B45309]">
+                        80% 경고
+                      </span>
+                    )}
+                  </div>
+                  <div className="tnum text-right">
+                    <span
+                      className="text-base font-bold"
+                      style={{ color: budgetBarColor }}
+                    >
+                      {formatKrwApprox(totalSpent)}
                     </span>
-                  )}
-                  {isWarnBudget && (
-                    <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-bold text-[#B45309]">
-                      80% 경고
+                    <span className="text-xs font-medium text-[#475569]">
+                      {" "}
+                      / {formatKrwApprox(policy.monthlyBudgetUsd)} ({rawBudgetPct}%)
                     </span>
-                  )}
+                  </div>
                 </div>
-                <div className="tnum text-right">
-                  <span
-                    className="text-base font-bold"
-                    style={{ color: budgetBarColor }}
-                  >
-                    {formatKrwApprox(totalSpent)}
-                  </span>
-                  <span className="text-xs font-medium text-[#4B5563]">
-                    {" "}
-                    / {formatKrwApprox(policy.monthlyBudgetUsd)} ({rawBudgetPct}%)
-                  </span>
-                </div>
-              </div>
-              <div
-                role="progressbar"
-                aria-label="이번 달 AI 예산 집행률"
-                aria-valuenow={budgetBarPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]"
-              >
                 <div
-                  className="h-full rounded-full transition-all"
-                  style={{ width: `${budgetBarPct}%`, backgroundColor: budgetBarColor }}
-                />
-              </div>
-              <div className="tnum flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280]">
-                <span>
-                  달러 기준 {formatUsd(totalSpent)} / {formatUsd(policy.monthlyBudgetUsd)} (당월 실발생 기준)
-                </span>
-                <span>{EXCHANGE_RATE_LABEL}</span>
-              </div>
-              <div className="rounded-lg border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-[11px] leading-relaxed text-[#475569]">
-                <strong className="text-[#0F172A]">비용 산정 · 과금 기준 (Kling 4.0 공식 단가):</strong>{" "}
-                프롬프트 코치(로컬 GPU Ollama exaone3.5:7.8b) · 한국어 음성(Kling 네이티브) · 자막 재합성(FFmpeg) ={" "}
-                <strong className="text-[#157347]">$0</strong> / Kling 4.0 720p $0.157·초(1.0 Unit · 15초 $2.36) · 1080p $0.235·초(1.5 Units) ·
-                저비용 테스트용 Flash 720p $0.094·초(0.6 Units). 3인 개별 Trial 패키지(각 637 Units · 30일 · 동시 5건) 기준.
-              </div>
-            </div>
-
-            {/* Keyed Policy Form */}
-            <PolicyForm key={policyFormKey} policy={policy} onSave={updatePolicy} />
-          </div>
-
-          <div className="space-y-5 lg:col-span-6">
-            {/* Interactive Role Permission Matrix (v2.14 — DB 영속화 + 백엔드 권한 연동) */}
-            <RolePermissionMatrixCard
-              key={JSON.stringify(policy.rolePermissions ?? DEFAULT_ROLE_PERMISSIONS)}
-              policy={policy}
-              onSave={updatePolicy}
-            />
-
-            {/* Full Audit Log Explorer */}
-            <div className="surface-panel space-y-4 p-6 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-[#111827]">
-                  변경 이력 ({filteredAudits.length})
-                </h2>
-                <button
-                  type="button"
-                  onClick={handleExportAuditCsv}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold hover:bg-[#EEF2F6]"
+                  role="progressbar"
+                  aria-label="이번 달 AI 예산 집행률"
+                  aria-valuenow={budgetBarPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]"
                 >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  이력 CSV
-                </button>
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="flex-1">
-                  <label htmlFor="audit-search" className="sr-only">
-                    변경 이력 검색
-                  </label>
-                  <input
-                    id="audit-search"
-                    value={auditQuery}
-                    onChange={(e) => {
-                      setAuditQuery(e.target.value);
-                      setAuditPage(1);
-                    }}
-                    placeholder="작업자·작업 내용·대상 검색"
-                    className="h-9 w-full rounded-lg border hairline-strong px-3 text-[13px] focus:border-[#0F3D75]"
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{ width: `${budgetBarPct}%`, backgroundColor: budgetBarColor }}
                   />
                 </div>
-                <div className="sm:w-32">
-                  <label htmlFor="audit-category" className="sr-only">
-                    변경 이력 분류 필터
-                  </label>
-                  <Select
-                    id="audit-category"
-                    compact
-                    wrapperClassName="w-full"
-                    value={auditCategory}
-                    onChange={(e) => {
-                      setAuditCategory(e.target.value as AuditCategory);
-                      setAuditPage(1);
-                    }}
-                  >
-                    {AUDIT_CATEGORIES.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </Select>
+                <div className="tnum flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B]">
+                  <span>
+                    달러 기준 {formatUsd(totalSpent)} / {formatUsd(policy.monthlyBudgetUsd)} (당월 실발생 기준)
+                  </span>
+                  <span>{EXCHANGE_RATE_LABEL}</span>
+                </div>
+                <div className="rounded-lg border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-xs leading-relaxed text-[#475569]">
+                  대본 상담·한국어 음성·자막 재합성은 <strong className="text-[#157347]">무료($0)</strong>이며,
+                  실제 AI 영상 생성 시에만 요금이 발생합니다.
+                  <details className="mt-1.5 text-[11px] text-[#64748B]">
+                    <summary className="cursor-pointer select-none font-semibold text-[#0F3D75] hover:underline">
+                      화질별 상세 단가 기준 보기
+                    </summary>
+                    <p className="mt-1.5 leading-relaxed">
+                      일반 화질(720p): 초당 $0.157 (15초 약 3,300원 · 30초 약 6,600원) / 고화질(1080p): 초당 $0.235
+                      (15초 약 4,900원 · 30초 약 9,900원) / 초안 테스트(Flash 720p): 초당 $0.094.
+                    </p>
+                  </details>
                 </div>
               </div>
 
-              <div className="divide-y divide-hairline text-[13px]">
-                {visibleAudits.length === 0 ? (
-                  <div className="py-6 text-center text-[#4B5563]">일치하는 변경 이력이 없습니다.</div>
-                ) : (
-                  visibleAudits.map((a) => (
-                    <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                      <div>
-                        <span className="font-semibold text-[#111827]">{a.action}</span>
-                        <span className="ml-1.5 text-[#4B5563]">· {a.target}</span>
-                      </div>
-                      <span className="tnum text-xs text-[#4B5563]">
-                        {a.actor} · {a.createdAt}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
+              {/* Keyed Policy Form */}
+              <PolicyForm key={policyFormKey} policy={policy} onSave={updatePolicy} />
+            </div>
 
-              {(auditTotalPages > 1 || canLoadMoreServerAudits) && (
-                <div className="tnum flex flex-wrap items-center justify-center gap-1.5 pt-1 text-xs">
-                  {auditTotalPages > 1 && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={safeAuditPage <= 1}
-                        onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
-                        className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
-                      >
-                        이전
-                      </button>
-                      <span className="px-2 text-[#4B5563]">
-                        {safeAuditPage} / {auditTotalPages}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={safeAuditPage >= auditTotalPages}
-                        onClick={() => setAuditPage((p) => Math.min(auditTotalPages, p + 1))}
-                        className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
-                      >
-                        다음
-                      </button>
-                    </>
-                  )}
-                  {canLoadMoreServerAudits && (
-                    <button
-                      type="button"
-                      disabled={loadingMoreAudits}
-                      onClick={() => void handleLoadMoreAudits()}
-                      className="h-8 cursor-pointer rounded-md border hairline-strong bg-[#F8FAFC] px-2.5 font-semibold text-[#0F3D75] hover:bg-[#EEF2F6] disabled:opacity-45"
-                    >
-                      {loadingMoreAudits ? "불러오는 중…" : "이전 이력 더 불러오기"}
-                    </button>
-                  )}
-                </div>
-              )}
+            <div className="lg:col-span-7">
+              {/* Interactive Role Permission Matrix (v2.14 — DB 영속화 + 백엔드 권한 연동) */}
+              <RolePermissionMatrixCard
+                key={JSON.stringify(policy.rolePermissions ?? DEFAULT_ROLE_PERMISSIONS)}
+                policy={policy}
+                onSave={updatePolicy}
+              />
             </div>
           </div>
 
-          {/* AI · Server Runtime Diagnostics (v2.11) */}
-          <div className="lg:col-span-12">
-            <SystemRuntimeCard isMockMode={isMockMode} />
+          {/* Full-width AI · Server Runtime Diagnostics */}
+          <SystemRuntimeCard isMockMode={isMockMode} onRuntimeChange={handleRuntimeChange} />
+
+          {/* Full-width Audit Log Explorer */}
+          <div className="surface-panel space-y-4 p-6 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[#0F172A]">
+                변경 이력 ({filteredAudits.length})
+              </h2>
+              <button
+                type="button"
+                onClick={handleExportAuditCsv}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold hover:bg-[#EEF2F6]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                이력 CSV
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="flex-1">
+                <label htmlFor="audit-search" className="sr-only">
+                  변경 이력 검색
+                </label>
+                <input
+                  id="audit-search"
+                  value={auditQuery}
+                  onChange={(e) => {
+                    setAuditQuery(e.target.value);
+                    setAuditPage(1);
+                  }}
+                  placeholder="작업자·작업 내용·대상 검색"
+                  className="h-9 w-full rounded-lg border hairline-strong px-3 text-[13px] focus:border-[#0F3D75]"
+                />
+              </div>
+              <div className="sm:w-36">
+                <label htmlFor="audit-category" className="sr-only">
+                  변경 이력 분류 필터
+                </label>
+                <Select
+                  id="audit-category"
+                  compact
+                  wrapperClassName="w-full"
+                  value={auditCategory}
+                  onChange={(e) => {
+                    setAuditCategory(e.target.value as AuditCategory);
+                    setAuditPage(1);
+                  }}
+                >
+                  {AUDIT_CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+
+            <div className="divide-y divide-hairline text-[13px]">
+              {visibleAudits.length === 0 ? (
+                <div className="py-6 text-center text-[#475569]">일치하는 변경 이력이 없습니다.</div>
+              ) : (
+                visibleAudits.map((a) => (
+                  <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#0F172A]">{a.action}</span>
+                      <span className="ml-1.5 text-[#475569]">· {a.target}</span>
+                    </div>
+                    <span className="tnum shrink-0 text-xs text-[#64748B]">
+                      {a.actor} · {a.createdAt}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {(auditTotalPages > 1 || canLoadMoreServerAudits) && (
+              <div className="tnum flex flex-wrap items-center justify-center gap-1.5 pt-1 text-xs">
+                {auditTotalPages > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={safeAuditPage <= 1}
+                      onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                      className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
+                    >
+                      이전
+                    </button>
+                    <span className="px-2 text-[#475569]">
+                      {safeAuditPage} / {auditTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeAuditPage >= auditTotalPages}
+                      onClick={() => setAuditPage((p) => Math.min(auditTotalPages, p + 1))}
+                      className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
+                    >
+                      다음
+                    </button>
+                  </>
+                )}
+                {canLoadMoreServerAudits && (
+                  <button
+                    type="button"
+                    disabled={loadingMoreAudits}
+                    onClick={() => void handleLoadMoreAudits()}
+                    className="h-8 cursor-pointer rounded-md border hairline-strong bg-[#F8FAFC] px-2.5 font-semibold text-[#0F3D75] hover:bg-[#EEF2F6] disabled:opacity-45"
+                  >
+                    {loadingMoreAudits ? "불러오는 중…" : "이전 이력 더 불러오기"}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1698,10 +2056,13 @@ function AdminSettingsInner() {
       {/* Edit Schedule Modal */}
       <Modal
         open={Boolean(editingSchedule)}
-        onClose={() => setEditingSchedule(null)}
+        onClose={() => {
+          setEditingSchedule(null);
+          setEditScError(null);
+        }}
         title="입시 일정 수정"
       >
-        <form onSubmit={handleSaveEditSchedule} className="space-y-4 text-sm">
+        <form noValidate onSubmit={handleSaveEditSchedule} className="space-y-4 text-sm">
           <div>
             <label htmlFor="edit-sc-name" className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]">
               일정명
@@ -1711,7 +2072,10 @@ function AdminSettingsInner() {
               required
               maxLength={100}
               value={editScName}
-              onChange={(e) => setEditScName(e.target.value)}
+              onChange={(e) => {
+                setEditScName(e.target.value);
+                if (editScError) setEditScError(null);
+              }}
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
             />
           </div>
@@ -1724,7 +2088,10 @@ function AdminSettingsInner() {
               required
               type="date"
               value={editScDate}
-              onChange={(e) => setEditScDate(e.target.value)}
+              onChange={(e) => {
+                setEditScDate(e.target.value);
+                if (editScError) setEditScError(null);
+              }}
               className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
             />
             {editScDate && editScDate < todayKst && (
@@ -1733,6 +2100,11 @@ function AdminSettingsInner() {
               </p>
             )}
           </div>
+          {editScError && (
+            <p role="alert" className="text-xs font-medium text-[#C81E1E]">
+              {editScError}
+            </p>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"

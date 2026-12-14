@@ -17,8 +17,15 @@ export const PORTAL_META = {
   departmentName: "입학홍보처",
   address: "충청남도 청양군 청양읍 학사길 55",
   phone: "041-635-6600",
-  version: "v2.19",
+  admissionUrl: "https://ipsi.cnsu.ac.kr",
+  version: "v2.20",
 } as const;
+
+/** 외부 수험생·학부모 공개 화면에서 내부 QA/테스트 접두어를 안전하게 제거합니다. */
+export function cleanPublicTitle(raw?: string | null): string {
+  if (!raw) return "";
+  return raw.replace(/^\s*\[(?:QA[^\]]*|TEST[^\]]*|SHOWCASE[^\]]*)\]\s*/gi, "").trim() || raw.trim();
+}
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
 const CONTROL_AND_BIDI_TEST_RE = /[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/;

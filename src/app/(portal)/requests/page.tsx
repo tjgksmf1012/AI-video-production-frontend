@@ -251,9 +251,11 @@ function RequestsPageInner() {
     }
   };
 
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
   const renderSortIcon = (col: RequestSortKey) => {
     if (sortBy !== col) {
-      return <ArrowUpDown className="h-3.5 w-3.5 text-[#94A3B8]" aria-hidden="true" />;
+      return <ArrowUpDown className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />;
     }
     return sortDir === "asc" ? (
       <ArrowUp className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
@@ -261,6 +263,28 @@ function RequestsPageInner() {
       <ArrowDown className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
     );
   };
+
+  const visibleDeptOptions = useMemo(() => {
+    const depts = Array.from(
+      new Set(
+        requests
+          .filter((r) => canViewRequest(r, currentUser, policy))
+          .map((r) => r.dept)
+          .filter(Boolean),
+      ),
+    );
+    if (currentUser?.role === "REQUESTER" && depts.length <= 1) {
+      return [];
+    }
+    return CNSU_DEPARTMENTS;
+  }, [requests, currentUser, policy]);
+
+  const sortSelectValue =
+    sortBy === "cost"
+      ? sortDir === "asc"
+        ? "cost:asc"
+        : "cost:desc"
+      : sortBy;
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -513,7 +537,7 @@ function RequestsPageInner() {
               className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
-              목록 CSV
+              엑셀(CSV) 내려받기
             </button>
           )}
           {activeTab === "triggers" && (
@@ -538,180 +562,288 @@ function RequestsPageInner() {
           aria-labelledby="tab-requests-list"
           className="space-y-4"
         >
-          {/* v2.14 Quick Stage Group Tabs (작성·임시저장 편집 화면 vs 제작·검수·배포 화면 명확 분리) */}
+          {/* Quick Stage Group Tabs (검수자는 검수대기·배포대기·배포완료 1클릭 칩 제공) */}
           <div
             role="group"
             aria-label="작업 성격별 빠른 분류"
             className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-[#F8FAFC] p-1.5"
           >
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  {
-                    id: "all" as const,
-                    label: "전체",
-                    count: groupCounts.all,
-                    desc: "모든 요청 보기",
-                  },
-                  {
-                    id: "drafting" as const,
-                    label: "작성 · 임시저장 · 시안",
-                    count: groupCounts.drafting,
-                    desc: "편집 스튜디오 화면으로 열림",
-                  },
-                  {
-                    id: "production" as const,
-                    label: "제작 · 검수 · 배포",
-                    count: groupCounts.production,
-                    desc: "진행 현황 · 검수실 화면으로 열림",
-                  },
-                ] as const
-              ).map((g) => {
-                const active = groupTab === g.id;
-                return (
+            <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {currentUser?.role === "REVIEWER" ? (
+                (
+                  [
+                    {
+                      key: "REVIEW_PENDING",
+                      label: "검수 대기",
+                      count: baseScopedRows.filter((r) => r.status === "REVIEW_PENDING").length,
+                      active: statusFilter === "REVIEW_PENDING",
+                      onClick: () => updateParams({ group: null, status: "REVIEW_PENDING", page: "1" }),
+                    },
+                    {
+                      key: "PUBLISH_PENDING",
+                      label: "배포 대기",
+                      count: baseScopedRows.filter(
+                        (r) => r.status === "PUBLISH_PENDING" || r.status === "PUBLISH_SCHEDULED",
+                      ).length,
+                      active: statusFilter === "PUBLISH_PENDING",
+                      onClick: () => updateParams({ group: null, status: "PUBLISH_PENDING", page: "1" }),
+                    },
+                    {
+                      key: "PUBLISHED",
+                      label: "배포 완료",
+                      count: baseScopedRows.filter((r) => r.status === "PUBLISHED").length,
+                      active: statusFilter === "PUBLISHED",
+                      onClick: () => updateParams({ group: null, status: "PUBLISHED", page: "1" }),
+                    },
+                    {
+                      key: "ALL",
+                      label: "전체",
+                      count: groupCounts.all,
+                      active: statusFilter === "ALL" && groupTab === "all",
+                      onClick: () => updateParams({ group: null, status: null, page: "1" }),
+                    },
+                  ] as const
+                ).map((chip) => (
                   <button
-                    key={g.id}
+                    key={chip.key}
                     type="button"
-                    aria-pressed={active}
-                    title={g.desc}
-                    onClick={() =>
-                      updateParams({
-                        group: g.id === "all" ? null : g.id,
-                        status: null,
-                        page: "1",
-                      })
-                    }
-                    className={`tnum inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[0.8125rem] font-semibold transition ${
-                      active
+                    aria-pressed={chip.active}
+                    onClick={chip.onClick}
+                    className={`tnum inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[0.8125rem] font-semibold transition ${
+                      chip.active
                         ? "bg-[#0F3D75] text-white shadow-2xs"
                         : "bg-transparent text-[#334155] hover:bg-white hover:text-[#0F172A]"
                     }`}
                   >
-                    <span>{g.label}</span>
+                    <span>{chip.label}</span>
                     <span
-                      className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
-                        active ? "bg-white/20 text-white" : "bg-slate-200/80 text-[#475569]"
+                      className={`rounded-full px-1.5 py-0.5 text-xs font-bold ${
+                        chip.active ? "bg-white/20 text-white" : "bg-slate-200/80 text-[#475569]"
                       }`}
                     >
-                      {g.count}
+                      {chip.count}
                     </span>
                   </button>
-                );
-              })}
+                ))
+              ) : (
+                (
+                  [
+                    {
+                      id: "all" as const,
+                      label: "전체",
+                      count: groupCounts.all,
+                      desc: "모든 요청 보기",
+                    },
+                    {
+                      id: "drafting" as const,
+                      label: "작성 · 임시저장 · 시안",
+                      count: groupCounts.drafting,
+                      desc: "편집 스튜디오 화면으로 열림",
+                    },
+                    {
+                      id: "production" as const,
+                      label: "제작 · 검수 · 배포",
+                      count: groupCounts.production,
+                      desc: "진행 현황 · 검수실 화면으로 열림",
+                    },
+                  ] as const
+                ).map((g) => {
+                  const active =
+                    g.id === "all"
+                      ? groupTab === "all" && statusFilter === "ALL"
+                      : groupTab === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      aria-pressed={active}
+                      title={g.desc}
+                      onClick={() =>
+                        updateParams({
+                          group: g.id === "all" ? null : g.id,
+                          status: null,
+                          page: "1",
+                        })
+                      }
+                      className={`tnum inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[0.8125rem] font-semibold transition ${
+                        active
+                          ? "bg-[#0F3D75] text-white shadow-2xs"
+                          : "bg-transparent text-[#334155] hover:bg-white hover:text-[#0F172A]"
+                      }`}
+                    >
+                      <span>{g.label}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-xs font-bold ${
+                          active ? "bg-white/20 text-white" : "bg-slate-200/80 text-[#475569]"
+                        }`}
+                      >
+                        {g.count}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
-            <span className="hidden px-2 text-xs text-[#64748B] xl:inline">
+            <span className="hidden px-2 text-xs text-[#475569] xl:inline">
               {groupTab === "drafting"
-                ? "임시저장·시안·반려 항목을 누르면 제작 스튜디오(편집 화면)로 이동합니다."
+                ? "임시저장·시안·반려 항목을 누르면 제작 스튜디오로 이동합니다."
                 : groupTab === "production"
-                  ? "제작 중·검수·배포 항목을 누르면 진행 추적·검수실(플레이어 화면)로 이동합니다."
+                  ? "제작 중·검수·배포 항목을 누르면 진행 추적·검수실로 이동합니다."
                   : "표 제목·상태·비용·희망 배포일 헤더를 눌러 바로 정렬할 수 있습니다."}
             </span>
           </div>
-          {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative w-full sm:w-60">
-                <Search
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#475569]"
-                />
-                <label htmlFor="req-search" className="sr-only">
-                  제목, 학과, 요청자 검색
-                </label>
-                <input
-                  id="req-search"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="제목 · 학과 · 요청자 검색"
-                  className="h-10 w-full rounded-lg border hairline-strong bg-white pr-8 pl-9 text-sm focus:border-[#0F3D75]"
-                />
-                {searchInput && (
-                  <button
-                    type="button"
-                    aria-label="검색어 지우기"
-                    onClick={() => {
-                      setSearchInput("");
-                      setDebouncedQuery("");
-                      updateParams({ q: null, page: "1" });
-                    }}
-                    className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
+
+          {/* Toolbar (모바일에서는 검색 + 필터 버튼 1줄로 압축해 첫 카드를 바로 노출) */}
+          <div className="space-y-2.5 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex w-full flex-1 flex-wrap items-center gap-2 md:w-auto">
+                <div className="relative flex-1 sm:max-w-xs md:w-60 md:flex-none">
+                  <Search
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#475569]"
+                  />
+                  <label htmlFor="req-search" className="sr-only">
+                    제목, 학과, 요청자 검색
+                  </label>
+                  <input
+                    id="req-search"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder="제목 · 학과 · 요청자 검색"
+                    className="h-10 w-full rounded-lg border hairline-strong bg-white pr-8 pl-9 text-sm focus:border-[#0F3D75]"
+                  />
+                  {searchInput && (
+                    <button
+                      type="button"
+                      aria-label="검색어 지우기"
+                      onClick={() => {
+                        setSearchInput("");
+                        setDebouncedQuery("");
+                        updateParams({ q: null, page: "1" });
+                      }}
+                      className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Mobile Filter Toggle */}
+                <button
+                  type="button"
+                  aria-expanded={mobileFiltersOpen}
+                  onClick={() => setMobileFiltersOpen((v) => !v)}
+                  className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] md:hidden"
+                >
+                  <span>필터 · 정렬</span>
+                  {hasFilters && (
+                    <span className="h-2 w-2 rounded-full bg-[#0F3D75]" aria-hidden="true" />
+                  )}
+                </button>
+
+                {/* Desktop Inline Filters (and Mobile Expanded Filters) */}
+                <div
+                  className={`${
+                    mobileFiltersOpen ? "grid grid-cols-2" : "hidden"
+                  } w-full gap-2 md:flex md:w-auto md:flex-wrap md:items-center`}
+                >
+                  {visibleDeptOptions.length > 0 && (
+                    <Select
+                      aria-label="학과 필터"
+                      value={deptFilter}
+                      onChange={(e) => updateParams({ dept: e.target.value, page: "1" })}
+                      wrapperClassName="w-full md:w-40"
+                    >
+                      <option value="ALL">전체 학과</option>
+                      {visibleDeptOptions.map((dept) => (
+                        <option key={dept} value={dept}>
+                          {dept}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+
+                  <Select
+                    aria-label="상태 필터"
+                    value={statusFilter}
+                    onChange={(e) => updateParams({ status: e.target.value, page: "1" })}
+                    wrapperClassName="w-full md:w-36"
                   >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                )}
+                    <option value="ALL">전체 상태</option>
+                    {ALL_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {REQUEST_STATUS_META[st].label}
+                      </option>
+                    ))}
+                  </Select>
+
+                  <Select
+                    aria-label="정렬 기준"
+                    value={sortSelectValue}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "cost:asc") {
+                        updateParams({ sort: "cost", dir: "asc", page: "1" });
+                      } else if (val === "cost:desc") {
+                        updateParams({ sort: "cost", dir: "desc", page: "1" });
+                      } else {
+                        updateParams({
+                          sort: val === "latest" ? null : val,
+                          dir: null,
+                          page: "1",
+                        });
+                      }
+                    }}
+                    wrapperClassName="w-full md:w-36"
+                  >
+                    <option value="latest">최신순</option>
+                    <option value="date">배포 예정일순</option>
+                    <option value="cost:desc">비용 높은순</option>
+                    <option value="cost:asc">비용 낮은순</option>
+                    <option value="status">상태 단계순</option>
+                    <option value="title">제목 가나다순</option>
+                  </Select>
+                </div>
               </div>
 
-              <Select
-                aria-label="학과 필터"
-                value={deptFilter}
-                onChange={(e) => updateParams({ dept: e.target.value, page: "1" })}
-                wrapperClassName="w-40"
-              >
-                <option value="ALL">전체 학과</option>
-                {CNSU_DEPARTMENTS.map((dept) => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </Select>
-
-              <Select
-                aria-label="상태 필터"
-                value={statusFilter}
-                onChange={(e) => updateParams({ status: e.target.value, page: "1" })}
-                wrapperClassName="w-36"
-              >
-                <option value="ALL">전체 상태</option>
-                {ALL_STATUSES.map((st) => (
-                  <option key={st} value={st}>
-                    {REQUEST_STATUS_META[st].label}
-                  </option>
-                ))}
-              </Select>
-
-              <Select
-                aria-label="정렬 기준"
-                value={sortBy}
-                onChange={(e) => {
-                  const nextSort = e.target.value as RequestSortKey;
-                  updateParams({
-                    sort: nextSort === "latest" ? null : nextSort,
-                    dir: null,
-                    page: "1",
-                  });
-                }}
-                wrapperClassName="w-36"
-              >
-                <option value="latest">최신순</option>
-                <option value="date">배포 예정일순</option>
-                <option value="cost">비용 높은순</option>
-                <option value="status">상태 단계순</option>
-                <option value="title">제목 가나다순</option>
-              </Select>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <span className="tnum whitespace-nowrap text-[0.8125rem] text-[#475569]">
-                {filtered.length > 0
-                  ? `전체 ${filtered.length}건 중 ${start + 1}–${Math.min(start + pageSize, filtered.length)}`
-                  : "0건"}
-              </span>
-              <Select
-                aria-label="페이지당 보기 개수"
-                value={pageSize}
-                onChange={(e) => updateParams({ size: e.target.value, page: "1" })}
-                wrapperClassName="w-36"
-              >
-                <option value={10}>10개씩 보기</option>
-                <option value={20}>20개씩 보기</option>
-                <option value={50}>50개씩 보기</option>
-              </Select>
+              <div className="hidden items-center gap-3 md:flex">
+                <span className="tnum whitespace-nowrap text-[0.8125rem] text-[#475569]">
+                  {filtered.length > 0
+                    ? `전체 ${filtered.length}건 중 ${start + 1}–${Math.min(start + pageSize, filtered.length)}`
+                    : "0건"}
+                </span>
+                <Select
+                  aria-label="페이지당 보기 개수"
+                  value={pageSize}
+                  onChange={(e) => updateParams({ size: e.target.value, page: "1" })}
+                  wrapperClassName="w-36"
+                >
+                  <option value={10}>10개씩 보기</option>
+                  <option value={20}>20개씩 보기</option>
+                  <option value={50}>50개씩 보기</option>
+                </Select>
+              </div>
             </div>
           </div>
 
-          {/* Active Filter Chips (최소 24×24px 해제 버튼 히트영역) */}
+          {/* Active Filter Chips (분류 칩 포함) */}
           {hasFilters && (
             <div className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
+              {groupTab !== "all" && (
+                <span className="inline-flex items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
+                  <span>
+                    분류: {groupTab === "drafting" ? "작성 · 임시저장 · 시안" : "제작 · 검수 · 배포"}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="분류 필터 해제"
+                    onClick={() => updateParams({ group: null, page: "1" })}
+                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </span>
+              )}
               {deptFilter !== "ALL" && (
                 <span className="inline-flex items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
                   <span>학과: {deptFilter}</span>
@@ -973,9 +1105,6 @@ function RequestsPageInner() {
                   <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-medium">
                     학과 · 요청자
                   </th>
-                  <th scope="col" className="hidden whitespace-nowrap px-4 py-3.5 font-medium lg:table-cell">
-                    길이 · 비율
-                  </th>
                   <th
                     scope="col"
                     aria-sort={
@@ -1004,7 +1133,7 @@ function RequestsPageInner() {
                       onClick={() => toggleColumnSort("cost")}
                       className="inline-flex cursor-pointer items-center justify-end gap-1 rounded px-1 py-0.5 hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
                     >
-                      <span>추정 비용</span>
+                      <span>예상 비용</span>
                       {renderSortIcon("cost")}
                     </button>
                   </th>
@@ -1024,7 +1153,7 @@ function RequestsPageInner() {
                       {renderSortIcon("date")}
                     </button>
                   </th>
-                  <th scope="col" className="sticky-action-col whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-medium">
+                  <th scope="col" className="sticky-action-col whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-left font-medium">
                     작업
                   </th>
                 </tr>
@@ -1033,7 +1162,7 @@ function RequestsPageInner() {
                 {pageItems.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={canSelectAny ? 8 : 7}
+                      colSpan={canSelectAny ? 7 : 6}
                       className="p-12 text-center text-sm text-[#475569]"
                     >
                       조건에 맞는 요청이 없습니다.
@@ -1069,7 +1198,7 @@ function RequestsPageInner() {
                             </label>
                           </td>
                         )}
-                        <td className="px-4 py-3.5">
+                        <td className="min-w-[280px] px-4 py-3.5">
                           <Link
                             href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                             className="inline-flex items-center gap-3 font-semibold text-[#0F172A] hover:text-[#0F3D75]"
@@ -1085,27 +1214,28 @@ function RequestsPageInner() {
                               />
                             </div>
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-start gap-1.5">
+                                <span className="tnum shrink-0 pt-0.5 text-xs font-bold text-[#64748B]">
+                                  #{r.id}
+                                </span>
                                 {r.status === "DRAFT" && (
-                                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-[#475569] ring-1 ring-slate-200">
+                                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-[#475569] ring-1 ring-slate-200">
                                     임시저장
                                   </span>
                                 )}
-                                <span className="line-clamp-1 hover:underline">{r.title}</span>
+                                <span className="line-clamp-2 leading-snug hover:underline">
+                                  {r.title}
+                                </span>
                               </div>
-                              <div className="tnum mt-0.5 text-xs font-normal text-[#475569] lg:hidden">
-                                {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"}{" "}
-                                · v{r.currentVersion}
+                              <div className="tnum mt-0.5 text-xs font-normal text-[#475569]">
+                                {r.durationSec}초 · {r.aspectRatio === "9:16" ? "세로형" : "가로형"} ·{" "}
+                                {r.currentVersion}차본
                               </div>
                             </div>
                           </Link>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
                           {r.dept} · {r.requesterName}
-                        </td>
-                        <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569] lg:table-cell">
-                          {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"} · v
-                          {r.currentVersion}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5">
                           <StatusBadge status={r.status} />
@@ -1120,14 +1250,9 @@ function RequestsPageInner() {
                               <span className="sr-only">미산정</span>
                             </span>
                           ) : (
-                            <>
-                              <div className="font-semibold text-[#0F172A]">
-                                {formatKrwApprox(r.totalCostUsd)}
-                              </div>
-                              <div className="text-xs text-[#475569]">
-                                {formatUsd(r.totalCostUsd)}
-                              </div>
-                            </>
+                            <div className="font-semibold text-[#0F172A]">
+                              {formatKrwApprox(r.totalCostUsd)}
+                            </div>
                           )}
                         </td>
                         <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-right text-[0.8125rem] text-[#475569] xl:table-cell">
@@ -1477,13 +1602,13 @@ function RequestsPageInner() {
           </div>
 
           <div className="space-y-1.5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
               <div>
                 <label
                   htmlFor="trig-offset"
-                  className="mb-1.5 block text-[0.8125rem] font-medium text-[#334155]"
+                  className="mb-1.5 block whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
                 >
-                  기준일 며칠 전 (0~90일)
+                  기준일 D-n (0~90일)
                 </label>
                 <input
                   id="trig-offset"
@@ -1594,8 +1719,13 @@ function RequestsPageInner() {
             </button>
             <button
               type="submit"
-              disabled={trigSubmitting}
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-45"
+              disabled={trigSubmitting || isTrigOffsetInvalid || isComputedRunDatePast}
+              title={
+                isComputedRunDatePast
+                  ? "이미 지난 실행 예정일로는 규칙을 등록할 수 없습니다."
+                  : undefined
+              }
+              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {trigSubmitting ? "저장 중…" : "저장"}
             </button>

@@ -18,10 +18,21 @@ export function stopVoicePreview() {
     currentAudio.onerror = null;
     currentAudio.pause();
     currentAudio.currentTime = 0;
+    try {
+      currentAudio.src = "";
+      currentAudio.load();
+    } catch {
+      // ignore
+    }
     currentAudio = null;
   }
   if (typeof window !== "undefined" && typeof window.speechSynthesis !== "undefined") {
-    window.speechSynthesis.cancel();
+    try {
+      window.speechSynthesis.pause();
+      window.speechSynthesis.cancel();
+    } catch {
+      window.speechSynthesis.cancel();
+    }
   }
   if (currentStopCallback) {
     const cb = currentStopCallback;

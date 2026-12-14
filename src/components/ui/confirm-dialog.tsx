@@ -53,7 +53,7 @@ export function ConfirmDialog({
       returnFocusSelector={returnFocusSelector}
     >
       <div className="space-y-5">
-        <div className="text-sm leading-relaxed text-[#475569]">{message}</div>
+        <div className="whitespace-pre-line text-sm leading-relaxed text-[#475569]">{message}</div>
         <div className="flex flex-wrap justify-end gap-2 pt-1 text-sm">
           <button
             type="button"

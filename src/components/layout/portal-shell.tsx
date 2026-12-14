@@ -31,15 +31,19 @@ import { canNavigateTo } from "@/lib/utils/nav-guard";
 import { hasRolePermission } from "@/lib/utils/permissions";
 import { ROLE_LABEL, type UserRole } from "@/types/domain";
 
-function getPageTitleForPath(pathname: string): string {
+function getPageTitleForPath(pathname: string, role?: UserRole): string {
   const suffix = "충남도립대학교 입시 홍보영상 포털";
   if (pathname === "/") return `홈 | ${suffix}`;
   if (pathname === "/requests/new") return `새 영상 만들기 | ${suffix}`;
   if (/^\/requests\/[^/]+\/edit$/.test(pathname)) return `영상 요청 수정 | ${suffix}`;
   if (/^\/requests\/[^/]+\/progress$/.test(pathname)) return `제작 진행 현황 | ${suffix}`;
-  if (/^\/requests\/[^/]+\/review$/.test(pathname)) return `검수실 | ${suffix}`;
+  if (/^\/requests\/[^/]+\/review$/.test(pathname)) {
+    return `${role === "REQUESTER" ? "영상 확인" : "검수실"} | ${suffix}`;
+  }
   if (pathname.startsWith("/requests")) return `제작 현황 | ${suffix}`;
-  if (pathname.startsWith("/publications")) return `배포 관리 | ${suffix}`;
+  if (pathname.startsWith("/publications")) {
+    return `${role === "REVIEWER" ? "배포 현황" : "배포 관리"} | ${suffix}`;
+  }
   if (pathname.startsWith("/admin")) return `시스템 설정 | ${suffix}`;
   return suffix;
 }
@@ -119,6 +123,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const [reloginSubmitting, setReloginSubmitting] = useState(false);
 
   const manualLogoutRef = useRef(false);
+  const loggingOutRef = useRef(false);
 
   const isStudioPath =
     pathname === "/requests/new" || /^\/requests\/[^/]+\/edit$/.test(pathname);
@@ -128,8 +133,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const isFocusStudio = isStudioPath && canCreateRequest;
 
   useEffect(() => {
-    document.title = getPageTitleForPath(pathname);
-  }, [pathname]);
+    document.title = getPageTitleForPath(pathname, currentUser?.role);
+  }, [pathname, currentUser?.role]);
 
   useEffect(() => {
     if (hydrated && !currentUser) {
@@ -213,13 +218,15 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const navItems: {
     href: string;
     label: string;
+    mobileLabel: string;
     badge?: number;
     match: (p: string) => boolean;
   }[] = [
-    { href: "/", label: "홈", match: (p) => p === "/" },
+    { href: "/", label: "홈", mobileLabel: "홈", match: (p) => p === "/" },
     {
       href: "/requests",
       label: "제작 현황",
+      mobileLabel: "제작",
       match: (p) => p === "/requests" || (p.startsWith("/requests/") && !p.endsWith("/review")),
     },
     ...(canReviewVideo
@@ -227,8 +234,19 @@ export function PortalShell({ children }: { children: ReactNode }) {
           {
             href: firstReviewHref,
             label: "검수실",
+            mobileLabel: "검수",
             badge: reviewPendingList.length,
             match: (p: string) => p.endsWith("/review"),
+          },
+        ]
+      : []),
+    ...(currentUser.role === "REVIEWER"
+      ? [
+          {
+            href: "/publications",
+            label: "배포 현황",
+            mobileLabel: "배포",
+            match: (p: string) => p.startsWith("/publications"),
           },
         ]
       : []),
@@ -237,11 +255,13 @@ export function PortalShell({ children }: { children: ReactNode }) {
           {
             href: "/publications",
             label: "배포 관리",
+            mobileLabel: "배포",
             match: (p: string) => p.startsWith("/publications"),
           },
           {
             href: "/admin/settings",
             label: "시스템 설정",
+            mobileLabel: "설정",
             match: (p: string) => p.startsWith("/admin"),
           },
         ]
@@ -309,12 +329,18 @@ export function PortalShell({ children }: { children: ReactNode }) {
   };
 
   const handleLogout = async () => {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
     manualLogoutRef.current = true;
     setNotifOpen(false);
     setJobsOpen(false);
     resetPasswordForm();
-    await logout();
-    router.replace("/login");
+    try {
+      await logout();
+      router.replace("/login");
+    } finally {
+      loggingOutRef.current = false;
+    }
   };
 
   return (
@@ -595,8 +621,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 </PopoverPrimitive.Portal>
               </PopoverPrimitive.Root>
 
-              {/* 사용자 메뉴 (Radix DropdownMenu — KWCAG 2.2 방향키·menuitemradio·초점 복귀 완비) */}
-              <DropdownMenu.Root>
+              {/* 사용자 메뉴 (Radix DropdownMenu — modal={false} + rAF 모달 전환으로 닫힘 후 무반응 원천 차단) */}
+              <DropdownMenu.Root modal={false}>
                 <DropdownMenu.Trigger asChild>
                   <button
                     id="user-menu-trigger"
@@ -693,7 +719,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     <DropdownMenu.Item
                       onSelect={() => {
                         resetPasswordForm();
-                        setPwModalOpen(true);
+                        window.requestAnimationFrame(() => setPwModalOpen(true));
                       }}
                       className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 font-medium text-[#0F172A] outline-none select-none data-[highlighted]:bg-[#EEF2F6]"
                     >
@@ -716,7 +742,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               {canCreateRequest && (
                 <Link
                   href="/requests/new"
-                  className="inline-flex h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] sm:px-3 md:h-9 md:gap-1.5 md:px-3.5 md:text-[0.8125rem]"
+                  className="inline-flex h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#0F3D75]/35 bg-[#0F3D75]/[0.05] px-2.5 text-xs font-semibold text-[#0F3D75] transition hover:border-[#0F3D75]/60 hover:bg-[#0F3D75]/10 active:scale-[0.98] sm:px-3 md:h-9 md:gap-1.5 md:px-3.5 md:text-[0.8125rem]"
                 >
                   <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>새 영상</span>
@@ -725,11 +751,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          {/* Mobile (<768px) Sub Navigation with right-edge scroll cue */}
-          <div className="relative border-t hairline md:hidden">
+          {/* Mobile (<768px) Sub Navigation — 360px에서도 5개 탭이 잘리지 않는 축약 라벨 + 언더라인 통일 */}
+          <div className="border-t hairline bg-white md:hidden">
             <nav
               aria-label="모바일 주 메뉴"
-              className="flex gap-1.5 overflow-x-auto px-4 py-1.5 pr-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="flex items-center justify-between gap-0.5 overflow-x-auto px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {navItems.map((item) => {
                 const active = item.match(pathname);
@@ -739,20 +765,25 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     href={item.href}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "inline-flex min-h-[38px] shrink-0 items-center whitespace-nowrap rounded-lg px-3 py-1.5 text-[0.8125rem] font-medium transition",
-                      active ? "bg-[#0F3D75] font-semibold text-white" : "text-[#475569] hover:bg-[#EEF2F6]",
+                      "relative inline-flex min-h-[42px] flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap px-2 py-2 text-[0.8125rem] transition",
+                      active
+                        ? "font-bold text-[#0F3D75]"
+                        : "font-medium text-[#475569] hover:text-[#0F172A]",
                     )}
                   >
-                    {item.label}
-                    {typeof item.badge === "number" && item.badge > 0 ? ` (${item.badge})` : ""}
+                    <span>{item.mobileLabel}</span>
+                    {typeof item.badge === "number" && item.badge > 0 && (
+                      <span className="tnum rounded-full bg-amber-100 px-1.5 py-0.25 text-[0.6875rem] font-semibold text-amber-900">
+                        {item.badge}
+                      </span>
+                    )}
+                    {active && (
+                      <span className="absolute right-2 bottom-0 left-2 h-[2.5px] rounded-t bg-[#0F3D75]" />
+                    )}
                   </Link>
                 );
               })}
             </nav>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 right-0 bottom-0 w-7 bg-gradient-to-l from-white to-transparent"
-            />
           </div>
         </header>
       )}

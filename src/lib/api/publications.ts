@@ -48,6 +48,19 @@ export async function unpublishPublicationApi(pubId: number): Promise<Publicatio
   });
 }
 
+/** 비인증 공개 배포 영상 목록 조회 (/api/v1/public/publications) */
+export async function listPublicPublicationsApi(): Promise<PublicPublicationDetail[]> {
+  try {
+    const res = await apiFetch<ListApiResponse<PublicPublicationDetail>>("/public/publications", {
+      method: "GET",
+      skipAuthEvent: true,
+    });
+    return unwrapListResponse(res);
+  } catch {
+    return [];
+  }
+}
+
 /** 비인증 공개 배포 영상 조회 (/api/v1/public/publications/{requestId}) */
 export async function getPublicPublicationApi(
   requestId: number,

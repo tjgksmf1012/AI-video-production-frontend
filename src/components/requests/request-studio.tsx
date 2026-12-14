@@ -53,7 +53,6 @@ import {
   sanitizeClarifyAnswersForApi,
   sanitizeConversationForApi,
   sanitizeSelectedFactsForApi,
-  SLOT_CATEGORY_META,
 } from "@/lib/utils/prompt-coach";
 import {
   ASPECT_RATIOS,
@@ -469,6 +468,50 @@ export function RequestStudio({
   );
   const proposalRadioRefs = useRef<(HTMLDivElement | null)[]>([]);
   const clarifyRadioRefs = useRef<Record<string, (HTMLButtonElement | null)[]>>({});
+  const coachChatLogRef = useRef<HTMLDivElement | null>(null);
+  const [showCompletedSlots, setShowCompletedSlots] = useState(false);
+  const [finalSubmitConfirmOpen, setFinalSubmitConfirmOpen] = useState(false);
+  const [proposalGenTick, setProposalGenTick] = useState(0);
+
+  const cleanPhotoDisplayName = (raw: string): string =>
+    raw
+      .replace(/\.(?:jpe?g|png|webp|gif)$/i, "")
+      .replace(/_/g, " ")
+      .trim() || raw;
+
+  const humanizeCoachText = (raw: string): string => {
+    if (!raw) return "";
+    return raw
+      .replace(/\s*\(ph-\d+-[a-z0-9_-]+\)/gi, "")
+      .replace(/\bBGM\(campus_bright\)/gi, "배경음악(밝은 캠퍼스)")
+      .replace(/\bBGM\(acoustic_calm\)/gi, "배경음악(차분한 어쿠스틱)")
+      .replace(/\bBGM\(trendy_beat\)/gi, "배경음악(경쾌한 리듬)")
+      .replace(/\bBGM\(none\)/gi, "배경음악 없음")
+      .replace(/자막\(clean_white\)/gi, "자막(화이트)")
+      .replace(/자막\(highlight_yellow\)/gi, "자막(옐로)")
+      .replace(/자막\(navy_bar\)/gi, "자막(충남 블루)")
+      .replace(/자막\(none\)/gi, "자막 없음")
+      .replace(/충남대학교/g, "충남도립대학교");
+  };
+
+  const formatProposalTitle = (code: string, name: string): string => {
+    const stripped = name.replace(new RegExp(`^\\s*${code}안\\s*[·:\\-]?\\s*`), "").trim() || name;
+    return stripped.replace(/시네마틱형/g, "영화 같은 홍보형");
+  };
+
+  useEffect(() => {
+    if (coachChatLogRef.current) {
+      coachChatLogRef.current.scrollTop = coachChatLogRef.current.scrollHeight;
+    }
+  }, [interviewTurns.length, coachMessage]);
+
+  useEffect(() => {
+    if (!generatingProposals) return;
+    const timer = window.setInterval(() => {
+      setProposalGenTick((prev) => Math.min(2, prev + 1));
+    }, 16000);
+    return () => window.clearInterval(timer);
+  }, [generatingProposals]);
 
   // 단계 전환 시 음성 미리듣기 자동 중지
   const changeStep = (next: 1 | 2 | 3) => {
@@ -1382,7 +1425,6 @@ export function RequestStudio({
   const charLen = countSpeechChars(scriptText);
   const estSec = estimateSpeechSec(scriptText);
   const estProposalCost = 0;
-  const estSingleCutCost = calcVideoClipsCostUsd(VIDEO_CUT_SEC, resolution);
   const estVideoCost = calcVideoClipsCostUsd(durationSec, resolution);
   const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
   const activeProposal = proposals.find((p) => p.id === selectedPropId) ?? proposals[0];
@@ -1441,20 +1483,32 @@ export function RequestStudio({
       ? scriptText.trim() || title.trim() || "입력한 대본이 여기에 미리보기로 표시됩니다"
       : title.trim() || purpose.trim() || "영상 제목 또는 핵심 내용을 입력해 보세요";
 
+  const focusFieldWithError = (fieldId: string, message: string) => {
+    setValidationError(message);
+    changeStep(1);
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(fieldId);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        (el as HTMLElement).focus({ preventScroll: true });
+      }
+    });
+  };
+
   const validateStep1 = (): boolean => {
     if (!title.trim()) {
-      setValidationError("영상 제목을 입력해 주세요.");
-      changeStep(1);
+      focusFieldWithError("studio-title", "영상 제목을 입력해 주세요.");
       return false;
     }
     if (!desiredPublishDate || !DATE_RE.test(desiredPublishDate)) {
-      setValidationError("희망 배포일을 YYYY-MM-DD 형식으로 선택해 주세요.");
-      changeStep(1);
+      focusFieldWithError("studio-publish-date", "희망 배포일을 YYYY-MM-DD 형식으로 선택해 주세요.");
       return false;
     }
     if (desiredPublishDate < todayKst) {
-      setValidationError(`희망 배포일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`);
-      changeStep(1);
+      focusFieldWithError(
+        "studio-publish-date",
+        `희망 배포일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`,
+      );
       return false;
     }
     if (scriptMode === "MANUAL") {
@@ -1488,6 +1542,7 @@ export function RequestStudio({
     if (!validateStep1()) return;
 
     generatingProposalsRef.current = true;
+    setProposalGenTick(0);
     setGeneratingProposals(true);
     try {
       const ensured = await ensureServerDraftId();
@@ -1733,7 +1788,7 @@ export function RequestStudio({
     changeStep(target);
   };
 
-  const handleSaveDraft = async (redirectTo = "/requests") => {
+  const handleSaveDraft = async (redirectTo?: string) => {
     if (
       savingDraftRef.current ||
       submittingRef.current ||
@@ -1744,25 +1799,25 @@ export function RequestStudio({
       return;
     }
     if (!title.trim()) {
-      setValidationError("임시저장하려면 영상 제목을 입력해 주세요.");
-      changeStep(1);
+      focusFieldWithError("studio-title", "임시저장하려면 영상 제목을 입력해 주세요.");
       return;
     }
     if (!desiredPublishDate || !DATE_RE.test(desiredPublishDate)) {
-      setValidationError("희망 배포일을 YYYY-MM-DD 형식으로 선택해 주세요.");
-      changeStep(1);
+      focusFieldWithError("studio-publish-date", "희망 배포일을 YYYY-MM-DD 형식으로 선택해 주세요.");
       return;
     }
     if (desiredPublishDate < todayKst) {
-      setValidationError(`희망 배포일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`);
-      changeStep(1);
+      focusFieldWithError(
+        "studio-publish-date",
+        `희망 배포일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`,
+      );
       return;
     }
     if (scriptMode === "MANUAL" && charLen > limits.hardMax) {
-      setValidationError(
+      focusFieldWithError(
+        "studio-script",
         `직접 입력 대본(${charLen}자)이 ${durationSec}초 최대 ${limits.hardMax}자를 초과합니다. 줄여서 저장해 주세요.`,
       );
-      changeStep(1);
       return;
     }
 
@@ -1804,11 +1859,18 @@ export function RequestStudio({
       setDraftRequestId(res.item.id);
       clearAutoDraft();
       setDirty(false);
-      showToast(saveAsProposalReady ? "시안 선택 상태로 저장했습니다." : "임시저장했습니다.", {
-        type: "success",
-      });
-      navigatingAway = true;
-      navigateStudioAway(redirectTo);
+      showToast(
+        saveAsProposalReady
+          ? "시안 선택 상태로 임시저장했습니다. 이어서 작업하실 수 있습니다."
+          : "임시저장했습니다. 이어서 작업하실 수 있습니다.",
+        {
+          type: "success",
+        },
+      );
+      if (redirectTo) {
+        navigatingAway = true;
+        navigateStudioAway(redirectTo);
+      }
     } finally {
       if (!navigatingAway) {
         savingDraftRef.current = false;
@@ -2045,15 +2107,31 @@ export function RequestStudio({
             >
               {savingDraft ? "저장 중…" : "임시저장"}
             </button>
+            {step === 1 && (
+              <button
+                type="button"
+                disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+                title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
+                onClick={goGenerateProposals}
+                className="hidden h-9 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-50 md:inline-flex"
+              >
+                <span>
+                  {generatingProposals ? "시안 만드는 중…" : "3가지 대본 시안 보기 (무료) →"}
+                </span>
+              </button>
+            )}
             {step === 3 && (
               <button
                 type="button"
                 disabled={step3SubmitBlocked}
                 title={step3SubmitDisabledReason}
-                onClick={handleFinalSubmit}
+                onClick={() => {
+                  if (!validateStep1() || step3SubmitBlocked) return;
+                  setFinalSubmitConfirmOpen(true);
+                }}
                 className="hidden h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-50 md:inline-flex md:items-center"
               >
-                {submitting ? "요청 중…" : `영상 만들기 (${formatKrwApprox(estVideoCost)})`}
+                {submitting ? "요청 중…" : `영상 제작 요청 (${formatKrwApprox(estVideoCost)})`}
               </button>
             )}
           </div>
@@ -2381,12 +2459,21 @@ export function RequestStudio({
               <div className="space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                   <div className="flex-1">
-                    <label
-                      htmlFor="studio-title"
-                      className="mb-1 block text-xs font-semibold text-[#4B5563]"
-                    >
-                      영상 제목 <span className="text-[#C81E1E]">*</span>
-                    </label>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="studio-title"
+                        className="block text-xs font-semibold text-[#475569]"
+                      >
+                        영상 제목 <span className="text-[#C81E1E]">*</span>
+                      </label>
+                      <span
+                        className={`tnum text-xs ${
+                          title.length >= 110 ? "font-semibold text-[#B45309]" : "text-[#64748B]"
+                        }`}
+                      >
+                        {title.length}/120자
+                      </span>
+                    </div>
                     <input
                       id="studio-title"
                       maxLength={120}
@@ -2398,7 +2485,11 @@ export function RequestStudio({
                         markDirty();
                       }}
                       placeholder="예: 2027 수시 1차 전액장학금 안내"
-                      className="w-full border-b hairline-strong pb-2 text-xl font-bold tracking-tight text-[#111827] placeholder:font-medium placeholder:text-[#64748B] focus:border-[#0F3D75] sm:text-2xl"
+                      className={`h-11 w-full rounded-lg border px-3.5 text-base font-bold tracking-tight text-[#0F172A] placeholder:font-medium placeholder:text-[#64748B] focus:border-[#0F3D75] sm:text-lg ${
+                        validationError && !title.trim()
+                          ? "border-[#C81E1E] bg-red-50/40"
+                          : "hairline-strong bg-white"
+                      }`}
                     />
                   </div>
                   <div className="sm:w-44">
@@ -2697,45 +2788,17 @@ export function RequestStudio({
                     <div className="flex items-center gap-1.5">
                       <ImageIcon className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
                       <span className="text-[15px] font-bold text-[#111827]">사진</span>
-                      <span className="tnum text-[13px] text-[#6B7280]">{photos.length}/6</span>
+                      <span className="tnum text-[13px] text-[#475569]">{photos.length}/6</span>
                       <InfoTip
                         label="학교 사진 안내"
-                        text="실제 캠퍼스·실습실 사진을 최대 6장 끌어다 놓거나 공용 사진함에서 고를 수 있습니다. 1번 사진은 우측 미리보기에 바로 반영됩니다."
+                        text="실제 캠퍼스·실습실 사진을 최대 6장 선택할 수 있습니다. 1번 사진은 우측 미리보기에 바로 반영됩니다."
                       />
-                    </div>
-                    <div className="flex items-center gap-2 text-[13px]">
-                      <button
-                        type="button"
-                        onClick={() => setPhotoLibraryOpen(true)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.06] px-2.5 py-1 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12"
-                      >
-                        <FolderOpen className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
-                        <span>공식 사진함</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={uploadingPhoto || photos.length >= 6}
-                        onClick={() => {
-                          if (!photoConsentConfirmed) {
-                            setFileError(
-                              "개인 사진 업로드 전 '초상권 동의 완료' 확인란에 체크해 주세요.",
-                            );
-                            return;
-                          }
-                          setFileError(null);
-                          photoInputRef.current?.click();
-                        }}
-                        className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#0F3D75] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>추가</span>
-                      </button>
                     </div>
                   </div>
 
-                  {/* 초상권 동의 확인 및 무손실 EXIF 자동 제거 보안 안내 (v2.13) */}
+                  {/* 초상권 동의 확인 및 보안 저장 안내 */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs">
-                    <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[#111827]">
+                    <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[#0F172A]">
                       <input
                         type="checkbox"
                         checked={photoConsentConfirmed}
@@ -2745,25 +2808,26 @@ export function RequestStudio({
                         }}
                         className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-[#0F3D75]"
                       />
-                      <span>업로드할 사진의 인물 초상권·사용 동의를 확인했습니다 (필수)</span>
+                      <span>내 PC 사진 업로드 시 초상권·사용 동의 확인 (공식 사진함은 사전 검증 완료)</span>
                     </label>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
                       <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                      GPS·EXIF 자동 제거 + 서명 URL 보호
+                      위치정보 자동 삭제 · 교내 보안 저장
                     </span>
                   </div>
 
-                  <p className="text-[11px] leading-relaxed text-[#475569]">
-                    실제 충남도립대 캠퍼스·실습실 사진을 선택하고 역할·한 줄 설명을 적으면{" "}
+                  <p className="text-xs leading-relaxed text-[#475569]">
+                    실제 충남도립대 캠퍼스·실습실 사진을 고르고 한 줄 설명을 적으면 다음 단계의{" "}
                     <strong className="font-semibold text-[#0F3D75]">
-                      2단계 AI 코치와 3단계 컷 배치·Kling 4.0 참조(@ref)
+                      대본 구성과 실제 영상 장면
                     </strong>
-                    에 자동 반영됩니다.
+                    에 자동으로 반영됩니다.
                   </p>
 
                   <div className="space-y-2.5">
                     {photos.map((p, idx) => {
                       const imgSrc = resolveMediaUrl(p.dataUrl || p.imageUrl);
+                      const displayName = cleanPhotoDisplayName(p.name);
                       return (
                         <div
                           key={p.id}
@@ -2773,7 +2837,7 @@ export function RequestStudio({
                             <button
                               type="button"
                               onClick={() => setLightboxPhoto(p)}
-                              aria-label={`${p.name} 크게 보기`}
+                              aria-label={`${displayName} 크게 보기`}
                               className="relative aspect-video w-24 shrink-0 cursor-pointer overflow-hidden rounded-lg border hairline"
                               style={{ backgroundColor: p.color }}
                             >
@@ -2781,7 +2845,7 @@ export function RequestStudio({
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img
                                   src={imgSrc}
-                                  alt={p.name}
+                                  alt={displayName}
                                   className="h-full w-full object-cover"
                                 />
                               ) : (
@@ -2793,7 +2857,7 @@ export function RequestStudio({
                                 />
                               )}
                               {idx === 0 && (
-                                <span className="absolute top-1 left-1 z-10 rounded bg-[#0F3D75]/90 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                                <span className="absolute top-1 left-1 z-10 rounded bg-[#0F3D75]/90 px-1.5 py-0.5 text-xs font-semibold text-white">
                                   대표
                                 </span>
                               )}
@@ -2802,17 +2866,17 @@ export function RequestStudio({
                             <div className="min-w-0 flex-1 space-y-1.5">
                               <div className="flex items-center justify-between gap-1">
                                 <span
-                                  title={p.name}
-                                  className="truncate text-xs font-semibold text-[#111827]"
+                                  title={displayName}
+                                  className="truncate text-xs font-semibold text-[#0F172A]"
                                 >
-                                  {idx + 1}. {p.name}
+                                  {idx + 1}. {displayName}
                                 </span>
                                 <div className="flex shrink-0 items-center gap-0.5">
                                   {idx > 0 && (
                                     <button
                                       type="button"
                                       onClick={() => movePhoto(idx, -1)}
-                                      aria-label={`${p.name} 앞으로 이동`}
+                                      aria-label={`${displayName} 앞으로 이동`}
                                       className="flex h-7 w-7 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75]"
                                     >
                                       <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2822,7 +2886,7 @@ export function RequestStudio({
                                     <button
                                       type="button"
                                       onClick={() => movePhoto(idx, 1)}
-                                      aria-label={`${p.name} 뒤로 이동`}
+                                      aria-label={`${displayName} 뒤로 이동`}
                                       className="flex h-7 w-7 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75]"
                                     >
                                       <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2831,8 +2895,8 @@ export function RequestStudio({
                                   <button
                                     type="button"
                                     onClick={() => removePhoto(p)}
-                                    aria-label={`${p.name} 삭제`}
-                                    className="flex h-7 w-7 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded border hairline bg-white text-[#64748B] hover:border-red-300 hover:text-[#C81E1E]"
+                                    aria-label={`${displayName} 삭제`}
+                                    className="flex h-7 w-7 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-red-300 hover:text-[#C81E1E]"
                                   >
                                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                                   </button>
@@ -2841,25 +2905,26 @@ export function RequestStudio({
 
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <label htmlFor={`photo-tag-${p.id}`} className="sr-only">
-                                  {p.name} 장면 역할
+                                  {displayName} 장면 역할
                                 </label>
-                                <select
+                                <Select
                                   id={`photo-tag-${p.id}`}
+                                  compact
+                                  wrapperClassName="w-40"
                                   value={p.sceneTag ?? "CAMPUS_AERIAL"}
                                   onChange={(e) =>
                                     updatePhotoMeta(p.id, {
                                       sceneTag: e.target.value as PhotoSceneTag,
                                     })
                                   }
-                                  className="h-7 rounded-md border hairline-strong bg-white px-2 text-[11px] font-semibold text-[#0F3D75] focus:border-[#0F3D75]"
                                 >
                                   {PHOTO_SCENE_TAGS.map((tag) => (
                                     <option key={tag.code} value={tag.code}>
                                       {tag.label}
                                     </option>
                                   ))}
-                                </select>
-                                <span className="text-[10px] text-[#64748B]">
+                                </Select>
+                                <span className="text-xs text-[#475569]">
                                   {PHOTO_SCENE_TAGS.find((t) => t.code === (p.sceneTag ?? "CAMPUS_AERIAL"))
                                     ?.hint ?? ""}
                                 </span>
@@ -2869,7 +2934,7 @@ export function RequestStudio({
 
                           <div>
                             <label htmlFor={`photo-desc-${p.id}`} className="sr-only">
-                              {p.name} 한 줄 설명
+                              {displayName} 한 줄 설명
                             </label>
                             <input
                               id={`photo-desc-${p.id}`}
@@ -2880,7 +2945,7 @@ export function RequestStudio({
                                 updatePhotoMeta(p.id, { description: e.target.value })
                               }
                               placeholder="사진 설명 (예: 예지관 2211호 IoT 실습실, 학생 실습 분위기)"
-                              className="h-8 w-full rounded-md border hairline bg-white px-2.5 text-xs text-[#111827] placeholder:text-[#64748B] focus:border-[#0F3D75]"
+                              className="h-8 w-full rounded-md border hairline bg-white px-2.5 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0F3D75]"
                             />
                           </div>
                         </div>
@@ -2903,7 +2968,7 @@ export function RequestStudio({
                           onClick={() => {
                             if (!photoConsentConfirmed) {
                               setFileError(
-                                "개인 사진 업로드 전 '초상권 동의 완료' 확인란에 체크해 주세요.",
+                                "개인 사진 업로드 전 '초상권·사용 동의' 확인란에 체크해 주세요.",
                               );
                               return;
                             }
@@ -2914,7 +2979,7 @@ export function RequestStudio({
                           className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed py-3.5 text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                             photoDragging
                               ? "border-[#0F3D75] bg-white text-[#0F3D75]"
-                              : "hairline-strong text-[#4B5563] hover:bg-[#F8FAFC]"
+                              : "hairline-strong text-[#475569] hover:bg-[#F8FAFC]"
                           }`}
                         >
                           <Upload className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2923,7 +2988,7 @@ export function RequestStudio({
                               ? "업로드 중…"
                               : photoDragging
                                 ? "여기에 놓기"
-                                : "내 사진 올리기"}
+                                : "내 PC 사진 올리기"}
                           </span>
                         </button>
                       </div>
@@ -2941,19 +3006,17 @@ export function RequestStudio({
                 </div>
               )}
 
-              {/* Bottom Flow Buttons (모바일에서는 하단 고정 바와 CTA 중복 제거) */}
+              {/* Bottom Flow Buttons (무료 여부 명시) */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t hairline pt-5 text-sm">
                 <button
                   type="button"
                   disabled={loadingClarify || generatingProposals || busyUpload}
                   onClick={() => goToStep(2)}
-                  className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#EEF2F6] disabled:cursor-wait disabled:opacity-60 md:w-auto"
+                  className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-wait disabled:opacity-60 md:w-auto"
                 >
                   <Sparkles className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
                   <span>
-                    {loadingClarify
-                      ? "AI 프롬프트 점검 중…"
-                      : "AI 프롬프트 코치 · 10항목 점검"}
+                    {loadingClarify ? "AI 질문 준비 중…" : "AI 질문으로 내용 다듬기 (무료)"}
                   </span>
                 </button>
                 <button
@@ -2963,7 +3026,11 @@ export function RequestStudio({
                   onClick={goGenerateProposals}
                   className="hidden h-11 cursor-pointer items-center gap-1 rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55 md:inline-flex"
                 >
-                  <span>{generatingProposals ? "3가지 시안 생성 중…" : "3가지 시안 만들기"}</span>
+                  <span>
+                    {generatingProposals
+                      ? "3가지 대본 시안 생성 중…"
+                      : "3가지 대본 시안 먼저 보기 (무료)"}
+                  </span>
                   {!generatingProposals && <span aria-hidden="true">→</span>}
                 </button>
               </div>
@@ -3024,7 +3091,7 @@ export function RequestStudio({
                     </span>
                   ) : (
                     <span
-                      className="line-clamp-2 max-w-[94%] rounded-md px-2.5 py-1 text-center text-xs leading-snug font-bold shadow-sm"
+                      className="line-clamp-2 max-w-[94%] overflow-hidden break-words rounded-md px-2.5 py-1 text-center text-xs leading-snug font-bold shadow-sm"
                       style={{
                         backgroundColor:
                           subtitleStyle === "highlight_yellow"
@@ -3045,14 +3112,14 @@ export function RequestStudio({
               <div className="surface-panel divide-y divide-hairline p-5 text-sm">
                 <div className="flex items-center justify-between pb-3.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-[#4B5563]">길이</span>
-                    <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
-                      연속 · {cutCount}구간
+                    <span className="font-semibold text-[#475569]">영상 길이</span>
+                    <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
+                      5초×{cutCount}장면
                     </span>
                     <InfoTip
                       align="right"
-                      label="연속 멀티샷 생성 안내"
-                      text="Kling 4.0 연속 멀티샷으로 5초마다 끊기지 않고 한 흐름으로 생성하며, 자막 교정과 검수실 구간별 수정은 5초 단위 그대로 정밀하게 지원합니다."
+                      label="영상 길이 안내"
+                      text="장면 사이가 끊기지 않고 한 흐름으로 자연스럽게 이어지며, 완성 후에는 5초 장면 단위로 자막이나 화면을 부분 수정할 수 있습니다."
                     />
                   </div>
                   <div
@@ -3110,7 +3177,7 @@ export function RequestStudio({
                             : "text-[#475569] hover:text-[#0F172A]"
                         }`}
                       >
-                        {resOpt.code === "720p" ? "표준 (720p)" : "고화질 (1080p)"}
+                        {resOpt.code === "720p" ? "일반 화질 (추천)" : "고화질 (1080p)"}
                       </button>
                     ))}
                   </div>
@@ -3255,21 +3322,40 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between py-3.5">
-                  <label htmlFor="studio-publish-date" className="font-semibold text-[#4B5563]">
-                    희망 배포일
-                  </label>
-                  <input
-                    id="studio-publish-date"
-                    type="date"
-                    min={todayKst}
-                    value={desiredPublishDate}
-                    onChange={(e) => {
-                      setDesiredPublishDate(e.target.value);
-                      markDirty();
-                    }}
-                    className="tnum h-9 rounded-lg border hairline-strong px-2.5 text-[13px] focus:border-[#0F3D75]"
-                  />
+                <div className="space-y-1 py-3.5">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="studio-publish-date" className="font-semibold text-[#475569]">
+                      희망 배포일
+                    </label>
+                    <input
+                      id="studio-publish-date"
+                      type="date"
+                      min={todayKst}
+                      value={desiredPublishDate}
+                      aria-invalid={Boolean(desiredPublishDate && desiredPublishDate < todayKst)}
+                      onChange={(e) => {
+                        setDesiredPublishDate(e.target.value);
+                        markDirty();
+                      }}
+                      onBlur={() => {
+                        if (desiredPublishDate && desiredPublishDate < todayKst) {
+                          setValidationError(
+                            `희망 배포일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`,
+                          );
+                        }
+                      }}
+                      className={`tnum h-9 rounded-lg border px-2.5 text-[13px] focus:border-[#0F3D75] ${
+                        desiredPublishDate && desiredPublishDate < todayKst
+                          ? "border-[#C81E1E] bg-red-50/40"
+                          : "hairline-strong"
+                      }`}
+                    />
+                  </div>
+                  {desiredPublishDate && desiredPublishDate < todayKst && (
+                    <p role="alert" className="text-right text-xs font-medium text-[#C81E1E]">
+                      오늘({todayKst}) 이후 날짜를 선택해 주세요.
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between py-3.5">
@@ -3332,17 +3418,18 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                {/* KRW-First Cost Breakdown */}
+                {/* KRW-First Cost Breakdown (무료/유료 경계 명확화) */}
                 <div className="space-y-1.5 pt-3.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-semibold text-[#4B5563]">
-                        {existingAccumulatedCost > 0 ? "누적 포함 예상 비용" : "총 예상 비용"}
+                      <span className="font-semibold text-[#475569]">
+                        {existingAccumulatedCost > 0 ? "누적 포함 예상 제작비" : "예상 제작비"}
                       </span>
                       <InfoTip
                         align="right"
-                        label="예상 비용 안내"
-                        text={`교내 무료 로컬 AI로 3안을 먼저 구성(${formatUsd(estProposalCost)})한 뒤, 선택한 1안만 ${resolution}(${durationSec}초) 영상으로 생성합니다. 완성 후 특정 1장면만 다시 만들 때는 ${formatKrwApprox(estSingleCutCost)}(${formatUsd(estSingleCutCost)})이 예상됩니다. (${EXCHANGE_RATE_LABEL})`}
+                        side="top"
+                        label="예상 제작비 안내"
+                        text={`AI 질문과 3가지 대본 시안 비교는 무료(0원)입니다. 최종 3단계에서 '영상 제작 요청'을 확정할 때만 선택한 1안에 대해 ${resolution}(${durationSec}초) 제작비가 발생합니다. (${EXCHANGE_RATE_LABEL})`}
                       />
                     </div>
                     <span
@@ -3353,23 +3440,24 @@ export function RequestStudio({
                       {formatKrwApprox(estProjectedTotalCost)}
                     </span>
                   </div>
-                  <div className="tnum flex justify-between text-xs text-[#6B7280]">
-                    <span>
-                      {existingAccumulatedCost > 0
-                        ? `기존 ${formatUsd(existingAccumulatedCost)} + 추가 ${formatUsd(estPendingAddCost)}`
-                        : `기획 AI 무료 (${formatUsd(estProposalCost)}) + 영상(${resolution}) ${formatUsd(estVideoCost)}`}
-                    </span>
-                    <span>총 {formatUsd(estProjectedTotalCost)}</span>
+                  <div className="space-y-0.5 text-xs text-[#475569]">
+                    <div className="flex justify-between">
+                      <span>지금 단계 (AI 질문 · 3안 시안 비교)</span>
+                      <strong className="font-semibold text-[#157347]">무료 (0원)</strong>
+                    </div>
+                    <div className="tnum flex justify-between">
+                      <span>최종 영상 제작 요청 시 ({resolution})</span>
+                      <span>{formatKrwApprox(estPendingAddCost)}</span>
+                    </div>
                   </div>
                   {estOverCostLimit && (
                     <p role="alert" className="text-xs font-medium text-[#C81E1E]">
-                      요청당 상한({formatUsd(policy.costLimitUsd)}) 초과 — 화질 또는 길이를 낮춰 주세요.
+                      1건 최대 한도({formatKrwApprox(policy.costLimitUsd)}) 초과 — 화질 또는 길이를 낮춰 주세요.
                     </p>
                   )}
                   {!estOverCostLimit && resolution === "1080p" && policy.costLimitUsd < 15 && (
-                    <p className="text-[11px] leading-snug text-[#64748B]">
-                      참고: 1080p 30초 제작 후 2차 전체 수정(방안 B)까지 이용하려면 시스템 설정(S08)의
-                      요청당 상한을 $15 이상으로 두는 것을 권장합니다.
+                    <p className="text-xs leading-snug text-[#475569]">
+                      참고: 고화질 30초 제작 후 전체 2차 수정까지 쓰려면 시스템 설정의 건당 한도를 약 21,000원($15) 이상으로 두는 것을 권장합니다.
                     </p>
                   )}
                 </div>
@@ -3378,17 +3466,17 @@ export function RequestStudio({
           </div>
         )}
 
-        {/* STEP 2: MULTI-TURN 10-SLOT AI PROMPT COACH (v2.13) */}
+        {/* STEP 2: MULTI-TURN AI PLANNING COACH (v2.20 Plain Korean & Low Cognitive Load) */}
         {step === 2 && (
           <div className="mx-auto max-w-4xl space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight text-[#111827]">
+                <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight text-[#0F172A]">
                   <Sparkles className="h-5 w-5 text-[#0F3D75]" aria-hidden="true" />
-                  <span>AI 프롬프트 코치 · 10개 항목 점검</span>
+                  <span>AI 기획 도우미 · 맞춤 질문</span>
                 </h2>
                 <span className="tnum rounded-full border hairline bg-white px-2.5 py-0.5 text-xs font-semibold text-[#475569]">
-                  Turn {coachTurn}/{coachMaxTurns}
+                  질문 {coachTurn}/{coachMaxTurns}단계
                 </span>
                 <span
                   className={`tnum rounded-full px-2.5 py-0.5 text-xs font-bold ${
@@ -3405,120 +3493,131 @@ export function RequestStudio({
                 disabled={loadingClarify || generatingProposals || busyUpload || estOverCostLimit}
                 title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
                 onClick={goGenerateProposals}
-                className="cursor-pointer text-sm font-semibold text-[#4B5563] hover:text-[#111827] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
+                className="cursor-pointer text-sm font-semibold text-[#475569] hover:text-[#0F172A] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
               >
-                건너뛰기 <span aria-hidden="true">→</span>
+                질문 건너뛰고 시안 보기 <span aria-hidden="true">→</span>
               </button>
             </div>
 
-            {/* 10-Slot Completion Dashboard */}
-            <div className="surface-panel space-y-4 p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-sm font-bold text-[#111827]">
-                    Kling 영상 프롬프트 10개 핵심 항목 체크리스트
-                  </div>
-                  <p className="mt-0.5 text-xs text-[#64748B]">
-                    {coachReady
-                      ? "필수 항목이 모두 채워졌습니다. 완성된 프롬프트로 3가지 시안을 바로 생성할 수 있습니다."
-                      : "로컬 GPU LLM이 부족한 항목을 질문으로 채워 Kling 영상 품질과 일관성을 높여줍니다."}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    Object.entries(SLOT_CATEGORY_META) as [
-                      keyof typeof SLOT_CATEGORY_META,
-                      (typeof SLOT_CATEGORY_META)[keyof typeof SLOT_CATEGORY_META],
-                    ][]
-                  ).map(([catKey, meta]) => {
-                    const items = coachSlots.filter((s) => s.category === catKey);
-                    const done = items.filter((s) => s.filled).length;
-                    return (
-                      <span
-                        key={catKey}
-                        className={`tnum rounded-md border px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
-                      >
-                        {meta.shortLabel} {done}/{items.length || 0}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Progress bar */}
-              <div
-                className="h-2 w-full overflow-hidden rounded-full bg-slate-200"
-                role="progressbar"
-                aria-label="프롬프트 완성도"
-                aria-valuenow={coachScore}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    coachReady ? "bg-emerald-600" : "bg-[#0F3D75]"
-                  }`}
-                  style={{ width: `${Math.min(100, Math.max(0, coachScore))}%` }}
-                />
-              </div>
-
-              {coachSlots.length > 0 && (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {coachSlots.map((slot) => (
-                    <div
-                      key={slot.key}
-                      className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs transition ${
-                        slot.filled
-                          ? "border-emerald-200 bg-emerald-50/50"
-                          : slot.required
-                            ? "border-amber-200 bg-amber-50/40"
-                            : "hairline bg-[#F8FAFC]"
-                      }`}
-                    >
-                      {slot.filled ? (
-                        <CheckCircle2
-                          className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Circle
-                          className={`mt-0.5 h-4 w-4 shrink-0 ${
-                            slot.required ? "text-amber-500" : "text-slate-400"
-                          }`}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-[#111827]">{slot.label}</span>
-                          {slot.required && !slot.filled && (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[10px] font-bold text-amber-800">
-                              필수
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 truncate text-[11px] text-[#475569]">
-                          {slot.filled ? slot.value : slot.hint}
-                        </p>
+            {/* 10-Slot Completion Summary (Completed Items Collapsed by Default to Reduce Cognitive Load) */}
+            {(() => {
+              const incompleteSlots = coachSlots.filter((s) => !s.filled);
+              const completedSlots = coachSlots.filter((s) => s.filled);
+              return (
+                <div className="surface-panel space-y-3.5 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-bold text-[#0F172A]">
+                        영상 기획 핵심 항목 점검 (무료)
                       </div>
+                      <p className="mt-0.5 text-xs text-[#475569]">
+                        {coachReady
+                          ? "필수 항목이 모두 채워졌습니다. 아래 버튼으로 3가지 대본 시안을 무료로 만들어 보세요."
+                          : "질문 2~3개에만 답해 주시면 AI가 대본과 장면 구성을 훨씬 정확하게 써 드립니다."}
+                      </p>
                     </div>
-                  ))}
+                    {completedSlots.length > 0 && (
+                      <button
+                        type="button"
+                        aria-expanded={showCompletedSlots}
+                        onClick={() => setShowCompletedSlots((v) => !v)}
+                        className="tnum inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-[#065F46] hover:bg-emerald-100/70"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          완료 {completedSlots.length}/{coachSlots.length} {showCompletedSlots ? "접기 ▴" : "보기 ▾"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Progress bar */}
+                  <div
+                    className="h-2 w-full overflow-hidden rounded-full bg-slate-200"
+                    role="progressbar"
+                    aria-label="기획 완성도"
+                    aria-valuenow={coachScore}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        coachReady ? "bg-emerald-600" : "bg-[#0F3D75]"
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, coachScore))}%` }}
+                    />
+                  </div>
+
+                  {incompleteSlots.length > 0 && (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {incompleteSlots.map((slot) => (
+                        <div
+                          key={slot.key}
+                          className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs ${
+                            slot.required
+                              ? "border-amber-200 bg-amber-50/40"
+                              : "hairline bg-[#F8FAFC]"
+                          }`}
+                        >
+                          <Circle
+                            className={`mt-0.5 h-4 w-4 shrink-0 ${
+                              slot.required ? "text-amber-500" : "text-slate-400"
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-[#0F172A]">{slot.label}</span>
+                              {slot.required && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800">
+                                  필수
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-[#475569]">{slot.hint}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {showCompletedSlots && completedSlots.length > 0 && (
+                    <div className="grid grid-cols-1 gap-2 border-t hairline pt-3 sm:grid-cols-2">
+                      {completedSlots.map((slot) => (
+                        <div
+                          key={slot.key}
+                          className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/40 px-3 py-2 text-xs"
+                        >
+                          <CheckCircle2
+                            className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-[#0F172A]">{slot.label}</div>
+                            <p className="mt-0.5 truncate text-xs text-[#475569]">
+                              {humanizeCoachText(slot.value)}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              );
+            })()}
 
             {allDocFacts.length > 0 && (
               <div className="surface-panel space-y-3 p-5 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 font-bold text-[#0F3D75]">
-                    <span>문서 추출 정보</span>
+                    <span>문서에서 찾은 주요 내용</span>
                     <InfoTip
                       label="문서 추출 정보 안내"
                       text="첨부한 문서에서 찾은 핵심 정보입니다. 영상에 넣을 항목만 선택해 주세요."
                     />
                   </div>
-                  <span className="text-xs text-[#6B7280]">
-                    AI 추천 항목이 자동 선택되어 있으며 필요에 따라 조정할 수 있습니다.
+                  <span className="text-xs text-[#475569]">
+                    추천 항목이 자동 선택되어 있으며 필요에 따라 조정할 수 있습니다.
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -3538,7 +3637,7 @@ export function RequestStudio({
                         className={`cursor-pointer rounded-lg border px-3 py-1.5 text-[13px] font-semibold ${
                           checked
                             ? "border-[#0F3D75] bg-[#0F3D75]/10 text-[#0F3D75]"
-                            : "hairline-strong bg-[#F8FAFC] text-[#4B5563]"
+                            : "hairline-strong bg-[#F8FAFC] text-[#475569]"
                         }`}
                       >
                         {checked ? "✓ " : ""}
@@ -3550,15 +3649,13 @@ export function RequestStudio({
               </div>
             )}
 
-            {/* Step 2 Interactive Reference Photos Strip (v2.16) */}
+            {/* Step 2 Reference Photos Strip */}
             <div className="surface-panel space-y-3 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ImageIcon className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
-                  <span className="text-sm font-bold text-[#111827]">
-                    첨부 참조 사진 · AI 코치 &amp; Kling @ref 연동
-                  </span>
-                  <span className="tnum rounded-full bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-bold text-[#0F3D75]">
+                  <span className="text-sm font-bold text-[#0F172A]">영상에 반영할 학교 사진</span>
+                  <span className="tnum rounded-full bg-[#0F3D75]/10 px-2 py-0.5 text-xs font-bold text-[#0F3D75]">
                     {photos.length}/6장
                   </span>
                 </div>
@@ -3567,12 +3664,12 @@ export function RequestStudio({
                     type="button"
                     disabled={loadingClarify || generatingProposals}
                     onClick={() => setPhotoLibraryOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.06] px-2.5 py-1 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.06] px-2.5 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>공식 사진함</span>
                   </button>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border hairline bg-[#F8FAFC] px-2 py-1 text-[11px] font-medium text-[#334155]">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border hairline bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-medium text-[#334155]">
                     <input
                       type="checkbox"
                       disabled={loadingClarify || generatingProposals}
@@ -3583,7 +3680,7 @@ export function RequestStudio({
                       }}
                       className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 accent-[#0F3D75]"
                     />
-                    <span>초상권 동의</span>
+                    <span>PC 사진 초상권 동의</span>
                   </label>
                   <button
                     type="button"
@@ -3591,9 +3688,9 @@ export function RequestStudio({
                     onClick={() => {
                       if (!photoConsentConfirmed) {
                         setFileError(
-                          "개인 사진 업로드 전 '초상권 동의' 확인란에 체크해 주세요.",
+                          "내 PC 사진 업로드 전 'PC 사진 초상권 동의' 확인란에 체크해 주세요.",
                         );
-                        showToast("개인 사진 업로드 전 '초상권 동의' 확인란에 체크해 주세요.", {
+                        showToast("내 PC 사진 업로드 전 'PC 사진 초상권 동의' 확인란에 체크해 주세요.", {
                           type: "warning",
                         });
                         return;
@@ -3601,10 +3698,10 @@ export function RequestStudio({
                       setFileError(null);
                       photoInputRef.current?.click();
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-white px-2.5 py-1 font-semibold text-[#111827] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-white px-2.5 py-1.5 font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{uploadingPhoto ? "업로드 중…" : "사진 추가"}</span>
+                    <span>{uploadingPhoto ? "업로드 중…" : "내 PC 사진 추가"}</span>
                   </button>
                 </div>
               </div>
@@ -3620,8 +3717,7 @@ export function RequestStudio({
               {photos.length === 0 ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed hairline-strong bg-[#F8FAFC] px-4 py-3 text-xs text-[#475569]">
                   <span>
-                    실제 충남도립대 캠퍼스·강의실 사진을 첨부하면 AI 코치가 사진 설명을 프롬프트에
-                    녹이고, 3단계 컷별로 자동 배치해 실제 학교 모습으로 영상을 생성합니다.
+                    실제 충남도립대 캠퍼스·강의실 사진을 고르면 다음 단계 대본과 영상 장면에 실제 학교 모습이 자동 반영됩니다.
                   </span>
                   <button
                     type="button"
@@ -3629,7 +3725,7 @@ export function RequestStudio({
                     onClick={() => setPhotoLibraryOpen(true)}
                     className="shrink-0 cursor-pointer font-semibold text-[#0F3D75] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
                   >
-                    공식 사진 4장 둘러보기 →
+                    공식 사진 둘러보기 →
                   </button>
                 </div>
               ) : (
@@ -3637,6 +3733,7 @@ export function RequestStudio({
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     {photos.map((p, idx) => {
                       const imgSrc = resolveMediaUrl(p.dataUrl || p.imageUrl);
+                      const displayName = cleanPhotoDisplayName(p.name);
                       return (
                         <div
                           key={p.id}
@@ -3645,7 +3742,7 @@ export function RequestStudio({
                           <button
                             type="button"
                             onClick={() => setLightboxPhoto(p)}
-                            aria-label={`${p.name} 크게 보기`}
+                            aria-label={`${displayName} 크게 보기`}
                             className="relative aspect-video w-20 shrink-0 cursor-pointer overflow-hidden rounded-md border hairline"
                             style={{ backgroundColor: p.color }}
                           >
@@ -3653,7 +3750,7 @@ export function RequestStudio({
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
                                 src={imgSrc}
-                                alt={p.name}
+                                alt={displayName}
                                 className="h-full w-full object-cover"
                               />
                             ) : (
@@ -3664,31 +3761,33 @@ export function RequestStudio({
                                 compact
                               />
                             )}
-                            <span className="tnum absolute top-0.5 left-0.5 rounded bg-black/75 px-1 py-0.2 text-[9px] font-bold text-white">
-                              #{idx + 1}
+                            <span className="tnum absolute top-0.5 left-0.5 rounded bg-black/75 px-1.5 py-0.5 text-xs font-bold text-white">
+                              {idx + 1}
                             </span>
                           </button>
 
                           <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex items-center justify-between gap-1">
                               <span
-                                title={p.name}
-                                className="truncate text-xs font-semibold text-[#111827]"
+                                title={displayName}
+                                className="truncate text-xs font-semibold text-[#0F172A]"
                               >
-                                {p.name}
+                                {displayName}
                               </span>
                               <button
                                 type="button"
                                 disabled={loadingClarify || generatingProposals}
                                 onClick={() => removePhoto(p)}
-                                aria-label={`${p.name} 삭제`}
-                                className="flex h-7 w-7 min-h-[28px] min-w-[28px] shrink-0 cursor-pointer items-center justify-center rounded text-[#64748B] hover:text-[#C81E1E] disabled:cursor-not-allowed disabled:opacity-45"
+                                aria-label={`${displayName} 삭제`}
+                                className="flex h-7 w-7 min-h-[28px] min-w-[28px] shrink-0 cursor-pointer items-center justify-center rounded text-[#475569] hover:text-[#C81E1E] disabled:cursor-not-allowed disabled:opacity-45"
                               >
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
                             </div>
-                            <select
-                              aria-label={`${p.name} 역할 선택`}
+                            <Select
+                              aria-label={`${displayName} 역할 선택`}
+                              compact
+                              wrapperClassName="w-full"
                               disabled={loadingClarify || generatingProposals}
                               value={p.sceneTag ?? "CAMPUS_AERIAL"}
                               onChange={(e) =>
@@ -3696,49 +3795,45 @@ export function RequestStudio({
                                   sceneTag: e.target.value as PhotoSceneTag,
                                 })
                               }
-                              className="h-7 w-full rounded border hairline-strong bg-white px-2 text-[11px] font-semibold text-[#0F3D75] focus:border-[#0F3D75] disabled:opacity-55"
                             >
                               {PHOTO_SCENE_TAGS.map((tag) => (
                                 <option key={tag.code} value={tag.code}>
                                   {tag.label}
                                 </option>
                               ))}
-                            </select>
+                            </Select>
                             <input
                               type="text"
                               maxLength={300}
                               disabled={loadingClarify || generatingProposals}
-                              aria-label={`${p.name} 설명 입력`}
+                              aria-label={`${displayName} 설명 입력`}
                               value={p.description ?? ""}
                               onChange={(e) =>
                                 updatePhotoMeta(p.id, { description: e.target.value })
                               }
                               placeholder="이 사진의 장소·분위기 설명 입력"
-                              className="h-7 w-full rounded border hairline bg-white px-2 text-[11px] text-[#111827] placeholder:text-[#64748B] focus:border-[#0F3D75] disabled:opacity-55"
+                              className="h-8 w-full rounded-md border hairline bg-white px-2 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0F3D75] disabled:opacity-55"
                             />
                           </div>
                         </div>
                       );
                     })}
                   </div>
-                  <p className="text-[11px] text-[#64748B]">
-                    Tip: 사진 설명을 고친 뒤 아래{" "}
-                    <strong className="font-semibold text-[#334155]">답변 반영하고 다음 점검</strong>을
-                    누르거나, 채팅으로 “1번 여름 본관 사진은 1컷 드론 오프닝, 3번 게임실습실은 3컷에
-                    넣어줘”처럼 요청하면 프롬프트에 바로 반영됩니다.
-                  </p>
                 </div>
               )}
             </div>
 
-            {/* Multi-turn Coach Conversation Log */}
+            {/* Multi-turn Coach Conversation Log (Auto-scroll to latest message + Humanized text) */}
             {(interviewTurns.length > 0 || coachMessage) && (
               <div className="surface-panel space-y-2.5 p-4">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F3D75]">
                   <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>AI 프롬프트 코치 대화 기록</span>
+                  <span>AI 기획 도우미 대화 기록</span>
                 </div>
-                <div className="max-h-48 space-y-2 overflow-y-auto pr-1 text-[13px]">
+                <div
+                  ref={coachChatLogRef}
+                  className="max-h-52 space-y-2 overflow-y-auto pr-1 text-[13px]"
+                >
                   {interviewTurns.length > 0 ? (
                     interviewTurns.map((turn, idx) => (
                       <div
@@ -3751,23 +3846,23 @@ export function RequestStudio({
                           className={`max-w-[85%] rounded-xl px-3.5 py-2 leading-relaxed ${
                             turn.role === "user"
                               ? "bg-[#0F3D75] text-white"
-                              : "border hairline bg-[#F8FAFC] text-[#111827]"
+                              : "border hairline bg-[#F8FAFC] text-[#0F172A]"
                           }`}
                         >
-                          {turn.content}
+                          {humanizeCoachText(turn.content)}
                         </div>
                       </div>
                     ))
                   ) : (
-                    <div className="rounded-xl border hairline bg-[#F8FAFC] px-3.5 py-2 text-[#111827]">
-                      {coachMessage}
+                    <div className="rounded-xl border hairline bg-[#F8FAFC] px-3.5 py-2 text-[#0F172A]">
+                      {humanizeCoachText(coachMessage)}
                     </div>
                   )}
                 </div>
               </div>
             )}
 
-            {/* Ready Banner or Current Missing-Slot Questions */}
+            {/* Ready Banner */}
             {coachReady && (
               <div
                 role="status"
@@ -3776,8 +3871,7 @@ export function RequestStudio({
                 <div className="flex items-center gap-2 font-semibold">
                   <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
                   <span>
-                    프롬프트 핵심 항목이 모두 준비되었습니다! 아래 Kling 프롬프트 요약을 확인하고
-                    3가지 시안을 만들어 보세요.
+                    기획 핵심 항목이 모두 준비되었습니다! 아래 버튼으로 3가지 대본 시안을 무료로 확인해 보세요.
                   </span>
                 </div>
               </div>
@@ -3792,8 +3886,8 @@ export function RequestStudio({
                 >
                   <div className="mx-auto h-5 w-56 animate-pulse rounded bg-[#E2E8F0]" />
                   <div className="mx-auto h-10 w-full max-w-md animate-pulse rounded-lg bg-[#F1F5F9]" />
-                  <p className="text-xs font-medium text-[#64748B]">
-                    로컬 AI 프롬프트 코치가 10개 항목을 분석하는 중입니다…
+                  <p className="text-xs font-medium text-[#475569]">
+                    AI 기획 도우미가 입력하신 내용을 분석해 맞춤 질문을 준비하고 있습니다…
                   </p>
                 </div>
               ) : (
@@ -3809,8 +3903,10 @@ export function RequestStudio({
                   return (
                     <div key={q.id} className="surface-panel space-y-3 p-5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-[15px] font-bold text-[#111827]">{q.question}</div>
-                        <span className="rounded-md bg-[#F8FAFC] px-2 py-0.5 text-xs font-medium text-[#6B7280]">
+                        <div className="text-[15px] font-bold text-[#0F172A]">
+                          {humanizeCoachText(q.question)}
+                        </div>
+                        <span className="rounded-md bg-[#F8FAFC] px-2 py-0.5 text-xs font-medium text-[#475569]">
                           {q.hint}
                         </span>
                       </div>
@@ -3821,6 +3917,7 @@ export function RequestStudio({
                       >
                         {q.chips.map((chip, cIdx) => {
                           const on = picked.includes(chip);
+                          const displayChip = humanizeCoachText(chip);
                           const handleSingleArrowKey = (e: KeyboardEvent<HTMLButtonElement>) => {
                             if (q.mode !== "single") return;
                             const len = q.chips.length;
@@ -3875,13 +3972,13 @@ export function RequestStudio({
                                 });
                                 markDirty();
                               }}
-                              className={`cursor-pointer rounded-lg border px-3.5 py-2 font-semibold transition ${
+                              className={`cursor-pointer rounded-lg border px-3.5 py-2 text-left font-semibold transition ${
                                 on
                                   ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                                  : "hairline-strong bg-white text-[#111827] hover:bg-[#EEF2F6]"
+                                  : "hairline-strong bg-white text-[#0F172A] hover:bg-[#EEF2F6]"
                               }`}
                             >
-                              {chip}
+                              {displayChip}
                             </button>
                           );
                         })}
@@ -3892,7 +3989,7 @@ export function RequestStudio({
               )}
             </div>
 
-            {/* Free-text Reply & Next Turn Controls */}
+            {/* Free-text Reply & Next Turn Controls (Secondary CTA so Primary stays Single) */}
             <div className="surface-panel space-y-3 p-4">
               <label
                 htmlFor="coach-free-text"
@@ -3913,27 +4010,27 @@ export function RequestStudio({
                       void runPromptCoachTurn();
                     }
                   }}
-                  placeholder="예: 1번 여름 본관 사진은 1컷 드론 오프닝, 3번 게임실습실은 3컷 실습 장면에 넣고 여학생 선배가 밝게 안내"
-                  className="h-10 flex-1 rounded-lg border hairline-strong bg-white px-3 text-sm text-[#111827] focus:border-[#0F3D75]"
+                  placeholder="예: 1번 본관 사진은 첫 장면에 넣고, 3번 실습실은 선배가 밝게 안내하는 느낌으로"
+                  className="h-10 flex-1 rounded-lg border hairline-strong bg-white px-3 text-sm text-[#0F172A] focus:border-[#0F3D75]"
                 />
                 <button
                   type="button"
                   disabled={loadingClarify || generatingProposals}
                   onClick={() => void runPromptCoachTurn()}
-                  className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-wait disabled:opacity-55"
+                  className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/40 bg-[#0F3D75]/[0.05] px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12 disabled:cursor-wait disabled:opacity-55"
                 >
                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{loadingClarify ? "점검 중…" : "답변 반영하고 다음 점검"}</span>
                 </button>
               </div>
               {coachScore < 100 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[#64748B]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[#475569]">
                   <span>모든 항목을 직접 고르기 번거롭다면 AI 추천으로 한 번에 완성할 수 있습니다.</span>
                   <button
                     type="button"
                     disabled={loadingClarify || generatingProposals}
                     onClick={() => void runPromptCoachTurn({ autoFillRemaining: true })}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.05] px-3 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/10 disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-white px-3 py-1.5 font-semibold text-[#334155] hover:border-[#0F3D75]/40 hover:text-[#0F3D75] disabled:opacity-50"
                   >
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>남은 항목 AI 추천으로 자동 완성</span>
@@ -3942,23 +4039,41 @@ export function RequestStudio({
               )}
             </div>
 
-            {/* Live Refined Kling Prompt Preview */}
-            {refinedPromptPreview && (
-              <details
-                open={coachReady}
-                className="surface-panel overflow-hidden border hairline text-xs"
+            {/* Stepped Proposal Generation Progress Banner (Prevents Abandonment During 40-60s Local LLM Run) */}
+            {generatingProposals && (
+              <div
+                role="status"
+                aria-busy="true"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-semibold text-[#0F3D75]"
               >
-                <summary className="flex cursor-pointer list-none items-center justify-between bg-[#F8FAFC] px-4 py-3 font-bold text-[#111827]">
+                <div className="flex items-center gap-2">
+                  <span className="dot-pulse h-2 w-2 rounded-full bg-[#0F3D75]" aria-hidden="true" />
+                  <span>
+                    {proposalGenTick === 0
+                      ? "1/3 단계: 장면 구성을 설계하고 있습니다… (약 40~60초 소요 · 무료)"
+                      : proposalGenTick === 1
+                        ? "2/3 단계: 3가지 홍보 대본을 작성하고 있습니다… (창을 닫지 말고 잠시만 기다려 주세요)"
+                        : "3/3 단계: 선택하신 학교 사진을 각 장면에 배치하고 있습니다… 거의 다 끝났습니다!"}
+                  </span>
+                </div>
+                <span className="tnum text-[#475569]">무료 (0원)</span>
+              </div>
+            )}
+
+            {/* Collapsed Expert-Only Prompt Preview (Hidden by Default for Non-Developers) */}
+            {refinedPromptPreview && (
+              <details className="surface-panel overflow-hidden border hairline text-xs">
+                <summary className="flex cursor-pointer items-center justify-between bg-[#F8FAFC] px-4 py-3 font-semibold text-[#475569] hover:text-[#0F172A]">
                   <span className="flex items-center gap-2">
                     <Sparkles className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
-                    <span>실시간 완성 Kling 프롬프트 프리뷰</span>
+                    <span>전문가용 상세 지시서 보기 (자동 작성됨 · 수정 불필요)</span>
                   </span>
-                  <span className="rounded-full bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
-                    Kling 네이티브 음성 통합 · 로컬 LLM 무료
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-[#475569]">
+                    펼치기 ▾
                   </span>
                 </summary>
-                <pre className="whitespace-pre-wrap border-t hairline bg-[#0F172A] p-4 font-mono text-[11px] leading-relaxed text-slate-100">
-                  {refinedPromptPreview}
+                <pre className="whitespace-pre-wrap border-t hairline bg-[#0F172A] p-4 font-mono text-xs leading-relaxed text-slate-100">
+                  {humanizeCoachText(refinedPromptPreview)}
                 </pre>
               </details>
             )}
@@ -3968,7 +4083,7 @@ export function RequestStudio({
                 type="button"
                 disabled={generatingProposals || loadingClarify}
                 onClick={() => changeStep(1)}
-                className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span aria-hidden="true">← </span>이전
               </button>
@@ -3980,10 +4095,8 @@ export function RequestStudio({
                 className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-55"
               >
                 {generatingProposals
-                  ? "3가지 시안 생성 중…"
-                  : coachReady
-                    ? "완성된 프롬프트로 3가지 시안 만들기"
-                    : "지금 내용으로 3가지 시안 만들기"}
+                  ? "3가지 대본 시안 생성 중…"
+                  : "3가지 대본 시안 만들기 (무료)"}
                 {!generatingProposals && <span aria-hidden="true"> →</span>}
               </button>
             </div>
@@ -4098,9 +4211,11 @@ export function RequestStudio({
                         <span className="rounded bg-[#0F3D75]/10 px-2 py-0.5 text-xs font-bold text-[#0F3D75]">
                           {pr.code}안
                         </span>
-                        <span className="truncate text-base font-bold text-[#111827]">{pr.name}</span>
-                        <span className="tnum text-xs font-medium text-[#6B7280]">
-                          · {pr.scenes.length}컷
+                        <span className="truncate text-base font-bold text-[#0F172A]">
+                          {formatProposalTitle(pr.code, pr.name)}
+                        </span>
+                        <span className="tnum text-xs font-medium text-[#475569]">
+                          · {pr.scenes.length}장면
                         </span>
                       </div>
                       <span
@@ -4113,38 +4228,52 @@ export function RequestStudio({
                       </span>
                     </div>
 
-                    {/* A/B/C 즉시 비교를 위한 첫 문장 대본 선행 노출 */}
-                    <p className="line-clamp-2 rounded-lg bg-[#F8FAFC] px-3 py-2 text-[13px] leading-relaxed font-medium text-[#1E293B]">
-                      “{pr.scenes[0]?.narrationKo}”
-                    </p>
+                    {/* A/B/C 즉시 비교를 위한 장면별 핵심 대본 1줄 요약 (중복 썸네일 12장 폭주 해소) */}
+                    <ul className="space-y-1.5 rounded-lg bg-[#F8FAFC] p-3 text-xs leading-relaxed text-[#0F172A]">
+                      {pr.scenes.slice(0, 4).map((sc) => (
+                        <li key={sc.sceneNo} className="flex items-start gap-2">
+                          <span className="tnum shrink-0 rounded bg-white px-1.5 py-0.5 text-xs font-bold text-[#0F3D75] ring-1 ring-slate-200">
+                            {sc.sceneNo}
+                          </span>
+                          <span className="line-clamp-1 flex-1">{sc.narrationKo}</span>
+                        </li>
+                      ))}
+                      {pr.scenes.length > 4 && (
+                        <li className="text-xs font-medium text-[#475569]">
+                          + {pr.scenes.length - 4}개 장면 더 포함 (선택 후 아래에서 전체 편집)
+                        </li>
+                      )}
+                    </ul>
 
-                    <div className={`grid ${stripCols} gap-2`}>
-                      {pr.scenes.map((sc) => {
-                        const mapped = photos.find((p) => p.id === sc.photoId);
-                        const imgSrc = resolveMediaUrl(
-                          mapped?.dataUrl || mapped?.imageUrl || sc.imageUrl,
-                        );
-                        return (
-                          <div
-                            key={sc.sceneNo}
-                            className="relative overflow-hidden rounded-md bg-[#0B0F17]"
-                          >
-                            <VideoThumbnail
-                              seed={pIdx * 6 + sc.sceneNo}
-                              baseColor={mapped ? mapped.color : sc.bg}
-                              imageUrl={imgSrc}
-                              durationSec={VIDEO_CUT_SEC}
-                              aspectRatio={aspectRatio}
-                              verticalFrame={aspectRatio === "9:16"}
-                              compact
-                            />
-                            <span className="tnum absolute top-1 left-1 z-10 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                              컷{sc.sceneNo}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    {photos.length >= 2 && (
+                      <div className={`grid ${stripCols} gap-1.5`}>
+                        {pr.scenes.slice(0, 3).map((sc) => {
+                          const mapped = photos.find((p) => p.id === sc.photoId);
+                          const imgSrc = resolveMediaUrl(
+                            mapped?.dataUrl || mapped?.imageUrl || sc.imageUrl,
+                          );
+                          return (
+                            <div
+                              key={sc.sceneNo}
+                              className="relative overflow-hidden rounded-md bg-[#0B0F17]"
+                            >
+                              <VideoThumbnail
+                                seed={pIdx * 6 + sc.sceneNo}
+                                baseColor={mapped ? mapped.color : sc.bg}
+                                imageUrl={imgSrc}
+                                durationSec={VIDEO_CUT_SEC}
+                                aspectRatio={aspectRatio}
+                                verticalFrame={aspectRatio === "9:16"}
+                                compact
+                              />
+                              <span className="tnum absolute top-1 left-1 z-10 rounded bg-black/70 px-1.5 py-0.5 text-xs font-semibold text-white">
+                                {sc.sceneNo}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -4234,19 +4363,13 @@ export function RequestStudio({
                         </span>
                       </div>
 
-                      <div
-                        className={
-                          isVerticalCut
-                            ? "flex flex-col gap-3.5 sm:flex-row sm:items-start"
-                            : "space-y-3"
-                        }
-                      >
-                        {/* Clean Media Preview */}
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                        {/* Compact Horizontal Media Preview (Cuts Vertical Scroll in Half) */}
                         <div
                           className={
                             isVerticalCut
-                              ? "relative mx-auto w-28 shrink-0 overflow-hidden rounded-lg bg-[#0B0F17] shadow-xs ring-1 ring-slate-900/10 sm:mx-0 sm:w-28"
-                              : "relative overflow-hidden rounded-lg bg-[#0B0F17]"
+                              ? "relative mx-auto w-24 shrink-0 overflow-hidden rounded-lg bg-[#0B0F17] shadow-xs ring-1 ring-slate-900/10 sm:mx-0"
+                              : "relative w-full shrink-0 overflow-hidden rounded-lg bg-[#0B0F17] sm:w-40"
                           }
                         >
                           <VideoThumbnail
@@ -4261,13 +4384,13 @@ export function RequestStudio({
                         </div>
 
                         {/* Cut Controls */}
-                        <div className="min-w-0 flex-1 space-y-3">
+                        <div className="min-w-0 flex-1 space-y-2.5">
                           <div>
                             <label
                               htmlFor={`scene-narration-${sc.sceneNo}`}
                               className="mb-1 block text-xs font-semibold text-[#475569]"
                             >
-                              컷 {sc.sceneNo} 한국어 대본·자막
+                              {sc.sceneNo}장면 한국어 대본 · 자막
                             </label>
                             <textarea
                               id={`scene-narration-${sc.sceneNo}`}
@@ -4307,13 +4430,12 @@ export function RequestStudio({
                                 role="alert"
                                 className="mt-1 text-xs font-medium text-[#C81E1E]"
                               >
-                                컷 {sc.sceneNo} 대본을 입력해 주세요. 빈 대본은 영상 생성에 사용할 수
-                                없습니다.
+                                {sc.sceneNo}장면 대본을 입력해 주세요. 빈 대본은 영상 생성에 사용할 수 없습니다.
                               </p>
                             )}
                             {sceneTooLong && (
-                              <p className="mt-1 text-[11px] font-medium text-[#B45309]">
-                                5초 컷 권장 분량(공백 제외 16~20자)을 넘어 발화가 빨라질 수 있습니다.
+                              <p className="mt-1 text-xs font-medium text-[#B45309]">
+                                5초 권장 분량(공백 제외 16~20자)을 넘어 말 속도가 빨라질 수 있습니다.
                               </p>
                             )}
                           </div>
@@ -4350,26 +4472,26 @@ export function RequestStudio({
                               <option value="">AI가 장면에 맞춰 자동 생성</option>
                               {photos.map((ph) => (
                                 <option key={ph.id} value={ph.id}>
-                                  [{getPhotoSceneTagLabel(ph.sceneTag)}] {ph.name}
+                                  [{getPhotoSceneTagLabel(ph.sceneTag)}] {cleanPhotoDisplayName(ph.name)}
                                 </option>
                               ))}
                             </Select>
                             {mapped && (
-                              <div className="mt-1.5 flex items-start gap-1.5 rounded-md border border-[#0F3D75]/15 bg-[#0F3D75]/[0.04] px-2.5 py-1.5 text-[11px] leading-snug text-[#334155]">
-                                <span className="shrink-0 rounded bg-[#0F3D75] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              <div className="mt-1.5 flex items-start gap-1.5 rounded-md border hairline bg-white px-2.5 py-1.5 text-xs leading-snug text-[#475569]">
+                                <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-[#334155]">
                                   {getPhotoSceneTagLabel(mapped.sceneTag)}
                                 </span>
                                 <span className="line-clamp-2">
                                   {mapped.description?.trim()
                                     ? mapped.description
-                                    : `${mapped.name} · Kling 4.0 @ref_1 실사 참조`}
+                                    : `${cleanPhotoDisplayName(mapped.name)} 실사 반영`}
                                 </span>
                               </div>
                             )}
                           </div>
 
-                          {/* Collapsible Advanced Visual Prompt */}
-                          <div className="border-t hairline pt-2.5">
+                          {/* Collapsible Expert Visual Prompt */}
+                          <div className="border-t hairline pt-2">
                             <button
                               type="button"
                               aria-expanded={promptOpen}
@@ -4379,9 +4501,9 @@ export function RequestStudio({
                                   [sc.sceneNo]: !prev[sc.sceneNo],
                                 }))
                               }
-                              className="flex w-full cursor-pointer items-center justify-between text-xs font-semibold text-[#475569] hover:text-[#0F3D75]"
+                              className="flex w-full cursor-pointer items-center justify-between text-xs font-medium text-[#475569] hover:text-[#0F3D75]"
                             >
-                              <span>고급 설정 · 화면 연출 상세 지시 (영문)</span>
+                              <span>전문가용 화면 지시서 보기 (자동 작성됨 · 수정 불필요)</span>
                               <ChevronDown
                                 aria-hidden="true"
                                 className={`h-3.5 w-3.5 transition-transform ${
@@ -4392,7 +4514,7 @@ export function RequestStudio({
                             {promptOpen && (
                               <div className="mt-2 space-y-1.5">
                                 <label htmlFor={`scene-prompt-${sc.sceneNo}`} className="sr-only">
-                                  컷 {sc.sceneNo} 화면 연출 상세 지시 (영문)
+                                  {sc.sceneNo}장면 화면 연출 상세 지시 (영문)
                                 </label>
                                 <textarea
                                   id={`scene-prompt-${sc.sceneNo}`}
@@ -4416,11 +4538,10 @@ export function RequestStudio({
                                     if (!dirty) setDirty(true);
                                   }}
                                   placeholder="English visual direction for this 5s scene"
-                                  className="w-full resize-none rounded-lg border hairline bg-white p-2 font-mono text-[11px] leading-relaxed text-[#374151] focus:border-[#0F3D75]"
+                                  className="w-full resize-none rounded-lg border hairline bg-white p-2 font-mono text-xs leading-relaxed text-[#374151] focus:border-[#0F3D75]"
                                 />
-                                <p className="text-[11px] leading-snug text-[#64748B]">
-                                  대학생 교복 오출력·화면 내 한글 깨짐 방지를 위해 안전 조건이 자동
-                                  적용됩니다.
+                                <p className="text-xs leading-snug text-[#475569]">
+                                  대학생 교복 오출력·화면 내 한글 깨짐 방지를 위해 안전 조건이 자동 적용됩니다.
                                 </p>
                               </div>
                             )}
@@ -4432,32 +4553,39 @@ export function RequestStudio({
                 })}
               </div>
 
-              {/* Step 3 Bottom Primary CTA Row (모바일에서는 하단 고정 바와 중복 제거) */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t hairline pt-5 text-sm">
-                <button
-                  type="button"
-                  disabled={loadingClarify}
-                  onClick={() => void goToStep(2)}
-                  className="h-11 w-full cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
-                >
-                  <span aria-hidden="true">← </span>
-                  {loadingClarify ? "질문 불러오는 중…" : "이전 (AI 질문)"}
-                </button>
-                <div className="hidden flex-wrap items-center gap-3 md:flex">
-                  <span className="tnum text-[13px] text-[#4B5563]">
-                    {activeProposal.code}안 · 5초×{activeProposal.scenes.length}컷 ({resolution}) ·{" "}
-                    {formatKrwApprox(estVideoCost)} ({formatUsd(estVideoCost)})
-                  </span>
+              {/* Step 3 Bottom Primary CTA Row + Reassurance Note */}
+              <div className="space-y-2 border-t hairline pt-5 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
-                    disabled={step3SubmitBlocked}
-                    title={step3SubmitDisabledReason}
-                    onClick={handleFinalSubmit}
-                    className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={loadingClarify}
+                    onClick={() => changeStep(2)}
+                    className="h-11 w-full cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
                   >
-                    {submitting ? "요청 중…" : `영상 만들기 (${formatKrwApprox(estVideoCost)})`}
+                    <span aria-hidden="true">← </span>이전 (AI 질문)
                   </button>
+                  <div className="hidden flex-wrap items-center gap-3 md:flex">
+                    <span className="tnum text-[13px] text-[#475569]">
+                      {activeProposal.code}안 · 5초×{activeProposal.scenes.length}장면 ({resolution}) ·{" "}
+                      <strong className="text-[#0F172A]">예상 {formatKrwApprox(estVideoCost)}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={step3SubmitBlocked}
+                      title={step3SubmitDisabledReason}
+                      onClick={() => {
+                        if (!validateStep1() || step3SubmitBlocked) return;
+                        setFinalSubmitConfirmOpen(true);
+                      }}
+                      className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {submitting ? "요청 중…" : `영상 제작 요청 (예상 ${formatKrwApprox(estVideoCost)})`}
+                    </button>
+                  </div>
                 </div>
+                <p className="text-right text-xs text-[#475569]">
+                  ※ 버튼을 눌러도 홈페이지에 바로 게시되지 않으며, 완성 후 검수 과정을 거칩니다. (실제 제작 전 최종 확인 창이 한 번 더 열립니다)
+                </p>
               </div>
             </div>
           </div>
@@ -4474,8 +4602,7 @@ export function RequestStudio({
             onClick={goGenerateProposals}
             className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {generatingProposals ? "시안 생성 중…" : "3가지 시안 만들기"}
-            {!generatingProposals && <span aria-hidden="true"> →</span>}
+            {generatingProposals ? "시안 생성 중…" : "3가지 대본 시안 보기 (무료) →"}
           </button>
         )}
         {step === 2 && (
@@ -4484,7 +4611,7 @@ export function RequestStudio({
               type="button"
               disabled={generatingProposals || loadingClarify || busyUpload}
               onClick={() => changeStep(1)}
-              className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white text-sm font-semibold text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <span aria-hidden="true">← </span>이전
             </button>
@@ -4495,7 +4622,7 @@ export function RequestStudio({
               onClick={goGenerateProposals}
               className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {generatingProposals ? "시안 생성 중…" : "3가지 시안 만들기"}
+              {generatingProposals ? "시안 생성 중…" : "3가지 시안 만들기 (무료)"}
             </button>
           </div>
         )}
@@ -4504,10 +4631,13 @@ export function RequestStudio({
             type="button"
             disabled={step3SubmitBlocked}
             title={step3SubmitDisabledReason}
-            onClick={handleFinalSubmit}
-            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => {
+              if (!validateStep1() || step3SubmitBlocked) return;
+              setFinalSubmitConfirmOpen(true);
+            }}
+            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
           >
-            {submitting ? "요청 중…" : `영상 만들기 (${formatKrwApprox(estVideoCost)})`}
+            {submitting ? "요청 중…" : `영상 제작 요청 (예상 ${formatKrwApprox(estVideoCost)})`}
           </button>
         )}
       </div>
@@ -4525,18 +4655,19 @@ export function RequestStudio({
         }}
       />
 
-      {/* Campus Official Photo Library Modal */}
+      {/* Campus Official Photo Library Modal (Light Skeleton + Clean Names + Max 1 Badge on Thumb) */}
       <Modal
         open={photoLibraryOpen}
         onClose={() => setPhotoLibraryOpen(false)}
         title="충남도립대 공식 사진함"
-        description="실제 충남도립대학교 캠퍼스·실습실 공식 사진(상단 4장)과 샘플 사진을 선택하면 역할·설명이 자동 채워지고 Kling 4.0 영상 생성에 바로 참조됩니다."
+        description="실제 충남도립대학교 캠퍼스·실습실 공식 사진(상단 4장)과 샘플 사진을 고르면 설명이 자동으로 채워지고 영상 장면에 바로 반영됩니다."
         maxWidthClass="max-w-3xl"
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
           {CAMPUS_PHOTO_LIBRARY.map((item, idx) => {
             const added = photos.some((p) => p.name === item.name);
             const atLimit = !added && photos.length >= 6;
+            const cleanName = cleanPhotoDisplayName(item.name);
             return (
               <button
                 key={item.id}
@@ -4547,7 +4678,7 @@ export function RequestStudio({
                   item.official ? "border-[#0F3D75]/35 bg-[#F8FBFF]" : "hairline bg-white"
                 }`}
               >
-                <div className="relative">
+                <div className="relative bg-slate-100">
                   <VideoThumbnail
                     seed={idx + 20}
                     baseColor={item.color}
@@ -4556,25 +4687,24 @@ export function RequestStudio({
                     compact
                   />
                   {item.official && (
-                    <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                    <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-bold text-white shadow-xs">
                       공식 실사
                     </span>
                   )}
-                  <span className="absolute top-1.5 right-1.5 z-10 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                    {getPhotoSceneTagLabel(item.sceneTag)}
-                  </span>
                 </div>
-                <div className="flex flex-1 flex-col justify-between space-y-1.5 p-2.5">
+                <div className="flex flex-1 flex-col justify-between space-y-1.5 p-3">
                   <div className="space-y-1">
-                    <div className="truncate text-[13px] font-semibold text-[#111827]">
-                      {item.name}
+                    <div className="line-clamp-1 text-sm font-semibold text-[#0F172A]">
+                      {cleanName}
                     </div>
-                    <p className="line-clamp-2 text-[11px] leading-snug text-[#475569]">
+                    <p className="line-clamp-2 text-xs leading-snug text-[#475569]">
                       {item.description}
                     </p>
                   </div>
-                  <div className="flex items-center justify-between pt-1 text-xs text-[#6B7280]">
-                    <span>{item.category}</span>
+                  <div className="flex items-center justify-between pt-1 text-xs text-[#475569]">
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-[#334155]">
+                      {getPhotoSceneTagLabel(item.sceneTag)}
+                    </span>
                     <span className="font-semibold text-[#0F3D75]">
                       {added ? "추가됨" : atLimit ? "최대 6장" : "+ 선택"}
                     </span>
@@ -4585,6 +4715,24 @@ export function RequestStudio({
           })}
         </div>
       </Modal>
+
+      {/* Final Video Production Confirmation Dialog (P0 Safety Guard for Non-Developers) */}
+      <ConfirmDialog
+        open={finalSubmitConfirmOpen}
+        onClose={() => setFinalSubmitConfirmOpen(false)}
+        title="AI 홍보영상 제작을 시작할까요?"
+        message={[
+          `• 선택 시안: ${activeProposal?.code ?? "A"}안 · ${durationSec}초 (${resolution} · ${aspectRatio === "9:16" ? "세로형" : "가로형"})`,
+          `• 예상 제작비: ${formatKrwApprox(estVideoCost)} (공식 엔딩카드 ${includeEndingCard ? "포함 · 무료" : "미포함"})`,
+          "• 소요 시간: 약 4~6분 걸리며, 진행 화면을 닫아도 서버에서 안전하게 제작됩니다.",
+          "• 대외 공개 안내: 완성되더라도 학교 홈페이지에 바로 올라가지 않으며, 검수 승인 과정을 거칩니다.",
+        ].join("\n")}
+        confirmLabel="영상 제작 시작"
+        onConfirm={async () => {
+          setFinalSubmitConfirmOpen(false);
+          await handleFinalSubmit();
+        }}
+      />
 
       {/* Photo Lightbox Modal */}
       <Modal
