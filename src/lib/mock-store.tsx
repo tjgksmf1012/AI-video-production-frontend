@@ -1571,6 +1571,7 @@ export interface RequestUpsertInput {
   ttsVoice: string;
   subtitleStyle: SubtitleStyleCode;
   showAiWatermark: boolean;
+  includeEndingCard?: boolean;
   desiredPublishDate: string;
   documents: RequestDocument[];
   photos: RequestPhoto[];
@@ -1661,7 +1662,11 @@ interface AppStoreValue {
     id: number,
     version: number,
     cues: SubtitleCue[],
-    options?: { subtitleStyle?: SubtitleStyleCode; autoAlignTiming?: boolean },
+    options?: {
+      subtitleStyle?: SubtitleStyleCode;
+      autoAlignTiming?: boolean;
+      includeEndingCard?: boolean;
+    },
   ) => Promise<boolean>;
   submitReview: (
     id: number,
@@ -2429,6 +2434,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             clarifyAnswers: input.clarifyAnswers,
             selectedFacts: input.selectedFacts,
             status: upsertStatus,
+            includeEndingCard: input.includeEndingCard,
           };
 
           saved = input.id
@@ -2607,6 +2613,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         ttsVoice: input.ttsVoice,
         subtitleStyle: input.subtitleStyle,
         showAiWatermark: finalShowAiWatermark,
+        includeEndingCard: input.includeEndingCard ?? false,
         desiredPublishDate: input.desiredPublishDate,
         status: input.status,
         currentVersion: 1,
@@ -3188,7 +3195,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       id: number,
       version: number,
       cues: SubtitleCue[],
-      options?: { subtitleStyle?: SubtitleStyleCode; autoAlignTiming?: boolean },
+      options?: {
+        subtitleStyle?: SubtitleStyleCode;
+        autoAlignTiming?: boolean;
+        includeEndingCard?: boolean;
+      },
     ) => {
       if (!hasRolePermission(currentUser?.role, "reviewVideo", policy)) {
         showToast("현재 역할에는 자막 수정 권한이 없습니다.", { type: "warning" });
@@ -3219,6 +3230,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                   ? {
                       ...r,
                       subtitleStyle: options?.subtitleStyle ?? r.subtitleStyle,
+                      includeEndingCard:
+                        typeof options?.includeEndingCard === "boolean"
+                          ? options.includeEndingCard
+                          : r.includeEndingCard,
                       updatedAt: now,
                       versions: r.versions.map((v) =>
                         v.version === version ? { ...v, cues: normalizedCues } : v,
@@ -3249,6 +3264,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           return {
             ...r,
             subtitleStyle: options?.subtitleStyle ?? r.subtitleStyle,
+            includeEndingCard:
+              typeof options?.includeEndingCard === "boolean"
+                ? options.includeEndingCard
+                : r.includeEndingCard,
             updatedAt: now,
             versions: r.versions.map((v) =>
               v.version === version ? { ...v, cues: normalizedCues } : v,

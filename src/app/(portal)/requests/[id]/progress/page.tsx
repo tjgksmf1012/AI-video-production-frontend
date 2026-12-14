@@ -189,12 +189,14 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
       failedStep?.error ?? "서버 응답 지연으로 중단되었습니다. 관리자 재시도가 필요합니다.";
   } else if (req.status === "QUEUED") {
     statusHeadline = "제작 대기열에 등록되었습니다";
-    statusSubcopy = "순차적으로 자동 영상 제작이 시작됩니다.";
+    statusSubcopy =
+      "순차적으로 자동 영상 제작이 시작됩니다. 창을 닫거나 다른 업무를 보셔도 백그라운드에서 계속 진행되며 완료 시 상단 알림으로 안내됩니다.";
   } else if (req.status === "GENERATING" || runningStep) {
     const runningLabel =
       PIPELINE_STEPS.find((p) => p.key === runningStep?.step)?.label ?? "영상 제작";
     statusHeadline = `${runningLabel} 진행 중`;
-    statusSubcopy = "단계가 끝날 때마다 대본과 음성을 먼저 미리 확인할 수 있습니다.";
+    statusSubcopy =
+      "30초 실영상은 보통 4~6분 걸립니다. 창을 닫거나 다른 메뉴로 이동해도 백그라운드에서 계속 생성되며 완료 시 알림이 도착합니다.";
   } else if (req.status === "DRAFT") {
     statusHeadline = "작성 중인 초안입니다";
     statusSubcopy = "제작 요청을 완료하면 5단계 자동 영상 제작이 시작됩니다.";

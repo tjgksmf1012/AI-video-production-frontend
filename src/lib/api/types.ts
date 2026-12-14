@@ -103,6 +103,7 @@ export interface RequestUpsertPayload {
   clarifyAnswers?: Record<string, string[]>;
   selectedFacts?: string[];
   status: RequestStatus;
+  includeEndingCard?: boolean;
 }
 
 export interface PresignPhotoPayload {

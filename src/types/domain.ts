@@ -487,6 +487,7 @@ export interface ContentRequestItem {
   steps: StepState[];
   versions: VideoVersion[];
   reviews: ReviewEntry[];
+  includeEndingCard?: boolean;
 }
 
 export interface AdmissionSchedule {

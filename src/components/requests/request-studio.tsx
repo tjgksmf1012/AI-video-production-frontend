@@ -336,6 +336,9 @@ export function RequestStudio({
   const [showAiWatermark, setShowAiWatermark] = useState(
     policy.enforceAiWatermark ? true : (existing?.showAiWatermark ?? policy.aiWatermarkEnabled),
   );
+  const [includeEndingCard, setIncludeEndingCard] = useState(
+    existing ? Boolean(existing.includeEndingCard) : true,
+  );
   const [desiredPublishDate, setDesiredPublishDate] = useState(
     existing?.desiredPublishDate ?? defaultPublishDate(),
   );
@@ -1102,6 +1105,7 @@ export function RequestStudio({
           ttsVoice,
           subtitleStyle,
           showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
+          includeEndingCard,
           desiredPublishDate: DATE_RE.test(desiredPublishDate)
             ? desiredPublishDate
             : defaultPublishDate(),
@@ -1782,6 +1786,7 @@ export function RequestStudio({
         ttsVoice,
         subtitleStyle,
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
+        includeEndingCard,
         desiredPublishDate,
         documents,
         photos,
@@ -1871,6 +1876,7 @@ export function RequestStudio({
         ttsVoice,
         subtitleStyle,
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
+        includeEndingCard,
         desiredPublishDate,
         documents,
         photos,
@@ -3297,6 +3303,35 @@ export function RequestStudio({
                   </div>
                 </div>
 
+                {/* v2.19 공식 그래픽 엔딩카드 2.5초 ($0 FFmpeg 합성) */}
+                <div className="flex items-center justify-between py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="studio-ending-card" className="font-semibold text-[#4B5563]">
+                      공식 엔딩카드 (2.5초)
+                    </label>
+                    <InfoTip
+                      align="right"
+                      label="공식 엔딩카드 안내"
+                      text="AI 영상 끝부분에 선명한 충남도립대 네이비·골드 브랜드 엔딩카드(학과명·수시 안내·ipsi.cnsu.ac.kr)를 무료($0)로 합성합니다. 검수실에서도 언제든 무료로 켜고 끌 수 있습니다."
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
+                      무료 ($0)
+                    </span>
+                    <input
+                      id="studio-ending-card"
+                      type="checkbox"
+                      checked={includeEndingCard}
+                      onChange={(e) => {
+                        setIncludeEndingCard(e.target.checked);
+                        markDirty();
+                      }}
+                      className="h-4 w-4 accent-[#0F3D75]"
+                    />
+                  </div>
+                </div>
+
                 {/* KRW-First Cost Breakdown */}
                 <div className="space-y-1.5 pt-3.5">
                   <div className="flex items-center justify-between">
@@ -3329,6 +3364,12 @@ export function RequestStudio({
                   {estOverCostLimit && (
                     <p role="alert" className="text-xs font-medium text-[#C81E1E]">
                       요청당 상한({formatUsd(policy.costLimitUsd)}) 초과 — 화질 또는 길이를 낮춰 주세요.
+                    </p>
+                  )}
+                  {!estOverCostLimit && resolution === "1080p" && policy.costLimitUsd < 15 && (
+                    <p className="text-[11px] leading-snug text-[#64748B]">
+                      참고: 1080p 30초 제작 후 2차 전체 수정(방안 B)까지 이용하려면 시스템 설정(S08)의
+                      요청당 상한을 $15 이상으로 두는 것을 권장합니다.
                     </p>
                   )}
                 </div>

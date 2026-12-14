@@ -310,12 +310,16 @@ export async function updateSubtitlesApi(
   options?: {
     subtitleStyle?: SubtitleStyleCode;
     autoAlignTiming?: boolean;
+    includeEndingCard?: boolean;
   },
 ): Promise<ContentRequestItem | void> {
   const normalized = normalizeSubtitleCues(cues);
   const body: Record<string, unknown> = { cues: normalized };
   if (options?.subtitleStyle) body.subtitleStyle = options.subtitleStyle;
   if (options?.autoAlignTiming) body.autoAlignTiming = true;
+  if (typeof options?.includeEndingCard === "boolean") {
+    body.includeEndingCard = options.includeEndingCard;
+  }
   const item = await apiFetch<ContentRequestItem | void>(
     `/requests/${id}/versions/${version}/subtitles`,
     {

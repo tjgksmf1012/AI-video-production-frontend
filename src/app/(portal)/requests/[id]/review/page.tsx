@@ -197,12 +197,18 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const editedCues = draftCues ?? latestCues;
 
   const [draftSubtitleStyle, setDraftSubtitleStyle] = useState<SubtitleStyleCode | null>(null);
+  const [draftEndingCard, setDraftEndingCard] = useState<boolean | null>(null);
   const effectiveSubtitleStyle: SubtitleStyleCode =
     draftSubtitleStyle ?? req.subtitleStyle ?? "clean_white";
+  const effectiveEndingCard: boolean =
+    draftEndingCard !== null ? draftEndingCard : Boolean(req.includeEndingCard);
 
-  // 원본 자막과 실제 텍스트·타임코드·스타일 비교로 파생 (원래대로 되돌리면 자동으로 dirty 해제)
+  // 원본 자막과 실제 텍스트·타임코드·스타일·엔딩카드 비교로 파생 (원래대로 되돌리면 자동으로 dirty 해제)
   const cuesDirty = useMemo(() => {
     if (draftSubtitleStyle && draftSubtitleStyle !== (req.subtitleStyle ?? "clean_white")) {
+      return true;
+    }
+    if (draftEndingCard !== null && draftEndingCard !== Boolean(req.includeEndingCard)) {
       return true;
     }
     if (!draftCues) return false;
@@ -213,7 +219,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         Math.abs(c.startSec - (latestCues[i]?.startSec ?? 0)) > 0.01 ||
         Math.abs(c.endSec - (latestCues[i]?.endSec ?? 0)) > 0.01,
     );
-  }, [draftCues, latestCues, draftSubtitleStyle, req.subtitleStyle]);
+  }, [
+    draftCues,
+    latestCues,
+    draftSubtitleStyle,
+    req.subtitleStyle,
+    draftEndingCard,
+    req.includeEndingCard,
+  ]);
 
   const [comment, setComment] = useState("");
   const [reasonCode, setReasonCode] = useState<RejectReasonCode | "">("");
@@ -826,10 +839,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized, {
         subtitleStyle: effectiveSubtitleStyle,
         autoAlignTiming,
+        includeEndingCard: effectiveEndingCard,
       });
       if (ok) {
         setDraftCues(null);
         setDraftSubtitleStyle(null);
+        setDraftEndingCard(null);
       }
     } finally {
       setSavingSubtitles(false);
@@ -1383,39 +1398,58 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               )}
             </div>
 
-            {/* v2.18 자막 스타일 전환(자막 없음 포함) & 무료 음성 싱크 자동 정렬 */}
+            {/* v2.19 자막 스타일 전환(자막 없음 포함) · 공식 엔딩카드 · 무료 음성 싱크 자동 정렬 */}
             {canPerformReviewActions && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs">
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="mr-1 font-semibold text-[#475569]">스타일</span>
-                  {SUBTITLE_STYLES.map((st) => {
-                    const active = effectiveSubtitleStyle === st.code;
-                    return (
-                      <button
-                        key={st.code}
-                        type="button"
-                        onClick={() => setDraftSubtitleStyle(st.code)}
-                        className={`cursor-pointer rounded-md px-2 py-1 font-semibold transition ${
-                          active
-                            ? "bg-[#0F3D75] text-white"
-                            : "border hairline bg-white text-[#475569] hover:border-[#0F3D75]/50"
-                        }`}
-                      >
-                        {st.label}
-                      </button>
-                    );
-                  })}
+              <div className="space-y-2 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="mr-1 font-semibold text-[#475569]">스타일</span>
+                    {SUBTITLE_STYLES.map((st) => {
+                      const active = effectiveSubtitleStyle === st.code;
+                      return (
+                        <button
+                          key={st.code}
+                          type="button"
+                          onClick={() => setDraftSubtitleStyle(st.code)}
+                          className={`cursor-pointer rounded-md px-2 py-1 font-semibold transition ${
+                            active
+                              ? "bg-[#0F3D75] text-white"
+                              : "border hairline bg-white text-[#475569] hover:border-[#0F3D75]/50"
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(subtitleValidationError) || savingSubtitles}
+                    onClick={() => void handleSaveSubtitles(true)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-white px-2.5 py-1 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 disabled:cursor-not-allowed disabled:opacity-45"
+                    title="실제 영상의 한국어 음성 발화를 로컬 Whisper/FFmpeg로 분석해 자막 시작·종료 시점을 무료($0)로 맞춥니다."
+                  >
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    <span>음성 싱크 자동 맞춤 ($0)</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={Boolean(subtitleValidationError) || savingSubtitles}
-                  onClick={() => void handleSaveSubtitles(true)}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-white px-2.5 py-1 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 disabled:cursor-not-allowed disabled:opacity-45"
-                  title="실제 영상의 음성 발화 구간을 FFmpeg로 감지해 자막 시작·종료 시점을 무료($0)로 맞춥니다."
-                >
-                  <Sparkles className="h-3 w-3" aria-hidden="true" />
-                  <span>음성 싱크 자동 맞춤 ($0)</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[#334155]">
+                    <input
+                      type="checkbox"
+                      checked={effectiveEndingCard}
+                      onChange={(e) => setDraftEndingCard(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-[#0F3D75]"
+                    />
+                    <span>끝부분 공식 충남도립대 엔딩카드(2.5초) 합성</span>
+                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#157347]">
+                      무료 ($0)
+                    </span>
+                  </label>
+                  <span className="text-[11px] text-[#64748B]">
+                    로고·수시안내 그래픽을 깨짐 없이 추가
+                  </span>
+                </div>
               </div>
             )}
 
@@ -1815,6 +1849,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     <span className="text-xs text-[#4B5563]">
                       잔여 한도 {formatKrwWithUsd(remainingBudget)}
                     </span>
+                  </div>
+                  <div className="rounded-md bg-white px-2.5 py-2 text-[11px] leading-relaxed text-[#475569] ring-1 ring-slate-200">
+                    <strong className="text-[#0F3D75]">선택 가이드</strong> · <strong>방안 A</strong>는 특정 1~2컷만 최소 비용으로 빠르게 교체할 때(단, 복장 변경 시 앞뒤 컷과 달라질 수 있음),{" "}
+                    <strong>방안 B</strong>는 주인공 얼굴을 유지하면서 전체 복장 통일·분위기·대본을 한꺼번에 2차 개편할 때 추천합니다.
                   </div>
 
                   {/* Cut-level Selective Regeneration */}
