@@ -21,7 +21,7 @@ export type VideoDurationSec = 15 | 20 | 30;
 export type VideoResolution = "720p" | "1080p";
 export type AspectRatioCode = "16:9" | "9:16";
 export type BgmPresetCode = "campus_bright" | "acoustic_calm" | "trendy_beat" | "none";
-export type SubtitleStyleCode = "clean_white" | "highlight_yellow" | "navy_bar";
+export type SubtitleStyleCode = "clean_white" | "highlight_yellow" | "navy_bar" | "none";
 export type PhotoSceneTag =
   | "CAMPUS_AERIAL"
   | "CLASSROOM_LAB"
@@ -217,6 +217,7 @@ export const SUBTITLE_STYLES: { code: SubtitleStyleCode; label: string }[] = [
   { code: "clean_white", label: "화이트" },
   { code: "highlight_yellow", label: "옐로" },
   { code: "navy_bar", label: "충남 블루" },
+  { code: "none", label: "자막 없음" },
 ];
 
 export const REJECT_REASONS: { code: RejectReasonCode; label: string }[] = [

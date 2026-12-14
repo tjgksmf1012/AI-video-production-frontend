@@ -24,6 +24,7 @@ import type {
   ProposalVariant,
   RequestDocument,
   SubtitleCue,
+  SubtitleStyleCode,
 } from "@/types/domain";
 
 /**
@@ -306,13 +307,20 @@ export async function updateSubtitlesApi(
   id: number,
   version: number,
   cues: SubtitleCue[],
+  options?: {
+    subtitleStyle?: SubtitleStyleCode;
+    autoAlignTiming?: boolean;
+  },
 ): Promise<ContentRequestItem | void> {
   const normalized = normalizeSubtitleCues(cues);
+  const body: Record<string, unknown> = { cues: normalized };
+  if (options?.subtitleStyle) body.subtitleStyle = options.subtitleStyle;
+  if (options?.autoAlignTiming) body.autoAlignTiming = true;
   const item = await apiFetch<ContentRequestItem | void>(
     `/requests/${id}/versions/${version}/subtitles`,
     {
       method: "PATCH",
-      body: { cues: normalized },
+      body,
     },
   );
   return item ? normalizeRequestItem(item) : undefined;

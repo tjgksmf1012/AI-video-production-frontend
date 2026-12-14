@@ -233,6 +233,8 @@ export interface PartialRegenPayload {
   resolution?: VideoResolution;
   comment?: string;
   cutPrompts?: Record<number, string>;
+  revisionPrompt?: string;
+  keepProtagonist?: boolean;
 }
 
 export interface DownloadUrlResponse {
@@ -324,6 +326,8 @@ export interface SystemRuntimeStatus {
     version: string | null;
     fontPath: string;
     fontExists: boolean;
+    subtitleAlignMode?: string;
+    whisperModelReady?: boolean;
   };
   storage: {
     backend: string;

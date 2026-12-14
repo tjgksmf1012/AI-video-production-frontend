@@ -133,6 +133,35 @@ const CNSU_PRESETS = [
     dur: 30 as VideoDurationSec,
     script:
       "등록금도, 진로도 막막했던 그날. 충남도립대학교 캠퍼스에서 선배를 만났어요. 최신 3D 게임·IoT 실습실에서 직접 코드를 돌려보며 내 길이 보였죠. 전국 최초 전액장학금까지 든든하니까, 이제 고민 끝! 2027 수시, 충남도립대학교 컴퓨터공학과에서 시작해요.",
+    autoOfficialPhotos: true,
+    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
+    charPreset: "대학생(여) · 캐주얼 사복/과잠",
+  },
+  {
+    label: "반전 스토리 (1인 독백 · 30초)",
+    dept: "컴퓨터공학과",
+    title: "여기선 등록금이 0원이라고? — 30초 반전 스토리 (1인 독백)",
+    purpose:
+      "1. 초반 10초 호기심·긴장감 도입: 대학 등록금·취업 걱정으로 고민하는 수험생\n2. 반전 전환(10~20초): 충남도립대학교 3D 게임·예지관 IoT 실습실 줌인 체험으로 시선 집중\n3. 반전 핵심(20~25초): 전국 최초 전액장학금·신축 기숙사로 등록금 0원 반전 공개\n4. 임팩트 마무리(25~30초): 봄 캠퍼스 전경과 함께 2027 수시 지원 핵심 카피",
+    dur: 30 as VideoDurationSec,
+    script:
+      "대학 가고 싶은데 등록금이 막막했죠. 그런데 반전이 있었어요! 충남도립대학교 3D 게임·IoT 실습실은 무료고, 전국 최초 전액장학금에 신축 기숙사까지! 2027 수시, 충남도립대학교에서 시작하세요.",
+    autoOfficialPhotos: true,
+    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
+    charPreset: "대학생(여) · 캐주얼 사복/과잠",
+  },
+  {
+    label: "캠퍼스 체험 (2인 대화 · 30초)",
+    dept: "컴퓨터공학과",
+    title: "선배, 여기 진짜 전액장학금이에요? — 30초 캠퍼스 체험 (2인 대화)",
+    purpose:
+      "1. 캠퍼스 여름 전경 오프닝\n2. 수험생(화자A) 질문: 진로와 등록금 고민을 선배에게 질문\n3. 선배(화자B) 답변: 3D 게임·예지관 IoT 실습실을 함께 둘러보며 실무 교육 안내\n4. 수험생(화자A) 감탄 & 선배(화자B) 전액장학금·취업 지원 확신 전달\n5. 봄 캠퍼스에서 2027 수시 지원 결심 마무리 (2인 대화형)",
+    dur: 30 as VideoDurationSec,
+    script:
+      "충남도립대학교 캠퍼스 투어 시작! 선배, 코딩이 처음인데 괜찮을까요? 최신 3D·IoT 실습실에서 같이 배워요! 등록금 부담은 어때요? 전국 최초 전액장학금에 취업까지 든든해요! 2027 수시, 꼭 지원할게요!",
+    autoOfficialPhotos: true,
+    voicePreset: "2인 대화 · 수험생 질문 ↔ 선배 친근한 안내 톤",
+    charPreset: "수험생+선배 2인 대화 · 캐주얼 사복/과잠",
   },
 ];
 
@@ -969,7 +998,11 @@ export function RequestStudio({
   };
 
   const applyPresetImmediately = (idx: number) => {
-    const p = CNSU_PRESETS[idx];
+    const p = CNSU_PRESETS[idx] as (typeof CNSU_PRESETS)[number] & {
+      autoOfficialPhotos?: boolean;
+      voicePreset?: string;
+      charPreset?: string;
+    };
     setTitle(p.title);
     setDept(p.dept);
     setPurpose(p.purpose);
@@ -977,11 +1010,36 @@ export function RequestStudio({
     if (scriptMode === "MANUAL") {
       setScriptText(p.script);
     }
+    if (p.autoOfficialPhotos && photos.length === 0) {
+      const officialItems = CAMPUS_PHOTO_LIBRARY.filter((item) => item.official).map((item, i) => ({
+        id: `ph-preset-${Date.now()}-${i}`,
+        name: item.name,
+        color: item.color,
+        imageUrl: item.imageUrl,
+        role: "I2V_REF" as RequestPhoto["role"],
+        sceneTag: item.sceneTag,
+        description: item.description,
+      }));
+      setPhotos(officialItems);
+      setPhotoConsentConfirmed(true);
+    }
+    if (p.voicePreset || p.charPreset) {
+      setQaSelected((prev) => ({
+        ...prev,
+        ...(p.voicePreset ? { voiceAndDialogueStyle: [p.voicePreset] } : {}),
+        ...(p.charPreset ? { charactersAndOutfit: [p.charPreset] } : {}),
+      }));
+    }
     setActivePresetIdx(idx);
     setDirty(true);
     if (proposalsGenerated) setProposalsStale(true);
     setValidationError(null);
-    showToast(`‘${p.label}’ 템플릿을 불러왔습니다.`, { type: "success" });
+    showToast(
+      p.autoOfficialPhotos
+        ? `‘${p.label}’ 템플릿과 충남도립대 공식 사진 4장을 불러왔습니다.`
+        : `‘${p.label}’ 템플릿을 불러왔습니다.`,
+      { type: "success" },
+    );
   };
 
   const requestPreset = (idx: number) => {
@@ -2954,20 +3012,26 @@ export function RequestStudio({
                   충남도립대학교 · {dept}
                 </div>
                 <div className="relative z-10 flex justify-center">
-                  <span
-                    className="line-clamp-2 max-w-[94%] rounded-md px-2.5 py-1 text-center text-xs leading-snug font-bold shadow-sm"
-                    style={{
-                      backgroundColor:
-                        subtitleStyle === "highlight_yellow"
-                          ? "#FACC15"
-                          : subtitleStyle === "navy_bar"
-                            ? "#0F3D75"
-                            : "rgba(0,0,0,0.78)",
-                      color: subtitleStyle === "highlight_yellow" ? "#111827" : "#FFFFFF",
-                    }}
-                  >
-                    {liveSubtitleText}
-                  </span>
+                  {subtitleStyle === "none" ? (
+                    <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-white/85">
+                      자막 없음 (검수실에서 무료 추가 가능)
+                    </span>
+                  ) : (
+                    <span
+                      className="line-clamp-2 max-w-[94%] rounded-md px-2.5 py-1 text-center text-xs leading-snug font-bold shadow-sm"
+                      style={{
+                        backgroundColor:
+                          subtitleStyle === "highlight_yellow"
+                            ? "#FACC15"
+                            : subtitleStyle === "navy_bar"
+                              ? "#0F3D75"
+                              : "rgba(0,0,0,0.78)",
+                        color: subtitleStyle === "highlight_yellow" ? "#111827" : "#FFFFFF",
+                      }}
+                    >
+                      {liveSubtitleText}
+                    </span>
+                  )}
                 </div>
               </div>
 

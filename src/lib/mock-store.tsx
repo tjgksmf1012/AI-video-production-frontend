@@ -1657,7 +1657,12 @@ interface AppStoreValue {
     signal?: AbortSignal,
   ) => Promise<{ stopPolling?: boolean; status?: number }>;
   retryFailedJob: (id: number) => Promise<void>;
-  updateSubtitlesLightweight: (id: number, version: number, cues: SubtitleCue[]) => Promise<boolean>;
+  updateSubtitlesLightweight: (
+    id: number,
+    version: number,
+    cues: SubtitleCue[],
+    options?: { subtitleStyle?: SubtitleStyleCode; autoAlignTiming?: boolean },
+  ) => Promise<boolean>;
   submitReview: (
     id: number,
     decision: "APPROVED" | "REJECTED",
@@ -1670,6 +1675,7 @@ interface AppStoreValue {
     comment: string,
     sceneNos?: number[],
     cutPrompts?: Record<number, string>,
+    revisionOptions?: { revisionPrompt?: string; keepProtagonist?: boolean },
   ) => Promise<{ ok: boolean; error?: string }>;
   resolveVideoDownloadUrl: (
     id: number,
@@ -3178,7 +3184,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const updateSubtitlesLightweight = useCallback(
-    async (id: number, version: number, cues: SubtitleCue[]) => {
+    async (
+      id: number,
+      version: number,
+      cues: SubtitleCue[],
+      options?: { subtitleStyle?: SubtitleStyleCode; autoAlignTiming?: boolean },
+    ) => {
       if (!hasRolePermission(currentUser?.role, "reviewVideo", policy)) {
         showToast("현재 역할에는 자막 수정 권한이 없습니다.", { type: "warning" });
         return false;
@@ -3197,7 +3208,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       if (!USE_MOCK_API) {
         try {
-          const updated = await updateSubtitlesApi(id, version, normalizedCues);
+          const updated = await updateSubtitlesApi(id, version, normalizedCues, options);
           if (updated) {
             upsertRequestInState(updated);
           } else {
@@ -3207,6 +3218,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 r.id === id
                   ? {
                       ...r,
+                      subtitleStyle: options?.subtitleStyle ?? r.subtitleStyle,
                       updatedAt: now,
                       versions: r.versions.map((v) =>
                         v.version === version ? { ...v, cues: normalizedCues } : v,
@@ -3216,7 +3228,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               ),
             );
           }
-          showToast("수정된 자막만 다시 입혔습니다. (추가 비용 0원)", { type: "success" });
+          const toastMsg =
+            options?.subtitleStyle === "none"
+              ? "자막 없는 영상으로 재합성했습니다. (추가 비용 0원)"
+              : options?.autoAlignTiming
+                ? "음성 발화 구간에 맞춰 자막 싱크를 자동 정렬했습니다. (추가 비용 0원)"
+                : "수정된 자막만 다시 입혔습니다. (추가 비용 0원)";
+          showToast(toastMsg, { type: "success" });
           return true;
         } catch (err) {
           showToast(extractErrorMessage(err, "자막 재합성에 실패했습니다."), { type: "error" });
@@ -3230,6 +3248,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           if (r.id !== id) return r;
           return {
             ...r,
+            subtitleStyle: options?.subtitleStyle ?? r.subtitleStyle,
             updatedAt: now,
             versions: r.versions.map((v) =>
               v.version === version ? { ...v, cues: normalizedCues } : v,
@@ -3238,7 +3257,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         }),
       );
       appendAudit("자막 무료 재합성", target?.title ?? `#${id}`);
-      showToast("수정된 자막만 다시 입혔습니다. (추가 비용 0원)", { type: "success" });
+      showToast(
+        options?.subtitleStyle === "none"
+          ? "자막 없는 영상으로 반영했습니다. (추가 비용 0원)"
+          : "수정된 자막만 다시 입혔습니다. (추가 비용 0원)",
+        { type: "success" },
+      );
       return true;
     },
     [currentUser, policy, requests, appendAudit, showToast, upsertRequestInState],
@@ -3355,6 +3379,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       comment: string,
       sceneNos?: number[],
       cutPrompts?: Record<number, string>,
+      revisionOptions?: { revisionPrompt?: string; keepProtagonist?: boolean },
     ) => {
       if (!currentUser || !hasRolePermission(currentUser.role, "reviewVideo", policy)) {
         const msg = "현재 역할에는 부분 재생성을 요청할 권한이 없습니다.";
@@ -3395,6 +3420,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             resolution: req?.resolution ?? "720p",
             comment,
             cutPrompts: effectiveCutPrompts,
+            revisionPrompt: revisionOptions?.revisionPrompt?.trim() || undefined,
+            keepProtagonist: revisionOptions?.keepProtagonist,
           });
           if (updated) {
             upsertRequestInState(updated);

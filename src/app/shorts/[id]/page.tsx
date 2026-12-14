@@ -487,7 +487,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                     )}
 
                     {/* Synchronized Korean Subtitle Overlay (실합성 MP4는 FFmpeg 자막이 이미 소각되므로 폴백 모드에서만 HTML 표시) */}
-                    {!hasRealVideoLoaded && showCaptions && activeCue?.text && (
+                    {!hasRealVideoLoaded && showCaptions && data.subtitleStyle !== "none" && activeCue?.text && (
                       <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center">
                         <div
                           className={`max-w-[92%] rounded-lg px-3 py-1.5 text-center text-xs font-semibold leading-snug shadow sm:text-sm ${subtitleOverlayClass(data.subtitleStyle)}`}
