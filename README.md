@@ -11,7 +11,7 @@
 | 영역 | 저장소 | 기술 스택 |
 | --- | --- | --- |
 | **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`31/31` 통과) |
-| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V7`), Spring Security (JWT), 로컬 GPU LLM(`Ollama` `exaone3.5:7.8b`), `Kling 4.0 / 4.0 Flash`(연속 멀티샷 15~30초 · 네이티브 음성), FFmpeg (`152/152` 통과) |
+| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V7`), Spring Security (JWT), 로컬 GPU LLM(`Ollama` `exaone3.5:7.8b`), `Kling 4.0 / 4.0 Flash`(연속 멀티샷 15~30초 · 네이티브 음성), FFmpeg (`153/153` 통과) |
 
 ---
 
@@ -44,7 +44,7 @@
   ```
 
 #### ② 백엔드 서버 실행 (`http://localhost:8080`)
-자세한 PostgreSQL·FFmpeg·`.env` 설정 및 트러블슈팅은 **[백엔드 README](https://github.com/Junyeong0721/AI-video-production-backend#로컬-테스트-빠른-시작-가이드-처음부터-실행하기)**를 참고하세요.
+자세한 PostgreSQL·FFmpeg·`.env` 설정은 **[백엔드 README](https://github.com/Junyeong0721/AI-video-production-backend#로컬-테스트-빠른-시작-가이드-처음부터-실행하기)**를, **학교 리눅스(Ubuntu) SSH 통합 서버 · DB(SQL) 설치 절차**는 **[`docs/sql/README.md`](./docs/sql/README.md)** 및 **[`docs/05_학교서버_배포_및_운영_가이드.md`](./docs/05_학교서버_배포_및_운영_가이드.md)**를 참고하세요.
 ```bash
 git clone https://github.com/Junyeong0721/AI-video-production-backend.git
 cd AI-video-production-backend
@@ -150,10 +150,10 @@ npm run build
 
 ---
 
-## 문서 목록 (총 25종 · 양쪽 저장소 동기화)
+## 문서 목록 (총 27종 · 양쪽 저장소 동기화)
 
 ### 문서 변경 이력 (패치노트)
-- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.18`)](./docs/00_문서_변경이력_패치노트.md)
+- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.18.1`)](./docs/00_문서_변경이력_패치노트.md)
 
 ### 공식 프로젝트 산출물 (9종 · `v2.13` 최신화)
 - **[인쇄용 기능명세 및 추진 현황 보고서 — A4 5장 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_기능명세_및_추진보고서_v2.13.docx)** · **[바로 인쇄용 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_기능명세_및_추진보고서_v2.13.pdf)**
@@ -164,14 +164,16 @@ npm run build
 - [화면설계서 화면목록 · 항목정의 (XLSX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_화면설계서_화면목록_항목정의_20261202.xlsx)
 - [화면설계서 와이어프레임 (PPTX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_화면설계서_와이어프레임_20261202.pptx)
 
-### 개발 · 연동 · 운영 기술 문서 (15종)
+### 개발 · 연동 · 운영 기술 문서 (17종)
 - [01. Spring Boot 4.2.0 백엔드 연동 요청서](./docs/01_SpringBoot_백엔드_연동_요청서.md)
 - [02. PostgreSQL Flyway DDL 및 Spring Boot DTO 가이드](./docs/02_PostgreSQL_Flyway_DDL_및_SpringBoot_DTO_가이드.md)
 - [03. AI 영상생성 모델 비교 및 파이프라인 가이드 (`Kling 4.0` · `Ollama exaone3.5:7.8b`)](./docs/03_AI_영상생성_모델비교_및_파이프라인_가이드.md)
-- [04. 프롬프트 · 영상 변화 이력 로그](./docs/04_프롬프트_및_영상_변화이력_로그.md)
-- [05. 학교 상시 가동 서버 PC 배포 및 운영 가이드](./docs/05_학교서버_배포_및_운영_가이드.md)
+- [04. 프롬프트 · 영상 변화 이력 및 유닛 소비량 비교 로그](./docs/04_프롬프트_및_영상_변화이력_로그.md)
+- [05. 학교 리눅스(Ubuntu) 통합 서버 배포 및 SSH 원격 운영 가이드](./docs/05_학교서버_배포_및_운영_가이드.md)
 - [06. PostgreSQL 17개 테이블 1장 요약 치트시트 (팀원 암기용)](./docs/06_DB_17개_테이블_1장_요약_치트시트.md)
 - [07. 자막 STT · 로컬 VLM 검수 · BM 과금 및 확장 아이디어 조사보고서](./docs/07_자막STT_VLM검수_및_BM확장_조사보고서.md)
 - [08. v2.18 4종 시나리오 실측 · 1차→2차 반복 수정 · 무료 음성 싱크 심층 연구 보고서](./docs/08_v218_시나리오_반복수정_자막싱크_심층연구보고서.md)
-- **PostgreSQL Flyway DDL (`V1`~`V7`, `V1` 17테이블 무변경)**:
+- [09. 대표님 30분 화상 중간 시연 대본 및 체크리스트](./docs/09_대표님_중간시연_30분_발표대본_및_체크리스트.md)
+- **PostgreSQL Flyway DDL (`V1`~`V7`, `V1` 17테이블 무변경) 및 학교 SSH DB 설치 가이드**:
+  - **[`docs/sql/README.md` (학교 리눅스 SSH · PostgreSQL 16 설치 및 SQL 적용 가이드)](./docs/sql/README.md)**
   - [`V1__init.sql`](./docs/sql/V1__init.sql) · [`V2__system_policy_role_permissions.sql`](./docs/sql/V2__system_policy_role_permissions.sql) · [`V3__users_locked_until.sql`](./docs/sql/V3__users_locked_until.sql) · [`V4__users_token_cutoff.sql`](./docs/sql/V4__users_token_cutoff.sql) · [`V5__request_assets_scene_meta.sql`](./docs/sql/V5__request_assets_scene_meta.sql) · [`V6__security_and_cost_hardening.sql`](./docs/sql/V6__security_and_cost_hardening.sql) · [`V7__continuous_video_source_columns.sql`](./docs/sql/V7__continuous_video_source_columns.sql)
