@@ -28,7 +28,6 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
 import { resolveMediaUrl, PORTAL_META } from "@/lib/config";
 import { ApiError } from "@/lib/api/client";
-import { getRequestApi } from "@/lib/api/requests";
 import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { copyToClipboard } from "@/lib/utils/clipboard";
@@ -86,11 +85,17 @@ export default function RequestReviewPage() {
   const numericId = Number(params.id);
   const isValidId = Number.isInteger(numericId) && numericId > 0;
   const req = requests.find((r) => String(r.id) === params.id);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const [fetchState, setFetchState] = useState<{
     id: number | null;
-    status: "idle" | "ok" | "forbidden" | "not_found";
-  }>({ id: null, status: "idle" });
-  const fetching = !isMockMode && !req && isValidId && fetchState.id !== numericId;
+    seq: number;
+    status: "idle" | "ok" | "forbidden" | "not_found" | "network";
+    message?: string;
+  }>({ id: null, seq: 0, status: "idle" });
+  const isCurrentFetch = fetchState.id === numericId && fetchState.seq === reloadSeq;
+  const fetching = !isMockMode && !req && isValidId && !isCurrentFetch;
+  const isForbidden = isCurrentFetch && fetchState.status === "forbidden";
+  const isNetworkError = isCurrentFetch && fetchState.status === "network";
 
   useEffect(() => {
     if (isMockMode || !isValidId) return;
@@ -98,15 +103,24 @@ export default function RequestReviewPage() {
     let active = true;
     (async () => {
       try {
-        await getRequestApi(numericId, controller.signal);
-        await refreshRequest(numericId, controller.signal);
-        if (active) setFetchState({ id: numericId, status: "ok" });
+        await refreshRequest(numericId, controller.signal, { throwOnError: true });
+        if (active) setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
       } catch (err) {
         if (!active || controller.signal.aborted) return;
         if (err instanceof ApiError && err.status === 403) {
-          setFetchState({ id: numericId, status: "forbidden" });
+          setFetchState({ id: numericId, seq: reloadSeq, status: "forbidden" });
+        } else if (err instanceof ApiError && err.status === 404) {
+          setFetchState({ id: numericId, seq: reloadSeq, status: "not_found" });
         } else {
-          setFetchState({ id: numericId, status: "not_found" });
+          setFetchState({
+            id: numericId,
+            seq: reloadSeq,
+            status: "network",
+            message:
+              err instanceof Error && err.message
+                ? err.message
+                : "일시적인 연결 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+          });
         }
       }
     })();
@@ -114,19 +128,21 @@ export default function RequestReviewPage() {
       active = false;
       controller.abort();
     };
-  }, [isMockMode, isValidId, numericId, refreshRequest]);
+  }, [isMockMode, isValidId, numericId, reloadSeq, refreshRequest]);
 
   useEffect(() => {
     const suffix = "충남도립대학교 입시 홍보영상 포털";
-    if (fetchState.status === "forbidden") {
+    if (isForbidden) {
       document.title = `열람 권한 없음 | ${suffix}`;
+    } else if (isNetworkError && !req) {
+      document.title = `연결 오류 | ${suffix}`;
     } else if (!fetching && !req) {
       document.title = `영상을 찾을 수 없습니다 | ${suffix}`;
     } else if (req) {
       const roleTitle = currentUser?.role === "REQUESTER" ? "영상 확인" : "검수실";
       document.title = `${req.title} · ${roleTitle} | ${suffix}`;
     }
-  }, [fetchState.status, fetching, req, currentUser?.role]);
+  }, [isForbidden, isNetworkError, fetching, req, currentUser?.role]);
 
   if (fetching) {
     return (
@@ -142,7 +158,7 @@ export default function RequestReviewPage() {
     );
   }
 
-  if (fetchState.status === "forbidden") {
+  if (isForbidden) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-10 text-center">
         <h1 className="text-lg font-bold text-[#0F172A]">열람 권한이 없는 영상입니다</h1>
@@ -157,6 +173,32 @@ export default function RequestReviewPage() {
         >
           내 요청 목록으로
         </Link>
+      </div>
+    );
+  }
+
+  if (isNetworkError && !req) {
+    return (
+      <div role="alert" className="surface-panel mx-auto max-w-md space-y-4 p-10 text-center">
+        <h1 className="text-lg font-bold text-[#0F172A]">영상 정보를 불러오지 못했습니다</h1>
+        <p className="text-sm leading-relaxed text-[#475569]">
+          {fetchState.message ?? "일시적인 연결 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => setReloadSeq((prev) => prev + 1)}
+            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+          >
+            다시 시도
+          </button>
+          <Link
+            href="/requests"
+            className="inline-flex h-10 items-center rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+          >
+            목록으로 이동
+          </Link>
+        </div>
       </div>
     );
   }
@@ -343,6 +385,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLTrackElement>(null);
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const subtitlesTabRef = useRef<HTMLButtonElement>(null);
+  const regenTabRef = useRef<HTMLButtonElement>(null);
+  const planARadioRef = useRef<HTMLButtonElement>(null);
+  const planBRadioRef = useRef<HTMLButtonElement>(null);
   const currentSecRef = useRef(0);
   const bypassPopstateRef = useRef(false);
   const guardPushedRef = useRef(false);
@@ -426,18 +472,25 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
   // 재생 타이머 (실제 <video> 미지원/Stub 디코드 실패 시 배속 반영 시뮬레이션 + 오디오 연동)
   useEffect(() => {
-    if (!playing) return;
+    if (!playing) {
+      if (videoRef.current && useNativeVideo && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+      return;
+    }
     if (videoRef.current && useNativeVideo) {
       videoRef.current.playbackRate = playbackRate;
       videoRef.current.muted = muted;
-      videoRef.current.play().catch((err: unknown) => {
-        const errName = err instanceof Error ? err.name : "";
-        if (videoRef.current?.error && resolvedVideoUrl) {
-          setVideoLoadErrorUrl(resolvedVideoUrl);
-        } else if (errName !== "AbortError") {
-          setPlaying(false);
-        }
-      });
+      if (videoRef.current.paused) {
+        videoRef.current.play().catch((err: unknown) => {
+          const errName = err instanceof Error ? err.name : "";
+          if (videoRef.current?.error && resolvedVideoUrl) {
+            setVideoLoadErrorUrl(resolvedVideoUrl);
+          } else if (errName !== "AbortError") {
+            setPlaying(false);
+          }
+        });
+      }
       return;
     }
     const tickMs = 200;
@@ -968,12 +1021,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const latestRevisionNote =
     req.reviews.find((rv) => rv.version === selectedVersion - 1) ?? req.reviews[0];
   const changedCueCount = cueDiffs.filter(Boolean).length;
-  const revisionCutMatch = latestRevisionNote?.comment?.match(/(\d+)\s*컷/);
+  const revisionCutMatch = latestRevisionNote?.comment?.match(/(\d+)\s*(?:장면|컷|번)/);
   const highlightedCutNo = revisionCutMatch ? Number(revisionCutMatch[1]) : null;
   const highlightedCue =
     highlightedCutNo && activeCues[highlightedCutNo - 1]
       ? activeCues[highlightedCutNo - 1]
       : null;
+  const publishedRecord = publications.find(
+    (p) => p.requestId === req.id && p.status === "PUBLISHED",
+  );
 
   return (
     <div className="space-y-5">
@@ -1349,6 +1405,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   <button
                     type="button"
                     onClick={() => {
+                      if (videoRef.current) videoRef.current.pause();
                       setPlaying(false);
                       stopVoicePreview();
                       seekTo(0);
@@ -1505,9 +1562,22 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               className="grid grid-cols-2 gap-1 rounded-xl bg-[#EEF2F6] p-1 text-xs font-semibold"
             >
               <button
+                ref={subtitlesTabRef}
+                id="review-tab-subtitles"
                 type="button"
                 role="tab"
                 aria-selected={rightTab === "subtitles"}
+                aria-controls="review-panel-subtitles"
+                tabIndex={rightTab === "subtitles" ? 0 : -1}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "End") {
+                    e.preventDefault();
+                    setRejectError(null);
+                    setRightTab("regen");
+                    setActivePanel("regen");
+                    regenTabRef.current?.focus();
+                  }
+                }}
                 onClick={() => {
                   setRightTab("subtitles");
                   if (activePanel === "regen") setActivePanel("none");
@@ -1521,9 +1591,21 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 자막 · 엔딩카드 (무료)
               </button>
               <button
+                ref={regenTabRef}
+                id="review-tab-regen"
                 type="button"
                 role="tab"
                 aria-selected={rightTab === "regen"}
+                aria-controls="review-panel-regen"
+                tabIndex={rightTab === "regen" ? 0 : -1}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home") {
+                    e.preventDefault();
+                    setRightTab("subtitles");
+                    if (activePanel === "regen") setActivePanel("none");
+                    subtitlesTabRef.current?.focus();
+                  }
+                }}
                 onClick={() => {
                   setRejectError(null);
                   setRightTab("regen");
@@ -1542,7 +1624,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
           {/* Tab 1: Subtitles & Free Re-encode */}
           {(!canPerformReviewActions || rightTab === "subtitles") && (
-            <div className="space-y-3.5">
+            <div
+              id="review-panel-subtitles"
+              role={canPerformReviewActions ? "tabpanel" : undefined}
+              aria-labelledby={canPerformReviewActions ? "review-tab-subtitles" : undefined}
+              className="space-y-3.5"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b hairline pb-2.5">
                 <div className="flex items-center gap-1.5">
                   <h2 className="text-base font-bold text-[#0F172A]">자막</h2>
@@ -1587,7 +1674,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               {canPerformReviewActions && (
                 <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1">
+                    <div
+                      role="group"
+                      aria-label="자막 스타일 선택"
+                      className="flex flex-wrap items-center gap-1"
+                    >
                       <span className="mr-1 font-semibold text-[#475569]">스타일</span>
                       {SUBTITLE_STYLES.map((st) => {
                         const active = effectiveSubtitleStyle === st.code;
@@ -1595,6 +1686,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                           <button
                             key={st.code}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => setDraftSubtitleStyle(st.code)}
                             className={`cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition ${
                               active
@@ -1650,7 +1742,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </div>
               )}
 
-              {cuesDirty && subtitleValidationError && canPerformReviewActions && (
+              {subtitleValidationError && canPerformReviewActions && (
                 <div
                   role="alert"
                   className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-[#C81E1E]"
@@ -1897,7 +1989,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
           {/* Tab 2: Flattened Regeneration Studio (Radio Plan A vs Plan B + Collapsible Advanced) */}
           {canPerformReviewActions && rightTab === "regen" && (
-            <div className="space-y-4 text-xs">
+            <div
+              id="review-panel-regen"
+              role="tabpanel"
+              aria-labelledby="review-tab-regen"
+              className="space-y-4 text-xs"
+            >
               <div className="tnum flex flex-wrap items-center justify-between gap-2 border-b hairline pb-2.5">
                 <h2 className="text-base font-bold text-[#0F172A]">영상 재생성 · 수정</h2>
                 <span className="font-medium text-[#475569]">
@@ -1908,9 +2005,23 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               {/* 2-Way Radio Plan Selector */}
               <div role="radiogroup" aria-label="재생성 방식 선택" className="grid grid-cols-2 gap-2">
                 <button
+                  ref={planARadioRef}
                   type="button"
                   role="radio"
                   aria-checked={regenPlan === "planA"}
+                  tabIndex={regenPlan === "planA" ? 0 : -1}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "ArrowRight" ||
+                      e.key === "ArrowDown" ||
+                      e.key === "ArrowLeft" ||
+                      e.key === "ArrowUp"
+                    ) {
+                      e.preventDefault();
+                      setRegenPlan("planB");
+                      planBRadioRef.current?.focus();
+                    }
+                  }}
                   onClick={() => setRegenPlan("planA")}
                   className={`cursor-pointer rounded-xl border p-3 text-left transition ${
                     regenPlan === "planA"
@@ -1924,9 +2035,23 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   </p>
                 </button>
                 <button
+                  ref={planBRadioRef}
                   type="button"
                   role="radio"
                   aria-checked={regenPlan === "planB"}
+                  tabIndex={regenPlan === "planB" ? 0 : -1}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "ArrowLeft" ||
+                      e.key === "ArrowUp" ||
+                      e.key === "ArrowRight" ||
+                      e.key === "ArrowDown"
+                    ) {
+                      e.preventDefault();
+                      setRegenPlan("planA");
+                      planARadioRef.current?.focus();
+                    }
+                  }}
                   onClick={() => setRegenPlan("planB")}
                   className={`cursor-pointer rounded-xl border p-3 text-left transition ${
                     regenPlan === "planB"
@@ -2527,31 +2652,27 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           )}
 
           {/* Review & Publish History (Clickable [MM:SS] Timecode Chips) */}
-          {(req.reviews.length > 0 || req.status === "PUBLISHED") && (
+          {(req.reviews.length > 0 || Boolean(publishedRecord)) && (
             <div className="space-y-2 border-t hairline pt-4 text-[13px]">
               <div className="flex items-center justify-between">
                 <h2 className="font-bold text-[#475569]">검수 · 배포 이력</h2>
-                <span className="text-xs text-[#64748B]">타임코드 클릭 시 즉시 이동</span>
+                {req.reviews.length > 0 && (
+                  <span className="text-xs text-[#64748B]">타임코드 클릭 시 즉시 이동</span>
+                )}
               </div>
-              {(() => {
-                const pubRecord = publications.find(
-                  (p) => p.requestId === req.id && p.status === "PUBLISHED",
-                );
-                if (!pubRecord) return null;
-                return (
-                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
-                    <div className="flex items-center justify-between text-xs text-[#065F46]">
-                      <span className="font-bold">홈페이지 공개 배포 완료</span>
-                      <span className="tnum">{pubRecord.publishedAt ?? req.updatedAt}</span>
-                    </div>
-                    {pubRecord.externalUrl && (
-                      <div className="mt-1 truncate text-xs text-[#065F46]/90">
-                        공개 주소: {pubRecord.externalUrl}
-                      </div>
-                    )}
+              {publishedRecord && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
+                  <div className="flex items-center justify-between text-xs text-[#065F46]">
+                    <span className="font-bold">홈페이지 공개 배포 완료</span>
+                    <span className="tnum">{publishedRecord.publishedAt ?? req.updatedAt}</span>
                   </div>
-                );
-              })()}
+                  {publishedRecord.externalUrl && (
+                    <div className="mt-1 truncate text-xs text-[#065F46]/90">
+                      공개 주소: {publishedRecord.externalUrl}
+                    </div>
+                  )}
+                </div>
+              )}
               {req.reviews.map((rv) => (
                 <div key={rv.id} className="surface-inset px-3.5 py-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-[#475569]">
@@ -2632,7 +2753,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             return;
           }
           const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
-          const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized);
+          const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized, {
+            subtitleStyle: effectiveSubtitleStyle,
+            includeEndingCard: effectiveEndingCard,
+          });
           if (!ok) return;
           const act = pendingAction;
           if (act && act.type !== "version") {
@@ -2640,6 +2764,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             bypassPopstateRef.current = true;
           }
           setDraftCues(null);
+          setDraftSubtitleStyle(null);
+          setDraftEndingCard(null);
           setPendingAction(null);
           if (act?.type === "approve") await executeApprove();
           else if (act?.type === "reject") await executeReject();
@@ -2662,6 +2788,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             bypassPopstateRef.current = true;
           }
           setDraftCues(null);
+          setDraftSubtitleStyle(null);
+          setDraftEndingCard(null);
           setPendingAction(null);
           if (act?.type === "approve") await executeApprove();
           else if (act?.type === "reject") await executeReject();
@@ -2707,7 +2835,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             ? [
                 `‘${pendingRegen.label}’ 실행 시 예상 ${formatKrwApprox(pendingRegen.costUsd)} (${formatUsd(pendingRegen.costUsd)})의 비용이 추가되며, 새 버전(${req.currentVersion}차본 → ${req.currentVersion + 1}차본)이 생성됩니다.`,
                 `• 기존 ${req.currentVersion}차본(v${req.currentVersion})은 그대로 보관되어 언제든 비교·확인할 수 있습니다.`,
-                `• 실행 후 남은 건당 한도: 약 ${formatKrwApprox(Math.max(0, remainingBudget - pendingRegen.costUsd))}`,
+                `• 실행 후 남은 건당 한도: ${formatKrwApprox(Math.max(0, remainingBudget - pendingRegen.costUsd))}`,
               ].join("\n")
             : ""
         }

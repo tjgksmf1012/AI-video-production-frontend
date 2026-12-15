@@ -15,6 +15,7 @@ import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
 import { formatDurationTimecode, getNowKstDateTimeLocal } from "@/lib/utils/date";
 import { downloadVideoAsset } from "@/lib/utils/download";
+import { hasRolePermission } from "@/lib/utils/permissions";
 import type { PublicationRecord } from "@/types/domain";
 
 const PUB_STATUS_META = {
@@ -48,6 +49,7 @@ function PublicationsPageInner() {
     isMockMode,
     requests,
     publications,
+    policy,
     refreshServerData,
     refreshRequest,
     publishRequest,
@@ -61,6 +63,7 @@ function PublicationsPageInner() {
   const currentUserRole = currentUser?.role;
   const isAdmin = currentUserRole === "ADMIN";
   const isReviewer = currentUserRole === "REVIEWER";
+  const canDownloadMp4 = hasRolePermission(currentUserRole, "downloadMp4", policy);
   useEffect(() => {
     if (isMockMode || (!isAdmin && !isReviewer) || !currentUserId) return;
     void refreshServerData();
@@ -634,14 +637,21 @@ function PublicationsPageInner() {
         <div className="space-y-3 md:hidden">
           {pagePubs.length === 0 ? (
             <div className="surface-panel space-y-2 p-10 text-center text-sm text-[#475569]">
-              <div>검색어에 일치하는 배포 이력이 없습니다.</div>
-              {debouncedQuery && (
+              <div>
+                {debouncedQuery || pubStatusFilter !== "ALL"
+                  ? "조건에 맞는 배포 이력이 없습니다."
+                  : "등록된 배포 이력이 없습니다."}
+              </div>
+              {(debouncedQuery || pubStatusFilter !== "ALL") && (
                 <button
                   type="button"
-                  onClick={resetSearch}
+                  onClick={() => {
+                    resetSearch();
+                    setPubStatusFilter("ALL");
+                  }}
                   className="cursor-pointer font-semibold text-[#0F3D75] hover:underline"
                 >
-                  검색 초기화
+                  필터 초기화
                 </button>
               )}
             </div>
@@ -683,10 +693,10 @@ function PublicationsPageInner() {
                         className="inline-flex h-8 items-center gap-1 rounded-md border border-[#0F3D75]/25 bg-[#E8EFF8] px-2.5 font-semibold text-[#0F3D75]"
                       >
                         <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                        공개 뷰어
+                        공개 페이지
                       </Link>
                     )}
-                    {isAdmin && (
+                    {canDownloadMp4 && (
                       <button
                         type="button"
                         disabled={downloadingKey === String(p.requestId)}
@@ -762,14 +772,21 @@ function PublicationsPageInner() {
               {pagePubs.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="p-12 text-center text-sm text-[#475569]">
-                    <div>검색어에 일치하는 배포 이력이 없습니다.</div>
-                    {debouncedQuery && (
+                    <div>
+                      {debouncedQuery || pubStatusFilter !== "ALL"
+                        ? "조건에 맞는 배포 이력이 없습니다."
+                        : "등록된 배포 이력이 없습니다."}
+                    </div>
+                    {(debouncedQuery || pubStatusFilter !== "ALL") && (
                       <button
                         type="button"
-                        onClick={resetSearch}
+                        onClick={() => {
+                          resetSearch();
+                          setPubStatusFilter("ALL");
+                        }}
                         className="mt-2 cursor-pointer font-semibold text-[#0F3D75] hover:underline"
                       >
-                        검색 초기화
+                        필터 초기화
                       </button>
                     )}
                   </td>
@@ -818,14 +835,14 @@ function PublicationsPageInner() {
                               href={`/shorts/${p.requestId}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              aria-label={`${p.requestTitle} 공개 뷰어 열기`}
+                              aria-label={`${p.requestTitle} 공개 페이지 열기`}
                               className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#0F3D75]/25 bg-[#E8EFF8] px-2.5 font-semibold text-[#0F3D75] hover:bg-[#DCE7F5]"
                             >
                               <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>공개</span>
+                              <span>공개 페이지</span>
                             </Link>
                           )}
-                          {isAdmin && (
+                          {canDownloadMp4 && (
                             <button
                               type="button"
                               aria-label={`${p.requestTitle} MP4 다운로드`}

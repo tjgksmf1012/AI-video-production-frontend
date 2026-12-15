@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Modal } from "@/components/ui/modal";
 
@@ -32,13 +32,16 @@ export function ConfirmDialog({
   returnFocusSelector,
 }: ConfirmDialogProps) {
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
 
   const runAction = async (fn: () => void | Promise<void>) => {
-    if (pending) return;
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setPending(true);
     try {
       await fn();
     } finally {
+      pendingRef.current = false;
       setPending(false);
     }
   };

@@ -18,7 +18,8 @@ import { useEffect, useState } from "react";
 
 import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
-import { IS_DEMO_MODE } from "@/lib/config";
+import { ApiError } from "@/lib/api/client";
+import { IS_DEMO_MODE, PORTAL_META } from "@/lib/config";
 import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { formatKrwApprox, formatKrwWithUsd, formatUsd } from "@/lib/utils/date";
@@ -38,8 +39,17 @@ export default function RequestProgressPage() {
   const numericId = Number(params.id);
   const isValidId = Number.isInteger(numericId) && numericId > 0;
   const req = requests.find((r) => String(r.id) === params.id);
-  const [fetchedId, setFetchedId] = useState<number | null>(null);
-  const fetching = !isMockMode && !req && isValidId && fetchedId !== numericId;
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const [fetchState, setFetchState] = useState<{
+    id: number | null;
+    seq: number;
+    status: "idle" | "ok" | "forbidden" | "not_found" | "network";
+    message?: string;
+  }>({ id: null, seq: 0, status: "idle" });
+  const isCurrentFetch = fetchState.id === numericId && fetchState.seq === reloadSeq;
+  const fetching = !isMockMode && !req && isValidId && !isCurrentFetch;
+  const isForbidden = isCurrentFetch && fetchState.status === "forbidden";
+  const isNetworkError = isCurrentFetch && fetchState.status === "network";
 
   // 실서버 모드에서 단건 최신 데이터 로드 (요청 ID 전환 시 상태 리셋 + 언마운트 시 AbortController 취소)
   useEffect(() => {
@@ -47,14 +57,33 @@ export default function RequestProgressPage() {
     const controller = new AbortController();
     let active = true;
     (async () => {
-      await refreshRequest(numericId, controller.signal);
-      if (active) setFetchedId(numericId);
+      try {
+        await refreshRequest(numericId, controller.signal, { throwOnError: true });
+        if (active) setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+      } catch (err) {
+        if (!active || controller.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 403) {
+          setFetchState({ id: numericId, seq: reloadSeq, status: "forbidden" });
+        } else if (err instanceof ApiError && err.status === 404) {
+          setFetchState({ id: numericId, seq: reloadSeq, status: "not_found" });
+        } else {
+          setFetchState({
+            id: numericId,
+            seq: reloadSeq,
+            status: "network",
+            message:
+              err instanceof Error && err.message
+                ? err.message
+                : "일시적인 연결 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+          });
+        }
+      }
     })();
     return () => {
       active = false;
       controller.abort();
     };
-  }, [isMockMode, isValidId, numericId, refreshRequest]);
+  }, [isMockMode, isValidId, numericId, reloadSeq, refreshRequest]);
 
   if (fetching) {
     return (
@@ -63,6 +92,51 @@ export default function RequestProgressPage() {
         <div className="h-12 animate-pulse rounded-xl bg-white/80" />
         <div className="h-44 animate-pulse rounded-xl bg-white/80" />
         <div className="h-80 animate-pulse rounded-xl bg-white/80" />
+      </div>
+    );
+  }
+
+  if (isForbidden) {
+    return (
+      <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
+        <h1 className="text-lg font-bold text-[#111827]">열람 권한이 없습니다</h1>
+        <p className="text-sm leading-relaxed text-[#475569]">
+          본인 또는 소속 학과에서 요청한 영상의 진행 현황만 확인할 수 있습니다.
+          <br />
+          권한이 필요한 경우 입학홍보처({PORTAL_META.phone})에 문의해 주세요.
+        </p>
+        <Link
+          href="/requests"
+          className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+        >
+          내 요청 목록으로
+        </Link>
+      </div>
+    );
+  }
+
+  if (isNetworkError && !req) {
+    return (
+      <div role="alert" className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
+        <h1 className="text-lg font-bold text-[#111827]">진행 현황을 불러오지 못했습니다</h1>
+        <p className="text-sm leading-relaxed text-[#475569]">
+          {fetchState.message ?? "일시적인 연결 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => setReloadSeq((prev) => prev + 1)}
+            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+          >
+            다시 시도
+          </button>
+          <Link
+            href="/requests"
+            className="inline-flex h-10 items-center rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+          >
+            제작 현황으로 이동
+          </Link>
+        </div>
       </div>
     );
   }
@@ -136,7 +210,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
             stopped = true;
             window.clearInterval(timer);
             if (res.status === 404) {
-              setPollError("진행 상태 조회 API를 찾을 수 없어 자동 갱신을 중단했습니다.");
+              setPollError("진행 상태를 불러올 수 없어 자동 갱신을 중단했습니다.");
             } else if (res.status === 403) {
               setPollError("이 요청의 진행 상태를 조회할 권한이 없습니다.");
             }
@@ -179,8 +253,18 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     req.status === "PUBLISH_SCHEDULED" ||
     req.status === "PUBLISHED";
 
+  const canReviewVideo = hasRolePermission(currentUser?.role, "reviewVideo", policy);
+  const estDurationGuide =
+    req.durationSec <= 15
+      ? "15초 실영상은 보통 2~3분 걸립니다."
+      : req.durationSec <= 20
+        ? "20초 실영상은 보통 3~4분 걸립니다."
+        : `${req.durationSec}초 실영상은 보통 4~6분 걸립니다.`;
+
   let statusHeadline = "영상 제작이 완료되었습니다";
-  let statusSubcopy = "최종 영상과 자막 합성이 끝났습니다. 검수실에서 영상을 확인해 주세요.";
+  let statusSubcopy = canReviewVideo
+    ? "최종 영상과 자막 합성이 끝났습니다. 검수실에서 영상을 확인해 주세요."
+    : "최종 영상과 자막 합성이 끝났습니다. 완성된 영상을 확인해 보세요.";
   if (req.status === "FAILED" || failedStep) {
     const failedLabel =
       PIPELINE_STEPS.find((p) => p.key === failedStep?.step)?.label ?? "영상 제작";
@@ -195,8 +279,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     const runningLabel =
       PIPELINE_STEPS.find((p) => p.key === runningStep?.step)?.label ?? "영상 제작";
     statusHeadline = `${runningLabel} 진행 중`;
-    statusSubcopy =
-      "30초 실영상은 보통 4~6분 걸립니다. 창을 닫거나 다른 메뉴로 이동해도 백그라운드에서 계속 생성되며 완료 시 알림이 도착합니다.";
+    statusSubcopy = `${estDurationGuide} 창을 닫거나 다른 메뉴로 이동해도 백그라운드에서 계속 생성되며 완료 시 알림이 도착합니다.`;
   } else if (req.status === "DRAFT") {
     statusHeadline = "작성 중인 초안입니다";
     statusSubcopy = "제작 요청을 완료하면 5단계 자동 영상 제작이 시작됩니다.";
@@ -315,7 +398,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
               href={`/requests/${req.id}/review`}
               className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
             >
-              검수실에서 보기{" "}
+              {canReviewVideo ? "검수실에서 보기" : "완성 영상 확인하기"}{" "}
               <span aria-hidden="true" className="ml-1">
                 →
               </span>
@@ -375,7 +458,19 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           >
             <div
               className="h-full bg-[#0F3D75] transition-all duration-300"
-              style={{ width: `${Math.max(0, Math.min(100, (Math.max(0, doneCount - 1) / 4) * 100))}%` }}
+              style={{
+                width: `${Math.max(
+                  0,
+                  Math.min(
+                    100,
+                    ((isRunning || Boolean(failedStep)
+                      ? Math.min(4, doneCount)
+                      : Math.max(0, doneCount - 1)) /
+                      4) *
+                      100,
+                  ),
+                )}%`,
+              }}
             />
           </div>
           <ol className="relative grid grid-cols-5 gap-2">

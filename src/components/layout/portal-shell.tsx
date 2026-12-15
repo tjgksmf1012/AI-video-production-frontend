@@ -360,12 +360,13 @@ export function PortalShell({ children }: { children: ReactNode }) {
             <div className="flex min-w-0 items-center gap-2 sm:gap-3 lg:gap-6">
               <Link
                 href="/"
+                aria-label={`${PORTAL_META.universityName} 입시 홍보영상 홈`}
                 className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2.5"
               >
                 <CnsuLogo className="h-7 w-7 sm:h-8 sm:w-8" />
                 <div className="leading-tight">
                   <div className="whitespace-nowrap text-[13px] font-bold tracking-tight text-[#0F172A] sm:text-sm xl:text-[0.9375rem]">
-                    <span className="xl:hidden">충남도립대</span>
+                    <span className="hidden min-[385px]:inline xl:hidden">충남도립대</span>
                     <span className="hidden xl:inline">{PORTAL_META.universityName}</span>
                   </div>
                   <div className="hidden whitespace-nowrap text-[0.6875rem] text-[#475569] xl:block">
@@ -374,7 +375,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 </div>
               </Link>
 
-              <nav aria-label="주 메뉴" className="hidden items-center gap-0.5 md:flex lg:gap-1">
+              <nav aria-label="주 메뉴" className="hidden items-center gap-0.5 lg:flex lg:gap-1">
                 {navItems.map((item) => {
                   const active = item.match(pathname);
                   return (
@@ -411,7 +412,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => setCmdOpen(true)}
                 aria-label="통합 검색 열기 (Ctrl+K)"
-                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8FAFC] text-[0.8125rem] text-[#475569] transition hover:bg-[#EEF2F6] md:h-9 md:w-9 lg:w-auto lg:px-2.5 xl:px-3"
+                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8FAFC] text-[0.8125rem] text-[#475569] transition hover:bg-[#EEF2F6] lg:h-9 lg:w-auto lg:px-2.5 xl:px-3"
               >
                 <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="hidden lg:inline">검색</span>
@@ -576,8 +577,6 @@ export function PortalShell({ children }: { children: ReactNode }) {
                             key={n.id}
                             type="button"
                             onClick={() => {
-                              void markNotificationRead(n.id);
-                              setNotifOpen(false);
                               const safeUrl = sanitizeInternalPath(n.targetUrl, "/");
                               const reqMatch = /^\/requests\/(\d+)(\/|$)/.exec(safeUrl);
                               let dest = safeUrl;
@@ -593,7 +592,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
                                   dest = "/requests";
                                 }
                               }
+                              setNotifOpen(false);
                               if (!canNavigateTo(dest)) return;
+                              void markNotificationRead(n.id);
                               router.push(dest);
                             }}
                             className={cn(
@@ -742,7 +743,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               {canCreateRequest && (
                 <Link
                   href="/requests/new"
-                  className="inline-flex h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#0F3D75]/35 bg-[#0F3D75]/[0.05] px-2.5 text-xs font-semibold text-[#0F3D75] transition hover:border-[#0F3D75]/60 hover:bg-[#0F3D75]/10 active:scale-[0.98] sm:px-3 md:h-9 md:gap-1.5 md:px-3.5 md:text-[0.8125rem]"
+                  className="inline-flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#0F3D75]/35 bg-[#0F3D75]/[0.05] px-2.5 text-xs font-semibold text-[#0F3D75] transition hover:border-[#0F3D75]/60 hover:bg-[#0F3D75]/10 active:scale-[0.98] sm:px-3 lg:h-9 lg:gap-1.5 lg:px-3.5 lg:text-[0.8125rem]"
                 >
                   <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>새 영상</span>
@@ -751,8 +752,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          {/* Mobile (<768px) Sub Navigation — 360px에서도 5개 탭이 잘리지 않는 축약 라벨 + 언더라인 통일 */}
-          <div className="border-t hairline bg-white md:hidden">
+          {/* Mobile & Tablet (<1024px) Sub Navigation — 360px~768px에서도 5개 탭이 잘리지 않는 축약 라벨 + 언더라인 통일 */}
+          <div className="border-t hairline bg-white lg:hidden">
             <nav
               aria-label="모바일 주 메뉴"
               className="flex items-center justify-between gap-0.5 overflow-x-auto px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -765,7 +766,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     href={item.href}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "relative inline-flex min-h-[42px] flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap px-2 py-2 text-[0.8125rem] transition",
+                      "relative inline-flex min-h-[44px] flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap px-2 py-2 text-[0.8125rem] transition",
                       active
                         ? "font-bold text-[#0F3D75]"
                         : "font-medium text-[#475569] hover:text-[#0F172A]",
@@ -874,8 +875,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 aria-label={showPw ? "입력한 비밀번호 숨기기" : "입력한 비밀번호 보기"}
+                aria-pressed={showPw}
                 onClick={() => setShowPw((v) => !v)}
-                className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded p-1.5 text-[#475569] hover:text-[#0F172A]"
+                className="absolute top-1/2 right-1 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:text-[#0F172A]"
               >
                 {showPw ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
               </button>

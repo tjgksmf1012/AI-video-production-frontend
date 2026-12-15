@@ -80,16 +80,22 @@ function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; 
 
 export function SystemRuntimeCard({
   isMockMode,
+  initialStatus,
+  initialQuota,
   onRuntimeChange,
 }: {
   isMockMode: boolean;
+  initialStatus?: SystemRuntimeStatus | null;
+  initialQuota?: KlingQuota | null;
   onRuntimeChange?: (info: { status: SystemRuntimeStatus | null; quota: KlingQuota | null }) => void;
 }) {
-  const [status, setStatus] = useState<SystemRuntimeStatus | null>(null);
-  const [loading, setLoading] = useState(!isMockMode);
-  const [quotaLoading, setQuotaLoading] = useState(!isMockMode);
+  const [status, setStatus] = useState<SystemRuntimeStatus | null>(initialStatus ?? null);
+  const [loading, setLoading] = useState(!isMockMode && !initialStatus);
+  const [quotaLoading, setQuotaLoading] = useState(!isMockMode && !initialQuota);
   const [error, setError] = useState<string | null>(null);
-  const [quota, setQuota] = useState<KlingQuota | null>(null);
+  const [quota, setQuota] = useState<KlingQuota | null>(initialQuota ?? null);
+  const initialStatusRef = useRef(initialStatus);
+  const initialQuotaRef = useRef(initialQuota);
 
   const onRuntimeChangeRef = useRef(onRuntimeChange);
   useEffect(() => {
@@ -149,38 +155,45 @@ export function SystemRuntimeCard({
 
   useEffect(() => {
     if (isMockMode) return;
+    const needQuota = !initialQuotaRef.current;
+    const needStatus = !initialStatusRef.current;
+    if (!needQuota && !needStatus) return;
     const seq = ++requestSeqRef.current;
     const qSeq = ++quotaSeqRef.current;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    (async () => {
-      try {
-        const q = await getKlingQuotaApi(false, ctrl.signal);
-        if (qSeq === quotaSeqRef.current && !ctrl.signal.aborted) setQuota(q);
-      } catch {
-        if (qSeq === quotaSeqRef.current && !ctrl.signal.aborted) setQuota(QUOTA_LOAD_FAILED);
-      } finally {
-        if (qSeq === quotaSeqRef.current && !ctrl.signal.aborted) setQuotaLoading(false);
-      }
-    })();
-    (async () => {
-      try {
-        const res = await getAdminSystemStatusApi(ctrl.signal);
-        if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
-          setStatus(res);
-          setError(null);
+    if (needQuota) {
+      (async () => {
+        try {
+          const q = await getKlingQuotaApi(false, ctrl.signal);
+          if (qSeq === quotaSeqRef.current && !ctrl.signal.aborted) setQuota(q);
+        } catch {
+          if (qSeq === quotaSeqRef.current && !ctrl.signal.aborted) setQuota(QUOTA_LOAD_FAILED);
+        } finally {
+          if (qSeq === quotaSeqRef.current && !ctrl.signal.aborted) setQuotaLoading(false);
         }
-      } catch {
-        if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
-          setError("서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요.");
+      })();
+    }
+    if (needStatus) {
+      (async () => {
+        try {
+          const res = await getAdminSystemStatusApi(ctrl.signal);
+          if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+            setStatus(res);
+            setError(null);
+          }
+        } catch {
+          if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+            setError("서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요.");
+          }
+        } finally {
+          if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+            setLoading(false);
+          }
         }
-      } finally {
-        if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    })();
+      })();
+    }
     return () => {
       abortRef.current?.abort();
       ctrl.abort();

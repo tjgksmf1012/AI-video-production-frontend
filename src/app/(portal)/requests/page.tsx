@@ -89,8 +89,13 @@ function RequestsPageInner() {
   const activeTab =
     searchParams.get("tab") === "triggers" && currentUser?.role === "ADMIN" ? "triggers" : "list";
   const rawGroup = searchParams.get("group");
-  const groupTab: RequestGroupTab =
-    rawGroup === "drafting" || rawGroup === "production" ? rawGroup : "all";
+  const groupTab: RequestGroupTab | "generating" | "publish_wait" =
+    rawGroup === "drafting" ||
+    rawGroup === "production" ||
+    rawGroup === "generating" ||
+    rawGroup === "publish_wait"
+      ? rawGroup
+      : "all";
   const rawStatus = searchParams.get("status");
   const statusFilter: RequestStatus | "ALL" =
     rawStatus && (ALL_STATUSES as string[]).includes(rawStatus)
@@ -232,7 +237,11 @@ function RequestsPageInner() {
 
   const filtered = useMemo(() => {
     let rows = baseScopedRows;
-    if (groupTab !== "all") {
+    if (groupTab === "generating") {
+      rows = rows.filter((r) => r.status === "QUEUED" || r.status === "GENERATING");
+    } else if (groupTab === "publish_wait") {
+      rows = rows.filter((r) => r.status === "PUBLISH_PENDING" || r.status === "PUBLISH_SCHEDULED");
+    } else if (groupTab !== "all") {
       rows = rows.filter((r) => classifyRequestGroup(r.status) === groupTab);
     }
     if (statusFilter !== "ALL") {
@@ -272,9 +281,9 @@ function RequestsPageInner() {
           .map((r) => r.dept)
           .filter(Boolean),
       ),
-    );
-    if (currentUser?.role === "REQUESTER" && depts.length <= 1) {
-      return [];
+    ).sort((a, b) => a.localeCompare(b, "ko"));
+    if (currentUser?.role === "REQUESTER") {
+      return depts.length <= 1 ? [] : depts;
     }
     return CNSU_DEPARTMENTS;
   }, [requests, currentUser, policy]);
@@ -585,8 +594,11 @@ function RequestsPageInner() {
                       count: baseScopedRows.filter(
                         (r) => r.status === "PUBLISH_PENDING" || r.status === "PUBLISH_SCHEDULED",
                       ).length,
-                      active: statusFilter === "PUBLISH_PENDING",
-                      onClick: () => updateParams({ group: null, status: "PUBLISH_PENDING", page: "1" }),
+                      active:
+                        groupTab === "publish_wait" ||
+                        statusFilter === "PUBLISH_PENDING" ||
+                        statusFilter === "PUBLISH_SCHEDULED",
+                      onClick: () => updateParams({ group: "publish_wait", status: null, page: "1" }),
                     },
                     {
                       key: "PUBLISHED",
@@ -687,9 +699,13 @@ function RequestsPageInner() {
             <span className="hidden px-2 text-xs text-[#475569] xl:inline">
               {groupTab === "drafting"
                 ? "임시저장·시안·반려 항목을 누르면 제작 스튜디오로 이동합니다."
-                : groupTab === "production"
-                  ? "제작 중·검수·배포 항목을 누르면 진행 추적·검수실로 이동합니다."
-                  : "표 제목·상태·비용·희망 배포일 헤더를 눌러 바로 정렬할 수 있습니다."}
+                : groupTab === "generating"
+                  ? "제작 대기열 및 영상 생성이 진행 중인 항목입니다."
+                  : groupTab === "publish_wait"
+                    ? "승인 완료 후 홈페이지 배포 또는 예약을 기다리는 항목입니다."
+                    : groupTab === "production"
+                      ? "제작 중·검수·배포 항목을 누르면 진행 추적·검수실로 이동합니다."
+                      : "표 제목·상태·비용·희망 배포일 헤더를 눌러 바로 정렬할 수 있습니다."}
             </span>
           </div>
 
@@ -1153,7 +1169,7 @@ function RequestsPageInner() {
                       {renderSortIcon("date")}
                     </button>
                   </th>
-                  <th scope="col" className="sticky-action-col whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-left font-medium">
+                  <th scope="col" className="sticky-action-col whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-medium">
                     작업
                   </th>
                 </tr>
@@ -1356,18 +1372,18 @@ function RequestsPageInner() {
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-[#F8FAFC] px-4 py-3 text-sm text-[#475569]">
             <div className="flex items-center gap-2">
               <span>
-                입시 일정 기준일 D-n 전에 담당자에게 알림을 보내고 홍보영상 초안(DRAFT)을 자동 준비합니다.
+                입시 일정 기준일 D-n 전에 담당자에게 알림을 보내고 홍보영상 임시저장 초안을 자동 준비합니다.
               </span>
               <InfoTip
                 label="일정 알림 · 초안 예약 안내"
-                text="기준 입시 일정은 ‘시스템 설정 > 입시 일정’에서 관리합니다. 상세 프롬프트·등장인물·장면 구성은 생성된 초안을 ‘새 영상 만들기(S03)’ 스튜디오에서 편집하며, 영상 렌더링 완료 알림은 제작 완료 시 별도로 발송됩니다."
+                text="기준 입시 일정은 ‘시스템 설정 > 입시 일정’에서 관리합니다. 상세 대본·등장인물·장면 구성은 생성된 초안을 ‘새 영상 만들기’ 스튜디오에서 편집하며, 영상 생성 완료 알림은 제작 완료 시 별도로 발송됩니다."
               />
             </div>
             <Link
               href="/requests/new"
               className="shrink-0 text-xs font-semibold text-[#0F3D75] hover:underline"
             >
-              상세 프롬프트 규칙은 ‘새 영상 만들기’에서 설정 →
+              상세 대본·장면 구성은 ‘새 영상 만들기’에서 설정 →
             </Link>
           </div>
 
@@ -1375,7 +1391,7 @@ function RequestsPageInner() {
           <div className="space-y-3 md:hidden">
             {triggers.length === 0 ? (
               <div className="surface-panel p-10 text-center text-sm text-[#475569]">
-                등록된 자동 생성 규칙이 없습니다.
+                등록된 일정 알림 · 초안 예약이 없습니다.
               </div>
             ) : (
               triggers.map((t) => {
@@ -1438,7 +1454,7 @@ function RequestsPageInner() {
           {/* Desktop Table (>= md) */}
           <div className="surface-panel hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left text-sm">
-              <caption className="sr-only">자동 생성 규칙 목록</caption>
+              <caption className="sr-only">일정 알림 · 초안 예약 목록</caption>
               <thead>
                 <tr className="border-b hairline bg-[#F8FAFC] text-[0.8125rem] text-[#475569]">
                   <th scope="col" className="px-4 py-3.5 font-semibold">
@@ -1465,7 +1481,7 @@ function RequestsPageInner() {
                 {triggers.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="p-12 text-center text-sm text-[#475569]">
-                      등록된 자동 생성 규칙이 없습니다.
+                      등록된 일정 알림 · 초안 예약이 없습니다.
                     </td>
                   </tr>
                 ) : (

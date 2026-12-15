@@ -502,7 +502,7 @@ export default function LoginPage() {
               계정 발급 및 잠금 해제 문의 · {PORTAL_META.departmentName}{" "}
               <a
                 href={`tel:${PORTAL_META.phone}`}
-                className="inline-flex min-h-[36px] items-center whitespace-nowrap px-1 font-semibold text-[#0F172A] hover:text-[#0F3D75] hover:underline"
+                className="inline-flex min-h-[44px] items-center whitespace-nowrap px-1 font-semibold text-[#0F172A] hover:text-[#0F3D75] hover:underline"
               >
                 ({PORTAL_META.phone})
               </a>
@@ -576,7 +576,7 @@ export default function LoginPage() {
                 className="h-full w-full object-cover transition-all duration-500"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/30" />
-              <div className="tnum absolute top-2.5 right-2.5 left-2.5 flex items-center justify-between text-xs">
+              <div className="tnum absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-center justify-between gap-1.5 text-xs">
                 <span className="rounded bg-black/75 px-2 py-0.5 font-medium">
                   장면 0{activeSampleCut.cutNo} · {activeSampleCut.range}
                 </span>

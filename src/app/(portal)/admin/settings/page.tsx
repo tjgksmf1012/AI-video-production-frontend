@@ -240,8 +240,8 @@ function RolePermissionMatrixCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-3">
-        <span className="text-xs text-[#64748B]">
-          기본 보안 정책: 원본 MP4 내려받기는 관리자 전용으로 고정됩니다.
+        <span className="text-xs text-[#475569]">
+          기본 보안: 원본 MP4 내려받기는 관리자 전용이며 위 체크박스로 선별 허용할 수 있습니다.
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -1084,7 +1084,7 @@ function AdminSettingsInner() {
               className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
                 runtimeStatus.ffmpeg.whisperModelReady
                   ? "bg-emerald-50 text-[#157347]"
-                  : "bg-slate-100 text-[#64748B]"
+                  : "bg-slate-100 text-[#475569]"
               }`}
             >
               {runtimeStatus.ffmpeg.whisperModelReady
@@ -1096,20 +1096,21 @@ function AdminSettingsInner() {
 
         <div className="flex flex-wrap items-center gap-2">
           {runtimeStatus && runtimeStatus.scheduler.failedJobs > 0 && (
-            <button
-              type="button"
-              onClick={() => setTab("policy")}
+            <Link
+              href="/requests?status=FAILED"
               className="tnum inline-flex cursor-pointer items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 font-semibold text-[#B91C1C] hover:bg-red-100"
             >
               <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-              실패 작업 {runtimeStatus.scheduler.failedJobs}건
-            </button>
+              실패 작업 {runtimeStatus.scheduler.failedJobs}건 →
+            </Link>
           )}
           {lockedUsersCount > 0 && (
             <button
               type="button"
               onClick={() => {
                 setTab("users");
+                setUserQuery("");
+                setUserRoleFilter("ALL");
                 setUserStatusFilter("LOCKED");
               }}
               className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-semibold text-[#92400E] hover:bg-amber-100"
@@ -1223,7 +1224,11 @@ function AdminSettingsInner() {
                 </Select>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <div
+              role="group"
+              aria-label="사용자 상태 필터"
+              className="flex flex-wrap items-center gap-1.5 text-xs"
+            >
               {(
                 [
                   { id: "ALL", label: `전체 ${users.length}` },
@@ -1237,6 +1242,7 @@ function AdminSettingsInner() {
                   <button
                     key={st.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setUserStatusFilter(st.id)}
                     className={`tnum h-8 cursor-pointer rounded-full px-3 font-semibold transition ${
                       active
@@ -1672,7 +1678,14 @@ function AdminSettingsInner() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline">
-                {sortedSchedules.map((sc) => {
+                {sortedSchedules.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="p-10 text-center text-sm text-[#475569]">
+                      등록된 입시 일정이 없습니다. 위 입력창에서 주요 일정을 추가해 주세요.
+                    </td>
+                  </tr>
+                ) : (
+                  sortedSchedules.map((sc) => {
                   const linkedActive = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
                   const linkedTotal = triggers.filter((t) => t.scheduleId === sc.id).length;
                   return (
@@ -1711,7 +1724,7 @@ function AdminSettingsInner() {
                       </td>
                     </tr>
                   );
-                })}
+                }))}
               </tbody>
             </table>
           </div>
@@ -1764,6 +1777,7 @@ function AdminSettingsInner() {
                   role="progressbar"
                   aria-label="이번 달 AI 예산 집행률"
                   aria-valuenow={budgetBarPct}
+                  aria-valuetext={`${rawBudgetPct}%`}
                   aria-valuemin={0}
                   aria-valuemax={100}
                   className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]"
@@ -1809,7 +1823,12 @@ function AdminSettingsInner() {
           </div>
 
           {/* Full-width AI · Server Runtime Diagnostics */}
-          <SystemRuntimeCard isMockMode={isMockMode} onRuntimeChange={handleRuntimeChange} />
+          <SystemRuntimeCard
+            isMockMode={isMockMode}
+            initialStatus={runtimeStatus}
+            initialQuota={klingQuota}
+            onRuntimeChange={handleRuntimeChange}
+          />
 
           {/* Full-width Audit Log Explorer */}
           <div className="surface-panel space-y-4 p-6 text-sm">

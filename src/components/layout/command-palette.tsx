@@ -83,10 +83,18 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     }
     items.push({
       key: "act-list",
-      label: currentUser?.role === "ADMIN" ? "제작 현황 · 자동 생성 규칙" : "제작 현황",
+      label: currentUser?.role === "ADMIN" ? "제작 현황 · 일정 알림 예약" : "제작 현황",
       sublabel: "목록",
       href: "/requests",
     });
+    if (currentUser?.role === "REVIEWER") {
+      items.push({
+        key: "act-pub-review",
+        label: "배포 현황",
+        sublabel: "배포",
+        href: "/publications",
+      });
+    }
     if (currentUser?.role === "ADMIN") {
       items.push(
         {

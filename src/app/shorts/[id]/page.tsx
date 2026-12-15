@@ -445,9 +445,16 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F8FA] text-[#0F172A]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-[#0F3D75] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        본문 바로가기
+      </a>
+
       {/* Institutional Public Header */}
       <header className="sticky top-0 z-20 border-b hairline bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6 [@media(orientation:landscape)_and_(max-height:500px)]:h-11">
           <div className="flex min-w-0 items-center gap-2.5">
             <CnsuLogo className="h-8 w-8 shrink-0" />
             <div className="min-w-0">
@@ -480,7 +487,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-5 sm:px-6 sm:py-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-5 outline-none sm:px-6 sm:py-8 [@media(orientation:landscape)_and_(max-height:500px)]:py-2"
+      >
         {loading ? (
           <div role="status" aria-busy="true" className="space-y-4">
             <span className="sr-only">공개 영상을 불러오는 중입니다.</span>
@@ -601,14 +612,14 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                 <div
                   ref={stageWrapRef}
                   data-surface="dark"
-                  className="overflow-hidden rounded-2xl bg-[#0B0F17] shadow-md"
+                  className="group/stage overflow-hidden rounded-2xl bg-[#0B0F17] shadow-md [&:fullscreen]:flex [&:fullscreen]:flex-col [&:fullscreen]:justify-center [&:fullscreen]:rounded-none"
                 >
-                  <div className="relative flex items-center justify-center p-2.5 sm:p-4">
+                  <div className="relative flex items-center justify-center p-2.5 sm:p-4 [@media(orientation:landscape)_and_(max-height:500px)]:p-1.5">
                     <div
                       className={`relative mx-auto overflow-hidden rounded-xl bg-black ${
                         data.aspectRatio === "9:16"
-                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[320px]"
-                          : "aspect-video max-h-[calc(100dvh-185px)] w-full sm:max-h-[460px]"
+                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[320px] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)]"
+                          : "aspect-video max-h-[calc(100dvh-185px)] w-full sm:max-h-[460px] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*16/9)] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)] group-[&:fullscreen]/stage:max-w-none"
                       }`}
                     >
                       {resolvedVideoUrl && !isFallbackActive ? (
@@ -657,7 +668,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
                   {/* Dedicated Caption Rail (Zero overlap with logo, AI notice, or preview card on 390px/844px) */}
                   {!hasRealVideoLoaded && showCaptions && data.subtitleStyle !== "none" && activeCue?.text && (
-                    <div className="border-t border-white/10 bg-[#111827] px-4 py-2.5 text-center">
+                    <div className="border-t border-white/10 bg-[#111827] px-4 py-2.5 text-center [@media(orientation:landscape)_and_(max-height:500px)]:py-1.5">
                       <p
                         className={`text-sm font-semibold leading-relaxed ${subtitleBarTone(data.subtitleStyle)}`}
                       >
@@ -902,7 +913,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           href={safeExternalUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-[36px] items-center gap-1 font-semibold text-[#0F3D75] hover:underline"
+                          className="inline-flex min-h-[44px] items-center gap-1 font-semibold text-[#0F3D75] hover:underline"
                         >
                           <span className="max-w-[200px] truncate">{safeExternalUrl}</span>
                           <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -995,7 +1006,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
           <div className="flex flex-wrap items-center gap-3">
             <a
               href={`tel:${PORTAL_META.phone}`}
-              className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap font-semibold text-[#0F3D75] hover:underline"
+              className="inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap font-semibold text-[#0F3D75] hover:underline"
             >
               <Phone className="h-3.5 w-3.5" aria-hidden="true" />
               <span>입학상담 {PORTAL_META.phone}</span>
@@ -1004,7 +1015,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
               href={PORTAL_META.admissionUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap font-medium text-[#334155] hover:text-[#0F3D75] hover:underline"
+              className="inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap font-medium text-[#334155] hover:text-[#0F3D75] hover:underline"
             >
               <span>입학처 홈페이지</span>
               <ExternalLink className="h-3 w-3" aria-hidden="true" />

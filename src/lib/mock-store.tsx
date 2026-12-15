@@ -1619,7 +1619,11 @@ interface AppStoreValue {
 
   // Requests & 3-Step Smart Studio
   refreshServerData: (force?: boolean) => Promise<void>;
-  refreshRequest: (id: number, signal?: AbortSignal) => Promise<ContentRequestItem | null>;
+  refreshRequest: (
+    id: number,
+    signal?: AbortSignal,
+    options?: { throwOnError?: boolean },
+  ) => Promise<ContentRequestItem | null>;
   createOrUpdateRequest: (
     input: RequestUpsertInput,
   ) => Promise<
@@ -2378,13 +2382,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshRequest = useCallback(
-    async (id: number, signal?: AbortSignal): Promise<ContentRequestItem | null> => {
+    async (
+      id: number,
+      signal?: AbortSignal,
+      options?: { throwOnError?: boolean },
+    ): Promise<ContentRequestItem | null> => {
       if (!USE_MOCK_API) {
         try {
           const item = await getRequestApi(id, signal);
           upsertRequestInState(item);
           return item;
-        } catch {
+        } catch (err) {
+          if (options?.throwOnError) throw err;
           return null;
         }
       }
@@ -2788,7 +2797,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         qaSelected: payload.clarifyAnswers,
         photos: payload.photos,
       });
-      return { ok: true, proposals: generated, generationCostUsd: 0.03 };
+      return { ok: true, proposals: generated, generationCostUsd: 0 };
     },
     [invalidateServerFreshness, refreshRequest, refreshDashboardSummary],
   );

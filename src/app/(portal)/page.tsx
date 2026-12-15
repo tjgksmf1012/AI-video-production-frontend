@@ -228,10 +228,7 @@ export default function DashboardPage() {
                   sublabel: counts.queued > 0 ? `대기열 ${counts.queued}건` : null,
                   dot: "#0F3D75",
                   count: counts.generating,
-                  href:
-                    counts.localGenerating === 0 && counts.queued > 0
-                      ? "/requests?status=QUEUED"
-                      : "/requests?status=GENERATING",
+                  href: "/requests?group=generating",
                 },
                 {
                   status: "REVIEW_PENDING" as const,
@@ -247,10 +244,7 @@ export default function DashboardPage() {
                   sublabel: counts.publishScheduled > 0 ? `예약 ${counts.publishScheduled}건` : null,
                   dot: "#0D9488",
                   count: counts.publishPending,
-                  href:
-                    counts.localPublishPending === 0 && counts.publishScheduled > 0
-                      ? "/requests?status=PUBLISH_SCHEDULED"
-                      : "/requests?status=PUBLISH_PENDING",
+                  href: "/requests?group=publish_wait",
                 },
                 {
                   status: "PUBLISHED" as const,
@@ -293,7 +287,7 @@ export default function DashboardPage() {
             <div className="tnum mt-2 flex items-center justify-between px-1 text-xs text-[#475569]">
               <span>작성 중(임시저장 · 시안 선택) {counts.draftOrProposal}건 별도</span>
               <Link
-                href="/requests?status=DRAFT"
+                href="/requests?group=drafting"
                 className="font-semibold text-[#0F3D75] hover:underline"
               >
                 작성 중 보기 →
@@ -410,7 +404,7 @@ export default function DashboardPage() {
                       isNext
                         ? "bg-[#0F3D75]/[0.06] ring-1 ring-[#0F3D75]/20"
                         : isPast
-                          ? "bg-[#F1F5F9] opacity-65"
+                          ? "bg-[#F1F5F9]"
                           : "bg-[#F8FAFC]"
                     }`}
                   >

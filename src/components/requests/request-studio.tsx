@@ -288,6 +288,7 @@ export function RequestStudio({
     subtitleStyle?: SubtitleStyleCode;
     desiredPublishDate?: string;
     showAiWatermark?: boolean;
+    includeEndingCard?: boolean;
     documents?: RequestDocument[];
     photos?: RequestPhoto[];
     skippedLocalPhotoCount?: number;
@@ -491,6 +492,11 @@ export function RequestStudio({
       .replace(/자막\(highlight_yellow\)/gi, "자막(옐로)")
       .replace(/자막\(navy_bar\)/gi, "자막(충남 블루)")
       .replace(/자막\(none\)/gi, "자막 없음")
+      .replace(/Kling\s*네이티브/gi, "AI 한국어 음성")
+      .replace(/Kling\s*4\.0(?:\s*Omni)?/gi, "AI 영상 엔진")
+      .replace(/Kling\s*@?ref(?:_[a-z0-9]+)?/gi, "주인공 외형 참조")
+      .replace(/\(@?ref_[a-z0-9]+\)/gi, "")
+      .replace(/\bCTA\b/g, "마무리 안내")
       .replace(/충남대학교/g, "충남도립대학교");
   };
 
@@ -562,6 +568,7 @@ export function RequestStudio({
       setTtsVoice(src.ttsVoice);
       setSubtitleStyle(src.subtitleStyle);
       setShowAiWatermark(policy.enforceAiWatermark ? true : src.showAiWatermark);
+      setIncludeEndingCard(Boolean(src.includeEndingCard));
       setDesiredPublishDate(safeDate);
       const dupSelectedFacts = src.selectedFacts?.length
         ? [...src.selectedFacts]
@@ -640,6 +647,7 @@ export function RequestStudio({
           const initialSelectedPropId =
             existing.selectedProposalId ?? existing.proposals?.[0]?.id ?? "prop-a";
           const initialWatermark = policy.enforceAiWatermark ? true : existing.showAiWatermark;
+          const initialEndingCard = Boolean(existing.includeEndingCard);
           const initialFacts = existing.selectedFacts?.length
             ? existing.selectedFacts
             : existing.documents.flatMap((d) => d.facts.slice(0, 2));
@@ -675,6 +683,8 @@ export function RequestStudio({
               parsed.desiredPublishDate !== existing.desiredPublishDate) ||
             (typeof parsed.showAiWatermark === "boolean" &&
               parsed.showAiWatermark !== initialWatermark) ||
+            (typeof parsed.includeEndingCard === "boolean" &&
+              parsed.includeEndingCard !== initialEndingCard) ||
             (Array.isArray(parsed.documents) &&
               JSON.stringify(parsed.documents) !== JSON.stringify(existing.documents)) ||
             (Array.isArray(parsed.photos) &&
@@ -752,6 +762,7 @@ export function RequestStudio({
             subtitleStyle,
             desiredPublishDate,
             showAiWatermark,
+            includeEndingCard,
             documents,
             photos: persistablePhotos,
             skippedLocalPhotoCount,
@@ -789,6 +800,7 @@ export function RequestStudio({
     subtitleStyle,
     desiredPublishDate,
     showAiWatermark,
+    includeEndingCard,
     documents,
     photos,
     selectedFacts,
@@ -2186,6 +2198,9 @@ export function RequestStudio({
                       policy.enforceAiWatermark ? true : restorableDraft.showAiWatermark,
                     );
                   }
+                  if (typeof restorableDraft.includeEndingCard === "boolean") {
+                    setIncludeEndingCard(restorableDraft.includeEndingCard);
+                  }
                   const restoredDocs = Array.isArray(restorableDraft.documents)
                     ? restorableDraft.documents
                     : documents;
@@ -2382,7 +2397,7 @@ export function RequestStudio({
                     {lastRejectReasonLabel}
                   </span>
                 )}
-                <span className="tnum text-xs text-red-700/80">
+                <span className="tnum text-xs font-medium text-[#991B1B]">
                   {lastRejection.reviewerName} · {lastRejection.createdAt}
                 </span>
               </div>
@@ -3109,11 +3124,11 @@ export function RequestStudio({
               </div>
 
               {/* Properties Panel */}
-              <div className="surface-panel divide-y divide-hairline p-5 text-sm">
-                <div className="flex items-center justify-between pb-3.5">
+              <div className="surface-panel divide-y divide-hairline p-4 text-sm sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-[#475569]">영상 길이</span>
-                    <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
+                    <span className="whitespace-nowrap font-semibold text-[#475569]">영상 길이</span>
+                    <span className="tnum whitespace-nowrap rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
                       5초×{cutCount}장면
                     </span>
                     <InfoTip
@@ -3136,7 +3151,7 @@ export function RequestStudio({
                           setDurationSec(d);
                           markDirty();
                         }}
-                        className={`tnum cursor-pointer rounded-md px-3 py-1 text-[13px] font-semibold transition ${
+                        className={`tnum cursor-pointer whitespace-nowrap rounded-md px-3 py-1 text-[13px] font-semibold transition ${
                           durationSec === d
                             ? "bg-white text-[#111827] shadow-xs"
                             : "text-[#4B5563] hover:text-[#111827]"
@@ -3148,9 +3163,9 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-medium text-[#475569]">화질</span>
+                    <span className="whitespace-nowrap font-medium text-[#475569]">화질</span>
                     <InfoTip
                       align="right"
                       label="영상 화질 안내"
@@ -3160,7 +3175,7 @@ export function RequestStudio({
                   <div
                     role="group"
                     aria-label="영상 화질 선택"
-                    className="inline-flex rounded-lg bg-[#EEF2F6] p-0.5"
+                    className="inline-flex flex-wrap rounded-lg bg-[#EEF2F6] p-0.5"
                   >
                     {VIDEO_RESOLUTIONS.map((resOpt) => (
                       <button
@@ -3171,7 +3186,7 @@ export function RequestStudio({
                           setResolution(resOpt.code);
                           markDirty();
                         }}
-                        className={`tnum cursor-pointer rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
+                        className={`tnum cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
                           resolution === resOpt.code
                             ? "bg-white font-semibold text-[#0F172A] shadow-xs"
                             : "text-[#475569] hover:text-[#0F172A]"
@@ -3183,8 +3198,8 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between py-3.5">
-                  <span className="font-medium text-[#475569]">비율</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
+                  <span className="whitespace-nowrap font-medium text-[#475569]">비율</span>
                   <div
                     role="group"
                     aria-label="화면 비율 선택"
@@ -3199,7 +3214,7 @@ export function RequestStudio({
                           setAspectRatio(ar.code);
                           markDirty();
                         }}
-                        className={`tnum cursor-pointer rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
+                        className={`tnum cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
                           aspectRatio === ar.code
                             ? "bg-white font-semibold text-[#0F172A] shadow-xs"
                             : "text-[#475569] hover:text-[#0F172A]"
@@ -3211,9 +3226,9 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <label htmlFor="studio-bgm" className="font-medium text-[#475569]">
+                    <label htmlFor="studio-bgm" className="whitespace-nowrap font-medium text-[#475569]">
                       배경음악
                     </label>
                     <InfoTip
@@ -3225,7 +3240,7 @@ export function RequestStudio({
                   <Select
                     id="studio-bgm"
                     compact
-                    wrapperClassName="w-48"
+                    wrapperClassName="min-w-0 flex-1 sm:w-48 sm:flex-none"
                     value={bgmPreset}
                     onChange={(e) => {
                       setBgmPreset(e.target.value as BgmPresetCode);
@@ -3240,13 +3255,13 @@ export function RequestStudio({
                   </Select>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <label htmlFor="studio-voice" className="font-medium text-[#475569]">
+                    <label htmlFor="studio-voice" className="whitespace-nowrap font-medium text-[#475569]">
                       목소리
                     </label>
                     {playingVoice && (
-                      <span className="inline-flex items-center gap-1 rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
                         <span
                           aria-hidden="true"
                           className="dot-pulse h-1.5 w-1.5 rounded-full bg-[#0F3D75]"
@@ -3255,11 +3270,11 @@ export function RequestStudio({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
                     <Select
                       id="studio-voice"
                       compact
-                      wrapperClassName="w-40"
+                      wrapperClassName="min-w-0 flex-1 sm:w-40 sm:flex-none"
                       value={ttsVoice}
                       onChange={(e) => {
                         stopVoicePreview();
@@ -3294,12 +3309,12 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between py-3.5">
-                  <span className="font-semibold text-[#4B5563]">자막</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
+                  <span className="whitespace-nowrap font-semibold text-[#4B5563]">자막</span>
                   <div
                     role="group"
                     aria-label="자막 스타일 선택"
-                    className="inline-flex rounded-lg bg-[#EEF2F6] p-0.5"
+                    className="inline-flex flex-wrap rounded-lg bg-[#EEF2F6] p-0.5"
                   >
                     {SUBTITLE_STYLES.map((st) => (
                       <button
@@ -3310,7 +3325,7 @@ export function RequestStudio({
                           setSubtitleStyle(st.code);
                           markDirty();
                         }}
-                        className={`cursor-pointer rounded-md px-2.5 py-1 text-[13px] font-semibold transition ${
+                        className={`cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-semibold transition ${
                           subtitleStyle === st.code
                             ? "bg-white text-[#111827] shadow-xs"
                             : "text-[#4B5563] hover:text-[#111827]"
@@ -3323,8 +3338,8 @@ export function RequestStudio({
                 </div>
 
                 <div className="space-y-1 py-3.5">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="studio-publish-date" className="font-semibold text-[#475569]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor="studio-publish-date" className="whitespace-nowrap font-semibold text-[#475569]">
                       희망 배포일
                     </label>
                     <input
@@ -4136,7 +4151,7 @@ export function RequestStudio({
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-xl font-bold tracking-tight">시안 선택</h2>
                 <span className="tnum rounded-full bg-[#0F3D75]/10 px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
-                  {durationSec}초 연속 멀티샷 ({activeProposal.scenes.length}구간 · 5초 단위 편집) · {resolution} ·{" "}
+                  {durationSec}초 자연스러운 연결 ({activeProposal.scenes.length}장면 · 5초 단위 편집) · {resolution} ·{" "}
                   {aspectRatio}
                 </span>
                 <InfoTip
@@ -4156,7 +4171,7 @@ export function RequestStudio({
             {(proposalsStale || proposalSceneCountMismatch) && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900">
                 <span>
-                  1·2단계 입력(영상 길이 {durationSec}초 → 5초×{cutCount}컷 등)이 변경되었습니다. 새
+                  1·2단계 입력(영상 길이 {durationSec}초 → 5초×{cutCount}장면 등)이 변경되었습니다. 새
                   설정에 맞춰 시안을 다시 생성할 수 있습니다.
                 </span>
                 <button
@@ -4178,12 +4193,7 @@ export function RequestStudio({
             >
               {proposals.map((pr, pIdx) => {
                 const selected = pr.id === selectedPropId;
-                const stripCols =
-                  pr.scenes.length === 4
-                    ? aspectRatio === "9:16"
-                      ? "grid-cols-4"
-                      : "grid-cols-2"
-                    : "grid-cols-3";
+                const stripCols = pr.scenes.length <= 2 ? "grid-cols-2" : "grid-cols-3";
                 return (
                   <div
                     key={pr.id}
@@ -4285,7 +4295,7 @@ export function RequestStudio({
                 <div className="flex flex-wrap items-center gap-3">
                   <h3 className="text-base font-bold text-[#111827]">
                     {activeProposal.code}안 5초 장면별 편집 · 사진 연결 (총{" "}
-                    {activeProposal.scenes.length}컷)
+                    {activeProposal.scenes.length}장면)
                   </h3>
                   <span
                     className={`tnum rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -4342,7 +4352,7 @@ export function RequestStudio({
                       <div className="flex items-center justify-between gap-2 border-b hairline pb-2.5">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span className="tnum shrink-0 rounded-md bg-[#0F3D75]/10 px-2 py-0.5 text-xs font-bold text-[#0F3D75]">
-                            컷 {sc.sceneNo}
+                            장면 {sc.sceneNo}
                           </span>
                           <span className="tnum shrink-0 text-xs font-medium text-[#64748B]">
                             {rangeBadge}
@@ -4537,7 +4547,7 @@ export function RequestStudio({
                                     );
                                     if (!dirty) setDirty(true);
                                   }}
-                                  placeholder="English visual direction for this 5s scene"
+                                  placeholder="이 5초 장면의 화면 연출 설명 (선택 입력)"
                                   className="w-full resize-none rounded-lg border hairline bg-white p-2 font-mono text-xs leading-relaxed text-[#374151] focus:border-[#0F3D75]"
                                 />
                                 <p className="text-xs leading-snug text-[#475569]">
@@ -4687,7 +4697,7 @@ export function RequestStudio({
                     compact
                   />
                   {item.official && (
-                    <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-bold text-white shadow-xs">
+                    <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-[#157347] px-2 py-0.5 text-xs font-bold text-white shadow-xs">
                       공식 실사
                     </span>
                   )}

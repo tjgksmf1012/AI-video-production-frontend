@@ -49,7 +49,7 @@ export const PERMISSION_MATRIX_ROWS: PermissionMatrixRowSpec[] = [
   {
     key: "createRequest",
     label: "영상 제작 요청 · 임시저장",
-    hint: "S03 제작 스튜디오 초안 저장, 자료 첨부 및 시안 선택",
+    hint: "제작 스튜디오 초안 저장, 자료 첨부 및 시안 선택",
   },
   {
     key: "downloadMp4",
@@ -59,12 +59,12 @@ export const PERMISSION_MATRIX_ROWS: PermissionMatrixRowSpec[] = [
   {
     key: "reviewVideo",
     label: "검수 승인 · 수정요청 · 부분재생성",
-    hint: "S06 검수실 자막 오타 교정, 5초 컷 수정 재생성, 승인/반려",
+    hint: "검수실 자막 오타 교정, 5초 장면 수정 재생성, 승인/반려",
   },
   {
     key: "retryFailed",
     label: "실패 단계 수동 재시도",
-    hint: "S05 제작 실패 시 중단된 파이프라인 단계부터 재실행",
+    hint: "제작 실패 시 중단된 단계부터 이어서 재실행",
   },
   {
     key: "manageTriggers",
@@ -75,13 +75,13 @@ export const PERMISSION_MATRIX_ROWS: PermissionMatrixRowSpec[] = [
   {
     key: "publishVideo",
     label: "홈페이지 배포 실행 · 예약 · 취소",
-    hint: "S07 공개 URL 발행 및 예약 배포 스케줄 관리 (관리자 전용)",
+    hint: "공개 URL 발행 및 예약 배포 일정 관리 (관리자 전용)",
     adminOnlyLocked: true,
   },
   {
     key: "manageSettings",
     label: "사용자 · 일정 · 비용 정책 관리",
-    hint: "S08 계정 잠금해제, 입시 일정, 예산 상한, 권한 설정 (관리자 전용)",
+    hint: "계정 잠금해제, 입시 일정, 예산 상한, 권한 설정 (관리자 전용)",
     adminOnlyLocked: true,
   },
 ];
