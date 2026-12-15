@@ -86,6 +86,34 @@ export function sanitizeSelectedFactsForApi(
   ).slice(0, 20);
 }
 
+/**
+ * 백엔드 ClarifyRequestDto.currentSlots(@Size max=20, key max=40, value max=400) 제약에 맞춰
+ * 정규 슬롯 우선 순서로 상한·길이 정규화 (v2.26).
+ */
+export function sanitizeCurrentSlotsForApi(
+  slots: Record<string, string> | undefined | null,
+): Record<string, string> {
+  if (!slots || typeof slots !== "object") return {};
+  const entries = Object.entries(slots)
+    .map(([rawKey, rawVal]) => [String(rawKey ?? "").trim().slice(0, 40), String(rawVal ?? "").trim().slice(0, 400)] as const)
+    .filter(([k, v]) => Boolean(k) && Boolean(v));
+
+  const canonicalRank = new Map<string, number>(
+    CANONICAL_COACH_SLOT_KEYS.map((k, idx) => [k, idx]),
+  );
+  entries.sort(([a], [b]) => {
+    const ra = canonicalRank.get(a) ?? 999;
+    const rb = canonicalRank.get(b) ?? 999;
+    return ra - rb;
+  });
+
+  const out: Record<string, string> = {};
+  for (const [k, v] of entries.slice(0, 20)) {
+    out[k] = v;
+  }
+  return out;
+}
+
 export const SLOT_CATEGORY_META: Record<
   PromptSlotCategory,
   { label: string; shortLabel: string; badgeClass: string }
@@ -325,16 +353,20 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
     else if (/실습복|조리복|제복|가운/.test(corpus))
       slotsMap.charactersAndOutfit = "학과 특화 실습복 (조리·경찰·소방·실습가운)";
     else if (/교수|멘토링/.test(corpus)) slotsMap.charactersAndOutfit = "교수님+대학생 멘토링";
+    else if (/2인|대화|수험생.*선배|선배.*수험생/.test(corpus))
+      slotsMap.charactersAndOutfit = "수험생+선배 2인 대화 · 캐주얼 사복/과잠";
     else if (/남학생|대학생\(남\)|남자/.test(corpus))
       slotsMap.charactersAndOutfit = "대학생(남) · 캐주얼 사복/과잠";
     else if (/여학생|대학생\(여\)|과잠|사복|대학생/.test(corpus))
       slotsMap.charactersAndOutfit = "대학생(여) · 캐주얼 사복/과잠";
   }
   if (!slotsMap.voiceAndDialogueStyle) {
-    if (/브이로그|선배/.test(corpus))
+    if (/2인|대화/.test(corpus))
+      slotsMap.voiceAndDialogueStyle = "2인 대화 · 수험생 질문 ↔ 선배 친근한 안내 톤";
+    else if (/브이로그|선배/.test(corpus))
       slotsMap.voiceAndDialogueStyle = "친근한 선배 브이로그 · 따뜻한 대화 톤";
-    else if (/직접 말|립싱크|경쾌|활기/.test(corpus))
-      slotsMap.voiceAndDialogueStyle = "1컷 전경 무음 + 본론 주인공 직접 말하기 (밝고 경쾌한 톤)";
+    else if (/직접 말|립싱크|경쾌|활기|독백/.test(corpus))
+      slotsMap.voiceAndDialogueStyle = "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)";
     else if (/공식|신뢰|차분/.test(corpus))
       slotsMap.voiceAndDialogueStyle = "주인공 직접 말하기 · 신뢰감 있는 공식 안내 톤";
     else if (/자막 중심|무음/.test(corpus))

@@ -67,6 +67,7 @@ export default function LoginPage() {
   const [resetEmail, setResetEmail] = useState("");
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSubmitting, setResetSubmitting] = useState(false);
+  const resetSubmittingRef = useRef(false);
 
   const [sampleOpen, setSampleOpen] = useState(false);
   const [sampleOpenerSelector, setSampleOpenerSelector] = useState("#sample-preview-trigger");
@@ -189,7 +190,7 @@ export default function LoginPage() {
 
   const handleReset = async (e: FormEvent) => {
     e.preventDefault();
-    if (resetSubmitting) return;
+    if (resetSubmittingRef.current || resetSubmitting) return;
     setResetError(null);
     const trimmed = resetEmail.trim();
     if (!trimmed) {
@@ -203,17 +204,20 @@ export default function LoginPage() {
       return;
     }
 
+    resetSubmittingRef.current = true;
     setResetSubmitting(true);
     try {
       const res = await requestPasswordReset(trimmed);
       if (!res.ok) {
         setResetError(res.error ?? "비밀번호 초기화 요청을 처리할 수 없습니다.");
+        document.getElementById("reset-email")?.focus();
         return;
       }
       setResetOpen(false);
       setResetEmail("");
       setResetError(null);
     } finally {
+      resetSubmittingRef.current = false;
       setResetSubmitting(false);
     }
   };
@@ -631,7 +635,7 @@ export default function LoginPage() {
                   <span>{sampleMuted ? "음성 미리듣기" : "음소거"}</span>
                 </button>
               </div>
-              <div role="group" aria-label="예시 장면 선택" className="flex items-center gap-1.5">
+              <div role="group" aria-label="예시 장면 선택" className="flex flex-wrap items-center gap-1.5">
                 {SAMPLE_PREVIEW_CUTS.map((cut, idx) => (
                   <button
                     key={cut.cutNo}
@@ -656,7 +660,9 @@ export default function LoginPage() {
       {/* Password Reset Modal */}
       <Modal
         open={resetOpen}
+        preventClose={resetSubmitting}
         onClose={() => {
+          if (resetSubmittingRef.current) return;
           setResetOpen(false);
           setResetEmail("");
           setResetError(null);
@@ -704,12 +710,14 @@ export default function LoginPage() {
           <div className="flex justify-end gap-2 pt-1 text-sm">
             <button
               type="button"
+              disabled={resetSubmitting}
               onClick={() => {
+                if (resetSubmittingRef.current) return;
                 setResetOpen(false);
                 setResetEmail("");
                 setResetError(null);
               }}
-              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-medium text-[#475569] hover:bg-[#EEF2F6]"
+              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-medium text-[#475569] hover:bg-[#EEF2F6] disabled:opacity-45"
             >
               취소
             </button>

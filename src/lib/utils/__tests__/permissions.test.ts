@@ -161,7 +161,11 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
     expect(canDeleteRequest(ownDraft, reviewer, defaultPolicy)).toBe(false);
     expect(canViewRequest(otherDraft, reviewer, defaultPolicy)).toBe(true);
     expect(getSmartRequestRoute(ownDraft, "REVIEWER", defaultPolicy, reviewer.id)).toBe(
-      "/requests/50/review",
+      "/requests/50/progress",
+    );
+    const ownRejected = makeReq({ id: 53, requesterId: 2, status: "REJECTED" });
+    expect(getSmartRequestRoute(ownRejected, "REVIEWER", defaultPolicy, reviewer.id)).toBe(
+      "/requests/53/review",
     );
 
     const reviewerCanCreatePolicy: SystemPolicy = {

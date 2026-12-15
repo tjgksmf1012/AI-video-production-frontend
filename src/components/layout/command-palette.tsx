@@ -20,7 +20,10 @@ export function getSmartRequestRoute(
   const canCreate = hasRolePermission(role, "createRequest", policy);
   const canOpenEditor =
     canCreate && (role === "ADMIN" || userId === undefined || req.requesterId === userId);
-  if (req.status === "DRAFT" || req.status === "REJECTED") {
+  if (req.status === "DRAFT") {
+    return canOpenEditor ? `/requests/${req.id}/edit` : `/requests/${req.id}/progress`;
+  }
+  if (req.status === "REJECTED") {
     return canOpenEditor ? `/requests/${req.id}/edit` : `/requests/${req.id}/review`;
   }
   if (req.status === "PROPOSAL_READY") {
@@ -81,6 +84,11 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     onClose();
   }, [onClose]);
 
+  const scopedRequests = useMemo(
+    () => requests.filter((r) => canViewRequest(r, currentUser, policy)),
+    [requests, currentUser, policy],
+  );
+
   const quickActions = useMemo<PaletteEntry[]>(() => {
     const items: PaletteEntry[] = [];
     if (hasRolePermission(currentUser?.role, "createRequest", policy)) {
@@ -98,6 +106,15 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       sublabel: "목록",
       href: "/requests",
     });
+    if (hasRolePermission(currentUser?.role, "reviewVideo", policy)) {
+      const pending = scopedRequests.filter((r) => r.status === "REVIEW_PENDING");
+      items.push({
+        key: "act-review",
+        label: pending.length > 0 ? `검수실 (${pending.length}건 대기)` : "검수실",
+        sublabel: "검수",
+        href: pending[0] ? `/requests/${pending[0].id}/review` : "/requests?status=REVIEW_PENDING",
+      });
+    }
     if (
       currentUser?.role === "REVIEWER" &&
       hasRolePermission(currentUser.role, "reviewVideo", policy)
@@ -130,16 +147,17 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     return items.filter((item) =>
       `${item.label} ${item.sublabel ?? ""}`.toLowerCase().includes(q),
     );
-  }, [currentUser, policy, query]);
+  }, [currentUser, policy, query, scopedRequests]);
 
   const matchedRequests = useMemo<PaletteEntry[]>(() => {
-    const scoped = requests.filter((r) => canViewRequest(r, currentUser, policy));
     const q = query.trim().toLowerCase();
     const list = q
-      ? scoped
-          .filter((r) => `${r.title} ${r.dept} ${r.requesterName}`.toLowerCase().includes(q))
+      ? scopedRequests
+          .filter((r) =>
+            `#${r.id} ${r.id} ${r.title} ${r.dept} ${r.requesterName}`.toLowerCase().includes(q),
+          )
           .slice(0, 6)
-      : scoped.slice(0, 5);
+      : scopedRequests.slice(0, 5);
 
     return list.map((r) => ({
       key: `req-${r.id}`,
@@ -148,7 +166,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       href: getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id),
       request: r,
     }));
-  }, [query, requests, currentUser, policy]);
+  }, [query, scopedRequests, currentUser, policy]);
 
   const allEntries = useMemo(
     () => [...quickActions, ...matchedRequests],
@@ -174,7 +192,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         <div className="flex items-center gap-3 border-b hairline px-4 py-3.5">
           <Search className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
           <label htmlFor="command-palette-input" className="sr-only">
-            학과, 영상 제목 또는 메뉴 검색
+            학과, 영상 제목, 요청번호 또는 메뉴 검색
           </label>
           <input
             id="command-palette-input"
@@ -210,7 +228,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 navigate(allEntries[safeActiveIdx].href);
               }
             }}
-            placeholder="학과, 영상 제목 또는 메뉴 검색…"
+            placeholder="학과, 영상 제목, 요청번호(#971) 또는 메뉴 검색…"
             className="w-full bg-transparent text-[0.9375rem] text-[#111418] placeholder:text-[#64748B]"
           />
           <button
@@ -286,7 +304,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="truncate font-semibold text-[#111418]">{r.title}</div>
+                    <div className="truncate font-semibold text-[#111418]">
+                      <span className="tnum mr-1.5 text-xs font-medium text-[#64748B]">#{r.id}</span>
+                      {r.title}
+                    </div>
                     <div className="text-xs text-[#475569]">{r.dept}</div>
                   </div>
                   <StatusBadge status={r.status} />

@@ -144,26 +144,32 @@ function RequestsPageInner() {
     scopeKey: string;
     ids: number[];
   }>({ scopeKey: selectionScopeKey, ids: [] });
-  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [bulkDeleteTargets, setBulkDeleteTargets] = useState<typeof requests | null>(null);
   const [cancelingId, setCancelingId] = useState<number | null>(null);
   const [togglingTriggerId, setTogglingTriggerId] = useState<number | null>(null);
+  const cancelingIdsRef = useRef<Set<number>>(new Set());
+  const togglingTriggerIdsRef = useRef<Set<number>>(new Set());
 
   const handleCancelQueued = async (id: number) => {
-    if (cancelingId !== null) return;
+    if (cancelingIdsRef.current.has(id) || cancelingId !== null) return;
+    cancelingIdsRef.current.add(id);
     setCancelingId(id);
     try {
       await cancelRequest(id);
     } finally {
+      cancelingIdsRef.current.delete(id);
       setCancelingId(null);
     }
   };
 
   const handleToggleTrigger = async (id: number) => {
-    if (togglingTriggerId !== null) return;
+    if (togglingTriggerIdsRef.current.has(id) || togglingTriggerId !== null) return;
+    togglingTriggerIdsRef.current.add(id);
     setTogglingTriggerId(id);
     try {
       await toggleTrigger(id);
     } finally {
+      togglingTriggerIdsRef.current.delete(id);
       setTogglingTriggerId(null);
     }
   };
@@ -227,7 +233,7 @@ function RequestsPageInner() {
     if (debouncedQuery.trim()) {
       const q = debouncedQuery.trim().toLowerCase();
       rows = rows.filter((r) =>
-        `${r.title} ${r.dept} ${r.requesterName}`.toLowerCase().includes(q),
+        `#${r.id} ${r.id} ${r.title} ${r.dept} ${r.requesterName}`.toLowerCase().includes(q),
       );
     }
     return rows;
@@ -389,10 +395,17 @@ function RequestsPageInner() {
       });
       return;
     }
+    const today = getTodayKstStr();
+    const upcomingForD7 = schedules.find((s) => {
+      const runDate = subtractDays(s.baseDate, 7);
+      return runDate !== "-" && runDate >= today;
+    });
+    const upcomingAny = schedules.find((s) => s.baseDate >= today);
+    const defaultSched = upcomingForD7 ?? upcomingAny ?? schedules[0];
     setEditingTriggerId(null);
     setTrigName("");
-    setTrigScheduleId(schedules[0].id);
-    setTrigOffsetText("7");
+    setTrigScheduleId(defaultSched.id);
+    setTrigOffsetText(upcomingForD7 ? "7" : upcomingAny ? "0" : "7");
     setTrigDur(20);
     setTrigVoice("ko_female_bright");
     setTrigError(null);
@@ -402,11 +415,18 @@ function RequestsPageInner() {
   const openEditTriggerModal = (t: AutoTrigger) => {
     setEditingTriggerId(t.id);
     setTrigName(t.name);
-    setTrigScheduleId(t.scheduleId);
+    const hasSchedule = schedules.some((s) => s.id === t.scheduleId);
+    const today = getTodayKstStr();
+    const fallbackSched = schedules.find((s) => s.baseDate >= today) ?? schedules[0];
+    setTrigScheduleId(hasSchedule ? t.scheduleId : (fallbackSched?.id ?? 0));
     setTrigOffsetText(String(t.offsetDays));
     setTrigDur(t.durationSec);
     setTrigVoice(t.ttsVoice);
-    setTrigError(null);
+    setTrigError(
+      hasSchedule
+        ? null
+        : "기존에 연결된 입시 일정이 삭제되었습니다. 새 기준 입시 일정을 확인해 주세요.",
+    );
     setTriggerModalOpen(true);
   };
 
@@ -414,12 +434,13 @@ function RequestsPageInner() {
     e.preventDefault();
     if (trigSubmittingRef.current || trigSubmitting) return;
     if (!trigName.trim()) {
-      setTrigError("규칙명을 입력해 주세요.");
+      setTrigError("일정 알림명을 입력해 주세요.");
       document.getElementById("trig-name")?.focus();
       return;
     }
     if (!schedules.some((s) => s.id === trigScheduleId)) {
       setTrigError("기준 입시 일정을 선택해 주세요.");
+      document.getElementById("trig-schedule")?.focus();
       return;
     }
     if (isTrigOffsetInvalid) {
@@ -944,7 +965,7 @@ function RequestsPageInner() {
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setBulkDeleteConfirm(true)}
+                  onClick={() => setBulkDeleteTargets(selectedItems)}
                   className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3.5 text-[0.8125rem] font-semibold hover:bg-white/25"
                 >
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -1573,7 +1594,9 @@ function RequestsPageInner() {
       {/* Add / Edit Auto-Trigger Modal */}
       <Modal
         open={triggerModalOpen}
+        preventClose={trigSubmitting}
         onClose={() => {
+          if (trigSubmittingRef.current) return;
           setTrigError(null);
           setTriggerModalOpen(false);
         }}
@@ -1586,7 +1609,7 @@ function RequestsPageInner() {
               htmlFor="trig-name"
               className="mb-1.5 block text-[0.8125rem] font-medium text-[#334155]"
             >
-              일정 알림 · 초안 예약명 (포함 주제)
+              일정 알림 · 초안 예약명 (포함 주제) <span className="text-[#C81E1E]">*</span>
             </label>
             <input
               id="trig-name"
@@ -1594,15 +1617,22 @@ function RequestsPageInner() {
               aria-required="true"
               maxLength={120}
               aria-invalid={Boolean(trigError && !trigName.trim())}
-              aria-describedby={trigError ? "trig-form-error" : undefined}
+              aria-describedby={trigError ? "trig-form-error trig-name-hint" : "trig-name-hint"}
               value={trigName}
               onChange={(e) => {
                 setTrigName(e.target.value);
                 if (trigError) setTrigError(null);
               }}
               placeholder="예: 2027 정시 원서접수 7일 전 · 면접 장소·전형 안내"
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
+              className={`h-10 w-full rounded-lg border px-3.5 focus:border-[#0F3D75] ${
+                trigError && !trigName.trim()
+                  ? "border-[#C81E1E] bg-red-50/40"
+                  : "hairline-strong bg-white"
+              }`}
             />
+            <p id="trig-name-hint" className="mt-1 text-xs text-[#475569]">
+              필수 입력 — 아래 빠른 주제 칩을 눌러 자동으로 채울 수도 있습니다.
+            </p>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-medium text-[#64748B]">포함 주제 빠른 입력:</span>
               {TRIGGER_TOPIC_PRESETS.map((topic) => (
@@ -1633,7 +1663,12 @@ function RequestsPageInner() {
               id="trig-schedule"
               wrapperClassName="w-full"
               value={trigScheduleId}
-              onChange={(e) => setTrigScheduleId(Number(e.target.value))}
+              aria-invalid={Boolean(trigError && !schedules.some((s) => s.id === trigScheduleId))}
+              aria-describedby={trigError ? "trig-form-error" : undefined}
+              onChange={(e) => {
+                setTrigScheduleId(Number(e.target.value));
+                if (trigError) setTrigError(null);
+              }}
             >
               {schedules.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -1754,11 +1789,13 @@ function RequestsPageInner() {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={trigSubmitting}
               onClick={() => {
+                if (trigSubmittingRef.current) return;
                 setTrigError(null);
                 setTriggerModalOpen(false);
               }}
-              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#F8FAFC]"
+              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#F8FAFC] disabled:opacity-45"
             >
               취소
             </button>
@@ -1780,10 +1817,10 @@ function RequestsPageInner() {
 
       {/* Bulk Delete Confirm Dialog */}
       <ConfirmDialog
-        open={bulkDeleteConfirm}
-        onClose={() => setBulkDeleteConfirm(false)}
+        open={Boolean(bulkDeleteTargets && bulkDeleteTargets.length > 0)}
+        onClose={() => setBulkDeleteTargets(null)}
         returnFocusSelector="#req-search"
-        title={`선택한 요청 ${selectedIds.size}건을 삭제하시겠습니까?`}
+        title={`선택한 요청 ${bulkDeleteTargets?.length ?? 0}건을 삭제하시겠습니까?`}
         message={
           <div className="space-y-3">
             <p>
@@ -1791,15 +1828,15 @@ function RequestsPageInner() {
                 ? "삭제된 요청은 목록에서 제거되며, 삭제 직후 상단 알림에서 '되돌리기'를 누를 수 있습니다."
                 : "삭제된 요청은 복구할 수 없습니다. 삭제할 항목을 다시 한번 확인해 주세요."}
             </p>
-            {selectedItems.length > 0 && (
+            {bulkDeleteTargets && bulkDeleteTargets.length > 0 && (
               <ul className="surface-inset max-h-36 space-y-1 overflow-y-auto px-3.5 py-2.5 text-xs text-[#111827]">
-                {selectedItems.slice(0, 5).map((item) => (
+                {bulkDeleteTargets.slice(0, 5).map((item) => (
                   <li key={item.id} className="truncate font-medium">
                     · [{item.dept}] {item.title}
                   </li>
                 ))}
-                {selectedItems.length > 5 && (
-                  <li className="text-[#475569]">외 {selectedItems.length - 5}건</li>
+                {bulkDeleteTargets.length > 5 && (
+                  <li className="text-[#475569]">외 {bulkDeleteTargets.length - 5}건</li>
                 )}
               </ul>
             )}
@@ -1808,10 +1845,15 @@ function RequestsPageInner() {
         confirmLabel="삭제"
         danger
         onConfirm={async () => {
-          const ok = await deleteRequestsBulk(Array.from(selectedIds));
+          const targets = bulkDeleteTargets ?? [];
+          if (targets.length === 0) {
+            setBulkDeleteTargets(null);
+            return;
+          }
+          const ok = await deleteRequestsBulk(targets.map((item) => item.id));
           if (ok) {
             setSelectedIdsForScope(new Set());
-            setBulkDeleteConfirm(false);
+            setBulkDeleteTargets(null);
           }
         }}
       />

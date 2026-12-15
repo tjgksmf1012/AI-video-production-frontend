@@ -12,6 +12,7 @@ import {
 import { neutralizeCsvCell } from "@/lib/utils/csv";
 import { formatDDay, formatDurationTimecode, formatKrwApprox, formatUsd, subtractDays } from "@/lib/utils/date";
 import { diffWords, shouldUseTwoLineDiff } from "@/lib/utils/diff";
+import { evaluateLocalPromptCoach, sanitizeCurrentSlotsForApi } from "@/lib/utils/prompt-coach";
 import {
   calcVideoClipsCostUsd,
   countSpeechChars,
@@ -100,12 +101,12 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(formatKrwApprox(10)).toContain("원");
   });
 
-  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.25 version", () => {
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.26 version", () => {
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
     expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v2.25");
+    expect(PORTAL_META.version).toBe("v2.26");
   });
 });
 
@@ -154,7 +155,44 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(shouldUseTwoLineDiff(segs)).toBe(true);
   });
 
-  it("exposes v2.25 portal metadata version", () => {
-    expect(PORTAL_META.version).toBe("v2.25");
+  it("blocks /samples/../ path traversal in resolveMediaUrl while allowing genuine samples", () => {
+    expect(resolveMediaUrl("/samples/campus/cnsu-campus-summer.jpg")).toBe(
+      "/samples/campus/cnsu-campus-summer.jpg",
+    );
+    expect(resolveMediaUrl("/samples/../login")).toBeNull();
+    expect(resolveMediaUrl("/samples/campus/../../admin/settings")).toBeNull();
+  });
+
+  it("caps currentSlots keys/values and classifies 2-person dialogue before solo senior vlog", () => {
+    const raw: Record<string, string> = {};
+    for (let i = 0; i < 25; i++) {
+      raw[`extra_${i}_${"x".repeat(45)}`] = "가".repeat(450);
+    }
+    raw.targetAudience = "고3 수험생";
+    raw.emptyVal = "   ";
+    const cleaned = sanitizeCurrentSlotsForApi(raw);
+    expect(Object.keys(cleaned).length).toBe(20);
+    expect(cleaned.targetAudience).toBe("고3 수험생");
+    expect(cleaned.emptyVal).toBeUndefined();
+    for (const [k, v] of Object.entries(cleaned)) {
+      expect(k.length).toBeLessThanOrEqual(40);
+      expect(v.length).toBeLessThanOrEqual(400);
+    }
+
+    const coachRes = evaluateLocalPromptCoach({
+      title: "선배, 여기 진짜 전액장학금이에요? — 2인 대화",
+      dept: "컴퓨터공학과",
+      purpose: "수험생과 선배가 실습실을 둘러보며 대화",
+      durationSec: 30,
+      documentIds: [],
+    });
+    const voiceSlot = coachRes.slots?.find((s) => s.key === "voiceAndDialogueStyle");
+    const charSlot = coachRes.slots?.find((s) => s.key === "charactersAndOutfit");
+    expect(voiceSlot?.value).toBe("2인 대화 · 수험생 질문 ↔ 선배 친근한 안내 톤");
+    expect(charSlot?.value).toBe("수험생+선배 2인 대화 · 캐주얼 사복/과잠");
+  });
+
+  it("exposes v2.26 portal metadata version", () => {
+    expect(PORTAL_META.version).toBe("v2.26");
   });
 });

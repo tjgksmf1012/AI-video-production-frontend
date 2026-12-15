@@ -1627,6 +1627,8 @@ interface AppStoreValue {
   policy: SystemPolicy;
   audits: AuditLogItem[];
   dashboardSummary: DashboardSummaryResponse | null;
+  domainHydrating: boolean;
+  domainSyncError: boolean;
   dismissToast: () => void;
   showToast: (
     message: string,
@@ -1672,7 +1674,8 @@ interface AppStoreValue {
   fetchClarifyQuestions: (
     requestId: number,
     payload: ClarifyRequestPayload,
-  ) => Promise<{ ok: true; data: ClarifyResponse } | { ok: false; error: string }>;
+    signal?: AbortSignal,
+  ) => Promise<{ ok: true; data: ClarifyResponse } | { ok: false; error: string; aborted?: boolean }>;
   generateProposalsForRequest: (
     requestId: number,
     payload: GenerateProposalsPayload,
@@ -1801,6 +1804,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [policy, setPolicy] = useState<SystemPolicy>(INITIAL_POLICY);
   const [audits, setAudits] = useState<AuditLogItem[]>(USE_MOCK_API ? INITIAL_AUDITS : []);
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummaryResponse | null>(null);
+  const [domainHydrating, setDomainHydrating] = useState(!USE_MOCK_API);
+  const [domainSyncError, setDomainSyncError] = useState(false);
   const requestsRef = useRef<ContentRequestItem[]>(requests);
   const currentUserRef = useRef<UserSummary | null>(currentUser);
   const lastHydratedRef = useRef<{ userId: number; role: UserRole; at: number } | null>(null);
@@ -1839,6 +1844,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const clearDomainState = useCallback(() => {
     setDashboardSummary(null);
+    setDomainSyncError(false);
     setRequests([]);
     setUsers([]);
     setSchedules([]);
@@ -1873,8 +1879,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           clearDomainState();
         }
         if (mustChange) {
+          setDomainHydrating(false);
           return gen === hydrationGenRef.current;
         }
+        setDomainHydrating(true);
+        setDomainSyncError(false);
 
         const baseTasks = [
           listRequestsApi({ size: 200 }),
@@ -1897,6 +1906,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
         if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
         if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
+        setDomainHydrating(false);
+        setDomainSyncError(reqRes.status === "rejected" && dashRes.status === "rejected");
 
         // 핵심 목록·대시보드 조회가 모두 성공했을 때만 신선도 스탬프를 기록해 일시 장애 시 재시도가 막히지 않도록 보장
         if (reqRes.status === "fulfilled" && dashRes.status === "fulfilled") {
@@ -2142,6 +2153,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 if (hydrationGenRef.current !== gen || syncAccessTokenFromStorage() !== nextToken) {
                   return;
                 }
+                if (currentUserRef.current && currentUserRef.current.id !== me.id) {
+                  lastHydratedRef.current = null;
+                  clearDomainState();
+                }
                 setCurrentUser(me);
                 setSessionExpired(false);
                 void hydrateFromServer(me);
@@ -2267,8 +2282,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (!USE_MOCK_API) {
         try {
           const res = await loginApi({ email: email.trim(), password, remember });
-          setSessionExpired(false);
-          if (currentUser && currentUser.id !== res.user.id) {
+          if (currentUserRef.current && currentUserRef.current.id !== res.user.id) {
             lastHydratedRef.current = null;
             clearDomainState();
           }
@@ -2277,6 +2291,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             return { ok: false, error: "세션이 변경되었습니다. 다시 로그인해 주세요." };
           }
           setCurrentUser(res.user);
+          setSessionExpired(false);
           return { ok: true };
         } catch (err) {
           const locked =
@@ -2357,7 +2372,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
       return { ok: true };
     },
-    [users, passwordHashes, currentUser, clearDomainState, hydrateFromServer],
+    [users, passwordHashes, clearDomainState, hydrateFromServer],
   );
 
   const quickLoginAsRole = useCallback(
@@ -2873,15 +2888,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const fetchClarifyQuestions: AppStoreValue["fetchClarifyQuestions"] = useCallback(
-    async (requestId, payload) => {
+    async (requestId, payload, signal) => {
       if (!USE_MOCK_API) {
         try {
-          const data = await generateClarifyQuestionsApi(requestId, payload);
+          const data = await generateClarifyQuestionsApi(requestId, payload, signal);
           return { ok: true, data };
         } catch (err) {
+          const isAborted =
+            Boolean(signal?.aborted) ||
+            (err instanceof ApiError && err.code === "ABORTED") ||
+            (err instanceof DOMException && err.name === "AbortError");
           return {
             ok: false,
-            error: extractErrorMessage(err, "AI 보충 질문을 불러오지 못했습니다."),
+            aborted: isAborted,
+            error: isAborted ? "" : extractErrorMessage(err, "AI 보충 질문을 불러오지 못했습니다."),
           };
         }
       }
@@ -4602,6 +4622,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       policy,
       audits,
       dashboardSummary,
+      domainHydrating,
+      domainSyncError,
       dismissToast,
       showToast,
       login,
@@ -4661,6 +4683,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       policy,
       audits,
       dashboardSummary,
+      domainHydrating,
+      domainSyncError,
       dismissToast,
       showToast,
       login,

@@ -122,9 +122,11 @@ export function SystemRuntimeCard({
   const requestSeqRef = useRef(0);
   const quotaSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const refreshingRef = useRef(false);
 
   useEffect(() => {
     return () => {
+      refreshingRef.current = false;
       abortRef.current?.abort();
     };
   }, []);
@@ -148,27 +150,34 @@ export function SystemRuntimeCard({
   );
 
   const fetchStatus = useCallback(async () => {
-    if (isMockMode) return;
+    if (isMockMode || refreshingRef.current) return;
+    refreshingRef.current = true;
     const seq = ++requestSeqRef.current;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setLoading(true);
     setError(null);
-    void loadQuota(true, ctrl.signal);
+    const statusPromise = (async () => {
+      try {
+        const res = await getAdminSystemStatusApi(ctrl.signal);
+        if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+          setStatus(res);
+        }
+      } catch {
+        if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+          setError("서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요.");
+        }
+      } finally {
+        if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    })();
     try {
-      const res = await getAdminSystemStatusApi(ctrl.signal);
-      if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
-        setStatus(res);
-      }
-    } catch {
-      if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
-        setError("서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요.");
-      }
+      await Promise.allSettled([statusPromise, loadQuota(true, ctrl.signal)]);
     } finally {
-      if (seq === requestSeqRef.current && !ctrl.signal.aborted) {
-        setLoading(false);
-      }
+      refreshingRef.current = false;
     }
   }, [isMockMode, loadQuota]);
 

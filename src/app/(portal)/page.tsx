@@ -31,6 +31,8 @@ export default function DashboardPage() {
     triggers,
     policy,
     dashboardSummary,
+    domainHydrating,
+    domainSyncError,
     refreshServerData,
   } = useAppStore();
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -111,7 +113,8 @@ export default function DashboardPage() {
     return upcoming?.id ?? null;
   }, [sortedSchedules]);
 
-  const isInitialLoading = !isMockMode && !dashboardSummary && requests.length === 0;
+  const isInitialLoading =
+    !isMockMode && domainHydrating && !dashboardSummary && requests.length === 0;
   const recentEight = visibleRequests.slice(0, 8);
   const budgetPctRaw = Math.round(
     (counts.monthlyCost / Math.max(1, policy.monthlyBudgetUsd)) * 100,
@@ -196,6 +199,21 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-8">
+      {!isMockMode && domainSyncError && !dashboardSummary && requests.length === 0 && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-[#92400E]"
+        >
+          <span>대시보드 데이터를 불러오지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.</span>
+          <button
+            type="button"
+            onClick={() => void refreshServerData(true)}
+            className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60"
+          >
+            다시 불러오기
+          </button>
+        </div>
+      )}
       {/* Top 2-Column Command Band */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left 7 cols: Unified Pipeline Summary + Urgent Action */}

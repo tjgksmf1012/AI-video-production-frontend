@@ -51,6 +51,7 @@ import { hasRolePermission } from "@/lib/utils/permissions";
 import {
   sanitizeClarifyAnswersForApi,
   sanitizeConversationForApi,
+  sanitizeCurrentSlotsForApi,
   sanitizeSelectedFactsForApi,
 } from "@/lib/utils/prompt-coach";
 import {
@@ -167,11 +168,17 @@ const PHOTO_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#4
 
 const DEFAULT_MOCK_QA_SELECTED: Record<string, string[]> = {
   keyStrengths: ["등록금 0원 (전액장학금)"],
-  lightingAndMood: ["신뢰감 있는 공식 안내"],
-  callToAction: ["입학처 홈페이지 확인"],
-  voiceAndDialogueStyle: ["1컷 전경 무음 + 본론 주인공 직접 말하기 (밝고 경쾌한 톤)"],
-  charactersAndOutfit: ["AI 자동 추천"],
+  lightingAndMood: ["따뜻한 골든아워 아침 햇살 (시네마틱)"],
+  callToAction: ["입학처 홈페이지 확인 유도"],
+  voiceAndDialogueStyle: ["1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)"],
+  charactersAndOutfit: ["대학생(여) · 캐주얼 사복/과잠"],
 };
+
+const UNICODE_SPACE_RE = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g;
+
+function normalizeScriptText(raw: string): string {
+  return raw.replace(UNICODE_SPACE_RE, " ");
+}
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ALLOWED_DOC_EXTS = [".pdf", ".docx", ".hwp", ".hwpx", ".txt", ".md"];
@@ -414,6 +421,7 @@ export function RequestStudio({
   const photosRef = useRef<RequestPhoto[]>(photos);
   const requestsRef = useRef<ContentRequestItem[]>(requests);
   const clarifyInFlightRef = useRef(false);
+  const coachAbortRef = useRef<AbortController | null>(null);
   const objectUrlsRef = useRef<string[]>([]);
   const duplicateAppliedRef = useRef(false);
   const savingDraftRef = useRef(false);
@@ -444,16 +452,21 @@ export function RequestStudio({
     const prevByKey = new Map(prev.map((p) => [photoStableKey(p), p]));
     const sentKeys = sentSnapshot ? new Set(sentSnapshot.map(photoStableKey)) : null;
 
+    const idRemap = new Map<string, { id: string; imageUrl?: string }>();
     const survivingSynced = serverPhotos
       .filter((sp) => prevByKey.has(photoStableKey(sp)))
       .map((sp) => {
         const local = prevByKey.get(photoStableKey(sp))!;
-        return {
+        const nextPhoto: RequestPhoto = {
           ...sp,
           dataUrl: local.dataUrl ?? sp.dataUrl,
           sceneTag: local.sceneTag ?? sp.sceneTag,
           description: local.description !== undefined ? local.description : sp.description,
         };
+        if (local.id !== sp.id || local.imageUrl !== sp.imageUrl) {
+          idRemap.set(local.id, { id: sp.id, imageUrl: nextPhoto.imageUrl });
+        }
+        return nextPhoto;
       });
 
     const syncedKeys = new Set(survivingSynced.map(photoStableKey));
@@ -466,6 +479,19 @@ export function RequestStudio({
     const merged = [...survivingSynced, ...addedDuringSave].slice(0, 6);
     photosRef.current = merged;
     setPhotos(merged);
+    if (idRemap.size > 0) {
+      setProposals((prevProps) =>
+        prevProps.map((pr) => ({
+          ...pr,
+          scenes: pr.scenes.map((sc) => {
+            const mapped = sc.photoId ? idRemap.get(sc.photoId) : undefined;
+            return mapped
+              ? { ...sc, photoId: mapped.id, imageUrl: mapped.imageUrl ?? sc.imageUrl }
+              : sc;
+          }),
+        })),
+      );
+    }
     return merged;
   };
   const submittingRef = useRef(false);
@@ -553,7 +579,7 @@ export function RequestStudio({
     if (!Number.isInteger(dupId) || dupId <= 0) {
       duplicateAppliedRef.current = true;
       showToast("유효하지 않은 복제 요청 ID입니다.", { type: "warning" });
-      window.history.replaceState(null, "", "/requests/new");
+      window.history.replaceState(window.history.state, "", "/requests/new");
       return;
     }
 
@@ -565,7 +591,7 @@ export function RequestStudio({
       duplicateAppliedRef.current = true;
       if (!canViewRequest(src, currentUser, policy)) {
         showToast("복제할 요청에 접근할 권한이 없습니다.", { type: "warning" });
-        window.history.replaceState(null, "", "/requests/new");
+        window.history.replaceState(window.history.state, "", "/requests/new");
         return;
       }
       const today = getTodayKstStr();
@@ -621,7 +647,7 @@ export function RequestStudio({
       setRestorableDraft(null);
       checkedDraftKeyRef.current = autoDraftKey;
       setDirty(true);
-      window.history.replaceState(null, "", "/requests/new");
+      window.history.replaceState(window.history.state, "", "/requests/new");
       showToast(
         skippedPrivatePhotos > 0
           ? `기존 요청 내용을 불러왔습니다. (타인이 업로드한 개인 사진 ${skippedPrivatePhotos}장은 보안상 제외되었습니다)`
@@ -643,7 +669,7 @@ export function RequestStudio({
       }
       duplicateAppliedRef.current = true;
       showToast("복제할 원본 요청을 찾을 수 없습니다.", { type: "warning" });
-      window.history.replaceState(null, "", "/requests/new");
+      window.history.replaceState(window.history.state, "", "/requests/new");
       return;
     }
 
@@ -655,7 +681,7 @@ export function RequestStudio({
       } else {
         duplicateAppliedRef.current = true;
         showToast("복제할 원본 요청을 찾을 수 없습니다.", { type: "warning" });
-        window.history.replaceState(null, "", "/requests/new");
+        window.history.replaceState(window.history.state, "", "/requests/new");
       }
     })();
 
@@ -853,12 +879,13 @@ export function RequestStudio({
     step,
   ]);
 
-  // 언마운트 전용 ObjectURL & 음성 정리 (dirty 토글 시 업로드한 blob: URL이 조기 해제되는 치명적 버그 원천 차단)
+  // 언마운트 전용 ObjectURL & 음성 · AI 코치 요청 정리 (dirty 토글 시 업로드한 blob: URL이 조기 해제되는 치명적 버그 원천 차단)
   useEffect(() => {
     mountedRef.current = true;
     const urlsRef = objectUrlsRef;
     return () => {
       mountedRef.current = false;
+      coachAbortRef.current?.abort();
       stopVoicePreview();
       urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
       urlsRef.current = [];
@@ -916,13 +943,21 @@ export function RequestStudio({
       setPendingLeaveHref(targetHref);
       setLeaveConfirmOpen(true);
     };
-    if (!guardPushedRef.current && !window.history.state?.cnsuStudioGuard) {
-      window.history.pushState({ cnsuStudioGuard: true }, "", window.location.href);
+    if (!window.history.state?.cnsuStudioGuard) {
+      window.history.pushState(
+        { ...(window.history.state ?? {}), cnsuStudioGuard: true },
+        "",
+        window.location.href,
+      );
     }
     guardPushedRef.current = true;
     const onPopState = () => {
       if (bypassPopstateRef.current) return;
-      window.history.pushState({ cnsuStudioGuard: true }, "", window.location.href);
+      window.history.pushState(
+        { ...(window.history.state ?? {}), cnsuStudioGuard: true },
+        "",
+        window.location.href,
+      );
       guardPushedRef.current = true;
       setPendingLeaveHref("__BACK__");
       setLeaveConfirmOpen(true);
@@ -971,6 +1006,9 @@ export function RequestStudio({
     }
     let cancelled = false;
     clarifyInFlightRef.current = true;
+    coachAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    coachAbortRef.current = ctrl;
     const seqRef = clarifyAutoFetchSeqRef;
     const seq = ++seqRef.current;
     (async () => {
@@ -981,7 +1019,7 @@ export function RequestStudio({
         let latestPhotos = photosRef.current;
         if (!isMockMode && !targetId) {
           const ensured = await ensureServerDraftId();
-          if (cancelled || !mountedRef.current || seqRef.current !== seq || !ensured) return;
+          if (cancelled || ctrl.signal.aborted || !mountedRef.current || seqRef.current !== seq || !ensured) return;
           targetId = ensured.id;
           targetDocIds = ensured.documents.map((d) => d.id);
           latestPhotos = photosRef.current.length > 0 ? photosRef.current : ensured.photos;
@@ -991,25 +1029,33 @@ export function RequestStudio({
           if (k === "formatAndBgm" || k === "safetyAndCompliance") continue;
           if (vals.length > 0) initialSlots[k] = vals.join(", ");
         }
-        const res = await fetchClarifyQuestions(targetId, {
-          title: title.trim() || "작성 중인 입시 홍보영상",
-          dept,
-          purpose: purpose.trim(),
-          durationSec,
-          documentIds: targetDocIds,
-          draftPrompt: scriptMode === "MANUAL" ? scriptText.trim() : purpose.trim(),
-          aspectRatio,
-          resolution,
-          bgmPreset,
-          subtitleStyle,
-          photoCount: latestPhotos.length,
-          currentSlots: initialSlots,
-          conversation: [],
-          photos: toApiPhotos(latestPhotos),
-        });
-        if (cancelled || !mountedRef.current || seqRef.current !== seq) return;
+        const safeDraftPrompt =
+          scriptMode === "MANUAL"
+            ? normalizeScriptText(scriptText).trim().slice(0, 2000)
+            : purpose.trim();
+        const res = await fetchClarifyQuestions(
+          targetId,
+          {
+            title: title.trim() || "작성 중인 입시 홍보영상",
+            dept,
+            purpose: purpose.trim(),
+            durationSec,
+            documentIds: targetDocIds,
+            draftPrompt: safeDraftPrompt,
+            aspectRatio,
+            resolution,
+            bgmPreset,
+            subtitleStyle,
+            photoCount: latestPhotos.length,
+            currentSlots: sanitizeCurrentSlotsForApi(initialSlots),
+            conversation: [],
+            photos: toApiPhotos(latestPhotos),
+          },
+          ctrl.signal,
+        );
+        if (cancelled || ctrl.signal.aborted || !mountedRef.current || seqRef.current !== seq) return;
         if (!res.ok) {
-          showToast(res.error, { type: "error" });
+          if (!res.aborted) showToast(res.error, { type: "error" });
           return;
         }
         step2AutoFetchedRef.current = true;
@@ -1020,8 +1066,8 @@ export function RequestStudio({
           targetId > 0 &&
           latestPhotos.some((p) => !p.id.startsWith(`ph-${targetId}-`))
         ) {
-          const refreshed = await refreshRequest(targetId);
-          if (!cancelled && mountedRef.current && refreshed?.photos) {
+          const refreshed = await refreshRequest(targetId, ctrl.signal);
+          if (!cancelled && !ctrl.signal.aborted && mountedRef.current && refreshed?.photos) {
             mergeCanonicalServerPhotos(refreshed.photos);
           }
         }
@@ -1034,6 +1080,7 @@ export function RequestStudio({
     })();
     return () => {
       cancelled = true;
+      ctrl.abort();
       if (seqRef.current === seq) {
         clarifyInFlightRef.current = false;
         if (mountedRef.current) setLoadingClarify(false);
@@ -1042,7 +1089,7 @@ export function RequestStudio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasAccess, isMockMode, step]);
 
-  if (!hasAccess) {
+  if (!hasAccess && !submitting) {
     const canViewExisting = Boolean(
       existing && currentUser && canViewRequest(existing, currentUser, policy),
     );
@@ -1125,7 +1172,8 @@ export function RequestStudio({
     if (scriptMode === "MANUAL") {
       setScriptText(p.script);
     }
-    if (p.autoOfficialPhotos && photos.length === 0) {
+    const addedOfficialPhotos = Boolean(p.autoOfficialPhotos && photos.length === 0);
+    if (addedOfficialPhotos) {
       const officialItems = CAMPUS_PHOTO_LIBRARY.filter((item) => item.official).map((item, i) => ({
         id: `ph-preset-${Date.now()}-${i}`,
         name: item.name,
@@ -1136,7 +1184,6 @@ export function RequestStudio({
         description: item.description,
       }));
       setPhotos(officialItems);
-      setPhotoConsentConfirmed(true);
     }
     setQaSelected((prev) => {
       const next = { ...prev };
@@ -1157,7 +1204,7 @@ export function RequestStudio({
     if (proposalsGenerated) setProposalsStale(true);
     setValidationError(null);
     showToast(
-      p.autoOfficialPhotos
+      addedOfficialPhotos
         ? `‘${p.label}’ 템플릿과 충남도립대 공식 사진 4장을 불러왔습니다.`
         : `‘${p.label}’ 템플릿을 불러왔습니다.`,
       { type: "success" },
@@ -1220,7 +1267,7 @@ export function RequestStudio({
           aspectRatio,
           bgmPreset,
           scriptMode,
-          scriptText,
+          scriptText: scriptMode === "MANUAL" ? normalizeScriptText(scriptText).slice(0, 2000) : "",
           ttsVoice,
           subtitleStyle,
           showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
@@ -1512,8 +1559,9 @@ export function RequestStudio({
   const todayKst = getTodayKstStr();
   const limits = SCRIPT_CHAR_LIMITS[durationSec];
   const cutCount = getCutCountForDuration(durationSec);
-  const charLen = countSpeechChars(scriptText);
-  const estSec = estimateSpeechSec(scriptText);
+  const normalizedScriptText = normalizeScriptText(scriptText);
+  const charLen = countSpeechChars(normalizedScriptText);
+  const estSec = estimateSpeechSec(normalizedScriptText);
   const estProposalCost = 0;
   const estVideoCost = calcVideoClipsCostUsd(durationSec, resolution);
   const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
@@ -1549,9 +1597,9 @@ export function RequestStudio({
     : -1;
   const hasEmptyCut = emptyCutIndex >= 0;
   const busyUpload = uploadingDoc || uploadingPhoto || deletingDocId !== null;
+  const studioBusy = busyUpload || loadingClarify || generatingProposals || savingDraft || submitting;
   const step3SubmitBlocked =
-    submitting ||
-    busyUpload ||
+    studioBusy ||
     activeProposalOverLimit ||
     proposalSceneCountMismatch ||
     hasEmptyCut ||
@@ -1619,7 +1667,13 @@ export function RequestStudio({
   };
 
   const goGenerateProposals = async () => {
-    if (generatingProposalsRef.current || generatingProposals || busyUpload) {
+    if (
+      generatingProposalsRef.current ||
+      savingDraftRef.current ||
+      submittingRef.current ||
+      clarifyInFlightRef.current ||
+      studioBusy
+    ) {
       return;
     }
     if (estOverCostLimit) {
@@ -1637,7 +1691,7 @@ export function RequestStudio({
     setGeneratingProposals(true);
     try {
       const ensured = await ensureServerDraftId();
-      if (!ensured) return;
+      if (!mountedRef.current || !ensured) return;
       const currentPhotos = photosRef.current.length > 0 ? photosRef.current : ensured.photos;
 
       const res = await generateProposalsForRequest(ensured.id, {
@@ -1649,11 +1703,12 @@ export function RequestStudio({
         aspectRatio,
         bgmPreset,
         scriptMode,
-        scriptText,
+        scriptText: scriptMode === "MANUAL" ? normalizedScriptText.slice(0, 2000) : "",
         selectedFacts: sanitizeSelectedFactsForApi(selectedFacts),
         clarifyAnswers: sanitizeClarifyAnswersForApi(qaSelected),
         photos: toApiPhotos(currentPhotos),
       });
+      if (!mountedRef.current) return;
       if (!res.ok) {
         showToast(res.error, { type: "error" });
         return;
@@ -1666,6 +1721,7 @@ export function RequestStudio({
       let canonicalPhotos = ensured.photos.length > 0 ? ensured.photos : currentPhotos;
       if (!isMockMode && ensured.id > 0) {
         const refreshed = await refreshRequest(ensured.id);
+        if (!mountedRef.current) return;
         if (refreshed?.photos) {
           canonicalPhotos = mergeCanonicalServerPhotos(refreshed.photos, currentPhotos);
         }
@@ -1685,7 +1741,7 @@ export function RequestStudio({
       );
     } finally {
       generatingProposalsRef.current = false;
-      setGeneratingProposals(false);
+      if (mountedRef.current) setGeneratingProposals(false);
     }
   };
 
@@ -1765,7 +1821,15 @@ export function RequestStudio({
   };
 
   const runPromptCoachTurn = async (opts?: { autoFillRemaining?: boolean; freeText?: string }) => {
-    if (loadingClarify || clarifyInFlightRef.current) return;
+    if (
+      loadingClarify ||
+      clarifyInFlightRef.current ||
+      generatingProposalsRef.current ||
+      savingDraftRef.current ||
+      submittingRef.current
+    ) {
+      return;
+    }
 
     const mergedSlots: Record<string, string> = {};
     for (const s of coachSlots) {
@@ -1792,6 +1856,9 @@ export function RequestStudio({
     }
 
     clarifyInFlightRef.current = true;
+    coachAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    coachAbortRef.current = ctrl;
     const seq = ++clarifyAutoFetchSeqRef.current;
     const prevTurns = interviewTurns;
     setLoadingClarify(true);
@@ -1801,7 +1868,7 @@ export function RequestStudio({
       let latestPhotos = photosRef.current;
       if (!isMockMode && !targetId) {
         const ensured = await ensureServerDraftId();
-        if (!ensured || !mountedRef.current || clarifyAutoFetchSeqRef.current !== seq) return;
+        if (!ensured || ctrl.signal.aborted || !mountedRef.current || clarifyAutoFetchSeqRef.current !== seq) return;
         targetId = ensured.id;
         targetDocIds = ensured.documents.map((d) => d.id);
         latestPhotos = photosRef.current.length > 0 ? photosRef.current : ensured.photos;
@@ -1818,27 +1885,35 @@ export function RequestStudio({
         setInterviewTurns(nextConversation);
       }
 
-      const res = await fetchClarifyQuestions(targetId, {
-        title: title.trim() || "작성 중인 입시 홍보영상",
-        dept,
-        purpose: purpose.trim(),
-        durationSec,
-        documentIds: targetDocIds,
-        draftPrompt: scriptMode === "MANUAL" ? scriptText.trim() : purpose.trim(),
-        aspectRatio,
-        resolution,
-        bgmPreset,
-        subtitleStyle,
-        photoCount: latestPhotos.length,
-        autoFillRemaining: Boolean(opts?.autoFillRemaining),
-        currentSlots: mergedSlots,
-        conversation: sanitizeConversationForApi(nextConversation),
-        photos: toApiPhotos(latestPhotos),
-      });
-      if (!mountedRef.current || clarifyAutoFetchSeqRef.current !== seq) return;
+      const safeDraftPrompt =
+        scriptMode === "MANUAL"
+          ? normalizedScriptText.trim().slice(0, 2000)
+          : purpose.trim();
+      const res = await fetchClarifyQuestions(
+        targetId,
+        {
+          title: title.trim() || "작성 중인 입시 홍보영상",
+          dept,
+          purpose: purpose.trim(),
+          durationSec,
+          documentIds: targetDocIds,
+          draftPrompt: safeDraftPrompt,
+          aspectRatio,
+          resolution,
+          bgmPreset,
+          subtitleStyle,
+          photoCount: latestPhotos.length,
+          autoFillRemaining: Boolean(opts?.autoFillRemaining),
+          currentSlots: sanitizeCurrentSlotsForApi(mergedSlots),
+          conversation: sanitizeConversationForApi(nextConversation),
+          photos: toApiPhotos(latestPhotos),
+        },
+        ctrl.signal,
+      );
+      if (ctrl.signal.aborted || !mountedRef.current || clarifyAutoFetchSeqRef.current !== seq) return;
       if (!res.ok) {
         setInterviewTurns(prevTurns);
-        showToast(res.error, { type: "error" });
+        if (!res.aborted) showToast(res.error, { type: "error" });
         return;
       }
       step2AutoFetchedRef.current = true;
@@ -1851,8 +1926,8 @@ export function RequestStudio({
         targetId > 0 &&
         latestPhotos.some((p) => !p.id.startsWith(`ph-${targetId}-`))
       ) {
-        const refreshed = await refreshRequest(targetId);
-        if (mountedRef.current && clarifyAutoFetchSeqRef.current === seq && refreshed?.photos) {
+        const refreshed = await refreshRequest(targetId, ctrl.signal);
+        if (!ctrl.signal.aborted && mountedRef.current && clarifyAutoFetchSeqRef.current === seq && refreshed?.photos) {
           mergeCanonicalServerPhotos(refreshed.photos);
         }
       }
@@ -1870,11 +1945,19 @@ export function RequestStudio({
   };
 
   const goToStep = async (target: 1 | 2 | 3) => {
-    if (busyUpload || loadingClarify || generatingProposals) {
+    if (
+      studioBusy ||
+      savingDraftRef.current ||
+      submittingRef.current ||
+      generatingProposalsRef.current ||
+      clarifyInFlightRef.current
+    ) {
       showToast(
         busyUpload
           ? "파일 업로드·삭제가 완료된 뒤 이동해 주세요."
-          : "AI 프롬프트 분석·시안 생성이 끝난 뒤 이동해 주세요.",
+          : savingDraft || submitting
+            ? "저장·제출이 완료된 뒤 이동해 주세요."
+            : "AI 프롬프트 분석·시안 생성이 끝난 뒤 이동해 주세요.",
         { type: "warning" },
       );
       return;
@@ -1902,9 +1985,9 @@ export function RequestStudio({
     if (
       savingDraftRef.current ||
       submittingRef.current ||
-      savingDraft ||
-      submitting ||
-      busyUpload
+      generatingProposalsRef.current ||
+      clarifyInFlightRef.current ||
+      studioBusy
     ) {
       return;
     }
@@ -1935,6 +2018,10 @@ export function RequestStudio({
     setSavingDraft(true);
     let navigatingAway = false;
     try {
+      if (draftPromiseRef.current) {
+        await draftPromiseRef.current;
+        if (!mountedRef.current) return;
+      }
       const hasIncompatibleProposals = proposals.some((p) => p.scenes.length !== cutCount);
       const saveAsProposalReady = step === 3 && !hasIncompatibleProposals && proposals.length > 0;
       const sentPhotosSnapshot = photosRef.current;
@@ -1948,7 +2035,7 @@ export function RequestStudio({
         aspectRatio,
         bgmPreset,
         scriptMode,
-        scriptText,
+        scriptText: scriptMode === "MANUAL" ? normalizedScriptText.slice(0, 2000) : "",
         ttsVoice,
         subtitleStyle,
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
@@ -2002,7 +2089,7 @@ export function RequestStudio({
     } finally {
       if (!navigatingAway) {
         savingDraftRef.current = false;
-        setSavingDraft(false);
+        if (mountedRef.current) setSavingDraft(false);
       }
     }
   };
@@ -2011,9 +2098,9 @@ export function RequestStudio({
     if (
       submittingRef.current ||
       savingDraftRef.current ||
-      submitting ||
-      savingDraft ||
-      busyUpload
+      generatingProposalsRef.current ||
+      clarifyInFlightRef.current ||
+      studioBusy
     ) {
       return;
     }
@@ -2051,6 +2138,10 @@ export function RequestStudio({
     setSubmitting(true);
     let navigatingAway = false;
     try {
+      if (draftPromiseRef.current) {
+        await draftPromiseRef.current;
+        if (!mountedRef.current) return;
+      }
       const targetId = draftRequestIdRef.current ?? draftRequestId;
       const res = await createOrUpdateRequest({
         id: targetId,
@@ -2062,7 +2153,7 @@ export function RequestStudio({
         aspectRatio,
         bgmPreset,
         scriptMode,
-        scriptText,
+        scriptText: scriptMode === "MANUAL" ? normalizedScriptText.slice(0, 2000) : "",
         ttsVoice,
         subtitleStyle,
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
@@ -2207,7 +2298,7 @@ export function RequestStudio({
                   <button
                     type="button"
                     aria-current={step === item.n ? "step" : undefined}
-                    disabled={busyUpload || loadingClarify || generatingProposals}
+                    disabled={studioBusy}
                     onClick={() => goToStep(item.n)}
                     className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 font-medium transition disabled:opacity-50 ${
                       step === item.n
@@ -2232,7 +2323,7 @@ export function RequestStudio({
             </span>
             <button
               type="button"
-              disabled={savingDraft || submitting || busyUpload}
+              disabled={studioBusy}
               onClick={() => handleSaveDraft()}
               className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
             >
@@ -2738,6 +2829,7 @@ export function RequestStudio({
                     <textarea
                       id="studio-script"
                       rows={3}
+                      maxLength={2000}
                       value={scriptText}
                       aria-invalid={charLen > limits.hardMax}
                       aria-describedby={validationError ? "studio-validation-error" : undefined}
@@ -4108,20 +4200,29 @@ export function RequestStudio({
                               tabIndex={q.mode === "single" ? (cIdx === selectedIdx ? 0 : -1) : 0}
                               onKeyDown={handleSingleArrowKey}
                               onClick={() => {
+                                if (q.mode === "single") {
+                                  setQaSelected((prev) => ({ ...prev, [q.id]: [chip] }));
+                                  markDirty();
+                                  return;
+                                }
+                                if (on) {
+                                  setQaSelected((prev) => ({
+                                    ...prev,
+                                    [q.id]: (prev[q.id] ?? []).filter((x) => x !== chip),
+                                  }));
+                                  markDirty();
+                                  return;
+                                }
+                                if (picked.length >= q.maxSelect) {
+                                  showToast(`최대 ${q.maxSelect}개까지 선택할 수 있습니다.`, {
+                                    type: "warning",
+                                  });
+                                  return;
+                                }
                                 setQaSelected((prev) => {
-                                  if (q.mode === "single") {
-                                    return { ...prev, [q.id]: [chip] };
-                                  }
-                                  if (on) {
-                                    return { ...prev, [q.id]: picked.filter((x) => x !== chip) };
-                                  }
-                                  if (picked.length >= q.maxSelect) {
-                                    showToast(`최대 ${q.maxSelect}개까지 선택할 수 있습니다.`, {
-                                      type: "warning",
-                                    });
-                                    return prev;
-                                  }
-                                  return { ...prev, [q.id]: [...picked, chip] };
+                                  const cur = prev[q.id] ?? [];
+                                  if (cur.includes(chip) || cur.length >= q.maxSelect) return prev;
+                                  return { ...prev, [q.id]: [...cur, chip] };
                                 });
                                 markDirty();
                               }}
@@ -4235,7 +4336,7 @@ export function RequestStudio({
             <div className="hidden justify-between pt-2 text-sm md:flex">
               <button
                 type="button"
-                disabled={generatingProposals || loadingClarify}
+                disabled={studioBusy}
                 onClick={() => changeStep(1)}
                 className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -4243,7 +4344,7 @@ export function RequestStudio({
               </button>
               <button
                 type="button"
-                disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+                disabled={studioBusy || estOverCostLimit}
                 title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
                 onClick={goGenerateProposals}
                 className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-55"
@@ -4267,14 +4368,15 @@ export function RequestStudio({
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
               <button
                 type="button"
+                disabled={studioBusy}
                 onClick={() => changeStep(1)}
-                className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6]"
+                className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 1단계로 돌아가기
               </button>
               <button
                 type="button"
-                disabled={generatingProposals || busyUpload}
+                disabled={studioBusy}
                 onClick={goGenerateProposals}
                 className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50"
               >
@@ -4300,8 +4402,9 @@ export function RequestStudio({
               </div>
               <button
                 type="button"
+                disabled={studioBusy}
                 onClick={() => changeStep(1)}
-                className="cursor-pointer text-sm font-semibold text-[#4B5563] hover:text-[#111827] hover:underline"
+                className="cursor-pointer text-sm font-semibold text-[#4B5563] hover:text-[#111827] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span aria-hidden="true">← </span>입력 수정
               </button>
@@ -4315,7 +4418,7 @@ export function RequestStudio({
                 </span>
                 <button
                   type="button"
-                  disabled={generatingProposals}
+                  disabled={studioBusy}
                   onClick={goGenerateProposals}
                   className="h-9 cursor-pointer rounded-lg bg-[#0F3D75] px-4 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50"
                 >
@@ -4715,7 +4818,7 @@ export function RequestStudio({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
-                    disabled={loadingClarify}
+                    disabled={studioBusy}
                     onClick={() => changeStep(2)}
                     className="h-11 w-full cursor-pointer rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
                   >
@@ -4754,7 +4857,7 @@ export function RequestStudio({
         {step === 1 && (
           <button
             type="button"
-            disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+            disabled={studioBusy || estOverCostLimit}
             title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
             onClick={goGenerateProposals}
             className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
@@ -4766,7 +4869,7 @@ export function RequestStudio({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              disabled={generatingProposals || loadingClarify || busyUpload}
+              disabled={studioBusy}
               onClick={() => changeStep(1)}
               className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white text-sm font-semibold text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -4774,7 +4877,7 @@ export function RequestStudio({
             </button>
             <button
               type="button"
-              disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+              disabled={studioBusy || estOverCostLimit}
               title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
               onClick={goGenerateProposals}
               className="h-11 cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"

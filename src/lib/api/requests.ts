@@ -214,11 +214,13 @@ export async function uploadPhotoAssetApi(
 export async function generateClarifyQuestionsApi(
   requestId: number,
   payload: ClarifyRequestPayload,
+  signal?: AbortSignal,
 ): Promise<ClarifyResponse> {
   const res = await apiFetch<ClarifyResponse>(`/requests/${requestId}/clarify`, {
     method: "POST",
     body: payload,
     timeoutMs: 110_000,
+    signal,
   });
   return {
     ...res,
