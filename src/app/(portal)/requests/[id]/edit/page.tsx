@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import { RequestStudio } from "@/components/requests/request-studio";
 import { ApiError } from "@/lib/api/client";
@@ -12,7 +12,8 @@ import { useAppStore } from "@/lib/mock-store";
 function EditRequestContent() {
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
-  const { requests, isMockMode, refreshRequest } = useAppStore();
+  const { requests, isMockMode, refreshRequest, sessionExpired } = useAppStore();
+  const prevSessionExpiredRef = useRef(sessionExpired);
 
   const rawId = (params.id ?? "").trim();
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
@@ -66,6 +67,15 @@ function EditRequestContent() {
     };
   }, [isMockMode, isValidId, numericId, reloadSeq, refreshRequest]);
 
+  // 세션 만료 후 재로그인 복구 시 네트워크 오류 상태였다면 최신 요청을 자동 재조회 (v2.24)
+  useEffect(() => {
+    const wasExpired = prevSessionExpiredRef.current;
+    prevSessionExpiredRef.current = sessionExpired;
+    if (wasExpired && !sessionExpired && fetchState.status === "network") {
+      setReloadSeq((prev) => prev + 1);
+    }
+  }, [sessionExpired, fetchState.status]);
+
   const stepParam = Number(searchParams.get("step"));
   const hasProposals = Array.isArray(req?.proposals) && req.proposals.length > 0;
   const initialStep: 1 | 2 | 3 =
@@ -114,7 +124,7 @@ function EditRequestContent() {
     );
   }
 
-  if (isNetworkError && !req) {
+  if (isNetworkError) {
     return (
       <div className="mx-auto max-w-md px-6 py-16">
         <div role="alert" className="surface-panel space-y-4 p-8 text-center">

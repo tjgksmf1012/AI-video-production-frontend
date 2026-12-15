@@ -3,6 +3,7 @@ import {
   clearStoredAccessToken,
   getStoredAccessToken,
   markCookieSessionActive,
+  markIntentionalLogout,
   setStoredAccessToken,
 } from "@/lib/api/client";
 import type { ChangePasswordPayload, LoginPayload, LoginResponse } from "@/lib/api/types";
@@ -30,8 +31,10 @@ export async function logoutApi(): Promise<void> {
     await apiFetch<void>("/auth/logout", {
       method: "POST",
       skipAuthEvent: true,
+      timeoutMs: 5_000,
     });
   } finally {
+    markIntentionalLogout();
     clearStoredAccessToken();
   }
 }

@@ -116,20 +116,26 @@ function RequestsPageInner() {
   const pageSize = ([10, 20, 50].includes(Number(searchParams.get("size")))
     ? Number(searchParams.get("size"))
     : 10) as 10 | 20 | 50;
-  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const parsedPage = Number(searchParams.get("page"));
+  const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? Math.floor(parsedPage) : 1;
 
   const listTabRef = useRef<HTMLButtonElement>(null);
   const triggersTabRef = useRef<HTMLButtonElement>(null);
 
   // 250ms 디바운스 로컬 검색 입력 + 외부 GNB 내비게이션(urlQuery 변경) 동기화
+  // 자신이 디바운스로 반영한 URL 변경은 입력칸(끝 공백·추가 입력)을 덮어쓰지 않음 (v2.24)
   const [prevUrlQuery, setPrevUrlQuery] = useState(urlQuery);
+  const [lastCommittedUrlQuery, setLastCommittedUrlQuery] = useState(urlQuery);
   const [searchInput, setSearchInput] = useState(urlQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(urlQuery);
 
   if (prevUrlQuery !== urlQuery) {
     setPrevUrlQuery(urlQuery);
-    setSearchInput(urlQuery);
     setDebouncedQuery(urlQuery);
+    if (urlQuery !== lastCommittedUrlQuery) {
+      setLastCommittedUrlQuery(urlQuery);
+      setSearchInput(urlQuery);
+    }
   }
 
   // 선택 상태: 페이지·필터·정렬·페이지크기 변경 시 완전 초기화
@@ -188,6 +194,7 @@ function RequestsPageInner() {
       const trimmedUrl = urlQuery.trim();
       setDebouncedQuery(trimmedInput);
       if (trimmedInput !== trimmedUrl) {
+        setLastCommittedUrlQuery(trimmedInput);
         updateParams({ q: trimmedInput || null, page: "1" });
       }
     }, 250);
@@ -204,6 +211,7 @@ function RequestsPageInner() {
   const [trigVoice, setTrigVoice] = useState<string>("ko_female_bright");
   const [trigError, setTrigError] = useState<string | null>(null);
   const [trigSubmitting, setTrigSubmitting] = useState(false);
+  const trigSubmittingRef = useRef(false);
   const [pendingDeleteTrigger, setPendingDeleteTrigger] = useState<AutoTrigger | null>(null);
 
   const trimmedOffset = trigOffsetText.trim();
@@ -289,11 +297,9 @@ function RequestsPageInner() {
   }, [requests, currentUser, policy]);
 
   const sortSelectValue =
-    sortBy === "cost"
-      ? sortDir === "asc"
-        ? "cost:asc"
-        : "cost:desc"
-      : sortBy;
+    sortBy === "latest"
+      ? "latest"
+      : `${sortBy}:${sortDir}`;
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -334,6 +340,7 @@ function RequestsPageInner() {
   const handleResetFilters = () => {
     setSearchInput("");
     setDebouncedQuery("");
+    setLastCommittedUrlQuery("");
     updateParams({ group: null, status: null, dept: null, q: null, page: "1" });
   };
 
@@ -405,7 +412,7 @@ function RequestsPageInner() {
 
   const handleSaveTrigger = async (e: FormEvent) => {
     e.preventDefault();
-    if (trigSubmitting) return;
+    if (trigSubmittingRef.current || trigSubmitting) return;
     if (!trigName.trim()) {
       setTrigError("규칙명을 입력해 주세요.");
       document.getElementById("trig-name")?.focus();
@@ -420,6 +427,7 @@ function RequestsPageInner() {
       document.getElementById("trig-offset")?.focus();
       return;
     }
+    trigSubmittingRef.current = true;
     setTrigSubmitting(true);
     try {
       const payload = {
@@ -436,9 +444,11 @@ function RequestsPageInner() {
         ? await updateTrigger(editingTriggerId, payload)
         : await addTrigger(payload);
       if (ok) {
+        setTrigError(null);
         setTriggerModalOpen(false);
       }
     } finally {
+      trigSubmittingRef.current = false;
       setTrigSubmitting(false);
     }
   };
@@ -577,7 +587,7 @@ function RequestsPageInner() {
             aria-label="작업 성격별 빠른 분류"
             className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-[#F8FAFC] p-1.5"
           >
-            <div className="flex min-w-0 max-w-full flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-1.5">
               {currentUser?.role === "REVIEWER" ? (
                 (
                   [
@@ -735,6 +745,7 @@ function RequestsPageInner() {
                       onClick={() => {
                         setSearchInput("");
                         setDebouncedQuery("");
+                        setLastCommittedUrlQuery("");
                         updateParams({ q: null, page: "1" });
                       }}
                       className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
@@ -798,26 +809,28 @@ function RequestsPageInner() {
                     value={sortSelectValue}
                     onChange={(e) => {
                       const val = e.target.value;
-                      if (val === "cost:asc") {
-                        updateParams({ sort: "cost", dir: "asc", page: "1" });
-                      } else if (val === "cost:desc") {
-                        updateParams({ sort: "cost", dir: "desc", page: "1" });
+                      if (val === "latest") {
+                        updateParams({ sort: null, dir: null, page: "1" });
                       } else {
+                        const [nextSort, nextDir] = val.split(":");
                         updateParams({
-                          sort: val === "latest" ? null : val,
-                          dir: null,
+                          sort: nextSort || null,
+                          dir: nextDir || null,
                           page: "1",
                         });
                       }
                     }}
-                    wrapperClassName="w-full md:w-36"
+                    wrapperClassName="w-full md:w-40"
                   >
                     <option value="latest">최신순</option>
-                    <option value="date">배포 예정일순</option>
+                    <option value="date:asc">배포 예정일 빠른순</option>
+                    <option value="date:desc">배포 예정일 늦은순</option>
                     <option value="cost:desc">비용 높은순</option>
                     <option value="cost:asc">비용 낮은순</option>
-                    <option value="status">상태 단계순</option>
-                    <option value="title">제목 가나다순</option>
+                    <option value="status:asc">상태 단계순</option>
+                    <option value="status:desc">상태 역순</option>
+                    <option value="title:asc">제목 가나다순</option>
+                    <option value="title:desc">제목 역순</option>
                   </Select>
                 </div>
               </div>
@@ -848,7 +861,14 @@ function RequestsPageInner() {
               {groupTab !== "all" && (
                 <span className="inline-flex items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
                   <span>
-                    분류: {groupTab === "drafting" ? "작성 · 임시저장 · 시안" : "제작 · 검수 · 배포"}
+                    분류:{" "}
+                    {groupTab === "drafting"
+                      ? "작성 · 임시저장 · 시안"
+                      : groupTab === "generating"
+                        ? "만드는 중 · 대기열"
+                        : groupTab === "publish_wait"
+                          ? "배포 대기 · 예약"
+                          : "제작 · 검수 · 배포"}
                   </span>
                   <button
                     type="button"
@@ -895,6 +915,7 @@ function RequestsPageInner() {
                     onClick={() => {
                       setSearchInput("");
                       setDebouncedQuery("");
+                      setLastCommittedUrlQuery("");
                       updateParams({ q: null, page: "1" });
                     }}
                     className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
@@ -1552,7 +1573,10 @@ function RequestsPageInner() {
       {/* Add / Edit Auto-Trigger Modal */}
       <Modal
         open={triggerModalOpen}
-        onClose={() => setTriggerModalOpen(false)}
+        onClose={() => {
+          setTrigError(null);
+          setTriggerModalOpen(false);
+        }}
         returnFocusSelector="#add-trigger-btn"
         title={editingTriggerId ? "입시 일정 알림 · 초안 예약 수정" : "입시 일정 알림 · 초안 예약 추가"}
       >
@@ -1730,7 +1754,10 @@ function RequestsPageInner() {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setTriggerModalOpen(false)}
+              onClick={() => {
+                setTrigError(null);
+                setTriggerModalOpen(false);
+              }}
               className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold hover:bg-[#F8FAFC]"
             >
               취소
@@ -1755,6 +1782,7 @@ function RequestsPageInner() {
       <ConfirmDialog
         open={bulkDeleteConfirm}
         onClose={() => setBulkDeleteConfirm(false)}
+        returnFocusSelector="#req-search"
         title={`선택한 요청 ${selectedIds.size}건을 삭제하시겠습니까?`}
         message={
           <div className="space-y-3">
@@ -1780,9 +1808,11 @@ function RequestsPageInner() {
         confirmLabel="삭제"
         danger
         onConfirm={async () => {
-          await deleteRequestsBulk(Array.from(selectedIds));
-          setSelectedIdsForScope(new Set());
-          setBulkDeleteConfirm(false);
+          const ok = await deleteRequestsBulk(Array.from(selectedIds));
+          if (ok) {
+            setSelectedIdsForScope(new Set());
+            setBulkDeleteConfirm(false);
+          }
         }}
       />
 
@@ -1790,6 +1820,7 @@ function RequestsPageInner() {
       <ConfirmDialog
         open={Boolean(pendingDeleteTrigger)}
         onClose={() => setPendingDeleteTrigger(null)}
+        returnFocusSelector="#add-trigger-btn"
         title="자동 생성 규칙을 삭제하시겠습니까?"
         message={`‘${pendingDeleteTrigger?.name ?? ""}’ 규칙을 삭제하면 예정일에 홍보영상이 자동 생성되지 않습니다.`}
         confirmLabel="규칙 삭제"

@@ -53,9 +53,20 @@ export function CommandPalette({
   open: boolean;
   onClose: () => void;
 }) {
-  // 닫혀 있을 때 배경 상태 변경·폴링으로 인한 불필요한 필터링 계산 차단
-  if (!open) return null;
-  return <CommandPaletteDialog onClose={onClose} />;
+  // Modal 래퍼를 유지해 ESC/닫기 시 returnFocusSelector("#cmd-trigger") 복원이 항상 동작하도록 보장하면서
+  // 내부 검색 본문만 조건부 마운트해 닫힌 상태의 불필요한 필터링 연산을 차단 (v2.24)
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="통합 검색"
+      maxWidthClass="max-w-xl"
+      hideHeader
+      returnFocusSelector="#cmd-trigger"
+    >
+      {open ? <CommandPaletteDialog onClose={onClose} /> : null}
+    </Modal>
+  );
 }
 
 function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
@@ -159,14 +170,6 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <Modal
-      open
-      onClose={handleClose}
-      title="통합 검색"
-      maxWidthClass="max-w-xl"
-      hideHeader
-      returnFocusSelector="#cmd-trigger"
-    >
       <div>
         <div className="flex items-center gap-3 border-b hairline px-4 py-3.5">
           <Search className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
@@ -214,7 +217,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             type="button"
             onClick={handleClose}
             aria-label="검색 창 닫기"
-            className="shrink-0 cursor-pointer rounded border hairline-strong px-2 py-0.5 text-xs font-medium text-[#475569] hover:bg-[#EEF2F6]"
+            className="inline-flex min-h-[40px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded border hairline-strong px-2 py-0.5 text-xs font-medium text-[#475569] hover:bg-[#EEF2F6] sm:min-h-0 sm:min-w-0"
           >
             ESC
           </button>
@@ -228,7 +231,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         >
           {quickActions.length > 0 && (
             <>
-              <div className="px-3 py-1.5 text-xs font-semibold text-[#475569]">빠른 이동</div>
+              <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-[#475569]">
+                빠른 이동
+              </div>
               {quickActions.map((item, idx) => (
                 <button
                   key={item.key}
@@ -253,12 +258,13 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           )}
 
           <div
+            role="presentation"
             className={`${quickActions.length > 0 ? "mt-2 border-t hairline pt-2.5" : ""} px-3 pb-1.5 text-xs font-semibold text-[#475569]`}
           >
             영상 요청
           </div>
           {matchedRequests.length === 0 ? (
-            <div className="px-3 py-6 text-center text-sm text-[#475569]">
+            <div role="presentation" className="px-3 py-6 text-center text-sm text-[#475569]">
               일치하는 요청이 없습니다.
             </div>
           ) : (
@@ -295,6 +301,5 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           <span className="tnum">{allEntries.length}건</span>
         </div>
       </div>
-    </Modal>
   );
 }

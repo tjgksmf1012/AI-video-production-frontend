@@ -118,12 +118,24 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const [pwSubmitting, setPwSubmitting] = useState(false);
 
   // 401 세션 만료 재로그인 폼 상태
+  const [prevSessionExpired, setPrevSessionExpired] = useState(sessionExpired);
   const [reloginPw, setReloginPw] = useState("");
   const [reloginError, setReloginError] = useState<string | null>(null);
   const [reloginSubmitting, setReloginSubmitting] = useState(false);
 
+  if (prevSessionExpired !== sessionExpired) {
+    setPrevSessionExpired(sessionExpired);
+    if (!sessionExpired) {
+      setReloginPw("");
+      setReloginError(null);
+    }
+  }
+
   const manualLogoutRef = useRef(false);
   const loggingOutRef = useRef(false);
+  const [markingAllRead, setMarkingAllRead] = useState(false);
+  const markingAllReadRef = useRef(false);
+  const cmdOpenRef = useRef(false);
 
   const isStudioPath =
     pathname === "/requests/new" || /^\/requests\/[^/]+\/edit$/.test(pathname);
@@ -158,13 +170,24 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
   const blockingModalOpenRef = useRef(false);
   useEffect(() => {
-    blockingModalOpenRef.current = Boolean(currentUser?.mustChangePassword) || sessionExpired;
-  }, [currentUser?.mustChangePassword, sessionExpired]);
+    blockingModalOpenRef.current =
+      Boolean(currentUser?.mustChangePassword) || sessionExpired || pwModalOpen;
+  }, [currentUser?.mustChangePassword, sessionExpired, pwModalOpen]);
+
+  useEffect(() => {
+    cmdOpenRef.current = cmdOpen;
+  }, [cmdOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         if (blockingModalOpenRef.current) return;
+        if (
+          !cmdOpenRef.current &&
+          document.querySelector('[role="dialog"], [role="alertdialog"]')
+        ) {
+          return;
+        }
         e.preventDefault();
         setCmdOpen((v) => !v);
       }
@@ -274,22 +297,27 @@ export function PortalShell({ children }: { children: ReactNode }) {
     setPwError(null);
     if (!curPw.trim()) {
       setPwError("현재 비밀번호를 입력해 주세요.");
+      document.getElementById("pw-current")?.focus();
       return;
     }
     if (newPw.length < 8 || newPw.length > 72) {
       setPwError("새 비밀번호는 8~72자 사이로 입력해 주세요.");
+      document.getElementById("pw-new")?.focus();
       return;
     }
     if (new TextEncoder().encode(newPw).length > 72) {
       setPwError("새 비밀번호는 영문 최대 72자(한글 포함 시 72바이트) 이하로 입력해 주세요.");
+      document.getElementById("pw-new")?.focus();
       return;
     }
     if (/\s/.test(newPw)) {
       setPwError("비밀번호에는 공백을 포함할 수 없습니다.");
+      document.getElementById("pw-new")?.focus();
       return;
     }
     if (newPw !== confirmPw) {
       setPwError("새 비밀번호와 확인 비밀번호가 일치하지 않습니다.");
+      document.getElementById("pw-confirm")?.focus();
       return;
     }
     setPwSubmitting(true);
@@ -312,6 +340,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     setReloginError(null);
     if (!reloginPw.trim()) {
       setReloginError("비밀번호를 입력해 주세요.");
+      document.getElementById("relogin-pw")?.focus();
       return;
     }
     setReloginSubmitting(true);
@@ -319,12 +348,26 @@ export function PortalShell({ children }: { children: ReactNode }) {
       const res = await login(currentUser.email, reloginPw, getRememberLoginPreference());
       if (!res.ok) {
         setReloginError(res.error ?? "비밀번호를 다시 확인해 주세요.");
+        document.getElementById("relogin-pw")?.focus();
         return;
       }
       setReloginPw("");
+      setPwError(null);
       clearSessionExpired();
     } finally {
       setReloginSubmitting(false);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (markingAllReadRef.current) return;
+    markingAllReadRef.current = true;
+    setMarkingAllRead(true);
+    try {
+      await markAllNotificationsRead();
+    } finally {
+      markingAllReadRef.current = false;
+      setMarkingAllRead(false);
     }
   };
 
@@ -532,7 +575,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     type="button"
                     aria-label={unreadCount > 0 ? `읽지 않은 알림 ${unreadCount}건` : "알림"}
                     aria-haspopup="dialog"
-                    className="relative flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] md:h-9 md:w-9"
+                    className="relative flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] md:h-9 md:w-9"
                   >
                     <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
                     {unreadCount > 0 && (
@@ -552,17 +595,18 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     collisionPadding={12}
                     className="radix-popover-content z-50 w-[min(22rem,calc(100vw-24px))] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl outline-none"
                   >
-                    <div className="flex items-center justify-between border-b hairline px-4 py-3 text-[0.8125rem]">
+                    <div className="flex items-center justify-between border-b hairline px-4 py-2 text-[0.8125rem]">
                       <span className="font-semibold text-[#0F172A]">
                         알림 {unreadCount > 0 ? `(${unreadCount})` : ""}
                       </span>
                       {unreadCount > 0 && (
                         <button
                           type="button"
-                          onClick={markAllNotificationsRead}
-                          className="cursor-pointer font-medium text-[#0F3D75] hover:underline"
+                          disabled={markingAllRead}
+                          onClick={() => void handleMarkAllRead()}
+                          className="inline-flex min-h-[44px] cursor-pointer items-center px-2 font-medium text-[#0F3D75] hover:underline disabled:opacity-45 md:min-h-[32px]"
                         >
-                          모두 읽음
+                          {markingAllRead ? "처리 중…" : "모두 읽음"}
                         </button>
                       )}
                     </div>
@@ -629,7 +673,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     id="user-menu-trigger"
                     type="button"
                     aria-label={`${currentUser.name} (${ROLE_LABEL[currentUser.role]}) 계정 메뉴`}
-                    className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-lg px-1.5 text-[0.8125rem] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] sm:gap-1 sm:px-2 md:h-9 md:gap-1.5"
+                    className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-lg px-2 text-[0.8125rem] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] sm:gap-1 sm:px-2.5 md:h-9 md:gap-1.5"
                   >
                     <span className="font-semibold text-[#0F172A] lg:hidden">
                       {ROLE_LABEL[currentUser.role]}

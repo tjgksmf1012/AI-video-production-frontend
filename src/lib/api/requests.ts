@@ -93,7 +93,7 @@ export async function listRequestsApi(
       status: query?.status && query.status !== "ALL" ? query.status : undefined,
       sort: query?.sort,
       page: query?.page,
-      size: query?.size ?? 100,
+      size: query?.size ?? 200,
     },
   });
   return unwrapListResponse(res).map(normalizeRequestItem);

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { unwrapListResponse } from "@/lib/api/types";
 import {
   buildPublicShareUrl,
+  PORTAL_META,
   resolveMediaUrl,
   sanitizeFileName,
   sanitizeInternalPath,
@@ -12,6 +13,7 @@ import { neutralizeCsvCell } from "@/lib/utils/csv";
 import { formatDurationTimecode, formatKrwApprox, formatUsd } from "@/lib/utils/date";
 import { diffWords, shouldUseTwoLineDiff } from "@/lib/utils/diff";
 import {
+  calcVideoClipsCostUsd,
   countSpeechChars,
   estimateSpeechSec,
   SCRIPT_CHAR_LIMITS,
@@ -96,6 +98,14 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(formatDurationTimecode(65)).toBe("01:05");
     expect(formatUsd(1.68)).toBe("$1.68");
     expect(formatKrwApprox(10)).toContain("원");
+  });
+
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.24 version", () => {
+    expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
+    expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
+    expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
+    expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
+    expect(PORTAL_META.version).toBe("v2.24");
   });
 });
 

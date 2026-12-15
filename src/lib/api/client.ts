@@ -2,7 +2,17 @@ import { API_BASE_URL } from "@/lib/config";
 
 export const TOKEN_LOCAL_KEY = "cnsu_access_token_local";
 export const TOKEN_SESSION_KEY = "cnsu_access_token_session";
+export const LOGOUT_MARKER_KEY = "cnsu_logout_ts";
 const REMEMBER_PREF_KEY = "cnsu_remember_pref";
+
+export function markIntentionalLogout(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LOGOUT_MARKER_KEY, String(Date.now()));
+  } catch {
+    // ignore storage restrictions
+  }
+}
 
 let memoryAccessToken: string | null = null;
 let sessionEpoch = 0;
@@ -100,6 +110,7 @@ export function setStoredAccessToken(token: string | null, remember = false): vo
     if (remember) {
       window.localStorage.setItem(TOKEN_LOCAL_KEY, token);
       window.localStorage.setItem(REMEMBER_PREF_KEY, "true");
+      window.localStorage.removeItem(LOGOUT_MARKER_KEY);
       window.sessionStorage.removeItem(TOKEN_SESSION_KEY);
       window.sessionStorage.removeItem(REMEMBER_PREF_KEY);
     } else {
@@ -107,6 +118,7 @@ export function setStoredAccessToken(token: string | null, remember = false): vo
       window.sessionStorage.setItem(REMEMBER_PREF_KEY, "false");
       window.localStorage.removeItem(TOKEN_LOCAL_KEY);
       window.localStorage.removeItem(REMEMBER_PREF_KEY);
+      window.localStorage.removeItem(LOGOUT_MARKER_KEY);
     }
   } catch {
     // ignore storage restrictions
@@ -330,6 +342,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     }
 
     if (res.status === 204) {
+      await res.text().catch(() => {});
       return undefined as T;
     }
 
@@ -337,7 +350,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     if (contentType.includes("text/html")) {
       throw new ApiError(
         502,
-        "예상하지 못한 서버 응답(HTML)을 받았습니다. API 주소와 프록시 설정을 확인해 주세요.",
+        "서버 응답을 정상적으로 받아오지 못했습니다. 잠시 후 다시 시도해 주세요.",
         { code: "UNEXPECTED_HTML_RESPONSE" },
       );
     }
@@ -359,7 +372,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     try {
       return JSON.parse(rawText) as T;
     } catch {
-      throw new ApiError(502, "서버 응답 데이터(JSON)를 해석할 수 없습니다.", {
+      throw new ApiError(502, "서버에서 전달된 데이터를 읽지 못했습니다. 잠시 후 다시 시도해 주세요.", {
         code: "INVALID_JSON_RESPONSE",
       });
     }
@@ -375,7 +388,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     }
     throw new ApiError(
       0,
-      "백엔드 서버에 연결할 수 없습니다. 서버 실행 상태와 CORS 설정을 확인해 주세요.",
+      "서버와 연결할 수 없습니다. 네트워크 상태를 확인한 뒤 잠시 후 다시 시도해 주세요.",
       { code: "NETWORK_ERROR" },
     );
   } finally {

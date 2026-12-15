@@ -44,8 +44,10 @@ import {
   listTriggersApi,
   listUsersApi,
   loginApi,
+  LOGOUT_MARKER_KEY,
   logoutApi,
   markAllNotificationsReadApi,
+  markIntentionalLogout,
   markNotificationReadApi,
   requestPartialRegenApi,
   requestPasswordResetApi,
@@ -57,6 +59,7 @@ import {
   toggleTriggerApi,
   toggleUserStatusApi,
   TOKEN_LOCAL_KEY,
+  TOKEN_SESSION_KEY,
   unlockUserApi,
   unpublishPublicationApi,
   updatePolicyApi,
@@ -183,9 +186,14 @@ function enforcePromptSafety(
   if (!hasWatermarkGuard) missing.push("no watermark");
 
   if (missing.length === 0) {
-    return normalized;
+    return normalized.length > 2000 ? normalized.slice(0, 2000).trimEnd() : normalized;
   }
-  return `${normalized.replace(/[.\s]+$/, "")}. ${missing.join(", ")}.`;
+  const suffix = `. ${missing.join(", ")}.`;
+  const maxBaseLen = Math.max(0, 2000 - suffix.length);
+  const cleanedBase = normalized.replace(/[.\s]+$/, "");
+  const boundedBase =
+    cleanedBase.length > maxBaseLen ? cleanedBase.slice(0, maxBaseLen).trimEnd() : cleanedBase;
+  return `${boundedBase}${suffix}`;
 }
 
 /**
@@ -1677,7 +1685,7 @@ interface AppStoreValue {
     scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "visualPromptEn" | "photoId">[],
   ) => Promise<boolean>;
   duplicateRequest: (id: number) => Promise<ContentRequestItem | null>;
-  deleteRequestsBulk: (ids: number[]) => Promise<void>;
+  deleteRequestsBulk: (ids: number[]) => Promise<boolean>;
   cancelRequest: (id: number) => Promise<void>;
   advanceRequestStep: (
     id: number,
@@ -1797,6 +1805,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const currentUserRef = useRef<UserSummary | null>(currentUser);
   const lastHydratedRef = useRef<{ userId: number; role: UserRole; at: number } | null>(null);
   const hydrationGenRef = useRef(0);
+  const hydratingPromiseRef = useRef<{
+    userId: number;
+    role: UserRole;
+    mustChangePassword: boolean;
+    promise: Promise<boolean>;
+  } | null>(null);
+  const notifMutationGenRef = useRef(0);
+  const notifInFlightRef = useRef(0);
   const quotaWarnedRef = useRef(false);
 
   useEffect(() => {
@@ -1832,73 +1848,109 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setAudits([]);
   }, []);
 
-  /** 실백엔드 연동 시 로그인 직후/새로고침 시 필요한 도메인 데이터를 병렬 조회 (교차 사용자 상태 잔류 및 로그아웃 부활 원천 차단 — v2.22) */
+  /** 실백엔드 연동 시 로그인 직후/새로고침 시 필요한 도메인 데이터를 병렬 조회 (교차 사용자 상태 잔류 및 로그아웃 부활·중복 요청 원천 차단 — v2.24) */
   const hydrateFromServer = useCallback(
-    async (user: UserSummary): Promise<boolean> => {
-      const gen = ++hydrationGenRef.current;
-      const switchedUser =
-        lastHydratedRef.current !== null && lastHydratedRef.current.userId !== user.id;
-      if (user.mustChangePassword || switchedUser) {
-        lastHydratedRef.current = null;
-        clearDomainState();
+    async (user: UserSummary, options?: { force?: boolean }): Promise<boolean> => {
+      const mustChange = Boolean(user.mustChangePassword);
+      const inflight = hydratingPromiseRef.current;
+      if (
+        !options?.force &&
+        inflight &&
+        inflight.userId === user.id &&
+        inflight.role === user.role &&
+        inflight.mustChangePassword === mustChange
+      ) {
+        return inflight.promise;
       }
-      if (user.mustChangePassword) {
+
+      const task = (async (): Promise<boolean> => {
+        const gen = ++hydrationGenRef.current;
+        const notifGenAtStart = notifMutationGenRef.current;
+        const switchedUser =
+          lastHydratedRef.current !== null && lastHydratedRef.current.userId !== user.id;
+        if (mustChange || switchedUser) {
+          lastHydratedRef.current = null;
+          clearDomainState();
+        }
+        if (mustChange) {
+          return gen === hydrationGenRef.current;
+        }
+
+        const baseTasks = [
+          listRequestsApi({ size: 200 }),
+          listNotificationsApi(),
+          listSchedulesApi(),
+          getPolicyApi(),
+          getDashboardSummaryApi(),
+        ] as const;
+
+        const [reqRes, notifRes, schedRes, policyRes, dashRes] = await Promise.allSettled(baseTasks);
+        if (gen !== hydrationGenRef.current) return false;
+        if (reqRes.status === "fulfilled") setRequests(reqRes.value);
+        if (
+          notifRes.status === "fulfilled" &&
+          notifInFlightRef.current === 0 &&
+          notifMutationGenRef.current === notifGenAtStart
+        ) {
+          setNotifications(notifRes.value);
+        }
+        if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
+        if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
+        if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
+
+        // 핵심 목록·대시보드 조회가 모두 성공했을 때만 신선도 스탬프를 기록해 일시 장애 시 재시도가 막히지 않도록 보장
+        if (reqRes.status === "fulfilled" && dashRes.status === "fulfilled") {
+          lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
+        }
+
+        const resolvedPolicy = policyRes.status === "fulfilled" ? policyRes.value : INITIAL_POLICY;
+        const canReadPublications =
+          user.role === "ADMIN" ||
+          (user.role === "REVIEWER" && hasRolePermission("REVIEWER", "reviewVideo", resolvedPolicy));
+
+        if (user.role === "ADMIN") {
+          const [trigRes, pubRes, usersRes, auditRes] = await Promise.allSettled([
+            listTriggersApi(),
+            listPublicationsApi(),
+            listUsersApi(),
+            listAuditLogsApi(),
+          ]);
+          if (gen !== hydrationGenRef.current) return false;
+          if (trigRes.status === "fulfilled") setTriggers(trigRes.value);
+          if (pubRes.status === "fulfilled") setPublications(pubRes.value);
+          if (usersRes.status === "fulfilled") setUsers(usersRes.value);
+          if (auditRes.status === "fulfilled") setAudits(auditRes.value);
+        } else if (canReadPublications) {
+          setTriggers([]);
+          setUsers([]);
+          setAudits([]);
+          const pubRes = await Promise.allSettled([listPublicationsApi()]);
+          if (gen !== hydrationGenRef.current) return false;
+          if (pubRes[0].status === "fulfilled") setPublications(pubRes[0].value);
+          else setPublications([]);
+        } else {
+          setTriggers([]);
+          setPublications([]);
+          setUsers([]);
+          setAudits([]);
+        }
         return gen === hydrationGenRef.current;
+      })();
+
+      const entry = {
+        userId: user.id,
+        role: user.role,
+        mustChangePassword: mustChange,
+        promise: task,
+      };
+      hydratingPromiseRef.current = entry;
+      try {
+        return await task;
+      } finally {
+        if (hydratingPromiseRef.current === entry) {
+          hydratingPromiseRef.current = null;
+        }
       }
-
-      const baseTasks = [
-        listRequestsApi(),
-        listNotificationsApi(),
-        listSchedulesApi(),
-        getPolicyApi(),
-        getDashboardSummaryApi(),
-      ] as const;
-
-      const [reqRes, notifRes, schedRes, policyRes, dashRes] = await Promise.allSettled(baseTasks);
-      if (gen !== hydrationGenRef.current) return false;
-      if (reqRes.status === "fulfilled") setRequests(reqRes.value);
-      if (notifRes.status === "fulfilled") setNotifications(notifRes.value);
-      if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
-      if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
-      if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
-
-      // 핵심 목록·대시보드 조회가 모두 성공했을 때만 신선도 스탬프를 기록해 일시 장애 시 재시도가 막히지 않도록 보장
-      if (reqRes.status === "fulfilled" && dashRes.status === "fulfilled") {
-        lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
-      }
-
-      const resolvedPolicy = policyRes.status === "fulfilled" ? policyRes.value : INITIAL_POLICY;
-      const canReadPublications =
-        user.role === "ADMIN" ||
-        (user.role === "REVIEWER" && hasRolePermission("REVIEWER", "reviewVideo", resolvedPolicy));
-
-      if (user.role === "ADMIN") {
-        const [trigRes, pubRes, usersRes, auditRes] = await Promise.allSettled([
-          listTriggersApi(),
-          listPublicationsApi(),
-          listUsersApi(),
-          listAuditLogsApi(),
-        ]);
-        if (gen !== hydrationGenRef.current) return false;
-        if (trigRes.status === "fulfilled") setTriggers(trigRes.value);
-        if (pubRes.status === "fulfilled") setPublications(pubRes.value);
-        if (usersRes.status === "fulfilled") setUsers(usersRes.value);
-        if (auditRes.status === "fulfilled") setAudits(auditRes.value);
-      } else if (canReadPublications) {
-        setTriggers([]);
-        setUsers([]);
-        setAudits([]);
-        const pubRes = await Promise.allSettled([listPublicationsApi()]);
-        if (gen !== hydrationGenRef.current) return false;
-        if (pubRes[0].status === "fulfilled") setPublications(pubRes[0].value);
-        else setPublications([]);
-      } else {
-        setTriggers([]);
-        setPublications([]);
-        setUsers([]);
-        setAudits([]);
-      }
-      return gen === hydrationGenRef.current;
     },
     [clearDomainState],
   );
@@ -1936,9 +1988,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const refreshNotifications = useCallback(async () => {
     if (USE_MOCK_API) return;
     const gen = hydrationGenRef.current;
+    const notifGen = notifMutationGenRef.current;
     try {
       const list = await listNotificationsApi();
-      if (hydrationGenRef.current === gen) {
+      if (
+        hydrationGenRef.current === gen &&
+        notifInFlightRef.current === 0 &&
+        notifMutationGenRef.current === notifGen
+      ) {
         setNotifications(list);
       }
     } catch {
@@ -1960,7 +2017,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       ) {
         return;
       }
-      await hydrateFromServer(user);
+      await hydrateFromServer(user, { force });
     },
     [hydrateFromServer],
   );
@@ -2042,24 +2099,44 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (!USE_MOCK_API) {
-        // e.key === null은 localStorage.clear() 호출 시 발생 — 타 탭 강제 로그아웃 누락 방지 (QA14 P2-7)
-        if (e.key === TOKEN_LOCAL_KEY || e.key === null) {
+        const hardLogout = () => {
+          try {
+            window.sessionStorage.removeItem(TOKEN_SESSION_KEY);
+          } catch {
+            // ignore
+          }
+          syncAccessTokenFromStorage();
+          hydrationGenRef.current += 1;
+          hydratingPromiseRef.current = null;
+          lastHydratedRef.current = null;
+          setCurrentUser(null);
+          setSessionExpired(false);
+          clearDomainState();
+        };
+        // 명시적 로그아웃 마커 또는 localStorage.clear()는 타 탭 즉시 로그아웃 (v2.24)
+        if (e.key === LOGOUT_MARKER_KEY || e.key === null) {
+          hardLogout();
+          return;
+        }
+        if (e.key === TOKEN_LOCAL_KEY) {
           const nextToken = syncAccessTokenFromStorage();
           if (!nextToken) {
-            hydrationGenRef.current += 1;
-            lastHydratedRef.current = null;
-            setCurrentUser(null);
-            setSessionExpired(false);
-            setDashboardSummary(null);
-            setRequests([]);
-            setUsers([]);
-            setSchedules([]);
-            setTriggers([]);
-            setPublications([]);
-            setNotifications([]);
-            setAudits([]);
+            let isRecentExplicitLogout = false;
+            try {
+              const logoutTs = Number(window.localStorage.getItem(LOGOUT_MARKER_KEY) || "0");
+              isRecentExplicitLogout = Number.isFinite(logoutTs) && Date.now() - logoutTs < 3000;
+            } catch {
+              // ignore
+            }
+            if (isRecentExplicitLogout) {
+              hardLogout();
+            } else if (currentUserRef.current) {
+              // 타 탭 401 세션 만료로 토큰만 정리된 경우 편집 중 작업 보호를 위해 재로그인 모달 표시
+              setSessionExpired(true);
+            }
           } else {
             const gen = ++hydrationGenRef.current;
+            hydratingPromiseRef.current = null;
             getMeApi()
               .then((me) => {
                 if (hydrationGenRef.current !== gen || syncAccessTokenFromStorage() !== nextToken) {
@@ -2096,7 +2173,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [hydrateFromServer]);
+  }, [clearDomainState, hydrateFromServer]);
 
   // 단독 시연 모드(USE_MOCK_API=true)에서만 디바운스 localStorage 영속 저장 + 5MB 쿼터 초과 복구
   useEffect(() => {
@@ -2195,7 +2272,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             lastHydratedRef.current = null;
             clearDomainState();
           }
-          const stillCurrent = await hydrateFromServer(res.user);
+          const stillCurrent = await hydrateFromServer(res.user, { force: true });
           if (!stillCurrent) {
             return { ok: false, error: "세션이 변경되었습니다. 다시 로그인해 주세요." };
           }
@@ -2364,7 +2441,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             prev.map((u) => (u.id === currentUser.id ? { ...u, mustChangePassword: false } : u)),
           );
           if (wasMandatory) {
-            void hydrateFromServer(nextUser);
+            void hydrateFromServer(nextUser, { force: true });
           }
           showToast("비밀번호가 안전하게 변경되었습니다.", { type: "success" });
           return { ok: true };
@@ -2398,6 +2475,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     hydrationGenRef.current += 1;
+    hydratingPromiseRef.current = null;
     lastHydratedRef.current = null;
     setDashboardSummary(null);
     // 공용 PC 개인정보 보호: 로그아웃 시 스튜디오 자동 임시저장 키 일괄 정리
@@ -2416,18 +2494,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
     if (!USE_MOCK_API) {
       await logoutApi().catch(() => {});
+      // logoutApi 대기 중 실행된 백그라운드 hydration이 clearDomainState 이후 상태를 복원하지 못하도록 세대 재증가 (v2.24)
+      hydrationGenRef.current += 1;
+      hydratingPromiseRef.current = null;
+      lastHydratedRef.current = null;
       setCurrentUser(null);
       setSessionExpired(false);
-      setRequests([]);
-      setUsers([]);
-      setSchedules([]);
-      setTriggers([]);
-      setPublications([]);
-      setNotifications([]);
-      setAudits([]);
+      clearDomainState();
       return;
     }
 
+    markIntentionalLogout();
     setCurrentUser(null);
     setSessionExpired(false);
     try {
@@ -2436,7 +2513,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore
     }
-  }, []);
+  }, [clearDomainState]);
 
   const refreshRequest = useCallback(
     async (
@@ -2548,11 +2625,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const finalShowAiWatermark = policy.enforceAiWatermark ? true : input.showAiWatermark;
       const videoCost = calcVideoClipsCostUsd(input.durationSec, resolvedResolution);
       const addCost =
-        input.status === "DRAFT"
-          ? 0
-          : input.status === "PROPOSAL_READY"
-            ? 0.005
-            : +(videoCost + 0.005).toFixed(2);
+        input.status === "DRAFT" || input.status === "PROPOSAL_READY" ? 0 : videoCost;
 
       const thisMonthPrefix = getCurrentKstMonthStr();
       const currentMonthSpent = requests
@@ -2966,7 +3039,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const deleteRequestsBulk = useCallback(
-    async (ids: number[]) => {
+    async (ids: number[]): Promise<boolean> => {
       const deletableItems = requests.filter(
         (r) => ids.includes(r.id) && canDeleteRequest(r, currentUser, policy),
       );
@@ -2975,7 +3048,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         showToast("삭제할 수 있는 요청이 없습니다. (제작 중·배포 완료·타인 요청은 삭제 불가)", {
           type: "warning",
         });
-        return;
+        return false;
       }
 
       if (!USE_MOCK_API) {
@@ -2985,12 +3058,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           invalidateServerFreshness();
           void refreshDashboardSummary();
           showToast(`${deletableIds.length}건을 삭제했습니다.`, { type: "success" });
+          return true;
         } catch (err) {
           showToast(extractErrorMessage(err, "선택한 요청 삭제에 실패했습니다."), {
             type: "error",
           });
+          return false;
         }
-        return;
       }
 
       setRequests((prev) => prev.filter((r) => !deletableIds.includes(r.id)));
@@ -3007,6 +3081,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           appendAudit("요청 삭제 복원", `${deletableIds.length}건`);
         },
       });
+      return true;
     },
     [
       requests,
@@ -4027,15 +4102,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const markNotificationRead = useCallback(
     async (id: number) => {
       const gen = hydrationGenRef.current;
+      notifMutationGenRef.current += 1;
       const wasUnread = notifications.some((n) => n.id === id && !n.read);
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
       if (!USE_MOCK_API) {
+        notifInFlightRef.current += 1;
         try {
           await markNotificationReadApi(id);
         } catch {
           if (hydrationGenRef.current === gen && wasUnread) {
+            notifMutationGenRef.current += 1;
             setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: false } : n)));
           }
+        } finally {
+          notifInFlightRef.current = Math.max(0, notifInFlightRef.current - 1);
         }
       }
     },
@@ -4044,18 +4124,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const markAllNotificationsRead = useCallback(async () => {
     const gen = hydrationGenRef.current;
+    notifMutationGenRef.current += 1;
     const unreadIds = new Set(notifications.filter((n) => !n.read).map((n) => n.id));
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     if (!USE_MOCK_API) {
+      notifInFlightRef.current += 1;
       try {
         await markAllNotificationsReadApi();
       } catch {
         if (hydrationGenRef.current === gen) {
+          notifMutationGenRef.current += 1;
           setNotifications((prev) =>
             prev.map((n) => (unreadIds.has(n.id) ? { ...n, read: false } : n)),
           );
           showToast("알림 읽음 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.", { type: "error" });
         }
+      } finally {
+        notifInFlightRef.current = Math.max(0, notifInFlightRef.current - 1);
       }
     }
   }, [notifications, showToast]);

@@ -44,7 +44,6 @@ import {
   EXCHANGE_RATE_LABEL,
   formatKrwApprox,
   formatKstTimeOnly,
-  formatUsd,
   getTodayKstStr,
 } from "@/lib/utils/date";
 import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
@@ -217,11 +216,21 @@ function sanitizeProposalsPhotoRefs(
 ): ProposalVariant[] {
   return list.map((pr) => ({
     ...pr,
-    scenes: pr.scenes.map((sc) => ({
-      ...sc,
-      photoId: sc.photoId && validPhotoIds.has(sc.photoId) ? sc.photoId : null,
-      imageUrl: sc.imageUrl && !sc.imageUrl.startsWith("blob:") ? sc.imageUrl : undefined,
-    })),
+    scenes: pr.scenes.map((sc) => {
+      const hadPhotoId = Boolean(sc.photoId);
+      const validPhotoId = sc.photoId && validPhotoIds.has(sc.photoId) ? sc.photoId : null;
+      const safeImageUrl =
+        hadPhotoId && !validPhotoId
+          ? undefined
+          : sc.imageUrl && !sc.imageUrl.startsWith("blob:")
+            ? sc.imageUrl
+            : undefined;
+      return {
+        ...sc,
+        photoId: validPhotoId,
+        imageUrl: safeImageUrl,
+      };
+    }),
   }));
 }
 
@@ -403,14 +412,22 @@ export function RequestStudio({
   const docInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const photosRef = useRef<RequestPhoto[]>(photos);
+  const requestsRef = useRef<ContentRequestItem[]>(requests);
   const clarifyInFlightRef = useRef(false);
   const objectUrlsRef = useRef<string[]>([]);
   const duplicateAppliedRef = useRef(false);
   const savingDraftRef = useRef(false);
+  const mountedRef = useRef(true);
+  const checkedDraftKeyRef = useRef<string | null>(null);
+  const [photoLibOpenerSelector, setPhotoLibOpenerSelector] = useState("#campus-photo-lib-btn");
 
   useEffect(() => {
     photosRef.current = photos;
   }, [photos]);
+
+  useEffect(() => {
+    requestsRef.current = requests;
+  }, [requests]);
 
   const photoStableKey = (p: RequestPhoto): string =>
     stripMediaSignatureQuery(p.imageUrl) || p.dataUrl || p.name;
@@ -435,10 +452,7 @@ export function RequestStudio({
           ...sp,
           dataUrl: local.dataUrl ?? sp.dataUrl,
           sceneTag: local.sceneTag ?? sp.sceneTag,
-          description:
-            local.description !== undefined && local.description !== ""
-              ? local.description
-              : sp.description,
+          description: local.description !== undefined ? local.description : sp.description,
         };
       });
 
@@ -559,7 +573,13 @@ export function RequestStudio({
         src.desiredPublishDate && src.desiredPublishDate >= today
           ? src.desiredPublishDate
           : addDays(today, 7);
-      setTitle(`${src.title} (복사본)`);
+      const copySuffix = " (복사본)";
+      const baseTitle = src.title.replace(/\s*\(복사본\)\s*$/, "").trim() || src.title.trim();
+      const cappedTitle =
+        baseTitle.length + copySuffix.length > 120
+          ? `${baseTitle.slice(0, 120 - copySuffix.length).trimEnd()}${copySuffix}`
+          : `${baseTitle}${copySuffix}`;
+      setTitle(cappedTitle);
       setDept(src.dept);
       setPurpose(src.purpose);
       setDurationSec(src.durationSec);
@@ -581,7 +601,16 @@ export function RequestStudio({
         ...dupSelectedFacts,
       ]);
       setDocuments(src.documents.map((d) => ({ ...d, facts: [...d.facts] })));
-      setPhotos(src.photos.map((p) => ({ ...p })));
+      const isCrossUserNonAdmin =
+        currentUser.role !== "ADMIN" && src.requesterId !== currentUser.id;
+      const clonedPhotos = src.photos
+        .filter((p) => {
+          if (!isCrossUserNonAdmin) return true;
+          return !p.imageUrl || p.imageUrl.startsWith("/samples/");
+        })
+        .map((p) => ({ ...p }));
+      const skippedPrivatePhotos = src.photos.length - clonedPhotos.length;
+      setPhotos(clonedPhotos);
       setSelectedFacts(dupSelectedFacts);
       if (src.clarifyAnswers && Object.keys(src.clarifyAnswers).length > 0) {
         setQaSelected(src.clarifyAnswers);
@@ -590,22 +619,28 @@ export function RequestStudio({
       setProposalsGenerated(false);
       setProposalsStale(false);
       setRestorableDraft(null);
+      checkedDraftKeyRef.current = autoDraftKey;
       setDirty(true);
-      showToast("기존 요청 내용을 불러왔습니다. 날짜와 문구만 수정해 바로 제작할 수 있습니다.", {
-        type: "success",
-      });
+      window.history.replaceState(null, "", "/requests/new");
+      showToast(
+        skippedPrivatePhotos > 0
+          ? `기존 요청 내용을 불러왔습니다. (타인이 업로드한 개인 사진 ${skippedPrivatePhotos}장은 보안상 제외되었습니다)`
+          : "기존 요청 내용을 불러왔습니다. 날짜와 문구만 수정해 바로 제작할 수 있습니다.",
+        {
+          type: skippedPrivatePhotos > 0 ? "warning" : "success",
+        },
+      );
     };
 
-    const localSrc = requests.find((r) => r.id === dupId);
-    if (localSrc) {
-      const raf = window.requestAnimationFrame(() => applySource(localSrc));
-      return () => {
-        cancelled = true;
-        window.cancelAnimationFrame(raf);
-      };
-    }
-
     if (isMockMode) {
+      const localSrc = requestsRef.current.find((r) => r.id === dupId);
+      if (localSrc) {
+        const raf = window.requestAnimationFrame(() => applySource(localSrc));
+        return () => {
+          cancelled = true;
+          window.cancelAnimationFrame(raf);
+        };
+      }
       duplicateAppliedRef.current = true;
       showToast("복제할 원본 요청을 찾을 수 없습니다.", { type: "warning" });
       window.history.replaceState(null, "", "/requests/new");
@@ -614,7 +649,7 @@ export function RequestStudio({
 
     (async () => {
       const fetched = await refreshRequest(dupId, controller.signal);
-      if (cancelled) return;
+      if (cancelled || !mountedRef.current) return;
       if (fetched) {
         applySource(fetched);
       } else {
@@ -628,17 +663,20 @@ export function RequestStudio({
       cancelled = true;
       controller.abort();
     };
-  }, [existing, currentUser, requests, isMockMode, refreshRequest, policy, showToast]);
+  }, [existing, currentUser, autoDraftKey, isMockMode, refreshRequest, policy, showToast]);
 
-  // 복구 가능한 자동 임시저장본 확인 (신규 작성 및 수정 모드 모두 지원)
+  // 복구 가능한 자동 임시저장본 확인 (신규 작성 및 수정 모드 모두 지원 — 키당 1회만 확인)
   useEffect(() => {
+    if (checkedDraftKeyRef.current === autoDraftKey) return;
     if (
       !existing &&
       typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).has("duplicate")
     ) {
+      checkedDraftKeyRef.current = autoDraftKey;
       return;
     }
+    checkedDraftKeyRef.current = autoDraftKey;
     const raf = window.requestAnimationFrame(() => {
       try {
         const raw = window.localStorage.getItem(autoDraftKey);
@@ -817,8 +855,10 @@ export function RequestStudio({
 
   // 언마운트 전용 ObjectURL & 음성 정리 (dirty 토글 시 업로드한 blob: URL이 조기 해제되는 치명적 버그 원천 차단)
   useEffect(() => {
+    mountedRef.current = true;
     const urlsRef = objectUrlsRef;
     return () => {
+      mountedRef.current = false;
       stopVoicePreview();
       urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
       urlsRef.current = [];
@@ -921,7 +961,8 @@ export function RequestStudio({
     photos.map((p) => `${photoStableKey(p)}:${p.sceneTag ?? ""}:${p.description ?? ""}`).join(","),
   ].join("|");
 
-  // Step 2 진입 시(실서버·Mock 모두) 10개 항목 프롬프트 코치 자동 진단 및 1단계 변경 재동기화 (단일 경로 + in-flight 가드)
+  // Step 2 진입 시(실서버·Mock 모두) 10개 항목 프롬프트 코치 자동 진단 및 1단계 변경 재동기화
+  // Step 2 머무는 중 사진 설명·태그 타이핑마다 /clarify가 재발사되어 IME·포커스가 끊기지 않도록 step 전환 시에만 자동 실행 (v2.24)
   useEffect(() => {
     const needsStep2Refresh =
       coachSlots.length === 0 || lastStep2FingerprintRef.current !== step2InputFingerprint;
@@ -940,7 +981,7 @@ export function RequestStudio({
         let latestPhotos = photosRef.current;
         if (!isMockMode && !targetId) {
           const ensured = await ensureServerDraftId();
-          if (cancelled || seqRef.current !== seq || !ensured) return;
+          if (cancelled || !mountedRef.current || seqRef.current !== seq || !ensured) return;
           targetId = ensured.id;
           targetDocIds = ensured.documents.map((d) => d.id);
           latestPhotos = photosRef.current.length > 0 ? photosRef.current : ensured.photos;
@@ -966,7 +1007,7 @@ export function RequestStudio({
           conversation: [],
           photos: toApiPhotos(latestPhotos),
         });
-        if (cancelled || seqRef.current !== seq) return;
+        if (cancelled || !mountedRef.current || seqRef.current !== seq) return;
         if (!res.ok) {
           showToast(res.error, { type: "error" });
           return;
@@ -980,14 +1021,14 @@ export function RequestStudio({
           latestPhotos.some((p) => !p.id.startsWith(`ph-${targetId}-`))
         ) {
           const refreshed = await refreshRequest(targetId);
-          if (!cancelled && refreshed?.photos) {
+          if (!cancelled && mountedRef.current && refreshed?.photos) {
             mergeCanonicalServerPhotos(refreshed.photos);
           }
         }
       } finally {
         if (seqRef.current === seq) {
           clarifyInFlightRef.current = false;
-          setLoadingClarify(false);
+          if (mountedRef.current) setLoadingClarify(false);
         }
       }
     })();
@@ -995,11 +1036,11 @@ export function RequestStudio({
       cancelled = true;
       if (seqRef.current === seq) {
         clarifyInFlightRef.current = false;
-        setLoadingClarify(false);
+        if (mountedRef.current) setLoadingClarify(false);
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasAccess, isMockMode, step, coachSlots.length, step2InputFingerprint]);
+  }, [hasAccess, isMockMode, step]);
 
   if (!hasAccess) {
     const canViewExisting = Boolean(
@@ -1097,13 +1138,20 @@ export function RequestStudio({
       setPhotos(officialItems);
       setPhotoConsentConfirmed(true);
     }
-    if (p.voicePreset || p.charPreset) {
-      setQaSelected((prev) => ({
-        ...prev,
-        ...(p.voicePreset ? { voiceAndDialogueStyle: [p.voicePreset] } : {}),
-        ...(p.charPreset ? { charactersAndOutfit: [p.charPreset] } : {}),
-      }));
-    }
+    setQaSelected((prev) => {
+      const next = { ...prev };
+      if (p.voicePreset) {
+        next.voiceAndDialogueStyle = [p.voicePreset];
+      } else {
+        delete next.voiceAndDialogueStyle;
+      }
+      if (p.charPreset) {
+        next.charactersAndOutfit = [p.charPreset];
+      } else {
+        delete next.charactersAndOutfit;
+      }
+      return next;
+    });
     setActivePresetIdx(idx);
     setDirty(true);
     if (proposalsGenerated) setProposalsStale(true);
@@ -1206,7 +1254,11 @@ export function RequestStudio({
           !hasIncompatibleProposals && res.item.proposals.length > 0
             ? res.item.proposals
             : safeDraftProposals;
-        if (!hasIncompatibleProposals && res.item.proposals.length > 0) {
+        if (hasIncompatibleProposals) {
+          setProposals([]);
+          setProposalsGenerated(false);
+          setProposalsStale(false);
+        } else if (res.item.proposals.length > 0) {
           setProposals(res.item.proposals);
           if (!res.item.proposals.some((p) => p.id === selectedPropId)) {
             setSelectedPropId(res.item.proposals[0].id);
@@ -1346,6 +1398,10 @@ export function RequestStudio({
           continue;
         }
         if (res.publicUrl.startsWith("blob:")) {
+          if (!mountedRef.current) {
+            URL.revokeObjectURL(res.publicUrl);
+            continue;
+          }
           objectUrlsRef.current.push(res.publicUrl);
         }
         const safeUploadedName = sanitizeFileName(f.name, "photo.jpg");
@@ -1362,13 +1418,13 @@ export function RequestStudio({
         });
       }
 
-      if (added.length > 0) {
+      if (mountedRef.current && added.length > 0) {
         setPhotos((prev) => [...prev, ...added].slice(0, 6));
         markDirty();
         showToast(`사진 ${added.length}장을 추가했습니다.`, { type: "success" });
       }
     } finally {
-      setUploadingPhoto(false);
+      if (mountedRef.current) setUploadingPhoto(false);
     }
   };
 
@@ -1436,12 +1492,18 @@ export function RequestStudio({
       URL.revokeObjectURL(p.dataUrl);
       objectUrlsRef.current = objectUrlsRef.current.filter((u) => u !== p.dataUrl);
     }
+    const removedKey = stripMediaSignatureQuery(p.imageUrl);
     setPhotos((prev) => prev.filter((item) => item.id !== p.id));
-    // 삭제된 사진을 참조 중인 시안 장면의 photoId를 즉시 초기화하여 고아 참조 차단
+    // 삭제된 사진을 참조 중인 시안 장면의 photoId와 imageUrl을 함께 초기화하여 고아 참조·잔류 썸네일 차단 (v2.24)
     setProposals((prev) =>
       prev.map((pr) => ({
         ...pr,
-        scenes: pr.scenes.map((sc) => (sc.photoId === p.id ? { ...sc, photoId: null } : sc)),
+        scenes: pr.scenes.map((sc) => {
+          const matchesId = sc.photoId === p.id;
+          const matchesUrl =
+            Boolean(removedKey) && stripMediaSignatureQuery(sc.imageUrl) === removedKey;
+          return matchesId || matchesUrl ? { ...sc, photoId: null, imageUrl: undefined } : sc;
+        }),
       })),
     );
     markDirty();
@@ -1495,7 +1557,7 @@ export function RequestStudio({
     hasEmptyCut ||
     estOverCostLimit;
   const step3SubmitDisabledReason = estOverCostLimit
-    ? `${existingAccumulatedCost > 0 ? "누적 " : ""}예상 제작 비용(${formatUsd(estProjectedTotalCost)})이 요청당 상한(${formatUsd(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`
+    ? `${existingAccumulatedCost > 0 ? "누적 " : ""}예상 제작 비용(${formatKrwApprox(estProjectedTotalCost)})이 요청당 상한(${formatKrwApprox(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`
     : proposalSceneCountMismatch
       ? `영상 길이가 ${durationSec}초(${cutCount}컷)로 변경되어 시안(현재 ${activeProposal?.scenes.length ?? 0}컷)을 다시 생성해야 합니다.`
       : hasEmptyCut
@@ -1541,13 +1603,14 @@ export function RequestStudio({
     }
     if (scriptMode === "MANUAL") {
       if (!scriptText.trim()) {
-        setValidationError("직접 입력 모드에서는 대본을 입력해 주세요.");
-        changeStep(1);
+        focusFieldWithError("studio-script", "직접 입력 모드에서는 대본을 입력해 주세요.");
         return false;
       }
       if (charLen > limits.hardMax) {
-        setValidationError(`${durationSec}초 영상 기준 최대 ${limits.hardMax}자까지 입력할 수 있습니다.`);
-        changeStep(1);
+        focusFieldWithError(
+          "studio-script",
+          `${durationSec}초 영상 기준 최대 ${limits.hardMax}자까지 입력할 수 있습니다.`,
+        );
         return false;
       }
     }
@@ -1651,8 +1714,20 @@ export function RequestStudio({
       setQaSelected((prev) => {
         const next = { ...prev };
         for (const s of data.slots!) {
-          if (s.filled && s.value.trim()) {
-            next[s.key] = [s.value.trim()];
+          if (s.key === "formatAndBgm" || s.key === "safetyAndCompliance") continue;
+          const trimmedVal = s.value.trim();
+          if (s.filled && trimmedVal) {
+            if (Array.isArray(prev[s.key]) && prev[s.key].join(", ") === trimmedVal) {
+              continue;
+            }
+            if (s.key === "keyStrengths" && trimmedVal.includes(",")) {
+              next[s.key] = trimmedVal
+                .split(",")
+                .map((item) => item.trim())
+                .filter(Boolean);
+            } else {
+              next[s.key] = [trimmedVal];
+            }
           }
         }
         return next;
@@ -1691,8 +1766,34 @@ export function RequestStudio({
 
   const runPromptCoachTurn = async (opts?: { autoFillRemaining?: boolean; freeText?: string }) => {
     if (loadingClarify || clarifyInFlightRef.current) return;
+
+    const mergedSlots: Record<string, string> = {};
+    for (const s of coachSlots) {
+      if (s.key === "formatAndBgm" || s.key === "safetyAndCompliance") continue;
+      if (s.filled && s.value.trim()) mergedSlots[s.key] = s.value.trim();
+    }
+    const userAnswerParts: string[] = [];
+    for (const q of clarifyQuestions) {
+      const picked = qaSelected[q.id] ?? [];
+      if (picked.length > 0) {
+        mergedSlots[q.id] = picked.join(", ");
+        const slotLabel = coachSlots.find((s) => s.key === q.id)?.label ?? q.question;
+        userAnswerParts.push(`${slotLabel}: ${picked.join(", ")}`);
+      }
+    }
+    const free = (opts?.freeText ?? coachFreeText).trim().slice(0, 500);
+    if (free) {
+      userAnswerParts.push(free);
+    }
+
+    if (!opts?.autoFillRemaining && userAnswerParts.length === 0) {
+      showToast("질문 선택지를 고르거나 추가 요청을 입력해 주세요.", { type: "warning" });
+      return;
+    }
+
     clarifyInFlightRef.current = true;
     const seq = ++clarifyAutoFetchSeqRef.current;
+    const prevTurns = interviewTurns;
     setLoadingClarify(true);
     try {
       let targetId = draftRequestIdRef.current ?? existing?.id ?? 0;
@@ -1700,38 +1801,20 @@ export function RequestStudio({
       let latestPhotos = photosRef.current;
       if (!isMockMode && !targetId) {
         const ensured = await ensureServerDraftId();
-        if (!ensured || clarifyAutoFetchSeqRef.current !== seq) return;
+        if (!ensured || !mountedRef.current || clarifyAutoFetchSeqRef.current !== seq) return;
         targetId = ensured.id;
         targetDocIds = ensured.documents.map((d) => d.id);
         latestPhotos = photosRef.current.length > 0 ? photosRef.current : ensured.photos;
       }
 
-      const mergedSlots: Record<string, string> = {};
-      for (const s of coachSlots) {
-        if (s.filled && s.value.trim()) mergedSlots[s.key] = s.value.trim();
-      }
-      const userAnswerParts: string[] = [];
-      for (const q of clarifyQuestions) {
-        const picked = qaSelected[q.id] ?? [];
-        if (picked.length > 0) {
-          mergedSlots[q.id] = picked.join(", ");
-          const slotLabel = coachSlots.find((s) => s.key === q.id)?.label ?? q.question;
-          userAnswerParts.push(`${slotLabel}: ${picked.join(", ")}`);
-        }
-      }
-      const free = (opts?.freeText ?? coachFreeText).trim().slice(0, 500);
-      if (free) {
-        userAnswerParts.push(free);
-      }
-
-      const nextConversation: PromptInterviewTurn[] = [...interviewTurns];
+      const nextConversation: PromptInterviewTurn[] = [...prevTurns];
       if (opts?.autoFillRemaining) {
         nextConversation.push({ role: "user", content: "남은 항목을 AI 추천 기준으로 자동 완성해 주세요." });
       } else if (userAnswerParts.length > 0) {
         nextConversation.push({ role: "user", content: userAnswerParts.join(" / ").slice(0, 1000) });
       }
 
-      if (nextConversation.length > interviewTurns.length) {
+      if (nextConversation.length > prevTurns.length) {
         setInterviewTurns(nextConversation);
       }
 
@@ -1752,8 +1835,9 @@ export function RequestStudio({
         conversation: sanitizeConversationForApi(nextConversation),
         photos: toApiPhotos(latestPhotos),
       });
-      if (clarifyAutoFetchSeqRef.current !== seq) return;
+      if (!mountedRef.current || clarifyAutoFetchSeqRef.current !== seq) return;
       if (!res.ok) {
+        setInterviewTurns(prevTurns);
         showToast(res.error, { type: "error" });
         return;
       }
@@ -1768,7 +1852,7 @@ export function RequestStudio({
         latestPhotos.some((p) => !p.id.startsWith(`ph-${targetId}-`))
       ) {
         const refreshed = await refreshRequest(targetId);
-        if (clarifyAutoFetchSeqRef.current === seq && refreshed?.photos) {
+        if (mountedRef.current && clarifyAutoFetchSeqRef.current === seq && refreshed?.photos) {
           mergeCanonicalServerPhotos(refreshed.photos);
         }
       }
@@ -1780,7 +1864,7 @@ export function RequestStudio({
     } finally {
       if (clarifyAutoFetchSeqRef.current === seq) {
         clarifyInFlightRef.current = false;
-        setLoadingClarify(false);
+        if (mountedRef.current) setLoadingClarify(false);
       }
     }
   };
@@ -1878,6 +1962,7 @@ export function RequestStudio({
         selectedFacts: sanitizeSelectedFactsForApi(selectedFacts),
         status: saveAsProposalReady ? "PROPOSAL_READY" : "DRAFT",
       });
+      if (!mountedRef.current) return;
       if (!res.ok) {
         showToast(res.error, { type: "error" });
         return;
@@ -1890,7 +1975,11 @@ export function RequestStudio({
       if (res.item.photos.length > 0) {
         mergeCanonicalServerPhotos(res.item.photos, sentPhotosSnapshot);
       }
-      if (!hasIncompatibleProposals && res.item.proposals.length > 0) {
+      if (hasIncompatibleProposals) {
+        setProposals([]);
+        setProposalsGenerated(false);
+        setProposalsStale(false);
+      } else if (res.item.proposals.length > 0) {
         setProposals(res.item.proposals);
         if (!res.item.proposals.some((p) => p.id === selectedPropId)) {
           setSelectedPropId(res.item.proposals[0].id);
@@ -1931,7 +2020,7 @@ export function RequestStudio({
     if (!validateStep1()) return;
     if (estOverCostLimit) {
       setValidationError(
-        `${existingAccumulatedCost > 0 ? "누적 " : ""}예상 제작 비용(${formatUsd(estProjectedTotalCost)})이 요청당 상한(${formatUsd(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`,
+        `${existingAccumulatedCost > 0 ? "누적 " : ""}예상 제작 비용(${formatKrwApprox(estProjectedTotalCost)})이 요청당 상한(${formatKrwApprox(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`,
       );
       return;
     }
@@ -1980,13 +2069,14 @@ export function RequestStudio({
         includeEndingCard,
         desiredPublishDate,
         documents,
-        photos,
+        photos: photosRef.current,
         proposals,
         selectedProposalId: activeProposal.id,
         clarifyAnswers: sanitizeClarifyAnswersForApi(qaSelected),
         selectedFacts: sanitizeSelectedFactsForApi(selectedFacts),
         status: "GENERATING",
       });
+      if (!mountedRef.current) return;
       if (!res.ok) {
         if (res.item) {
           draftRequestIdRef.current = res.item.id;
@@ -2007,13 +2097,14 @@ export function RequestStudio({
     } finally {
       if (!navigatingAway) {
         submittingRef.current = false;
-        setSubmitting(false);
+        if (mountedRef.current) setSubmitting(false);
       }
     }
   };
 
   const handleLeave = () => {
-    if (dirty && !submitting) {
+    if (submitting || savingDraft) return;
+    if (dirty) {
       setPendingLeaveHref("/requests");
       setLeaveConfirmOpen(true);
       return;
@@ -2077,8 +2168,9 @@ export function RequestStudio({
           <div className="flex min-w-0 items-center gap-3 sm:gap-5">
             <button
               type="button"
+              disabled={submitting || savingDraft}
               onClick={handleLeave}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>나가기</span>
@@ -2449,9 +2541,9 @@ export function RequestStudio({
             className="mb-5 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm font-medium text-[#92400E]"
           >
             {existingAccumulatedCost > 0
-              ? `기존 누적 비용(${formatUsd(existingAccumulatedCost)})과 현재 설정의 예상 비용을 합친 총 ${formatKrwApprox(estProjectedTotalCost)} (${formatUsd(estProjectedTotalCost)})이`
-              : `현재 설정의 예상 비용(${formatKrwApprox(estProjectedTotalCost)} / ${formatUsd(estProjectedTotalCost)})이`}{" "}
-            시스템 정책의 요청당 상한({formatUsd(policy.costLimitUsd)})을 초과합니다. 영상 길이 또는
+              ? `기존 누적 비용(${formatKrwApprox(existingAccumulatedCost)})과 현재 설정의 예상 비용을 합친 총 ${formatKrwApprox(estProjectedTotalCost)}이`
+              : `현재 설정의 예상 비용(${formatKrwApprox(estProjectedTotalCost)})이`}{" "}
+            시스템 정책의 요청당 상한({formatKrwApprox(policy.costLimitUsd)})을 초과합니다. 영상 길이 또는
             화질을 낮추거나 관리자에게 상한 조정을 요청해 주세요.
           </div>
         )}
@@ -2877,12 +2969,12 @@ export function RequestStudio({
                           key={p.id}
                           className="surface-inset space-y-2 rounded-xl border hairline p-2.5"
                         >
-                          <div className="flex items-start gap-2.5">
+                          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start">
                             <button
                               type="button"
                               onClick={() => setLightboxPhoto(p)}
                               aria-label={`${displayName} 크게 보기`}
-                              className="relative aspect-video w-24 shrink-0 cursor-pointer overflow-hidden rounded-lg border hairline"
+                              className="relative aspect-video w-full shrink-0 cursor-pointer overflow-hidden rounded-lg border hairline sm:w-24"
                               style={{ backgroundColor: p.color }}
                             >
                               {imgSrc ? (
@@ -2921,7 +3013,7 @@ export function RequestStudio({
                                       type="button"
                                       onClick={() => movePhoto(idx, -1)}
                                       aria-label={`${displayName} 앞으로 이동`}
-                                      className="flex h-7 w-7 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75]"
+                                      className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75] sm:h-7 sm:w-7"
                                     >
                                       <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                                     </button>
@@ -2931,7 +3023,7 @@ export function RequestStudio({
                                       type="button"
                                       onClick={() => movePhoto(idx, 1)}
                                       aria-label={`${displayName} 뒤로 이동`}
-                                      className="flex h-7 w-7 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75]"
+                                      className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75] sm:h-7 sm:w-7"
                                     >
                                       <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                                     </button>
@@ -2940,7 +3032,7 @@ export function RequestStudio({
                                     type="button"
                                     onClick={() => removePhoto(p)}
                                     aria-label={`${displayName} 삭제`}
-                                    className="flex h-7 w-7 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-red-300 hover:text-[#C81E1E]"
+                                    className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-red-300 hover:text-[#C81E1E] sm:h-7 sm:w-7"
                                   >
                                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                                   </button>
@@ -2998,9 +3090,13 @@ export function RequestStudio({
                     {photos.length < 6 && (
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <button
+                          id="campus-photo-lib-btn"
                           type="button"
-                          onClick={() => setPhotoLibraryOpen(true)}
-                          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-[#0F3D75]/[0.04] py-3.5 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/10"
+                          onClick={() => {
+                            setPhotoLibOpenerSelector("#campus-photo-lib-btn");
+                            setPhotoLibraryOpen(true);
+                          }}
+                          className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-[#0F3D75]/[0.04] py-3 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/10"
                         >
                           <FolderOpen className="h-4 w-4" aria-hidden="true" />
                           <span>충남도립대 공식 사진함</span>
@@ -3442,7 +3538,7 @@ export function RequestStudio({
                     <InfoTip
                       align="right"
                       label="공식 엔딩카드 안내"
-                      text="AI 영상 끝부분에 선명한 충남도립대 네이비·골드 브랜드 엔딩카드(학과명·수시 안내·ipsi.cnsu.ac.kr)를 무료($0)로 합성합니다. 검수실에서도 언제든 무료로 켜고 끌 수 있습니다."
+                      text="AI 영상 끝부분에 선명한 충남도립대 네이비·골드 브랜드 엔딩카드(학과명·수시 안내·ipsi.cnsu.ac.kr)를 무료로 합성합니다. 검수실에서도 언제든 무료로 켜고 끌 수 있습니다."
                     />
                   </div>
                   <div className="flex items-center gap-2">
@@ -3501,7 +3597,7 @@ export function RequestStudio({
                   )}
                   {!estOverCostLimit && resolution === "1080p" && policy.costLimitUsd < 15 && (
                     <p className="text-xs leading-snug text-[#475569]">
-                      참고: 고화질 30초 제작 후 전체 2차 수정까지 쓰려면 시스템 설정의 건당 한도를 약 21,000원($15) 이상으로 두는 것을 권장합니다.
+                      참고: 고화질 30초 제작 후 전체 2차 수정까지 쓰려면 시스템 설정의 건당 한도를 약 21,000원 이상으로 두는 것을 권장합니다.
                     </p>
                   )}
                 </div>
@@ -3711,10 +3807,14 @@ export function RequestStudio({
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <button
+                    id="step2-photo-lib-btn"
                     type="button"
                     disabled={loadingClarify || generatingProposals}
-                    onClick={() => setPhotoLibraryOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.06] px-2.5 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12 disabled:cursor-not-allowed disabled:opacity-45"
+                    onClick={() => {
+                      setPhotoLibOpenerSelector("#step2-photo-lib-btn");
+                      setPhotoLibraryOpen(true);
+                    }}
+                    className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.06] px-2.5 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>공식 사진함</span>
@@ -3772,7 +3872,10 @@ export function RequestStudio({
                   <button
                     type="button"
                     disabled={loadingClarify || generatingProposals}
-                    onClick={() => setPhotoLibraryOpen(true)}
+                    onClick={() => {
+                      setPhotoLibOpenerSelector("#step2-photo-lib-btn");
+                      setPhotoLibraryOpen(true);
+                    }}
                     className="shrink-0 cursor-pointer font-semibold text-[#0F3D75] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     공식 사진 둘러보기 →
@@ -3838,7 +3941,7 @@ export function RequestStudio({
                               aria-label={`${displayName} 역할 선택`}
                               compact
                               wrapperClassName="w-full"
-                              disabled={loadingClarify || generatingProposals}
+                              disabled={generatingProposals}
                               value={p.sceneTag ?? "CAMPUS_AERIAL"}
                               onChange={(e) =>
                                 updatePhotoMeta(p.id, {
@@ -3855,7 +3958,7 @@ export function RequestStudio({
                             <input
                               type="text"
                               maxLength={300}
-                              disabled={loadingClarify || generatingProposals}
+                              disabled={generatingProposals}
                               aria-label={`${displayName} 설명 입력`}
                               value={p.description ?? ""}
                               onChange={(e) =>
@@ -3962,7 +4065,7 @@ export function RequestStudio({
                       </div>
                       <div
                         role={q.mode === "single" ? "radiogroup" : "group"}
-                        aria-label={q.question}
+                        aria-label={humanizeCoachText(q.question)}
                         className="flex flex-wrap gap-2 text-[13px]"
                       >
                         {q.chips.map((chip, cIdx) => {
@@ -4228,7 +4331,7 @@ export function RequestStudio({
               className="grid grid-cols-1 gap-5 lg:grid-cols-3"
             >
               {proposals.map((pr, pIdx) => {
-                const selected = pr.id === selectedPropId;
+                const selected = pr.id === activeProposal.id;
                 const stripCols = pr.scenes.length <= 2 ? "grid-cols-2" : "grid-cols-3";
                 return (
                   <div
@@ -4346,8 +4449,7 @@ export function RequestStudio({
                 </div>
                 <span className="tnum text-[13px] font-semibold text-[#4B5563]">
                   AI 영상 제작 예상 ({resolution}){" "}
-                  <strong className="text-[#0F3D75]">{formatKrwApprox(estVideoCost)}</strong> (
-                  {formatUsd(estVideoCost)})
+                  <strong className="text-[#0F3D75]">{formatKrwApprox(estVideoCost)}</strong>
                 </span>
               </div>
 
@@ -4500,6 +4602,9 @@ export function RequestStudio({
                               value={sc.photoId ?? ""}
                               onChange={(e) => {
                                 const pid = e.target.value || null;
+                                const pickedPhoto = pid
+                                  ? photos.find((ph) => ph.id === pid)
+                                  : undefined;
                                 setProposals((prev) =>
                                   prev.map((p) =>
                                     p.id !== activeProposal.id
@@ -4507,7 +4612,13 @@ export function RequestStudio({
                                       : {
                                           ...p,
                                           scenes: p.scenes.map((item, i) =>
-                                            i === sIdx ? { ...item, photoId: pid } : item,
+                                            i === sIdx
+                                              ? {
+                                                  ...item,
+                                                  photoId: pid,
+                                                  imageUrl: pid ? pickedPhoto?.imageUrl : undefined,
+                                                }
+                                              : item,
                                           ),
                                         },
                                   ),
@@ -4705,6 +4816,7 @@ export function RequestStudio({
       <Modal
         open={photoLibraryOpen}
         onClose={() => setPhotoLibraryOpen(false)}
+        returnFocusSelector={photoLibOpenerSelector}
         title="충남도립대 공식 사진함"
         description="실제 충남도립대학교 캠퍼스·실습실 공식 사진(상단 4장)과 샘플 사진을 고르면 설명이 자동으로 채워지고 영상 장면에 바로 반영됩니다."
         maxWidthClass="max-w-3xl"

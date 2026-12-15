@@ -9,7 +9,7 @@ import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import { canViewRequest, useAppStore } from "@/lib/mock-store";
-import { hasRolePermission } from "@/lib/utils/permissions";
+import { classifyRequestGroup, hasRolePermission } from "@/lib/utils/permissions";
 import {
   EXCHANGE_RATE_LABEL,
   diffDaysFromTodayKst,
@@ -62,7 +62,7 @@ export default function DashboardPage() {
     const publishScheduled = visibleRequests.filter((r) => r.status === "PUBLISH_SCHEDULED").length;
     const localPublished = visibleRequests.filter((r) => r.status === "PUBLISHED").length;
     const draftOrProposal = visibleRequests.filter(
-      (r) => r.status === "DRAFT" || r.status === "PROPOSAL_READY",
+      (r) => classifyRequestGroup(r.status) === "drafting",
     ).length;
     const thisMonth = getCurrentKstMonthStr();
     const localMonthlyCost = requests
@@ -284,8 +284,8 @@ export default function DashboardPage() {
             </div>
           </div>
           {counts.draftOrProposal > 0 && (
-            <div className="tnum mt-2 flex items-center justify-between px-1 text-xs text-[#475569]">
-              <span>작성 중(임시저장 · 시안 선택) {counts.draftOrProposal}건 별도</span>
+            <div className="tnum mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#475569]">
+              <span>작성·수정 중(임시저장 · 시안 · 반려) {counts.draftOrProposal}건 별도</span>
               <Link
                 href="/requests?group=drafting"
                 className="font-semibold text-[#0F3D75] hover:underline"
@@ -316,11 +316,11 @@ export default function DashboardPage() {
                     </span>
                   )}
                 </div>
-                <span className="tnum whitespace-nowrap">
+                <span className="tnum flex flex-wrap items-baseline justify-end gap-x-1.5">
                   <strong className="font-semibold text-[#0F172A]">
                     {formatKrwApprox(counts.monthlyCost)}
                   </strong>
-                  <span className="ml-1.5 text-xs text-[#475569]">
+                  <span className="text-xs text-[#475569]">
                     · 예산의 {budgetPctRaw}% (한도 {formatKrwApprox(policy.monthlyBudgetUsd)})
                   </span>
                 </span>
@@ -448,7 +448,7 @@ export default function DashboardPage() {
 
       {/* Recent Videos Gallery */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-3">
             <h2 className="text-lg font-bold tracking-tight text-[#0F172A]">최근 영상</h2>
             <Link

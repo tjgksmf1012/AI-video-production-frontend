@@ -146,14 +146,17 @@ export default function LoginPage() {
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
       setError("교내 이메일을 입력해 주세요.");
+      document.getElementById("login-email")?.focus();
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setError("올바른 교내 이메일 주소 형식으로 입력해 주세요. (예: 아이디@cnsu.ac.kr)");
+      document.getElementById("login-email")?.focus();
       return;
     }
     if (!password) {
       setError("비밀번호를 입력해 주세요.");
+      document.getElementById("login-password")?.focus();
       return;
     }
     const targetPath = nextPathRef.current || getSafeNextPath();
@@ -191,10 +194,12 @@ export default function LoginPage() {
     const trimmed = resetEmail.trim();
     if (!trimmed) {
       setResetError("교내 이메일 주소를 입력해 주세요.");
+      document.getElementById("reset-email")?.focus();
       return;
     }
     if (!/^[a-z0-9._%+-]+@cnsu\.ac\.kr$/i.test(trimmed)) {
       setResetError("충남도립대학교 교내 이메일(@cnsu.ac.kr) 형식만 요청할 수 있습니다.");
+      document.getElementById("reset-email")?.focus();
       return;
     }
 
@@ -653,6 +658,7 @@ export default function LoginPage() {
         open={resetOpen}
         onClose={() => {
           setResetOpen(false);
+          setResetEmail("");
           setResetError(null);
         }}
         returnFocusSelector="#reset-pw-trigger"
@@ -700,6 +706,7 @@ export default function LoginPage() {
               type="button"
               onClick={() => {
                 setResetOpen(false);
+                setResetEmail("");
                 setResetError(null);
               }}
               className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-medium text-[#475569] hover:bg-[#EEF2F6]"

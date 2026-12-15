@@ -120,12 +120,15 @@ export function getCutCountForDuration(durationSec: VideoDurationSec): 3 | 4 | 6
   return 6;
 }
 
-/** 확정 영상 AI(Kling 기준) 최종 클립 생성 예상 비용(USD) 계산 */
+/** 확정 영상 AI(Kling 기준) 최종 클립 생성 예상 비용(USD) 계산 — 백엔드 BigDecimal HALF_UP과 일치하는 정수 밀리달러 반올림 */
 export function calcVideoClipsCostUsd(
   durationSec: number,
   resolution: VideoResolution = "720p",
 ): number {
-  return +(durationSec * VIDEO_AI_RATES_USD_PER_SEC[resolution]).toFixed(2);
+  const rateMilliUsd = Math.round(VIDEO_AI_RATES_USD_PER_SEC[resolution] * 1000);
+  const totalMilliUsd = Math.round(durationSec * rateMilliUsd);
+  const totalCents = Math.floor((totalMilliUsd + 5) / 10);
+  return totalCents / 100;
 }
 
 export const VIDEO_RESOLUTIONS: {
