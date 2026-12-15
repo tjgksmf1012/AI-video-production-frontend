@@ -21,6 +21,7 @@ function triggerDirectUrlDownload(url: string, filename: string) {
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
+  a.target = "_blank";
   a.rel = "noopener noreferrer";
   document.body.appendChild(a);
   a.click();
@@ -83,16 +84,31 @@ export async function downloadVideoAsset(opts: {
       }
       if (res.ok) {
         const ct = (res.headers.get("content-type") ?? "").toLowerCase();
-        if (ct.includes("text/html")) {
-          throw new Error("영상 파일 대신 HTML 응답을 받았습니다. 잠시 후 다시 시도해 주세요.");
+        if (ct.includes("text/html") || ct.includes("application/json") || ct.includes("text/plain")) {
+          throw new Error("영상 파일 대신 오류 응답을 받았습니다. 잠시 후 다시 시도해 주세요.");
         }
         const blob = await res.blob();
+        if (!blob || blob.size === 0) {
+          throw new Error("내려받은 영상 파일이 비어 있습니다. 잠시 후 다시 시도해 주세요.");
+        }
         triggerBlobDownload(blob, filename);
         return { filename, format: "MP4" };
       }
     } catch (err) {
-      if (err instanceof Error && err.message.includes("세션이 만료")) throw err;
-      if (err instanceof Error && err.message.includes("HTML 응답")) throw err;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw new Error("영상 다운로드 요청 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.");
+      }
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new Error("영상 다운로드 요청 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.");
+      }
+      if (
+        err instanceof Error &&
+        (err.message.includes("세션이 만료") ||
+          err.message.includes("오류 응답") ||
+          err.message.includes("비어 있습니다"))
+      ) {
+        throw err;
+      }
       // 외부 S3/CDN Presigned GET URL이 CORS 헤더 없이 Content-Disposition: attachment로 내려주는 경우 직접 링크 다운로드
       if (!allowFallback && typeof window !== "undefined" && !isSameApiOrigin(resolvedUrl)) {
         triggerDirectUrlDownload(resolvedUrl, filename);

@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils/cn";
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   wrapperClassName?: string;
   compact?: boolean;
+  "data-autofocus"?: boolean | string;
 }
 
 interface ParsedOption {
@@ -76,6 +77,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
   (
     {
       id,
+      name,
       className,
       wrapperClassName,
       compact = false,
@@ -84,12 +86,16 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
       value,
       defaultValue,
       onChange,
+      onBlur,
+      onFocus,
+      tabIndex,
       children,
       "aria-label": ariaLabel,
       "aria-labelledby": ariaLabelledBy,
       "aria-describedby": ariaDescribedBy,
       "aria-invalid": ariaInvalid,
       "aria-required": ariaRequired,
+      "data-autofocus": dataAutofocus,
     },
     ref,
   ) => {
@@ -106,6 +112,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
     return (
       <div className={cn("inline-block", wrapperClassName)}>
         <SelectPrimitive.Root
+          name={name}
           value={controlledValue}
           defaultValue={controlledValue === undefined ? initialDefault : undefined}
           disabled={disabled}
@@ -123,6 +130,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
           <SelectPrimitive.Trigger
             ref={ref}
             id={id}
+            tabIndex={tabIndex}
+            data-autofocus={dataAutofocus ? "" : undefined}
+            onBlur={onBlur as unknown as React.FocusEventHandler<HTMLButtonElement> | undefined}
+            onFocus={onFocus as unknown as React.FocusEventHandler<HTMLButtonElement> | undefined}
             aria-label={ariaLabel}
             aria-labelledby={ariaLabelledBy}
             aria-describedby={ariaDescribedBy}
@@ -131,8 +142,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
             className={cn(
               "flex w-full cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-white text-left text-[#111827] transition hover:border-slate-500 focus-visible:border-[#0F3D75] aria-[invalid=true]:border-[#C81E1E] disabled:cursor-not-allowed disabled:bg-[#F7F7F4] disabled:text-[#64748B]",
               compact
-                ? "h-9 px-3 text-[0.8125rem] font-medium"
-                : "h-10 px-3.5 text-sm font-medium",
+                ? "min-h-11 sm:min-h-9 h-11 sm:h-9 px-3 text-[0.8125rem] font-medium"
+                : "min-h-11 sm:min-h-10 h-11 sm:h-10 px-3.5 text-sm font-medium",
               className,
             )}
           >

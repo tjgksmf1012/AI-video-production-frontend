@@ -8,9 +8,28 @@ import {
   resolveMediaUrl,
   USE_MOCK_API,
 } from "@/lib/config";
+import { parsePositiveSafeId } from "@/lib/utils/public-viewer";
 
 const DEFAULT_TITLE = `${PORTAL_META.universityName} 입시 홍보영상`;
 const DEFAULT_DESC = `${PORTAL_META.universityName} ${PORTAL_META.departmentName} AI 기반 공식 입시 홍보영상 (2026 AI 기본법 제31조 고지)`;
+const FALLBACK_OG_IMAGE = "/samples/campus/cnsu-campus-summer.jpg";
+
+function resolveSafeOgImageUrl(raw?: string | null): string {
+  const resolved = resolveMediaUrl(raw);
+  if (!resolved) return FALLBACK_OG_IMAGE;
+  if (resolved.startsWith("/")) return resolved;
+  if (!/^https?:\/\//i.test(resolved)) return FALLBACK_OG_IMAGE;
+  try {
+    const parsed = new URL(resolved);
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") {
+      return FALLBACK_OG_IMAGE;
+    }
+    return resolved;
+  } catch {
+    return FALLBACK_OG_IMAGE;
+  }
+}
 
 function resolveServerApiBase(): string {
   const internal = (process.env.INTERNAL_API_BASE_URL || "").trim();
@@ -47,7 +66,8 @@ export async function generateMetadata({
     },
   };
 
-  if (USE_MOCK_API || !/^[1-9]\d*$/.test(id)) {
+  const safeId = parsePositiveSafeId(id);
+  if (USE_MOCK_API || safeId === null) {
     return fallback;
   }
 
@@ -55,7 +75,7 @@ export async function generateMetadata({
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
     try {
-      const res = await fetch(`${resolveServerApiBase()}/public/publications/${id}`, {
+      const res = await fetch(`${resolveServerApiBase()}/public/publications/${safeId}`, {
         signal: controller.signal,
         cache: "no-store",
       });
@@ -72,9 +92,7 @@ export async function generateMetadata({
       const desc = data.dept
         ? `${PORTAL_META.universityName} ${data.dept} 공식 입시 홍보영상${data.durationSec ? ` (${data.durationSec}초)` : ""} · 2026 AI 기본법 고지`
         : DEFAULT_DESC;
-      const ogImage =
-        resolveMediaUrl(data.thumbnailUrl ?? data.thumbImageUrl) ??
-        "/samples/campus/cnsu-campus-summer.jpg";
+      const ogImage = resolveSafeOgImageUrl(data.thumbnailUrl ?? data.thumbImageUrl);
       return {
         title: { absolute: fullTitle },
         description: desc,

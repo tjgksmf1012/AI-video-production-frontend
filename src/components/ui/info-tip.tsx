@@ -42,7 +42,7 @@ export function InfoTip({ text, label, align = "left", side = "top" }: InfoTipPr
           type="button"
           aria-label={label ? `${label} 상세 안내 보기` : "상세 안내 보기"}
           onClick={(e) => e.stopPropagation()}
-          className="group/tip inline-flex h-[24px] w-[24px] min-h-[24px] min-w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-full text-[#475569] transition hover:bg-[#0F3D75]/10 hover:text-[#0F3D75] data-[state=open]:bg-[#0F3D75]/12 data-[state=open]:text-[#0F3D75]"
+          className="group/tip relative inline-flex h-[24px] w-[24px] min-h-[24px] min-w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-full text-[#475569] transition before:absolute before:-inset-2.5 before:content-[''] sm:before:inset-0 hover:bg-[#0F3D75]/10 hover:text-[#0F3D75] data-[state=open]:bg-[#0F3D75]/12 data-[state=open]:text-[#0F3D75]"
         >
           <span
             aria-hidden="true"

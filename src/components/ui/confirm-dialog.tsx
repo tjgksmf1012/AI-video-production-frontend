@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 import { Modal } from "@/components/ui/modal";
 
@@ -33,6 +33,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const descId = useId();
 
   const runAction = async (fn: () => void | Promise<void>) => {
     if (pendingRef.current) return;
@@ -56,15 +57,19 @@ export function ConfirmDialog({
       maxWidthClass="max-w-md"
       preventClose={pending}
       returnFocusSelector={returnFocusSelector}
+      role="alertdialog"
+      ariaDescribedBy={descId}
     >
       <div className="space-y-5">
-        <div className="whitespace-pre-line text-sm leading-relaxed text-[#475569]">{message}</div>
+        <div id={descId} className="whitespace-pre-line text-sm leading-relaxed text-[#475569]">
+          {message}
+        </div>
         <div className="flex flex-wrap justify-end gap-2 pt-1 text-sm">
           <button
             type="button"
             disabled={pending}
             onClick={onClose}
-            className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 font-semibold text-[#111827] hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-11 sm:min-h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 font-semibold text-[#111827] hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {cancelLabel}
           </button>
@@ -73,7 +78,7 @@ export function ConfirmDialog({
               type="button"
               disabled={pending}
               onClick={() => void runAction(onSecondary)}
-              className="h-10 cursor-pointer rounded-lg border border-[#0F3D75] bg-white px-4 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 disabled:cursor-not-allowed disabled:opacity-45"
+              className="min-h-11 sm:min-h-10 cursor-pointer rounded-lg border border-[#0F3D75] bg-white px-4 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {secondaryLabel}
             </button>
@@ -82,7 +87,7 @@ export function ConfirmDialog({
             type="button"
             disabled={pending}
             onClick={() => void runAction(onConfirm)}
-            className={`h-10 cursor-pointer rounded-lg px-5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 ${
+            className={`min-h-11 sm:min-h-10 cursor-pointer rounded-lg px-5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 ${
               danger
                 ? "bg-[#C81E1E] hover:bg-[#A61717]"
                 : "bg-[#0F3D75] hover:bg-[#0A2E5C]"

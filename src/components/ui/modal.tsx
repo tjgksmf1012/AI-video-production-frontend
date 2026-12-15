@@ -16,10 +16,32 @@ interface ModalProps {
   hideHeader?: boolean;
   preventClose?: boolean;
   returnFocusSelector?: string;
+  role?: "dialog" | "alertdialog";
+  ariaDescribedBy?: string;
 }
 
+const AUTOFOCUS_SELECTOR = '[data-autofocus]:not([disabled])';
 const INPUT_FOCUS_SELECTOR =
-  '[data-autofocus], input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), [role="combobox"]:not([disabled]), button:not([disabled])';
+  'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), [role="combobox"]:not([disabled]), button:not([disabled])';
+
+function isVisibleFocusable(el: HTMLElement): boolean {
+  if (el.getClientRects().length === 0) return false;
+  const style = window.getComputedStyle(el);
+  return style.visibility !== "hidden" && style.display !== "none";
+}
+
+function findInitialFocusTarget(container: HTMLElement | null): HTMLElement | null {
+  if (!container) return null;
+  const autoTargets = container.querySelectorAll<HTMLElement>(AUTOFOCUS_SELECTOR);
+  for (const el of autoTargets) {
+    if (isVisibleFocusable(el)) return el;
+  }
+  const fallbackTargets = container.querySelectorAll<HTMLElement>(INPUT_FOCUS_SELECTOR);
+  for (const el of fallbackTargets) {
+    if (isVisibleFocusable(el)) return el;
+  }
+  return null;
+}
 
 /**
  * Radix Dialog 기반 KWCAG 2.2 준수 공용 모달
@@ -36,6 +58,8 @@ export function Modal({
   hideHeader = false,
   preventClose = false,
   returnFocusSelector,
+  role,
+  ariaDescribedBy,
 }: ModalProps) {
   const contentRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -86,6 +110,8 @@ export function Modal({
         <DialogPrimitive.Overlay className="radix-overlay fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]" />
         <DialogPrimitive.Content
           ref={contentRef}
+          role={role ?? "dialog"}
+          aria-describedby={ariaDescribedBy}
           onOpenAutoFocus={(e) => {
             if (
               !openerRef.current &&
@@ -95,7 +121,7 @@ export function Modal({
             ) {
               openerRef.current = document.activeElement;
             }
-            const firstInBody = bodyRef.current?.querySelector<HTMLElement>(INPUT_FOCUS_SELECTOR);
+            const firstInBody = findInitialFocusTarget(bodyRef.current);
             if (firstInBody) {
               e.preventDefault();
               firstInBody.focus();
@@ -160,7 +186,7 @@ export function Modal({
               {!preventClose && (
                 <DialogPrimitive.Close
                   aria-label="창 닫기"
-                  className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] sm:h-9 sm:w-9"
+                  className="flex h-[44px] w-[44px] min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] lg:h-9 lg:w-9 lg:min-h-0 lg:min-w-0"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </DialogPrimitive.Close>

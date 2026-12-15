@@ -52,9 +52,17 @@ export function getCurrentKstMonthStr(): string {
 }
 
 function parseDateParts(dateStr: string): [number, number, number] | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((dateStr ?? "").trim());
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/.exec((dateStr ?? "").trim());
   if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  if (utc.getUTCFullYear() !== y || utc.getUTCMonth() + 1 !== m || utc.getUTCDate() !== d) {
+    return null;
+  }
+  return [y, m, d];
 }
 
 /** 기준일자에서 offsetDays일 이전 날짜(YYYY-MM-DD) 반환 (음수는 0으로 보정) */
@@ -92,6 +100,7 @@ export function diffDaysFromTodayKst(dateStr: string): number {
 }
 
 export function formatDDay(dateStr: string): string {
+  if (!parseDateParts(dateStr)) return "-";
   const diff = diffDaysFromTodayKst(dateStr);
   if (diff === 0) return "D-DAY";
   return diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`;

@@ -3176,8 +3176,43 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       signal?: AbortSignal,
     ): Promise<{ stopPolling?: boolean; status?: number; error?: boolean }> => {
       if (!USE_MOCK_API) {
+        const genAtStart = hydrationGenRef.current;
         try {
           const prog = await getRequestProgressApi(id, signal);
+          if (genAtStart !== hydrationGenRef.current) {
+            return { stopPolling: true };
+          }
+          if (prog.status !== "QUEUED" && prog.status !== "GENERATING") {
+            // 터미널 전환 시 progress 페이지 폴링 effect가 isRunning=false로 정리되며 signal을 abort할 수 있어
+            // 상태 갱신 전에 독립 요청으로 최종 versions(videoUrl/cues/thumbnailUrl)를 원자 반영합니다 (v2.25).
+            // 로그아웃/세션 전환 시 사적 상태 재삽입을 막기 위해 hydrationGenRef 세대 토큰을 재확인합니다.
+            const full = await getRequestApi(id).catch(() => null);
+            if (genAtStart !== hydrationGenRef.current) {
+              return { stopPolling: true };
+            }
+            if (full) {
+              upsertRequestInState(full);
+            } else {
+              setRequests((prev) =>
+                prev.map((r) =>
+                  r.id === id
+                    ? {
+                        ...r,
+                        status: prog.status,
+                        totalCostUsd: prog.totalCostUsd,
+                        currentVersion: prog.currentVersion ?? r.currentVersion,
+                        steps: prog.steps,
+                        updatedAt: prog.updatedAt ?? r.updatedAt,
+                      }
+                    : r,
+                ),
+              );
+            }
+            invalidateServerFreshness();
+            void refreshDashboardSummary();
+            void refreshNotifications();
+            return { stopPolling: true };
+          }
           setRequests((prev) =>
             prev.map((r) =>
               r.id === id
@@ -3192,14 +3227,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 : r,
             ),
           );
-          if (prog.status !== "QUEUED" && prog.status !== "GENERATING") {
-            const full = await getRequestApi(id, signal).catch(() => null);
-            if (full) upsertRequestInState(full);
-            invalidateServerFreshness();
-            void refreshDashboardSummary();
-            void refreshNotifications();
-            return { stopPolling: true };
-          }
           return { stopPolling: false };
         } catch (err) {
           if (err instanceof ApiError) {
@@ -3635,8 +3662,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             ? clipRegenCost
             : 0;
 
-      // 추가 비용이 0원인 무료 자막 재합성(SUBTITLE)은 비용 상한 초과 상태에서도 허용
-      if (addCost > 0 && req.totalCostUsd + addCost > policy.costLimitUsd) {
+      // 추가 비용이 0원인 무료 자막 재합성(SUBTITLE)은 비용 상한 초과 상태에서도 허용 (정수 센트 단위 비교로 부동소수 오차 차단)
+      const totalCents = Math.round(req.totalCostUsd * 100);
+      const addCents = Math.round(addCost * 100);
+      const limitCents = Math.round(policy.costLimitUsd * 100);
+      if (addCents > 0 && totalCents + addCents > limitCents) {
         const msg = `요청당 비용 상한($${policy.costLimitUsd.toFixed(2)})을 초과해 실행할 수 없습니다.`;
         showToast(msg, { type: "error" });
         return { ok: false, error: msg };
@@ -3646,7 +3676,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const currentMonthSpent = requests
         .filter((r) => (r.createdAt || r.updatedAt || "").startsWith(thisMonthPrefix))
         .reduce((acc, r) => acc + r.totalCostUsd, 0);
-      if (addCost > 0 && currentMonthSpent + addCost > policy.monthlyBudgetUsd) {
+      if (
+        addCents > 0 &&
+        Math.round(currentMonthSpent * 100) + addCents > Math.round(policy.monthlyBudgetUsd * 100)
+      ) {
         const msg = `월 전체 AI 예산($${policy.monthlyBudgetUsd.toFixed(2)})을 초과해 실행할 수 없습니다.`;
         showToast(msg, { type: "error" });
         return { ok: false, error: msg };

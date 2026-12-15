@@ -658,25 +658,45 @@ function AdminSettingsInner() {
     [],
   );
 
+  const savingPolicyRef = useRef(false);
+  const unlockingUserRef = useRef(false);
+  const submittingUserRef = useRef(false);
+  const submittingScheduleRef = useRef(false);
+  const submittingEditScheduleRef = useRef(false);
+  const loadingMoreAuditsRef = useRef(false);
+  const auditLoadCtrlRef = useRef<AbortController | null>(null);
+  const userModalGenRef = useRef(0);
+  const editScheduleGenRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      auditLoadCtrlRef.current?.abort();
+    };
+  }, []);
+
   const handleUpdatePolicy = useCallback(
     async (next: SystemPolicy): Promise<boolean> => {
-      if (savingPolicy) return false;
+      if (savingPolicyRef.current) return false;
+      savingPolicyRef.current = true;
       setSavingPolicy(true);
       try {
         return await updatePolicy(next);
       } finally {
+        savingPolicyRef.current = false;
         setSavingPolicy(false);
       }
     },
-    [savingPolicy, updatePolicy],
+    [updatePolicy],
   );
 
   const handleUnlockUser = async (userId: number) => {
-    if (unlockingUserId !== null) return;
+    if (unlockingUserRef.current) return;
+    unlockingUserRef.current = true;
     setUnlockingUserId(userId);
     try {
       await unlockUser(userId);
     } finally {
+      unlockingUserRef.current = false;
       setUnlockingUserId(null);
     }
   };
@@ -760,6 +780,21 @@ function AdminSettingsInner() {
   const [loadingMoreAudits, setLoadingMoreAudits] = useState(false);
   const auditPageSize = 10;
 
+  // 스토어의 최신 감사 로그 스냅샷이 갱신되면 이전 서버 페이지 오프셋 드리프트를 방지하기 위해 추가 페이지를 초기화 (v2.25)
+  const topAuditKey = audits.length > 0 ? `${audits[0].id}:${audits.length}` : "empty";
+  const [prevTopAuditKey, setPrevTopAuditKey] = useState(topAuditKey);
+  if (prevTopAuditKey !== topAuditKey) {
+    setPrevTopAuditKey(topAuditKey);
+    if (extraAudits.length > 0) setExtraAudits([]);
+    if (auditServerPage !== 0) setAuditServerPage(0);
+    if (auditServerExhausted) setAuditServerExhausted(false);
+  }
+
+  // topAuditKey 변경 시 진행 중인 구 페이지 추가 로드 요청도 즉시 중단해 오프셋 드리프트 차단 (v2.25)
+  useEffect(() => {
+    auditLoadCtrlRef.current?.abort();
+  }, [topAuditKey]);
+
   const allAudits = useMemo(() => {
     if (extraAudits.length === 0) return audits;
     const seen = new Set(audits.map((a) => a.id));
@@ -777,11 +812,16 @@ function AdminSettingsInner() {
     !isMockMode && !auditServerExhausted && audits.length >= 200;
 
   const handleLoadMoreAudits = async () => {
-    if (loadingMoreAudits || isMockMode) return;
+    if (loadingMoreAuditsRef.current || isMockMode) return;
+    loadingMoreAuditsRef.current = true;
     setLoadingMoreAudits(true);
+    auditLoadCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    auditLoadCtrlRef.current = ctrl;
     try {
       const nextPage = auditServerPage + 1;
-      const chunk = await listAuditLogsApi({ page: nextPage, size: 200 });
+      const chunk = await listAuditLogsApi({ page: nextPage, size: 200 }, ctrl.signal);
+      if (ctrl.signal.aborted) return;
       if (chunk.length > 0) {
         setExtraAudits((prev) => [...prev, ...chunk]);
         setAuditServerPage(nextPage);
@@ -790,8 +830,14 @@ function AdminSettingsInner() {
         setAuditServerExhausted(true);
       }
     } catch {
-      showToast("이전 변경 이력을 불러오지 못했습니다.", { type: "error" });
+      if (!ctrl.signal.aborted) {
+        showToast("이전 변경 이력을 불러오지 못했습니다.", { type: "error" });
+      }
     } finally {
+      if (auditLoadCtrlRef.current === ctrl) {
+        auditLoadCtrlRef.current = null;
+      }
+      loadingMoreAuditsRef.current = false;
       setLoadingMoreAudits(false);
     }
   };
@@ -863,6 +909,7 @@ function AdminSettingsInner() {
   const policyFormKey = `${policy.costLimitUsd}|${policy.monthlyBudgetUsd}|${policy.aiWatermarkEnabled}|${policy.enforceAiWatermark}|${policy.aiWatermarkText}`;
 
   const openAddUserModal = () => {
+    userModalGenRef.current += 1;
     setEditingUser(null);
     setUName("");
     setUDept(CNSU_DEPARTMENTS[0]);
@@ -874,6 +921,7 @@ function AdminSettingsInner() {
   };
 
   const openEditUserModal = (u: UserSummary, returnSelector?: string) => {
+    userModalGenRef.current += 1;
     setEditingUser(u);
     setUserModalReturnFocus(returnSelector);
     setUName(u.name);
@@ -895,9 +943,24 @@ function AdminSettingsInner() {
   );
   const isRoleLocked = isEditingSelf || isEditingLastAdmin;
 
+  const validateScheduleDate = (raw: string): string | null => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+    if (!m) return "기준일자는 YYYY-MM-DD 형식의 올바른 날짜로 입력해 주세요.";
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (y < 2000 || y > 2100) return "기준일자는 2000년~2100년 범위 내에서 입력해 주세요.";
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return "존재하지 않는 달력 날짜입니다.";
+    const utc = new Date(Date.UTC(y, mo - 1, d));
+    if (utc.getUTCFullYear() !== y || utc.getUTCMonth() + 1 !== mo || utc.getUTCDate() !== d) {
+      return "존재하지 않는 달력 날짜입니다.";
+    }
+    return null;
+  };
+
   const handleSaveUser = async (e: FormEvent) => {
     e.preventDefault();
-    if (submittingUser) return;
+    if (submittingUserRef.current) return;
     setUserError(null);
     setUserErrorField(null);
     const trimmedName = uName.trim();
@@ -911,6 +974,7 @@ function AdminSettingsInner() {
       setUserErrorField("name");
       return;
     }
+    const modalGen = userModalGenRef.current;
     if (editingUser) {
       if (isEditingSelf && uRole !== editingUser.role) {
         setUserError("본인 계정의 역할은 변경할 수 없습니다.");
@@ -922,6 +986,7 @@ function AdminSettingsInner() {
         setUserErrorField("role");
         return;
       }
+      submittingUserRef.current = true;
       setSubmittingUser(true);
       try {
         const ok = await updateUser(editingUser.id, {
@@ -929,8 +994,9 @@ function AdminSettingsInner() {
           dept: uDept,
           role: isRoleLocked ? editingUser.role : uRole,
         });
-        if (ok) setUserModalOpen(false);
+        if (ok && modalGen === userModalGenRef.current) setUserModalOpen(false);
       } finally {
+        submittingUserRef.current = false;
         setSubmittingUser(false);
       }
       return;
@@ -952,28 +1018,34 @@ function AdminSettingsInner() {
       setUserErrorField("email");
       return;
     }
+    submittingUserRef.current = true;
     setSubmittingUser(true);
     try {
       const res = await addUser({ name: trimmedName, dept: uDept, email: normEmail, role: uRole });
       if (!res.ok) {
-        setUserError(res.error ?? "사용자를 추가할 수 없습니다.");
-        setUserErrorField(res.error?.includes("이메일") ? "email" : null);
+        if (modalGen === userModalGenRef.current) {
+          setUserError(res.error ?? "사용자를 추가할 수 없습니다.");
+          setUserErrorField(res.error?.includes("이메일") ? "email" : null);
+        }
         return;
       }
-      setUserModalOpen(false);
+      if (modalGen === userModalGenRef.current) {
+        setUserModalOpen(false);
+      }
       if (res.tempPassword) {
         // 계정마다 다른 1회용 임시 비밀번호를 비밀번호 초기화와 같은 창으로 한 번만 보여 줌
         setTempPwCopied(false);
         setIssuedTempPassword({ tempPassword: res.tempPassword, name: trimmedName, email: normEmail });
       }
     } finally {
+      submittingUserRef.current = false;
       setSubmittingUser(false);
     }
   };
 
   const handleCreateSchedule = async (e: FormEvent) => {
     e.preventDefault();
-    if (submittingSchedule) return;
+    if (submittingScheduleRef.current) return;
     setScError(null);
     const trimmed = scName.trim();
     if (!trimmed) {
@@ -984,6 +1056,11 @@ function AdminSettingsInner() {
       setScError("기준일자를 선택해 주세요.");
       return;
     }
+    const dateErr = validateScheduleDate(scDate);
+    if (dateErr) {
+      setScError(dateErr);
+      return;
+    }
     if (trimmed.length > 100) {
       setScError("일정명은 100자 이내로 입력해 주세요.");
       return;
@@ -992,6 +1069,7 @@ function AdminSettingsInner() {
       setPendingPastSchedule({ mode: "create", name: trimmed, date: scDate });
       return;
     }
+    submittingScheduleRef.current = true;
     setSubmittingSchedule(true);
     try {
       const ok = await addSchedule(trimmed, scDate);
@@ -1001,13 +1079,14 @@ function AdminSettingsInner() {
         setScError(null);
       }
     } finally {
+      submittingScheduleRef.current = false;
       setSubmittingSchedule(false);
     }
   };
 
   const handleSaveEditSchedule = async (e: FormEvent) => {
     e.preventDefault();
-    if (submittingEditSchedule || !editingSchedule) return;
+    if (submittingEditScheduleRef.current || !editingSchedule) return;
     setEditScError(null);
     const trimmed = editScName.trim();
     if (!trimmed) {
@@ -1016,6 +1095,11 @@ function AdminSettingsInner() {
     }
     if (!editScDate) {
       setEditScError("기준일자를 선택해 주세요.");
+      return;
+    }
+    const dateErr = validateScheduleDate(editScDate);
+    if (dateErr) {
+      setEditScError(dateErr);
       return;
     }
     if (trimmed.length > 100) {
@@ -1031,14 +1115,17 @@ function AdminSettingsInner() {
       });
       return;
     }
+    const editGen = editScheduleGenRef.current;
+    submittingEditScheduleRef.current = true;
     setSubmittingEditSchedule(true);
     try {
       const ok = await updateSchedule(editingSchedule.id, trimmed, editScDate);
-      if (ok) {
+      if (ok && editGen === editScheduleGenRef.current) {
         setEditingSchedule(null);
         setEditScError(null);
       }
     } finally {
+      submittingEditScheduleRef.current = false;
       setSubmittingEditSchedule(false);
     }
   };
@@ -1049,7 +1136,12 @@ function AdminSettingsInner() {
       ["일시", "작업자", "작업 내용", "대상"],
       filteredAudits.map((a) => [a.createdAt, a.actor, a.action, a.target]),
     );
-    showToast("변경 이력 CSV를 다운로드했습니다.", { type: "success" });
+    showToast(
+      canLoadMoreServerAudits
+        ? `현재 불러온 변경 이력 중 ${filteredAudits.length}건을 CSV로 다운로드했습니다. (이전 이력이 더 있으면 먼저 추가로 불러와 주세요)`
+        : `변경 이력 ${filteredAudits.length}건을 CSV로 다운로드했습니다.`,
+      { type: "success" },
+    );
   };
 
   const handleCopyTempPassword = async (tempPassword: string) => {
@@ -1081,7 +1173,7 @@ function AdminSettingsInner() {
             <Server className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
             {runtimeStatus?.appVersion ?? PORTAL_META.version}
           </span>
-          <span className="text-slate-300" aria-hidden="true">|</span>
+          <span className="hidden text-slate-300 sm:inline" aria-hidden="true">|</span>
           {runtimeStatus ? (
             <span
               className={`rounded-full px-2 py-0.5 font-semibold ${
@@ -1702,6 +1794,7 @@ function AdminSettingsInner() {
                           type="button"
                           aria-label={`${sc.name} 일정 수정`}
                           onClick={() => {
+                            editScheduleGenRef.current += 1;
                             setEditScheduleReturnFocus(`#edit-schedule-mobile-btn-${sc.id}`);
                             setEditingSchedule(sc);
                             setEditScName(sc.name);
@@ -1779,6 +1872,7 @@ function AdminSettingsInner() {
                             type="button"
                             aria-label={`${sc.name} 일정 수정`}
                             onClick={() => {
+                              editScheduleGenRef.current += 1;
                               setEditScheduleReturnFocus(`#edit-schedule-btn-${sc.id}`);
                               setEditingSchedule(sc);
                               setEditScName(sc.name);
@@ -1898,7 +1992,7 @@ function AdminSettingsInner() {
             <div className="lg:col-span-7">
               {/* Interactive Role Permission Matrix (v2.14 — DB 영속화 + 백엔드 권한 연동) */}
               <RolePermissionMatrixCard
-                key={JSON.stringify(policy.rolePermissions ?? DEFAULT_ROLE_PERMISSIONS)}
+                key={JSON.stringify(sanitizeRolePermissions(policy.rolePermissions))}
                 policy={policy}
                 onSave={handleUpdatePolicy}
                 externalSaving={savingPolicy}
@@ -2039,7 +2133,12 @@ function AdminSettingsInner() {
       {/* Add / Edit User Modal */}
       <Modal
         open={userModalOpen}
-        onClose={() => setUserModalOpen(false)}
+        onClose={() => {
+          if (submittingUserRef.current) return;
+          userModalGenRef.current += 1;
+          setUserModalOpen(false);
+        }}
+        preventClose={submittingUser}
         title={editingUser ? "사용자 정보 수정" : "사용자 추가"}
         returnFocusSelector={userModalReturnFocus}
       >
@@ -2148,8 +2247,13 @@ function AdminSettingsInner() {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setUserModalOpen(false)}
-              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
+              disabled={submittingUser}
+              onClick={() => {
+                if (submittingUserRef.current) return;
+                userModalGenRef.current += 1;
+                setUserModalOpen(false);
+              }}
+              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold disabled:cursor-not-allowed disabled:opacity-45"
             >
               취소
             </button>
@@ -2168,9 +2272,12 @@ function AdminSettingsInner() {
       <Modal
         open={Boolean(editingSchedule)}
         onClose={() => {
+          if (submittingEditScheduleRef.current) return;
+          editScheduleGenRef.current += 1;
           setEditingSchedule(null);
           setEditScError(null);
         }}
+        preventClose={submittingEditSchedule}
         title="입시 일정 수정"
         returnFocusSelector={editScheduleReturnFocus}
       >
@@ -2222,11 +2329,14 @@ function AdminSettingsInner() {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={submittingEditSchedule}
               onClick={() => {
+                if (submittingEditScheduleRef.current) return;
+                editScheduleGenRef.current += 1;
                 setEditingSchedule(null);
                 setEditScError(null);
               }}
-              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
+              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold disabled:cursor-not-allowed disabled:opacity-45"
             >
               취소
             </button>
@@ -2354,7 +2464,9 @@ function AdminSettingsInner() {
         }
         message={`‘${pendingPastSchedule?.name ?? ""}’의 기준일자(${pendingPastSchedule?.date ?? ""})가 오늘(${todayKst})보다 이전입니다. 연도 오타가 아닌지 확인 후 진행해 주세요.`}
         confirmLabel={pendingPastSchedule?.mode === "edit" ? "그대로 수정" : "그대로 등록"}
-        returnFocusSelector={pendingPastSchedule?.mode === "create" ? "#add-schedule-btn" : undefined}
+        returnFocusSelector={
+          pendingPastSchedule?.mode === "create" ? "#add-schedule-btn" : editScheduleReturnFocus
+        }
         onConfirm={async () => {
           if (pendingPastSchedule) {
             if (pendingPastSchedule.mode === "create") {

@@ -68,12 +68,21 @@ function formatVttTimestamp(sec: number): string {
   return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(wholeSec).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
+const DISALLOWED_SUBTITLE_CTRL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+const DISALLOWED_SUBTITLE_CTRL_GLOBAL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
 function buildWebVttText(cues: SubtitleCue[]): string {
   const lines = ["WEBVTT", ""];
   cues.forEach((c, idx) => {
     lines.push(String(idx + 1));
     lines.push(`${formatVttTimestamp(c.startSec)} --> ${formatVttTimestamp(c.endSec)}`);
-    lines.push(c.text.replace(/\r?\n/g, " ").trim());
+    lines.push(
+      c.text
+        .replace(DISALLOWED_SUBTITLE_CTRL_GLOBAL_RE, "")
+        .replace(/-->/g, "→")
+        .replace(/\r?\n/g, " ")
+        .trim(),
+    );
     lines.push("");
   });
   return lines.join("\n");
@@ -397,8 +406,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       const startVal =
         startRaw !== undefined ? +Number(startRaw).toFixed(1) : +c.startSec.toFixed(1);
       const endVal = endRaw !== undefined ? +Number(endRaw).toFixed(1) : +c.endSec.toFixed(1);
-      const len = c.text.trim().length;
-      if (len === 0) return `${i + 1}장면 자막 내용을 비워둘 수 없습니다.`;
+      if (DISALLOWED_SUBTITLE_CTRL_RE.test(c.text) || DISALLOWED_SUBTITLE_CTRL_RE.test(c.sceneLabel ?? "")) {
+        return `${i + 1}장면 자막에 허용되지 않는 제어 문자가 포함되어 있습니다.`;
+      }
+      const trimmed = c.text.trim();
+      const len = trimmed.length;
+      const visibleText = trimmed.replace(/\{[^}]*\}|<[^>]*>/g, "").replace(/\\/g, "").trim();
+      if (len === 0 || visibleText.length === 0) {
+        return `${i + 1}장면 자막은 서식 태그 제외 1자 이상 입력해 주세요.`;
+      }
       if (len > CUE_MAX_CHARS) {
         return `${i + 1}장면 자막은 최대 ${CUE_MAX_CHARS}자 이내로 입력해 주세요. (현재 ${len}자)`;
       }
@@ -428,6 +444,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const planARadioRef = useRef<HTMLButtonElement>(null);
   const planBRadioRef = useRef<HTMLButtonElement>(null);
   const currentSecRef = useRef(0);
+  const savingSubtitlesRef = useRef(false);
+  const submittingReviewRef = useRef(false);
+  const submittingRegenRef = useRef(false);
   const bypassPopstateRef = useRef(false);
   const guardPushedRef = useRef(false);
   const leavingPageRef = useRef(false);
@@ -476,7 +495,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       const clamped = Math.max(0, Math.min(totalSec, +sec.toFixed(2)));
       currentSecRef.current = clamped;
       setCurrentSec(clamped);
-      if (useNativeVideo && videoRef.current) videoRef.current.currentTime = clamped;
+      if (useNativeVideo && videoRef.current && videoRef.current.readyState > 0) {
+        try {
+          videoRef.current.currentTime = clamped;
+        } catch {
+          // ignore WebKit InvalidStateError before metadata loaded
+        }
+      }
     },
     [totalSec, useNativeVideo],
   );
@@ -542,16 +567,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     if (videoRef.current && useNativeVideo) {
       videoRef.current.playbackRate = playbackRate;
       videoRef.current.muted = muted;
-      if (videoRef.current.paused) {
-        videoRef.current.play().catch((err: unknown) => {
-          const errName = err instanceof Error ? err.name : "";
-          if (videoRef.current?.error && resolvedVideoUrl) {
-            setVideoLoadErrorUrl(resolvedVideoUrl);
-          } else if (errName !== "AbortError") {
-            setPlaying(false);
-          }
-        });
-      }
       return;
     }
     const tickMs = 200;
@@ -585,10 +600,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
         return;
       }
-      if (target.closest('[role="combobox"], [role="listbox"], [role="menuitem"], [role="dialog"]')) {
+      if (
+        target.closest(
+          '[role="combobox"], [role="listbox"], [role="menuitem"], [role="dialog"], [role="alertdialog"]',
+        )
+      ) {
         return;
       }
-      if (document.querySelector('[role="dialog"]')) {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         return;
       }
 
@@ -677,14 +696,22 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       e.preventDefault();
       setPendingAction({ type: "navigate", href: targetHref });
     };
-    // popstate 가드용 센티넬 엔트리 1회 등록 (중복 누적 방지)
+    // popstate 가드용 센티넬 엔트리 1회 등록 (Next.js App Router history.state 보존 — v2.25)
     if (!guardPushedRef.current && !window.history.state?.cnsuReviewGuard) {
-      window.history.pushState({ cnsuReviewGuard: true }, "", window.location.href);
+      window.history.pushState(
+        { ...(window.history.state ?? {}), cnsuReviewGuard: true },
+        "",
+        window.location.href,
+      );
     }
     guardPushedRef.current = true;
     const onPopState = () => {
       if (bypassPopstateRef.current) return;
-      window.history.pushState({ cnsuReviewGuard: true }, "", window.location.href);
+      window.history.pushState(
+        { ...(window.history.state ?? {}), cnsuReviewGuard: true },
+        "",
+        window.location.href,
+      );
       guardPushedRef.current = true;
       setPendingAction({ type: "back" });
     };
@@ -723,13 +750,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     [isLatestVersion, editedCues, activeVersionObj],
   );
 
-  // 마지막 컷 종료 시점 도달 시 1컷으로 되돌아가지 않도록 끝 구간 고정
+  // 자막 사이 무음 구간에서도 1장면으로 역행하지 않고 직전 시작 장면을 유지 (v2.25)
   const activeCueIdx = useMemo(() => {
     if (activeCues.length === 0) return 0;
-    const exact = activeCues.findIndex((c) => currentSec >= c.startSec && currentSec < c.endSec);
-    if (exact >= 0) return exact;
-    const last = activeCues[activeCues.length - 1];
-    if (last && currentSec >= last.endSec) return activeCues.length - 1;
+    for (let i = activeCues.length - 1; i >= 0; i--) {
+      if (currentSec >= activeCues[i].startSec) return i;
+    }
     return 0;
   }, [activeCues, currentSec]);
 
@@ -774,7 +800,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     stopVoicePreview();
     if (videoRef.current) {
       videoRef.current.pause();
-      videoRef.current.currentTime = 0;
+      if (videoRef.current.readyState > 0) {
+        try {
+          videoRef.current.currentTime = 0;
+        } catch {
+          // ignore before metadata loaded
+        }
+      }
     }
     currentSecRef.current = 0;
     setSelectedVersion(version);
@@ -787,6 +819,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   };
 
   const handleVersionSwitch = (version: number) => {
+    if (savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
+      return;
+    }
     if (version === selectedVersion) return;
     if (cuesDirty) {
       setPendingAction({ type: "version", version });
@@ -838,11 +873,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const handleReloadVideo = async () => {
     if (reloadingMedia) return;
     setReloadingMedia(true);
-    setVideoLoadErrorUrl(null);
-    setThumbLoadErrorUrl(null);
-    setMediaDuration(null);
     try {
-      await refreshRequest(req.id);
+      await refreshRequest(req.id, undefined, { throwOnError: true });
+      setVideoLoadErrorUrl(null);
+      setThumbLoadErrorUrl(null);
+      setMediaDuration(null);
+    } catch {
+      showToast("영상 주소를 다시 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", {
+        type: "error",
+      });
     } finally {
       setReloadingMedia(false);
     }
@@ -863,14 +902,42 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     });
   };
 
+  const resetLeavingGuard = useCallback((popSentinelIfPresent = false) => {
+    leavingPageRef.current = false;
+    if (
+      popSentinelIfPresent &&
+      guardPushedRef.current &&
+      typeof window !== "undefined" &&
+      window.history.state?.cnsuReviewGuard
+    ) {
+      guardPushedRef.current = false;
+      bypassPopstateRef.current = true;
+      window.history.back();
+      window.setTimeout(() => {
+        bypassPopstateRef.current = false;
+      }, 100);
+      return;
+    }
+    bypassPopstateRef.current = false;
+  }, []);
+
   const executeApprove = async () => {
-    if (submittingReview || !canPerformReviewActions || isSelfOwnRequest) return;
+    if (
+      submittingReviewRef.current ||
+      savingSubtitlesRef.current ||
+      submittingRegenRef.current ||
+      !canPerformReviewActions ||
+      isSelfOwnRequest
+    ) {
+      resetLeavingGuard(true);
+      return;
+    }
+    submittingReviewRef.current = true;
     setSubmittingReview(true);
     try {
       const ok = await submitReview(req.id, "APPROVED", undefined, comment.trim().slice(0, 2000));
       if (!ok) {
-        leavingPageRef.current = false;
-        bypassPopstateRef.current = false;
+        resetLeavingGuard(true);
         return;
       }
       if (currentUser?.role === "ADMIN") {
@@ -881,11 +948,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         navigateAwayCleanly("/requests?status=REVIEW_PENDING");
       }
     } finally {
+      submittingReviewRef.current = false;
       setSubmittingReview(false);
     }
   };
 
   const handleApproveClick = () => {
+    if (savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
+      return;
+    }
     if (isSelfOwnRequest) {
       showToast("본인이 작성한 영상은 직접 승인할 수 없습니다.", { type: "warning" });
       return;
@@ -910,23 +981,33 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   };
 
   const executeReject = async () => {
-    if (submittingReview || !canPerformReviewActions) return;
+    if (
+      submittingReviewRef.current ||
+      savingSubtitlesRef.current ||
+      submittingRegenRef.current ||
+      !canPerformReviewActions
+    ) {
+      resetLeavingGuard(true);
+      return;
+    }
     if (!reasonCode) {
       setRejectError("반려 사유를 선택해 주세요.");
+      resetLeavingGuard(true);
       return;
     }
     if (comment.trim().length < 4) {
       setRejectError("요청자가 수정할 내용을 알 수 있도록 검수 의견을 4자 이상 입력해 주세요.");
       commentTextareaRef.current?.focus();
+      resetLeavingGuard(true);
       return;
     }
     setRejectError(null);
+    submittingReviewRef.current = true;
     setSubmittingReview(true);
     try {
       const ok = await submitReview(req.id, "REJECTED", reasonCode, comment.trim().slice(0, 2000));
       if (!ok) {
-        leavingPageRef.current = false;
-        bypassPopstateRef.current = false;
+        resetLeavingGuard(true);
         return;
       }
       setActivePanel("none");
@@ -940,11 +1021,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         navigateAwayCleanly("/requests");
       }
     } finally {
+      submittingReviewRef.current = false;
       setSubmittingReview(false);
     }
   };
 
   const handleRejectClick = () => {
+    if (savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
+      return;
+    }
     if (!canPerformReviewActions) return;
     if (!reasonCode) {
       setRejectError("반려 사유를 선택해 주세요.");
@@ -969,7 +1054,16 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     cutPromptsArg?: Record<number, string>,
     revisionOptions?: { revisionPrompt?: string; keepProtagonist?: boolean },
   ) => {
-    if (submittingRegen || !canPerformReviewActions) return;
+    if (
+      submittingRegenRef.current ||
+      savingSubtitlesRef.current ||
+      submittingReviewRef.current ||
+      !canPerformReviewActions
+    ) {
+      resetLeavingGuard(true);
+      return;
+    }
+    submittingRegenRef.current = true;
     setSubmittingRegen(true);
     try {
       const res = await requestPartialRegen(
@@ -981,13 +1075,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         revisionOptions,
       );
       if (!res.ok) {
-        leavingPageRef.current = false;
-        bypassPopstateRef.current = false;
+        resetLeavingGuard(true);
         return;
       }
       setActivePanel("none");
       navigateAwayCleanly(`/requests/${req.id}/progress`);
     } finally {
+      submittingRegenRef.current = false;
       setSubmittingRegen(false);
     }
   };
@@ -998,6 +1092,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     cutPromptsArg?: Record<number, string>,
     revisionOptions?: { revisionPrompt?: string; keepProtagonist?: boolean },
   ) => {
+    if (savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
+      return;
+    }
     if (cuesDirty) {
       setPendingAction({
         type: "regen",
@@ -1033,7 +1130,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   };
 
   const handleSaveSubtitles = async (autoAlignTiming = false) => {
-    if (savingSubtitles || subtitleValidationError) return;
+    if (
+      savingSubtitlesRef.current ||
+      submittingReviewRef.current ||
+      submittingRegenRef.current ||
+      subtitleValidationError
+    ) {
+      return;
+    }
+    savingSubtitlesRef.current = true;
     setSavingSubtitles(true);
     try {
       const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
@@ -1049,6 +1154,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         setDraftEndingCard(null);
       }
     } finally {
+      savingSubtitlesRef.current = false;
       setSavingSubtitles(false);
     }
   };
@@ -1092,11 +1198,16 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const bgmLabel =
     BGM_PRESETS.find((b) => b.code === (req.bgmPreset ?? "campus_bright"))?.label ??
     "밝은 캠퍼스 팝";
+  const anyReviewActionBusy = savingSubtitles || submittingReview || submittingRegen;
+  const exceedsCostLimit = (addUsd: number) =>
+    addUsd > 0 &&
+    Math.round(req.totalCostUsd * 100) + Math.round(addUsd * 100) >
+      Math.round(policy.costLimitUsd * 100);
   const totalCutCount = activeCues.length || getCutCountForDuration(req.durationSec);
   const selectedCutsCost = calcVideoClipsCostUsd(selectedCutNos.length * VIDEO_CUT_SEC, resCode);
-  const selectedCutsOverBudget =
-    selectedCutsCost > 0 && req.totalCostUsd + selectedCutsCost > policy.costLimitUsd;
+  const selectedCutsOverBudget = exceedsCostLimit(selectedCutsCost);
   const videoRegenCost = calcVideoClipsCostUsd(req.durationSec, resCode);
+  const videoRegenOverBudget = exceedsCostLimit(videoRegenCost);
   const regenOptions = [
     { key: "SUBTITLE" as const, label: "수정된 자막만 다시 입히기 (추가 비용 없음)", cost: 0 },
     { key: "TTS" as const, label: "한국어 음성 · 자막 다시 만들기 (추가 비용 없음)", cost: 0 },
@@ -1237,9 +1348,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   <button
                     key={v.version}
                     type="button"
+                    disabled={anyReviewActionBusy}
                     aria-pressed={active}
                     onClick={() => handleVersionSwitch(v.version)}
-                    className={`tnum cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 font-semibold ${
+                    className={`tnum cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
                       active
                         ? "bg-white text-[#0F172A] shadow-xs"
                         : "text-[#475569] hover:text-[#0F172A]"
@@ -1970,7 +2082,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                                     });
                                   }
                                 }}
-                                className="w-14 rounded border hairline bg-[#F8FAFC] px-1 py-0.5 text-center text-xs focus:border-[#0F3D75] focus:bg-white"
+                                className="w-16 rounded border hairline bg-[#F8FAFC] px-1.5 py-0.5 text-center text-xs [appearance:textfield] focus:border-[#0F3D75] focus:bg-white [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                               />
                               <span>~</span>
                               <input
@@ -2004,7 +2116,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                                     });
                                   }
                                 }}
-                                className="w-14 rounded border hairline bg-[#F8FAFC] px-1 py-0.5 text-center text-xs focus:border-[#0F3D75] focus:bg-white"
+                                className="w-16 rounded border hairline bg-[#F8FAFC] px-1.5 py-0.5 text-center text-xs [appearance:textfield] focus:border-[#0F3D75] focus:bg-white [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                               />
                               <span>초</span>
                             </div>
@@ -2374,7 +2486,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   <button
                     type="button"
                     disabled={
-                      selectedCutNos.length === 0 || selectedCutsOverBudget || submittingRegen
+                      selectedCutNos.length === 0 || selectedCutsOverBudget || anyReviewActionBusy
                     }
                     onClick={() => {
                       const filteredPrompts: Record<number, string> = {};
@@ -2445,9 +2557,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   <button
                     type="button"
                     disabled={
-                      !revisionPrompt.trim() ||
-                      submittingRegen ||
-                      req.totalCostUsd + videoRegenCost > policy.costLimitUsd
+                      !revisionPrompt.trim() || anyReviewActionBusy || videoRegenOverBudget
                     }
                     onClick={() => {
                       setPendingRegen({
@@ -2466,7 +2576,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       {submittingRegen ? "2차 버전 요청 중…" : "지시 내용으로 2차 연속 버전 만들기"}
                     </span>
                     <span className="tnum shrink-0">
-                      {req.totalCostUsd + videoRegenCost > policy.costLimitUsd
+                      {videoRegenOverBudget
                         ? "한도 초과"
                         : `예상 ${formatKrwApprox(videoRegenCost)}`}
                     </span>
@@ -2494,13 +2604,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     {regenOptions
                       .filter((opt) => opt.key !== "SUBTITLE")
                       .map((opt) => {
-                        const overBudget =
-                          opt.cost > 0 && req.totalCostUsd + opt.cost > policy.costLimitUsd;
+                        const overBudget = exceedsCostLimit(opt.cost);
                         return (
                           <button
                             key={opt.key}
                             type="button"
-                            disabled={overBudget || submittingRegen}
+                            disabled={overBudget || anyReviewActionBusy}
                             onClick={() => {
                               if (opt.cost === 0) {
                                 requestRegenWithGuard(opt.key);
@@ -2581,7 +2690,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               {/* Primary Bottom Approve CTA (Eliminates Scroll-back) */}
               <button
                 type="button"
-                disabled={!isLatestVersion || submittingReview || isSelfOwnRequest}
+                disabled={!isLatestVersion || anyReviewActionBusy || isSelfOwnRequest}
                 title={
                   isSelfOwnRequest
                     ? "본인이 작성한 영상은 직접 승인할 수 없습니다."
@@ -2602,13 +2711,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               <div className="grid grid-cols-1 gap-2.5 font-semibold sm:grid-cols-2">
                 <button
                   type="button"
-                  disabled={!isLatestVersion}
+                  disabled={!isLatestVersion || anyReviewActionBusy}
                   aria-expanded={activePanel === "reject"}
                   onClick={() => {
                     setRejectError(null);
                     setActivePanel((p) => (p === "reject" ? "none" : "reject"));
                   }}
-                  className={`min-h-10 cursor-pointer rounded-lg border px-3 py-2 transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  className={`min-h-11 sm:min-h-10 cursor-pointer rounded-lg border px-3 py-2 transition disabled:cursor-not-allowed disabled:opacity-45 ${
                     activePanel === "reject"
                       ? "border-[#C81E1E] bg-red-50 text-[#C81E1E]"
                       : "hairline-strong bg-white text-[#0F172A] hover:border-[#C81E1E]/50 hover:text-[#C81E1E]"
@@ -2618,7 +2727,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </button>
                 <button
                   type="button"
-                  disabled={!isLatestVersion}
+                  disabled={!isLatestVersion || anyReviewActionBusy}
                   aria-pressed={rightTab === "regen"}
                   onClick={() => {
                     setRejectError(null);
@@ -2630,7 +2739,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       setActivePanel("regen");
                     }
                   }}
-                  className={`min-h-10 cursor-pointer rounded-lg border px-3 py-2 transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  className={`min-h-11 sm:min-h-10 cursor-pointer rounded-lg border px-3 py-2 transition disabled:cursor-not-allowed disabled:opacity-45 ${
                     rightTab === "regen"
                       ? "border-[#0F3D75] bg-[#0F3D75] !text-white"
                       : "hairline-strong bg-[#F8FAFC] text-[#0F172A] hover:bg-[#EEF2F6]"
@@ -2678,7 +2787,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   )}
                   <button
                     type="button"
-                    disabled={submittingReview}
+                    disabled={anyReviewActionBusy}
                     onClick={handleRejectClick}
                     className="h-10 w-full cursor-pointer rounded-lg bg-[#C81E1E] font-semibold text-white hover:bg-[#A61717] disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -2693,8 +2802,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 (p) => p.requestId === req.id && p.status !== "CANCELED",
               );
               const isAdmin = currentUser?.role === "ADMIN";
-              const isReviewerOrAdmin =
-                currentUser?.role === "ADMIN" || currentUser?.role === "REVIEWER";
+              const canViewPublications =
+                isAdmin ||
+                (currentUser?.role === "REVIEWER" &&
+                  hasRolePermission("REVIEWER", "reviewVideo", policy));
               const publicViewerPath = `/shorts/${req.id}`;
               const copyTargetUrl =
                 latestPub?.externalUrl ??
@@ -2715,13 +2826,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
               const readonlyDesc =
                 req.status === "PUBLISHED"
-                  ? isReviewerOrAdmin
+                  ? canViewPublications
                     ? "대학 홈페이지 공개가 완료된 영상입니다. 아래 버튼으로 공개 페이지를 확인하거나 링크를 복사할 수 있습니다."
                     : "대학 홈페이지 공개가 완료된 영상입니다. 공개 페이지를 확인하거나 동일 설정으로 새 학과 영상을 복제할 수 있습니다."
                   : req.status === "PUBLISH_PENDING" || req.status === "PUBLISH_SCHEDULED"
                     ? isAdmin
                       ? "최종 검수가 끝난 영상입니다. 다운로드하거나 배포 관리에서 홈페이지 게시를 진행할 수 있습니다."
-                      : currentUser?.role === "REVIEWER"
+                      : canViewPublications
                         ? "최종 검수가 완료되어 입학홍보처 관리자의 홈페이지 게시를 기다리고 있습니다. 배포 현황에서 상태를 확인할 수 있습니다."
                         : `검수가 완료되어 입학홍보처의 홈페이지 게시를 기다리고 있습니다. 영상 파일이 필요하시면 입학홍보처(${PORTAL_META.phone})로 요청해 주세요.`
                     : req.status === "REJECTED"
@@ -2797,7 +2908,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     )}
 
                     {(req.status === "PUBLISH_PENDING" || req.status === "PUBLISH_SCHEDULED" || req.status === "PUBLISHED") &&
-                      isReviewerOrAdmin && (
+                      canViewPublications && (
                         <Link
                           href="/publications"
                           className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-white px-3 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5"
@@ -2914,19 +3025,36 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 : "수정 버리고 이동"
         }
         onConfirm={async () => {
+          if (savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
+            return;
+          }
           if (subtitleValidationError) {
             showToast(subtitleValidationError, { type: "warning" });
             setPendingAction(null);
             return;
           }
-          const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
-          const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized, {
-            subtitleStyle: effectiveSubtitleStyle,
-            includeEndingCard: effectiveEndingCard,
-          });
+          savingSubtitlesRef.current = true;
+          setSavingSubtitles(true);
+          let ok = false;
+          try {
+            const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
+            ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized, {
+              subtitleStyle: effectiveSubtitleStyle,
+              includeEndingCard: effectiveEndingCard,
+            });
+          } finally {
+            savingSubtitlesRef.current = false;
+            setSavingSubtitles(false);
+          }
           if (!ok) return;
           const act = pendingAction;
-          if (act && (act.type === "navigate" || act.type === "back")) {
+          if (
+            act &&
+            (act.type === "navigate" ||
+              act.type === "back" ||
+              act.type === "reject" ||
+              act.type === "regen")
+          ) {
             leavingPageRef.current = true;
             bypassPopstateRef.current = true;
           }
@@ -2935,7 +3063,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           setDraftSubtitleStyle(null);
           setDraftEndingCard(null);
           setPendingAction(null);
-          if (act?.type === "approve") await executeApprove();
+          if (act?.type === "approve") setApproveConfirmOpen(true);
           else if (act?.type === "reject") await executeReject();
           else if (act?.type === "regen")
             await executeRegen(act.target, act.sceneNos, act.cutPrompts, act.revisionOptions);
@@ -2950,8 +3078,17 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           }
         }}
         onSecondary={async () => {
+          if (savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
+            return;
+          }
           const act = pendingAction;
-          if (act && (act.type === "navigate" || act.type === "back")) {
+          if (
+            act &&
+            (act.type === "navigate" ||
+              act.type === "back" ||
+              act.type === "reject" ||
+              act.type === "regen")
+          ) {
             leavingPageRef.current = true;
             bypassPopstateRef.current = true;
           }
@@ -2960,7 +3097,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           setDraftSubtitleStyle(null);
           setDraftEndingCard(null);
           setPendingAction(null);
-          if (act?.type === "approve") await executeApprove();
+          if (act?.type === "approve") setApproveConfirmOpen(true);
           else if (act?.type === "reject") await executeReject();
           else if (act?.type === "regen")
             await executeRegen(act.target, act.sceneNos, act.cutPrompts, act.revisionOptions);
@@ -2979,7 +3116,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       {/* Final Approval Confirmation Dialog (P0 Safety Guard — Prevents 1-Click Accidental Approval) */}
       <ConfirmDialog
         open={approveConfirmOpen}
-        onClose={() => setApproveConfirmOpen(false)}
+        onClose={() => {
+          if (!submittingReviewRef.current) setApproveConfirmOpen(false);
+        }}
         title="이 영상을 최종 승인하고 배포 대기 목록으로 넘길까요?"
         message={[
           `• 최종 사양: ${latestVersionNum}차본(v${latestVersionNum}) · ${resCode} · ${req.durationSec}초 (${showWatermarkOverlay ? "AI 고지 포함" : "AI 고지 미포함"} · ${effectiveEndingCard ? "공식 엔딩카드 포함" : "엔딩카드 미포함"})`,
@@ -2989,8 +3128,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         ].join("\n")}
         confirmLabel="최종 승인 확정"
         onConfirm={async () => {
-          setApproveConfirmOpen(false);
-          await executeApprove();
+          try {
+            await executeApprove();
+          } finally {
+            setApproveConfirmOpen(false);
+          }
         }}
       />
 

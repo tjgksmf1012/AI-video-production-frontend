@@ -10,9 +10,9 @@ import { Toaster } from "sonner";
 export function ToastViewport() {
   return (
     <Toaster
-      position="bottom-right"
-      offset={{ bottom: 20, right: 20 }}
-      mobileOffset={{ bottom: 84, right: 12, left: 12 }}
+      position="top-right"
+      offset={{ top: 68, right: 20 }}
+      mobileOffset={{ top: 64, right: 12, left: 12 }}
       closeButton
       expand={false}
       duration={4500}

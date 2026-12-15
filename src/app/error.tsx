@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 
-export default function GlobalError({
+export default function RouteError({
   error,
   reset,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const isDev = process.env.NODE_ENV !== "production";
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F6F8FA] px-6 py-16 text-[#0F172A]">
       <div className="surface-panel w-full max-w-md space-y-5 p-9 text-center">
@@ -20,9 +21,14 @@ export default function GlobalError({
           <p className="text-sm leading-relaxed text-[#475569]">
             페이지를 불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.
           </p>
-          {error.message && (
+          {isDev && error.message && (
             <p className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs text-[#475569]">
               {error.message}
+            </p>
+          )}
+          {error.digest && (
+            <p className="rounded-lg bg-[#F8FAFC] px-3 py-1.5 font-mono text-[11px] text-[#64748B]">
+              오류 코드: {error.digest}
             </p>
           )}
         </div>

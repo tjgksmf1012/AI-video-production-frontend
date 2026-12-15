@@ -297,8 +297,12 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
       const clamped = Math.max(0, Math.min(durationSec, sec));
       currentSecRef.current = clamped;
       setCurrentSec(clamped);
-      if (!isFallbackActive && videoRef.current) {
-        videoRef.current.currentTime = clamped;
+      if (!isFallbackActive && videoRef.current && videoRef.current.readyState > 0) {
+        try {
+          videoRef.current.currentTime = clamped;
+        } catch {
+          // WebKit 메타데이터 미로딩 상태의 InvalidStateError 방어
+        }
       }
     },
     [durationSec, isFallbackActive],
@@ -667,7 +671,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                     <div
                       className={`relative mx-auto overflow-hidden rounded-xl bg-black ${
                         data.aspectRatio === "9:16"
-                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[320px] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)] group-[&:fullscreen]/stage:w-auto group-[&:fullscreen]/stage:max-w-none"
+                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[min(320px,calc(65dvh*9/16))] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*9/16)] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)] group-[&:fullscreen]/stage:w-auto group-[&:fullscreen]/stage:max-w-none"
                           : "aspect-video max-h-[calc(100dvh-185px)] w-full sm:max-h-[460px] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*16/9)] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)] group-[&:fullscreen]/stage:max-w-none"
                       }`}
                     >
@@ -695,6 +699,9 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           }}
                           onError={() => {
                             setMediaErrorUrl(resolvedVideoUrl);
+                            setMediaDuration(null);
+                            currentSecRef.current = 0;
+                            setCurrentSec(0);
                             setPlaying(false);
                           }}
                           className="h-full w-full object-contain"
@@ -722,10 +729,13 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                               type="button"
                               onClick={() => {
                                 setMediaErrorUrl(null);
+                                setMediaDuration(null);
+                                currentSecRef.current = 0;
+                                setCurrentSec(0);
                                 setPlaying(false);
                                 setReloadSeq((s) => s + 1);
                               }}
-                              className="mt-0.5 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white/20 px-3 text-xs font-semibold text-white ring-1 ring-white/30 hover:bg-white/30 sm:mt-1 sm:min-h-[36px]"
+                              className="mt-0.5 inline-flex min-h-11 sm:min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white/20 px-3 text-xs font-semibold text-white ring-1 ring-white/30 hover:bg-white/30 sm:mt-1"
                             >
                               영상 다시 불러오기
                             </button>
@@ -770,8 +780,8 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                       </span>
                     </div>
 
-                    {/* Tier 2: Action Buttons */}
-                    <div className="flex items-center justify-between gap-2">
+                    {/* Tier 2: Action Buttons (320px/uiScale=large 환경에서도 전체화면 버튼 잘림 방지) */}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"

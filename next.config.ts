@@ -1,13 +1,15 @@
 import type { NextConfig } from "next";
 
+const isDev = process.env.NODE_ENV !== "production";
+
 const apiOrigin = (() => {
-  const raw = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080/api/v1").trim();
-  // 상대 프록시 경로('/api/v1')는 'self'가 이미 포괄하므로 운영 CSP에 localhost:8080을 넣지 않음 (QA14 P3-3)
-  if (raw.startsWith("/")) return "";
+  const raw = (process.env.NEXT_PUBLIC_API_BASE_URL ?? (isDev ? "http://localhost:8080/api/v1" : "")).trim();
+  // 상대 프록시 경로('/api/v1') 또는 미설정 운영 환경에서는 'self'가 포괄하므로 운영 CSP에 localhost:8080을 넣지 않음
+  if (!raw || raw.startsWith("/")) return "";
   try {
     return new URL(raw).origin;
   } catch {
-    return "http://localhost:8080";
+    return isDev ? "http://localhost:8080" : "";
   }
 })();
 
@@ -27,8 +29,6 @@ const devConnectSrc = ["'self'", "https:", "http://localhost:*", "http://127.0.0
   .filter(Boolean)
   .join(" ");
 const prodConnectSrc = ["'self'", apiOrigin, uploadOrigin].filter(Boolean).join(" ");
-
-const isDev = process.env.NODE_ENV !== "production";
 
 const baseCspDirectives = [
   "default-src 'self'",

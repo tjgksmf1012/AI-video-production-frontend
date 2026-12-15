@@ -10,7 +10,7 @@ import {
   stripMediaSignatureQuery,
 } from "@/lib/config";
 import { neutralizeCsvCell } from "@/lib/utils/csv";
-import { formatDurationTimecode, formatKrwApprox, formatUsd } from "@/lib/utils/date";
+import { formatDDay, formatDurationTimecode, formatKrwApprox, formatUsd, subtractDays } from "@/lib/utils/date";
 import { diffWords, shouldUseTwoLineDiff } from "@/lib/utils/diff";
 import {
   calcVideoClipsCostUsd,
@@ -100,12 +100,12 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(formatKrwApprox(10)).toContain("원");
   });
 
-  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.24 version", () => {
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.25 version", () => {
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
     expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v2.24");
+    expect(PORTAL_META.version).toBe("v2.25");
   });
 });
 
@@ -130,5 +130,31 @@ describe("API Response Unwrapping (api/types.ts)", () => {
     expect(unwrapListResponse({ content: ["a", "b"], totalElements: 2 })).toEqual(["a", "b"]);
     expect(unwrapListResponse({ items: [{ id: 1 }], total: 1 })).toEqual([{ id: 1 }]);
     expect(unwrapListResponse(null)).toEqual([]);
+  });
+});
+
+describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
+  it("rejects calendar overflow dates and empty strings in formatDDay/subtractDays", () => {
+    expect(formatDDay("")).toBe("-");
+    expect(formatDDay("invalid")).toBe("-");
+    expect(formatDDay("2026-02-31")).toBe("-");
+    expect(formatDDay("2026-13-01")).toBe("-");
+    expect(subtractDays("2026-02-31", 5)).toBe("-");
+    expect(subtractDays("2026-03-05", 5)).toBe("2026-02-28");
+  });
+
+  it("handles nullish and very large inputs in diffWords without quadratic blowup", () => {
+    expect(diffWords(null, undefined)).toEqual([]);
+    expect(diffWords("동일 문장", "동일 문장")).toEqual([{ type: "same", text: "동일 문장" }]);
+    const bigA = Array.from({ length: 400 }, (_, i) => `old${i}`).join(" ");
+    const bigB = Array.from({ length: 400 }, (_, i) => `new${i}`).join(" ");
+    const segs = diffWords(bigA, bigB);
+    expect(segs.some((s) => s.type === "removed")).toBe(true);
+    expect(segs.some((s) => s.type === "added")).toBe(true);
+    expect(shouldUseTwoLineDiff(segs)).toBe(true);
+  });
+
+  it("exposes v2.25 portal metadata version", () => {
+    expect(PORTAL_META.version).toBe("v2.25");
   });
 });

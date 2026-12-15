@@ -24,7 +24,7 @@ export function stopVoicePreview() {
       // readyState === 0 등에서 발생하는 InvalidStateError 방어
     }
     try {
-      currentAudio.src = "";
+      currentAudio.removeAttribute("src");
       currentAudio.load();
     } catch {
       // ignore
@@ -38,14 +38,10 @@ export function stopVoicePreview() {
   }
   if (typeof window !== "undefined" && typeof window.speechSynthesis !== "undefined") {
     try {
-      window.speechSynthesis.pause();
+      // Chromium에서 pause()+cancel() 조합 시 paused 상태가 고착되는 버그 회피 (v2.25)
       window.speechSynthesis.cancel();
     } catch {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore speechSynthesis security/state errors
-      }
+      // ignore speechSynthesis security/state errors
     }
   }
   if (currentStopCallback) {
@@ -89,7 +85,7 @@ export function playVoicePreview(
     audio.onended = null;
     audio.onerror = null;
     try {
-      audio.src = "";
+      audio.removeAttribute("src");
     } catch {
       // ignore
     }
@@ -97,6 +93,9 @@ export function playVoicePreview(
     if (typeof window.speechSynthesis !== "undefined") {
       try {
         window.speechSynthesis.cancel();
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
         const utter = new SpeechSynthesisUtterance(
           `안녕하세요. 충남도립대학교 입시 홍보영상 ${label} 안내 음성입니다.`,
         );

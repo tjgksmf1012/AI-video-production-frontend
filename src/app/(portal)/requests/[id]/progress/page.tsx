@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
@@ -201,6 +201,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const [logsOpen, setLogsOpen] = useState(false);
   const [playingVoice, setPlayingVoice] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const retryingRef = useRef(false);
   const [pollError, setPollError] = useState<string | null>(null);
   const [pollTrigger, setPollTrigger] = useState(0);
 
@@ -219,10 +220,11 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     const runPoll = () => {
       if (stopped || inFlight || document.visibilityState !== "visible") return;
       inFlight = true;
-      activeCtrl = new AbortController();
-      void advanceRequestStep(reqId, activeCtrl.signal)
+      const ctrl = new AbortController();
+      activeCtrl = ctrl;
+      void advanceRequestStep(reqId, ctrl.signal)
         .then((res) => {
-          if (stopped || res?.status === 499) return;
+          if (stopped || activeCtrl !== ctrl || res?.status === 499) return;
           if (res?.error) {
             consecutiveErrors += 1;
             if (consecutiveErrors >= 2) {
@@ -243,14 +245,27 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
             setPollError("진행 상태를 불러올 수 없어 자동 갱신을 중단했습니다.");
           } else if (res.status === 403) {
             setPollError("이 요청의 진행 상태를 조회할 권한이 없습니다.");
+          } else {
+            // 정상 완료/실패 터미널 전환 시 이전 일시 지연 경고를 정리 (v2.25)
+            setPollError(null);
           }
         })
         .finally(() => {
-          inFlight = false;
+          if (activeCtrl === ctrl) {
+            activeCtrl = null;
+            inFlight = false;
+          }
         });
     };
 
     const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        // 모바일 백그라운드 진입 시 정체된 인플라이트 폴링을 중단해 복귀 시 즉시 재조회 가능하게 유지
+        activeCtrl?.abort();
+        activeCtrl = null;
+        inFlight = false;
+        return;
+      }
       if (document.visibilityState === "visible") {
         runPoll();
       }
@@ -392,11 +407,13 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                   : undefined
               }
               onClick={async () => {
-                if (retrying || overCostLimit) return;
+                if (retryingRef.current || overCostLimit) return;
+                retryingRef.current = true;
                 setRetrying(true);
                 try {
                   await retryFailedJob(req.id);
                 } finally {
+                  retryingRef.current = false;
                   setRetrying(false);
                 }
               }}

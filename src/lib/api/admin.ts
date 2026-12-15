@@ -124,9 +124,13 @@ export async function updatePolicyApi(policy: SystemPolicy): Promise<SystemPolic
   });
 }
 
-export async function listAuditLogsApi(query?: AuditListQuery): Promise<AuditLogItem[]> {
+export async function listAuditLogsApi(
+  query?: AuditListQuery,
+  signal?: AbortSignal,
+): Promise<AuditLogItem[]> {
   const res = await apiFetch<ListApiResponse<AuditLogItem>>("/admin/audit-logs", {
     method: "GET",
+    signal,
     params: {
       q: query?.q,
       page: query?.page,

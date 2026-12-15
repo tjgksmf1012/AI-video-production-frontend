@@ -81,8 +81,24 @@ function PublicationsPageInner() {
   const [scheduledAt, setScheduledAt] = useState(defaultFutureDateTimeLocal);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
-  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+  const publishingRef = useRef(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const [pendingPublish, setPendingPublish] = useState<{
+    id: number;
+    title: string;
+    dept: string;
+    mode: "IMMEDIATE" | "SCHEDULED";
+    scheduledAt: string;
+  } | null>(null);
   const [pubStatusFilter, setPubStatusFilter] = useState<"ALL" | PublicationRecord["status"]>("ALL");
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [downloadingIds, setDownloadingIds] = useState<Set<number>>(() => new Set());
   const [pendingCancelPub, setPendingCancelPub] = useState<PublicationRecord | null>(null);
@@ -205,7 +221,13 @@ function PublicationsPageInner() {
     }
     setCopiedId(id);
     showToast("게시용 URL을 복사했습니다.", { type: "success" });
-    window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedId((cur) => (cur === id ? null : cur));
+      copyTimerRef.current = null;
+    }, 1500);
   };
 
   const handleDownloadByRequestId = async (
@@ -278,20 +300,26 @@ function PublicationsPageInner() {
     showToast("배포 이력 CSV를 다운로드했습니다.", { type: "success" });
   };
 
-  const handlePublish = async () => {
-    if (!activeTargetId || publishing) return;
+  const handlePublish = async (snapshot: {
+    id: number;
+    mode: "IMMEDIATE" | "SCHEDULED";
+    scheduledAt: string;
+  }) => {
+    if (publishingRef.current) return;
+    publishingRef.current = true;
     setPublishError(null);
     setPublishing(true);
     try {
       const res = await publishRequest(
-        activeTargetId,
-        mode,
-        mode === "SCHEDULED" ? scheduledAt.replace("T", " ") : null,
+        snapshot.id,
+        snapshot.mode,
+        snapshot.mode === "SCHEDULED" ? snapshot.scheduledAt.replace("T", " ") : null,
       );
       if (!res.ok) {
         setPublishError(res.error ?? "배포를 처리할 수 없습니다.");
       }
     } finally {
+      publishingRef.current = false;
       setPublishing(false);
     }
   };
@@ -586,8 +614,15 @@ function PublicationsPageInner() {
                   return;
                 }
               }
+              if (!activeTarget) return;
               setPublishError(null);
-              setPublishConfirmOpen(true);
+              setPendingPublish({
+                id: activeTarget.id,
+                title: activeTarget.title,
+                dept: activeTarget.dept,
+                mode,
+                scheduledAt,
+              });
             }}
             className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
           >
@@ -988,28 +1023,35 @@ function PublicationsPageInner() {
       </section>
 
       <ConfirmDialog
-        open={publishConfirmOpen}
-        onClose={() => setPublishConfirmOpen(false)}
+        open={Boolean(pendingPublish)}
+        onClose={() => {
+          if (!publishingRef.current) setPendingPublish(null);
+        }}
         title={
-          mode === "IMMEDIATE"
+          pendingPublish?.mode === "IMMEDIATE"
             ? "대학 홈페이지에 즉시 공개 게시할까요?"
             : "예약 배포 일정을 등록할까요?"
         }
         message={
-          activeTarget
+          pendingPublish
             ? [
-                `• 대상 영상: ${activeTarget.title} (${activeTarget.dept})`,
-                mode === "IMMEDIATE"
-                  ? "• 공개 범위: 즉시 외부 공개 링크(/shorts/" + activeTarget.id + ")가 활성화되어 수험생과 학부모가 열람할 수 있습니다."
-                  : `• 예약 일시: ${scheduledAt.replace("T", " ")} (KST)에 자동 공개됩니다.`,
+                `• 대상 영상: ${pendingPublish.title} (${pendingPublish.dept})`,
+                pendingPublish.mode === "IMMEDIATE"
+                  ? "• 공개 범위: 즉시 외부 공개 링크(/shorts/" + pendingPublish.id + ")가 활성화되어 수험생과 학부모가 열람할 수 있습니다."
+                  : `• 예약 일시: ${pendingPublish.scheduledAt.replace("T", " ")} (KST)에 자동 공개됩니다.`,
                 "• 안내: 게시 후에도 이 화면에서 언제든 '게시 내리기'로 비공개 전환할 수 있습니다.",
               ].join("\n")
             : ""
         }
-        confirmLabel={mode === "IMMEDIATE" ? "즉시 공개 게시" : "예약 등록"}
+        confirmLabel={pendingPublish?.mode === "IMMEDIATE" ? "즉시 공개 게시" : "예약 등록"}
         onConfirm={async () => {
-          setPublishConfirmOpen(false);
-          await handlePublish();
+          if (!pendingPublish) return;
+          const snap = pendingPublish;
+          try {
+            await handlePublish(snap);
+          } finally {
+            setPendingPublish(null);
+          }
         }}
       />
 
