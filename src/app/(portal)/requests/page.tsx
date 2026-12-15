@@ -575,9 +575,9 @@ function RequestsPageInner() {
           <div
             role="group"
             aria-label="작업 성격별 빠른 분류"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-[#F8FAFC] p-1.5"
+            className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-[#F8FAFC] p-1.5"
           >
-            <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex min-w-0 max-w-full flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {currentUser?.role === "REVIEWER" ? (
                 (
                   [
@@ -974,11 +974,11 @@ function RequestsPageInner() {
               pageItems.map((r) => {
                 const deletable = canDeleteRequest(r, currentUser, policy);
                 return (
-                  <div key={r.id} className="surface-panel space-y-3 p-4">
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex min-w-0 items-start gap-2">
+                  <div key={r.id} className="surface-panel space-y-2.5 p-3.5 sm:p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
                         {canSelectAny && (
-                          <label className="inline-flex min-h-[28px] min-w-[28px] shrink-0 cursor-pointer items-center justify-center">
+                          <label className="inline-flex min-h-[32px] min-w-[32px] shrink-0 cursor-pointer items-center justify-center">
                             <input
                               type="checkbox"
                               aria-label={`${r.title} 선택`}
@@ -994,32 +994,34 @@ function RequestsPageInner() {
                             />
                           </label>
                         )}
-                        <Link
-                          href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
-                          className="flex min-w-0 items-center gap-3"
-                        >
-                          <div className="w-16 shrink-0 overflow-hidden rounded">
-                            <VideoThumbnail
-                              seed={r.id}
-                              baseColor={r.thumbColor}
-                              imageUrl={r.thumbImageUrl}
-                              durationSec={r.durationSec}
-                              aspectRatio={r.aspectRatio}
-                              compact
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="line-clamp-2 text-sm font-bold text-[#111827]">
-                              {r.title}
-                            </div>
-                            <div className="mt-0.5 text-xs text-[#475569]">
-                              {r.dept} · {r.requesterName}
-                            </div>
-                          </div>
-                        </Link>
+                        <span className="tnum text-xs font-semibold text-[#64748B]">#{r.id}</span>
                       </div>
                       <StatusBadge status={r.status} />
                     </div>
+
+                    <Link
+                      href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
+                      className="flex min-w-0 items-start gap-3"
+                    >
+                      <div className="w-16 shrink-0 overflow-hidden rounded">
+                        <VideoThumbnail
+                          seed={r.id}
+                          baseColor={r.thumbColor}
+                          imageUrl={r.thumbImageUrl}
+                          durationSec={r.durationSec}
+                          aspectRatio={r.aspectRatio}
+                          compact
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="line-clamp-2 break-words text-sm font-bold leading-snug text-[#111827]">
+                          {r.title}
+                        </div>
+                        <div className="mt-1 truncate text-xs text-[#475569]">
+                          {r.dept} · {r.requesterName}
+                        </div>
+                      </div>
+                    </Link>
 
                     <div className="tnum flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5 text-xs text-[#475569]">
                       <span>

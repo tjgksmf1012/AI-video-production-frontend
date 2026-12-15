@@ -36,9 +36,10 @@ export default function RequestProgressPage() {
   const params = useParams<{ id: string }>();
   const { currentUser, isMockMode, requests, policy, refreshRequest } = useAppStore();
 
-  const numericId = Number(params.id);
-  const isValidId = Number.isInteger(numericId) && numericId > 0;
-  const req = requests.find((r) => String(r.id) === params.id);
+  const rawId = (params.id ?? "").trim();
+  const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
+  const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
+  const req = isValidId ? requests.find((r) => r.id === numericId) : undefined;
   const [reloadSeq, setReloadSeq] = useState(0);
   const [fetchState, setFetchState] = useState<{
     id: number | null;

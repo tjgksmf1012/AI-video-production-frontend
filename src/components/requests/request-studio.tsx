@@ -460,6 +460,7 @@ export function RequestStudio({
   const guardPushedRef = useRef(false);
   const leavingPageRef = useRef(false);
   const step2AutoFetchedRef = useRef(false);
+  const lastStep2FingerprintRef = useRef<string | null>(null);
   const clarifyAutoFetchSeqRef = useRef(0);
   const seenServerFactsRef = useRef<Set<string>>(
     new Set([
@@ -495,6 +496,8 @@ export function RequestStudio({
       .replace(/Kling\s*네이티브/gi, "AI 한국어 음성")
       .replace(/Kling\s*4\.0(?:\s*Omni)?/gi, "AI 영상 엔진")
       .replace(/Kling\s*@?ref(?:_[a-z0-9]+)?/gi, "주인공 외형 참조")
+      .replace(/\bKling\b/gi, "AI 영상")
+      .replace(/\bBGM\b/gi, "배경음악")
       .replace(/\(@?ref_[a-z0-9]+\)/gi, "")
       .replace(/\bCTA\b/g, "마무리 안내")
       .replace(/충남대학교/g, "충남도립대학교");
@@ -903,15 +906,26 @@ export function RequestStudio({
     canCreateRequest &&
     (!existing || canEditRequest(existing, currentUser, policy));
 
-  // Step 2 진입 시(실서버·Mock 모두) 10개 항목 프롬프트 코치 1턴 자동 진단 (단일 경로 + in-flight 가드 — QA13 FE-P0-2)
+  const step2InputFingerprint = [
+    title.trim(),
+    dept,
+    purpose.trim(),
+    String(durationSec),
+    aspectRatio,
+    resolution,
+    bgmPreset,
+    subtitleStyle,
+    scriptMode,
+    scriptText.trim(),
+    documents.map((d) => d.id).join(","),
+    photos.map((p) => `${photoStableKey(p)}:${p.sceneTag ?? ""}:${p.description ?? ""}`).join(","),
+  ].join("|");
+
+  // Step 2 진입 시(실서버·Mock 모두) 10개 항목 프롬프트 코치 자동 진단 및 1단계 변경 재동기화 (단일 경로 + in-flight 가드)
   useEffect(() => {
-    if (
-      !hasAccess ||
-      step !== 2 ||
-      coachSlots.length > 0 ||
-      step2AutoFetchedRef.current ||
-      clarifyInFlightRef.current
-    ) {
+    const needsStep2Refresh =
+      coachSlots.length === 0 || lastStep2FingerprintRef.current !== step2InputFingerprint;
+    if (!hasAccess || step !== 2 || !needsStep2Refresh || clarifyInFlightRef.current) {
       return;
     }
     let cancelled = false;
@@ -933,6 +947,7 @@ export function RequestStudio({
         }
         const initialSlots: Record<string, string> = {};
         for (const [k, vals] of Object.entries(sanitizeClarifyAnswersForApi(qaSelected))) {
+          if (k === "formatAndBgm" || k === "safetyAndCompliance") continue;
           if (vals.length > 0) initialSlots[k] = vals.join(", ");
         }
         const res = await fetchClarifyQuestions(targetId, {
@@ -957,7 +972,8 @@ export function RequestStudio({
           return;
         }
         step2AutoFetchedRef.current = true;
-        applyCoachResponse(res.data, true);
+        lastStep2FingerprintRef.current = step2InputFingerprint;
+        applyCoachResponse(res.data, interviewTurns.length === 0);
         if (
           !isMockMode &&
           targetId > 0 &&
@@ -983,7 +999,7 @@ export function RequestStudio({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasAccess, isMockMode, step, coachSlots.length]);
+  }, [hasAccess, isMockMode, step, coachSlots.length, step2InputFingerprint]);
 
   if (!hasAccess) {
     const canViewExisting = Boolean(
@@ -1049,9 +1065,9 @@ export function RequestStudio({
     setRestorableDraft(null);
   };
 
-  const markDirty = () => {
+  const markDirty = (affectsProposals = true) => {
     if (!dirty) setDirty(true);
-    if (proposalsGenerated) setProposalsStale(true);
+    if (affectsProposals && proposalsGenerated) setProposalsStale(true);
     if (validationError) setValidationError(null);
   };
 
@@ -1742,6 +1758,7 @@ export function RequestStudio({
         return;
       }
       step2AutoFetchedRef.current = true;
+      lastStep2FingerprintRef.current = step2InputFingerprint;
       applyCoachResponse(res.data, true);
       setCoachFreeText("");
       markDirty();
@@ -1790,10 +1807,7 @@ export function RequestStudio({
       return;
     }
 
-    if (
-      target === 3 &&
-      (!proposalsGenerated || proposalsStale || proposalSceneCountMismatch || proposals.length === 0)
-    ) {
+    if (target === 3 && (!proposalsGenerated || proposals.length === 0)) {
       await goGenerateProposals();
       return;
     }
@@ -1839,6 +1853,7 @@ export function RequestStudio({
     try {
       const hasIncompatibleProposals = proposals.some((p) => p.scenes.length !== cutCount);
       const saveAsProposalReady = step === 3 && !hasIncompatibleProposals && proposals.length > 0;
+      const sentPhotosSnapshot = photosRef.current;
       const res = await createOrUpdateRequest({
         id: draftRequestIdRef.current ?? draftRequestId,
         title: title.trim(),
@@ -1856,7 +1871,7 @@ export function RequestStudio({
         includeEndingCard,
         desiredPublishDate,
         documents,
-        photos,
+        photos: sentPhotosSnapshot,
         proposals: hasIncompatibleProposals ? [] : proposals,
         selectedProposalId: saveAsProposalReady ? selectedPropId : null,
         clarifyAnswers: sanitizeClarifyAnswersForApi(qaSelected),
@@ -1869,6 +1884,18 @@ export function RequestStudio({
       }
       draftRequestIdRef.current = res.item.id;
       setDraftRequestId(res.item.id);
+      if (res.item.documents.length > 0) {
+        setDocuments(res.item.documents);
+      }
+      if (res.item.photos.length > 0) {
+        mergeCanonicalServerPhotos(res.item.photos, sentPhotosSnapshot);
+      }
+      if (!hasIncompatibleProposals && res.item.proposals.length > 0) {
+        setProposals(res.item.proposals);
+        if (!res.item.proposals.some((p) => p.id === selectedPropId)) {
+          setSelectedPropId(res.item.proposals[0].id);
+        }
+      }
       clearAutoDraft();
       setDirty(false);
       showToast(
@@ -2345,12 +2372,14 @@ export function RequestStudio({
                     if (restorableDraft.step === 2 || restorableDraft.step === 3) {
                       if (restorableDraft.step === 2 && clarifyQuestions.length === 0) {
                         step2AutoFetchedRef.current = false;
+                        lastStep2FingerprintRef.current = null;
                       }
                       changeStep(restorableDraft.step);
                     }
                   } else if (restorableDraft.step === 2) {
                     if (clarifyQuestions.length === 0) {
                       step2AutoFetchedRef.current = false;
+                      lastStep2FingerprintRef.current = null;
                     }
                     changeStep(2);
                   }
@@ -2925,7 +2954,7 @@ export function RequestStudio({
                                 <Select
                                   id={`photo-tag-${p.id}`}
                                   compact
-                                  wrapperClassName="w-40"
+                                  wrapperClassName="w-full max-w-[11rem] min-w-0"
                                   value={p.sceneTag ?? "CAMPUS_AERIAL"}
                                   onChange={(e) =>
                                     updatePhotoMeta(p.id, {
@@ -3184,7 +3213,7 @@ export function RequestStudio({
                         aria-pressed={resolution === resOpt.code}
                         onClick={() => {
                           setResolution(resOpt.code);
-                          markDirty();
+                          markDirty(false);
                         }}
                         className={`tnum cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
                           resolution === resOpt.code
@@ -3244,7 +3273,7 @@ export function RequestStudio({
                     value={bgmPreset}
                     onChange={(e) => {
                       setBgmPreset(e.target.value as BgmPresetCode);
-                      markDirty();
+                      markDirty(false);
                     }}
                   >
                     {BGM_PRESETS.map((b) => (
@@ -3280,7 +3309,7 @@ export function RequestStudio({
                         stopVoicePreview();
                         setPlayingVoice(false);
                         setTtsVoice(e.target.value);
-                        markDirty();
+                        markDirty(false);
                       }}
                     >
                       {TTS_VOICES.map((v) => (
@@ -3323,7 +3352,7 @@ export function RequestStudio({
                         aria-pressed={subtitleStyle === st.code}
                         onClick={() => {
                           setSubtitleStyle(st.code);
-                          markDirty();
+                          markDirty(false);
                         }}
                         className={`cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-semibold transition ${
                           subtitleStyle === st.code
@@ -3350,7 +3379,7 @@ export function RequestStudio({
                       aria-invalid={Boolean(desiredPublishDate && desiredPublishDate < todayKst)}
                       onChange={(e) => {
                         setDesiredPublishDate(e.target.value);
-                        markDirty();
+                        markDirty(false);
                       }}
                       onBlur={() => {
                         if (desiredPublishDate && desiredPublishDate < todayKst) {
@@ -3397,7 +3426,7 @@ export function RequestStudio({
                       disabled={policy.enforceAiWatermark}
                       onChange={(e) => {
                         setShowAiWatermark(e.target.checked);
-                        markDirty();
+                        markDirty(false);
                       }}
                       className="h-4 w-4 accent-[#0F3D75] disabled:cursor-not-allowed"
                     />
@@ -3418,7 +3447,7 @@ export function RequestStudio({
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
-                      무료 ($0)
+                      무료 (0원)
                     </span>
                     <input
                       id="studio-ending-card"
@@ -3426,7 +3455,7 @@ export function RequestStudio({
                       checked={includeEndingCard}
                       onChange={(e) => {
                         setIncludeEndingCard(e.target.checked);
-                        markDirty();
+                        markDirty(false);
                       }}
                       className="h-4 w-4 accent-[#0F3D75]"
                     />
@@ -3582,14 +3611,18 @@ export function RequestStudio({
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-[#0F172A]">{slot.label}</span>
+                              <span className="font-bold text-[#0F172A]">
+                                {humanizeCoachText(slot.label)}
+                              </span>
                               {slot.required && (
                                 <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800">
                                   필수
                                 </span>
                               )}
                             </div>
-                            <p className="mt-0.5 truncate text-xs text-[#475569]">{slot.hint}</p>
+                            <p className="mt-0.5 truncate text-xs text-[#475569]">
+                              {humanizeCoachText(slot.hint)}
+                            </p>
                           </div>
                         </div>
                       ))}
@@ -3608,7 +3641,9 @@ export function RequestStudio({
                             aria-hidden="true"
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="font-bold text-[#0F172A]">{slot.label}</div>
+                            <div className="font-bold text-[#0F172A]">
+                              {humanizeCoachText(slot.label)}
+                            </div>
                             <p className="mt-0.5 truncate text-xs text-[#475569]">
                               {humanizeCoachText(slot.value)}
                             </p>
@@ -4020,6 +4055,7 @@ export function RequestStudio({
                   value={coachFreeText}
                   onChange={(e) => setCoachFreeText(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Enter" && !e.shiftKey && !loadingClarify) {
                       e.preventDefault();
                       void runPromptCoachTurn();

@@ -422,7 +422,7 @@ export default function DashboardPage() {
                       </span>
                       <div className="min-w-0">
                         <div
-                          className={`truncate text-sm font-medium ${
+                          className={`line-clamp-2 text-sm font-medium leading-snug ${
                             isPast ? "text-[#475569]" : "text-[#0F172A]"
                           }`}
                         >

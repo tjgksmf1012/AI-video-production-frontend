@@ -1,4 +1,7 @@
+"use client";
+
 import { Play } from "lucide-react";
+import { useState } from "react";
 
 import { resolveMediaUrl } from "@/lib/config";
 import { formatDurationTimecode } from "@/lib/utils/date";
@@ -38,6 +41,9 @@ export function VideoThumbnail({
   verticalFrame = false,
 }: VideoThumbnailProps) {
   const resolvedImageUrl = resolveMediaUrl(imageUrl);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const effectiveImageUrl =
+    resolvedImageUrl && failedUrl !== resolvedImageUrl ? resolvedImageUrl : null;
   const timeText = formatDurationTimecode(durationSec);
   const variant = seed % 3;
   const isVertical = aspectRatio === "9:16";
@@ -48,34 +54,36 @@ export function VideoThumbnail({
     <div
       className={`relative ${aspectClass} w-full overflow-hidden bg-[#0B0F17] select-none`}
       style={
-        resolvedImageUrl
+        effectiveImageUrl
           ? undefined
           : {
               background: `linear-gradient(135deg, ${baseColor} 0%, #0B0F17 100%)`,
             }
       }
     >
-      {resolvedImageUrl ? (
+      {effectiveImageUrl ? (
         showVerticalGuide ? (
           <>
             {/* 9:16 세로형 영상임을 한눈에 구분할 수 있는 블러 배경 + 중앙 세로 프레임 */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={resolvedImageUrl}
+              src={effectiveImageUrl}
               alt=""
               aria-hidden="true"
               loading="lazy"
               decoding="async"
+              onError={() => setFailedUrl(effectiveImageUrl)}
               className="h-full w-full scale-110 object-cover opacity-35 blur-xs"
             />
             <div className="absolute inset-0 z-[1] flex items-center justify-center">
               <div className="relative aspect-[9/16] h-full overflow-hidden shadow-lg ring-1 ring-white/25">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={resolvedImageUrl}
+                  src={effectiveImageUrl}
                   alt={dept ? `${dept} 세로형 영상 썸네일` : "세로형 영상 썸네일"}
                   loading="lazy"
                   decoding="async"
+                  onError={() => setFailedUrl(effectiveImageUrl)}
                   className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
                 />
               </div>
@@ -84,7 +92,7 @@ export function VideoThumbnail({
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={resolvedImageUrl}
+            src={effectiveImageUrl}
             alt={
               dept
                 ? `${dept} ${isVertical ? "세로형 " : ""}영상 썸네일`
@@ -94,6 +102,7 @@ export function VideoThumbnail({
             }
             loading="lazy"
             decoding="async"
+            onError={() => setFailedUrl(effectiveImageUrl)}
             className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
           />
         )

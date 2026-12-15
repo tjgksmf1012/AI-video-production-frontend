@@ -175,7 +175,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             data-autofocus
             role="combobox"
             aria-autocomplete="list"
-            aria-expanded="true"
+            aria-expanded={allEntries.length > 0}
             aria-controls="cmd-listbox"
             aria-activedescendant={activeOptionId}
             value={query}
@@ -184,14 +184,21 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               setActiveIdx(0);
             }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setActiveIdx((i) => (allEntries.length ? (i + 1) % allEntries.length : 0));
+                if (!allEntries.length) return;
+                const next = (safeActiveIdx + 1) % allEntries.length;
+                setActiveIdx(next);
+                const nextId = `cmd-opt-${allEntries[next].key}`;
+                document.getElementById(nextId)?.scrollIntoView({ block: "nearest" });
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setActiveIdx((i) =>
-                  allEntries.length ? (i - 1 + allEntries.length) % allEntries.length : 0,
-                );
+                if (!allEntries.length) return;
+                const next = (safeActiveIdx - 1 + allEntries.length) % allEntries.length;
+                setActiveIdx(next);
+                const nextId = `cmd-opt-${allEntries[next].key}`;
+                document.getElementById(nextId)?.scrollIntoView({ block: "nearest" });
               } else if (e.key === "Enter" && allEntries[safeActiveIdx]) {
                 e.preventDefault();
                 navigate(allEntries[safeActiveIdx].href);
@@ -224,6 +231,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                   key={item.key}
                   id={`cmd-opt-${item.key}`}
                   role="option"
+                  tabIndex={-1}
                   aria-selected={safeActiveIdx === idx}
                   type="button"
                   onMouseEnter={() => setActiveIdx(idx)}
@@ -259,6 +267,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                   key={entry.key}
                   id={`cmd-opt-${entry.key}`}
                   role="option"
+                  tabIndex={-1}
                   aria-selected={safeActiveIdx === globalIdx}
                   type="button"
                   onMouseEnter={() => setActiveIdx(globalIdx)}

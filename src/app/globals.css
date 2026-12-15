@@ -24,24 +24,24 @@
   --hairline-strong: rgba(15, 23, 42, 0.36);
 }
 
-/* PC 해상도(1024px~2560px) 유동 루트 스케일링 + 사용자 수동 화면 크기(작게/자동/크게) 지원 */
+/* PC 해상도(1024px~2560px) 유동 루트 스케일링 + 사용자 수동 화면 크기(작게/자동/크게) + 브라우저 기본 글꼴 크기 존중 */
 html {
   scroll-behavior: smooth;
-  font-size: clamp(14.5px, 0.32vw + 10.8px, 16.5px);
+  font-size: clamp(90.625%, 0.32vw + 67.5%, 103.125%);
 }
 
 @media (max-width: 767px) {
   html {
-    font-size: 16px;
+    font-size: 100%;
   }
 }
 
 html[data-ui-scale="compact"] {
-  font-size: 13.75px;
+  font-size: 86%;
 }
 
 html[data-ui-scale="large"] {
-  font-size: 17px;
+  font-size: 106.25%;
 }
 
 /* 해상도 대응 유동 컨테이너 (1280px 노트북 여백 최적화 · QHD 2560px 중앙 고립 방지) */
@@ -100,7 +100,13 @@ select:focus-visible,
 [data-surface="dark"] a:focus-visible,
 [data-surface="dark"] button:focus-visible,
 [data-surface="dark"] input:focus-visible,
-[data-surface="dark"] [tabindex]:focus-visible {
+[data-surface="dark"] textarea:focus-visible,
+[data-surface="dark"] select:focus-visible,
+[data-surface="dark"] [tabindex]:focus-visible,
+[data-surface="dark"] [role="radio"]:focus-visible,
+[data-surface="dark"] [role="tab"]:focus-visible,
+[data-surface="dark"] [role="combobox"]:focus-visible,
+[data-surface="dark"] [role="menuitem"]:focus-visible {
   outline: 2px solid #38bdf8 !important;
   outline-offset: 2px;
 }
@@ -198,15 +204,15 @@ select:focus-visible,
   }
 }
 
-.radix-overlay {
+.radix-overlay[data-state="open"] {
   animation: overlayIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.radix-dialog-content {
+.radix-dialog-content[data-state="open"] {
   animation: panelIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.radix-popover-content {
+.radix-popover-content[data-state="open"] {
   animation: popoverIn 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 

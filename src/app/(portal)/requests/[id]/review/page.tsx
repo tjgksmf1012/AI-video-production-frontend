@@ -82,9 +82,10 @@ function buildWebVttText(cues: SubtitleCue[]): string {
 export default function RequestReviewPage() {
   const params = useParams<{ id: string }>();
   const { currentUser, isMockMode, requests, policy, refreshRequest } = useAppStore();
-  const numericId = Number(params.id);
-  const isValidId = Number.isInteger(numericId) && numericId > 0;
-  const req = requests.find((r) => String(r.id) === params.id);
+  const rawId = (params.id ?? "").trim();
+  const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
+  const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
+  const req = isValidId ? requests.find((r) => r.id === numericId) : undefined;
   const [reloadSeq, setReloadSeq] = useState(0);
   const [fetchState, setFetchState] = useState<{
     id: number | null;
@@ -1036,8 +1037,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       {/* Review Queue Continuous Navigation Bar */}
       {hasRolePermission(currentUser?.role, "reviewVideo", policy) &&
         reviewQueue.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border hairline bg-white px-4 py-2.5 text-[13px] shadow-2xs">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+          <div className="flex flex-col gap-2.5 rounded-xl border hairline bg-white px-4 py-2.5 text-[13px] shadow-2xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
               <span className="shrink-0 font-bold text-[#0F3D75]">
                 검수 대기열{" "}
                 <span className="tnum">
@@ -1047,7 +1048,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               <Select
                 aria-label="검수 대기 영상 선택"
                 compact
-                wrapperClassName="w-full sm:w-80 lg:w-[420px]"
+                wrapperClassName="w-full min-w-0 sm:w-80 lg:w-[420px]"
                 value={reviewQueue.some((r) => r.id === req.id) ? String(req.id) : ""}
                 onChange={(e) => {
                   if (e.target.value) safeNavigate(`/requests/${e.target.value}/review`);

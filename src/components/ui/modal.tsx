@@ -107,7 +107,9 @@ export function Modal({
             if (target) {
               e.preventDefault();
               window.requestAnimationFrame(() => {
-                if (!document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+                const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+                const topDialog = dialogs.length > 0 ? dialogs[dialogs.length - 1] : null;
+                if (!topDialog || topDialog.contains(target)) {
                   target.focus();
                 }
               });
@@ -120,7 +122,7 @@ export function Modal({
             if (preventClose) e.preventDefault();
           }}
           className={cn(
-            "radix-dialog-content fixed inset-0 z-50 m-auto flex h-fit max-h-[90vh] w-[calc(100vw-2rem)] flex-col rounded-2xl border hairline bg-white shadow-2xl outline-none",
+            "radix-dialog-content fixed inset-0 z-50 m-auto flex h-fit max-h-[90dvh] w-[calc(100vw-2rem)] flex-col rounded-2xl border hairline bg-white shadow-2xl outline-none",
             maxWidthClass,
           )}
         >
@@ -148,7 +150,7 @@ export function Modal({
               {!preventClose && (
                 <DialogPrimitive.Close
                   aria-label="창 닫기"
-                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A]"
+                  className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] sm:h-9 sm:w-9"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </DialogPrimitive.Close>

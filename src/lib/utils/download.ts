@@ -1,4 +1,8 @@
-import { getStoredAccessToken } from "@/lib/api/client";
+import {
+  getSessionEpoch,
+  getStoredAccessToken,
+  notifySessionExpiredIfActive,
+} from "@/lib/api/client";
 import { API_BASE_URL, resolveMediaUrl, sanitizeFileName } from "@/lib/config";
 import type { AspectRatioCode, SubtitleCue } from "@/types/domain";
 
@@ -61,24 +65,41 @@ export async function downloadVideoAsset(opts: {
   const resolvedUrl = resolveMediaUrl(opts.videoUrl);
   if (resolvedUrl && (/^https?:\/\//.test(resolvedUrl) || resolvedUrl.startsWith("/"))) {
     const filename = `${baseName}.mp4`;
+    const controller = new AbortController();
+    const timeoutId =
+      typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), 60_000) : null;
     try {
       const sameApi = typeof window !== "undefined" && isSameApiOrigin(resolvedUrl);
       const token = sameApi ? getStoredAccessToken() : null;
+      const reqEpoch = sameApi ? getSessionEpoch() : 0;
       const res = await fetch(resolvedUrl, {
         credentials: sameApi ? "include" : "omit",
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        signal: controller.signal,
       });
+      if (sameApi && res.status === 401) {
+        notifySessionExpiredIfActive(reqEpoch, token);
+        throw new Error("세션이 만료되었습니다. 다시 로그인한 뒤 내려받아 주세요.");
+      }
       if (res.ok) {
+        const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+        if (ct.includes("text/html")) {
+          throw new Error("영상 파일 대신 HTML 응답을 받았습니다. 잠시 후 다시 시도해 주세요.");
+        }
         const blob = await res.blob();
         triggerBlobDownload(blob, filename);
         return { filename, format: "MP4" };
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("세션이 만료")) throw err;
+      if (err instanceof Error && err.message.includes("HTML 응답")) throw err;
       // 외부 S3/CDN Presigned GET URL이 CORS 헤더 없이 Content-Disposition: attachment로 내려주는 경우 직접 링크 다운로드
       if (!allowFallback && typeof window !== "undefined" && !isSameApiOrigin(resolvedUrl)) {
         triggerDirectUrlDownload(resolvedUrl, filename);
         return { filename, format: "MP4" };
       }
+    } finally {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
     }
   }
 

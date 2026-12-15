@@ -40,6 +40,8 @@ export function ConfirmDialog({
     setPending(true);
     try {
       await fn();
+    } catch {
+      // 호출측에서 이미 토스트·오류 상태를 처리하며, 미처리 프로미스 거부(UnhandledRejection)를 방지
     } finally {
       pendingRef.current = false;
       setPending(false);

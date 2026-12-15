@@ -5,6 +5,35 @@ export const TOKEN_SESSION_KEY = "cnsu_access_token_session";
 const REMEMBER_PREF_KEY = "cnsu_remember_pref";
 
 let memoryAccessToken: string | null = null;
+let sessionEpoch = 0;
+let cookieSessionActive = false;
+
+export function markCookieSessionActive(active: boolean, forceNewEpoch = false): void {
+  if (active) {
+    if (!cookieSessionActive || forceNewEpoch) {
+      sessionEpoch += 1;
+    }
+    cookieSessionActive = true;
+  } else {
+    cookieSessionActive = false;
+    sessionEpoch += 1;
+  }
+}
+
+export function getSessionEpoch(): number {
+  return sessionEpoch;
+}
+
+export function notifySessionExpiredIfActive(reqEpoch: number, authToken: string | null): void {
+  if (typeof window === "undefined") return;
+  const currentToken = getStoredAccessToken();
+  const bearerMatches = Boolean(authToken) && authToken === currentToken;
+  const cookieMatches = !authToken && !currentToken && cookieSessionActive;
+  if (reqEpoch === sessionEpoch && (bearerMatches || cookieMatches)) {
+    clearStoredAccessToken();
+    window.dispatchEvent(new CustomEvent("cnsu:session-expired"));
+  }
+}
 
 /**
  * Spring Security HttpOnly 쿠키 인증과 Bearer JWT 인증을 모두 지원합니다.
@@ -57,6 +86,10 @@ export function syncAccessTokenFromStorage(): string | null {
 
 export function setStoredAccessToken(token: string | null, remember = false): void {
   memoryAccessToken = token;
+  sessionEpoch += 1;
+  if (!token) {
+    cookieSessionActive = false;
+  }
   if (typeof window === "undefined") return;
   try {
     if (!token) {
@@ -234,6 +267,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
   const authToken = token ?? getStoredAccessToken();
+  const reqEpoch = sessionEpoch;
 
   const mergedHeaders = new Headers(headers);
   if (!isFormData && body !== undefined && !mergedHeaders.has("Content-Type")) {
@@ -283,12 +317,8 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     });
 
     if (res.status === 401 && !skipAuthEvent && typeof window !== "undefined") {
-      const currentToken = getStoredAccessToken();
-      // 미인증 선행 요청이나 이전 세션 토큰의 지연 401이 방금 발급된 새 세션을 지우지 않도록 정확히 일치할 때만 만료 처리 (QA13 FE-P1-2)
-      if (Boolean(authToken) && authToken === currentToken) {
-        clearStoredAccessToken();
-        window.dispatchEvent(new CustomEvent("cnsu:session-expired"));
-      }
+      // 미인증 선행 요청이나 이전 세션 토큰의 지연 401이 방금 발급된 새 세션을 지우지 않도록 세대·토큰 일치 시에만 만료 처리 (QA13 · v2.22 쿠키 인증 포함)
+      notifySessionExpiredIfActive(reqEpoch, authToken);
     }
 
     if (!res.ok) {
@@ -317,8 +347,13 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
       return undefined as T;
     }
 
-    if (!contentType.includes("application/json")) {
-      return rawText as unknown as T;
+    const isJsonContentType = /(?:application\/json|\+json)(?:;|$)/i.test(contentType);
+    if (!isJsonContentType) {
+      throw new ApiError(
+        502,
+        "예상하지 못한 서버 응답 형식을 받았습니다. 잠시 후 다시 시도해 주세요.",
+        { code: "UNEXPECTED_CONTENT_TYPE" },
+      );
     }
 
     try {
@@ -374,6 +409,7 @@ export async function uploadToPresignedUrl(
   file: File,
   extraHeaders?: Record<string, string>,
   timeoutMs = 60_000,
+  contentType?: string,
 ): Promise<void> {
   if (!isAllowedUploadOrigin(uploadUrl)) {
     throw new ApiError(400, "안전하지 않은 파일 업로드 주소입니다.", {
@@ -388,12 +424,13 @@ export async function uploadToPresignedUrl(
       : setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const uploadHeaders = new Headers(extraHeaders);
+    if (!uploadHeaders.has("content-type")) {
+      uploadHeaders.set("Content-Type", contentType || file.type || "application/octet-stream");
+    }
     const res = await fetch(uploadUrl, {
       method: "PUT",
-      headers: {
-        "Content-Type": file.type || "application/octet-stream",
-        ...extraHeaders,
-      },
+      headers: uploadHeaders,
       body: file,
       signal: controller.signal,
     });

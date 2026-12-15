@@ -69,6 +69,7 @@ export default function LoginPage() {
   const [resetSubmitting, setResetSubmitting] = useState(false);
 
   const [sampleOpen, setSampleOpen] = useState(false);
+  const [sampleOpenerSelector, setSampleOpenerSelector] = useState("#sample-preview-trigger");
   const [samplePlaying, setSamplePlaying] = useState(false);
   const [sampleMuted, setSampleMuted] = useState(true);
   const [sampleCutIdx, setSampleCutIdx] = useState(0);
@@ -102,10 +103,11 @@ export default function LoginPage() {
     return () => stopVoicePreview();
   }, []);
 
-  const openSampleModal = () => {
+  const openSampleModal = (triggerSelector = "#sample-preview-trigger") => {
     const prefersReduced =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setSampleOpenerSelector(triggerSelector);
     setSampleCutIdx(0);
     setSamplePlaying(!prefersReduced);
     setSampleOpen(true);
@@ -265,7 +267,7 @@ export default function LoginPage() {
             <button
               id="sample-preview-trigger"
               type="button"
-              onClick={openSampleModal}
+              onClick={() => openSampleModal("#sample-preview-trigger")}
               aria-label="충남도립대학교 입시 홍보영상 예시 미리보기 재생"
               className="group block w-full max-w-sm cursor-pointer overflow-hidden rounded-2xl border border-white/25 bg-white/10 p-3 text-left backdrop-blur-sm transition hover:border-white/50 hover:bg-white/15"
             >
@@ -311,7 +313,10 @@ export default function LoginPage() {
           className="flex flex-col items-center justify-center px-4 py-6 sm:p-8 lg:col-span-7"
         >
           {/* Mobile & Tablet Brand Strip */}
-          <div className="relative mb-5 w-full max-w-md overflow-hidden rounded-2xl bg-[#0F3D75] px-5 py-5 text-center text-white shadow-sm lg:hidden">
+          <div
+            data-surface="dark"
+            className="relative mb-5 w-full max-w-md overflow-hidden rounded-2xl bg-[#0F3D75] px-5 py-5 text-center text-white shadow-sm lg:hidden"
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/samples/campus/campus-autumn.jpg"
@@ -331,7 +336,7 @@ export default function LoginPage() {
               <button
                 id="mobile-sample-preview-trigger"
                 type="button"
-                onClick={openSampleModal}
+                onClick={() => openSampleModal("#mobile-sample-preview-trigger")}
                 className="mt-1 inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-white/15 px-4 text-xs font-semibold text-white ring-1 ring-white/30 backdrop-blur-xs transition hover:bg-white/25"
               >
                 <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
@@ -558,7 +563,7 @@ export default function LoginPage() {
       <Modal
         open={sampleOpen}
         onClose={closeSampleModal}
-        returnFocusSelector="#sample-preview-trigger"
+        returnFocusSelector={sampleOpenerSelector}
         title="2027 수시 1차 홍보영상 제작 예시"
         description="5초 × 4장면(총 20초) 구성으로 자동 완성되는 충남도립대학교 홍보영상 미리보기 예시입니다."
         maxWidthClass="max-w-2xl"

@@ -1,7 +1,7 @@
 "use client";
 
 import * as PopoverPrimitive from "@radix-ui/react-popover";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface InfoTipProps {
   text: string;
@@ -13,10 +13,27 @@ interface InfoTipProps {
 /**
  * Radix Popover 기반 KWCAG 2.2 준수 상세 안내(i) 컴포넌트
  * - 고유 label 지원으로 스크린리더에서 항목별 도움말을 명확히 구분
- * - ESC 1회로 즉시 닫힘 및 3:1 이상 비텍스트 대비(#64748B) 보장
+ * - 데스크톱/모바일 모두 ESC 1회로 즉시 닫힘(최상위 레이어만 닫고 상위 모달 전파 차단) 및 3:1 이상 비텍스트 대비(#64748B) 보장
  */
 export function InfoTip({ text, label, align = "left", side = "top" }: InfoTipProps) {
   const [open, setOpen] = useState(false);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+      const topDialog = dialogs.length > 0 ? dialogs[dialogs.length - 1] : null;
+      if (contentRef.current && topDialog === contentRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open]);
 
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
@@ -37,13 +54,18 @@ export function InfoTip({ text, label, align = "left", side = "top" }: InfoTipPr
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
+          ref={contentRef}
+          data-surface="dark"
           side={side}
           align={align === "right" ? "end" : "start"}
           sideOffset={8}
           collisionPadding={12}
-          onEscapeKeyDown={() => setOpen(false)}
+          onEscapeKeyDown={(e) => {
+            e.stopPropagation();
+            setOpen(false);
+          }}
           onClick={(e) => e.stopPropagation()}
-          className="radix-popover-content break-keep z-[70] w-68 max-w-[85vw] rounded-xl bg-[#181B20] px-3.5 py-2.5 text-[0.8125rem] font-normal leading-relaxed text-slate-100 shadow-xl outline-none"
+          className="radix-popover-content break-keep z-[70] w-68 max-w-[85vw] rounded-xl bg-[#181B20] px-3.5 py-2.5 text-[0.8125rem] font-normal leading-relaxed text-slate-100 shadow-xl !outline-none"
         >
           {text}
           <PopoverPrimitive.Arrow className="fill-[#181B20]" width={10} height={5} />

@@ -158,10 +158,10 @@ const LOCAL_SPECS: LocalSlotSpec[] = [
   {
     key: "callToAction",
     category: "PLAN",
-    label: "영상 목적 · 마무리 CTA",
+    label: "영상 목적 · 마무리 안내",
     required: true,
     hint: "예: 2027 수시 원서접수 안내, 입학설명회 신청",
-    question: "영상 목적 · 마무리 CTA — 마지막 5초 행동 유도를 골라 주세요.",
+    question: "영상 목적 · 마무리 안내 — 마지막 5초 행동 유도를 골라 주세요.",
     mode: "single",
     maxSelect: 1,
     chips: [
@@ -194,10 +194,10 @@ const LOCAL_SPECS: LocalSlotSpec[] = [
   {
     key: "voiceAndDialogueStyle",
     category: "CAST_AUDIO",
-    label: "말하는 방식 & 대사 톤 (Kling 네이티브)",
+    label: "말하는 방식 & 대사 톤 (AI 한국어 음성)",
     required: true,
-    hint: "1인 독백 / 2인 대화(수험생↔선배) 등 Kling 네이티브 한국어 음성 연출",
-    question: "말하는 방식 & 대사 톤 — 1인 독백/2인 대화 등 Kling 한국어 음성 스타일을 골라 주세요.",
+    hint: "1인 독백 / 2인 대화(수험생↔선배) 등 AI 한국어 음성 연출",
+    question: "말하는 방식 & 대사 톤 — 1인 독백/2인 대화 등 한국어 음성 스타일을 골라 주세요.",
     mode: "single",
     maxSelect: 1,
     chips: [
@@ -263,7 +263,7 @@ const LOCAL_SPECS: LocalSlotSpec[] = [
   {
     key: "formatAndBgm",
     category: "SPEC_SAFETY",
-    label: "포맷 · 길이 · BGM 규격",
+    label: "포맷 · 길이 · 배경음악 규격",
     required: true,
     hint: "1단계 제작 설정에서 자동 반영",
     question: "",
@@ -420,10 +420,10 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
   const assistantMessage =
     photoAck +
     (readyForGeneration && missingOpt.length === 0
-      ? "10개 항목이 모두 구체화되었습니다! 완성 프롬프트를 확인하고 바로 3가지 시안·Kling 제작으로 넘어가실 수 있습니다."
+      ? "10개 항목이 모두 구체화되었습니다! 완성 프롬프트를 확인하고 바로 3가지 시안·영상 제작으로 넘어가실 수 있습니다."
       : readyForGeneration
         ? `필수 항목이 모두 채워져 바로 제작할 수 있습니다 (${filledCount}/10). 선택 항목(${missingOpt.map((m) => m.label).join(", ")})까지 다듬거나 바로 시안을 만들어 보세요.`
-        : `현재 프롬프트 완성도 ${filledCount}/10입니다. Kling 영상 퀄리티를 높이기 위해 [${missingReq
+        : `현재 프롬프트 완성도 ${filledCount}/10입니다. AI 영상 퀄리티를 높이기 위해 [${missingReq
             .slice(0, 2)
             .map((m) => m.label)
             .join(", ")}] 항목을 먼저 구체화해 볼까요?`);

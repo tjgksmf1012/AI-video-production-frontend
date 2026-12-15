@@ -169,8 +169,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
         setCmdOpen((v) => !v);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
   const resetPasswordForm = () => {

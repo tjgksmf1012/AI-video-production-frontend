@@ -139,7 +139,7 @@ const CAMPUS_IMAGES = CAMPUS_PHOTO_LIBRARY.map((p) => p.imageUrl);
 
 const STEP_KO_NAME: Record<PipelineStep, string> = {
   SCRIPT: "장면별 대본 나누기",
-  TTS: "Kling 네이티브 음성 설정",
+  TTS: "AI 한국어 음성 설정",
   CLIPS: "AI 장면 영상 만들기",
   SUBTITLE: "한글 자막 시간 맞추기",
   COMPOSE: "배경음악·자막 하나로 합치기",
@@ -215,7 +215,7 @@ function makeSteps(
   const clipCost = calcVideoClipsCostUsd(durationSec, resolution);
   const previews: Record<PipelineStep, string> = {
     SCRIPT: `5초 × ${cutCount}장면 대본과 화면 구성을 완료했습니다.`,
-    TTS: `Kling 네이티브 한국어 음성 지시어 설정을 완료했습니다. (약 ${(durationSec - 0.6).toFixed(1)}초)`,
+    TTS: `AI 한국어 음성 지시어 설정을 완료했습니다. (약 ${(durationSec - 0.6).toFixed(1)}초)`,
     CLIPS: `5초 × ${cutCount}장면(${resolution === "1080p" ? "고화질" : "일반 화질"}) AI 영상 제작을 완료했습니다.`,
     SUBTITLE: "장면별 한글 자막 시간 맞춤을 완료했습니다.",
     COMPOSE: `장면 전환 효과와 ${durationSec}초 배경음악, 선명한 한글 자막을 하나로 합쳤습니다.`,
@@ -1446,6 +1446,13 @@ export function canDeleteRequest(
     return false;
   }
   if (user.role === "ADMIN") return true;
+  if (
+    (req.versions?.length ?? 0) > 0 ||
+    (req.reviews?.length ?? 0) > 0 ||
+    (req.totalCostUsd ?? 0) > 0
+  ) {
+    return false;
+  }
   return (
     req.requesterId === user.id &&
     (req.status === "DRAFT" || req.status === "PROPOSAL_READY" || req.status === "CANCELED")
@@ -1481,7 +1488,7 @@ interface PersistedState {
 function sanitizeRequestsForStorage(requests: ContentRequestItem[]): ContentRequestItem[] {
   return requests.map((r) => ({
     ...r,
-    photos: r.photos.map((p) => {
+    photos: (Array.isArray(r.photos) ? r.photos : []).map((p) => {
       // Base64/blob: 대용량 로컬 미리보기 URL은 localStorage 5MB 초과 방지를 위해 제외
       if (p.dataUrl && (p.dataUrl.startsWith("blob:") || p.dataUrl.length > 4096)) {
         const rest = { ...p };
@@ -1523,6 +1530,10 @@ function loadPersistedState(): PersistedState | null {
     };
     const migratedRequests = parsed.requests.map((r) => ({
       ...r,
+      documents: Array.isArray(r.documents) ? r.documents : [],
+      photos: Array.isArray(r.photos) ? r.photos : [],
+      proposals: Array.isArray(r.proposals) ? r.proposals : [],
+      reviews: Array.isArray(r.reviews) ? r.reviews : [],
       steps: Array.isArray(r.steps)
         ? r.steps.map((st) => ({
             ...st,
@@ -1541,16 +1552,27 @@ function loadPersistedState(): PersistedState | null {
         : [],
     }));
 
+    const mergedPolicy: SystemPolicy = {
+      ...INITIAL_POLICY,
+      ...(parsed.policy && typeof parsed.policy === "object" ? parsed.policy : {}),
+    };
+    mergedPolicy.rolePermissions = sanitizeRolePermissions(mergedPolicy.rolePermissions);
+
     return {
       users: restoredUsers,
-      passwordHashes: parsed.passwordHashes ?? INITIAL_PASSWORD_HASHES,
+      passwordHashes:
+        parsed.passwordHashes && typeof parsed.passwordHashes === "object"
+          ? parsed.passwordHashes
+          : INITIAL_PASSWORD_HASHES,
       requests: migratedRequests,
-      schedules: parsed.schedules ?? INITIAL_SCHEDULES,
-      triggers: parsed.triggers ?? INITIAL_TRIGGERS,
-      publications: parsed.publications ?? createInitialPublications(migratedRequests),
-      notifications: parsed.notifications ?? INITIAL_NOTIFICATIONS,
-      policy: { ...INITIAL_POLICY, ...(parsed.policy ?? {}) },
-      audits: parsed.audits ?? INITIAL_AUDITS,
+      schedules: Array.isArray(parsed.schedules) ? parsed.schedules : INITIAL_SCHEDULES,
+      triggers: Array.isArray(parsed.triggers) ? parsed.triggers : INITIAL_TRIGGERS,
+      publications: Array.isArray(parsed.publications)
+        ? parsed.publications
+        : createInitialPublications(migratedRequests),
+      notifications: Array.isArray(parsed.notifications) ? parsed.notifications : INITIAL_NOTIFICATIONS,
+      policy: mergedPolicy,
+      audits: Array.isArray(parsed.audits) ? parsed.audits : INITIAL_AUDITS,
     };
   } catch {
     return null;
@@ -1799,59 +1821,82 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     else sonnerToast(message, config);
   }, []);
 
-  /** 실백엔드 연동 시 로그인 직후/새로고침 시 필요한 도메인 데이터를 병렬 조회 (미구현 단계 API는 안전 스킵) */
-  const hydrateFromServer = useCallback(async (user: UserSummary) => {
-    if (user.mustChangePassword) return;
-    const gen = ++hydrationGenRef.current;
-
-    const baseTasks = [
-      listRequestsApi(),
-      listNotificationsApi(),
-      listSchedulesApi(),
-      getPolicyApi(),
-      getDashboardSummaryApi(),
-    ] as const;
-
-    const [reqRes, notifRes, schedRes, policyRes, dashRes] = await Promise.allSettled(baseTasks);
-    if (gen !== hydrationGenRef.current) return;
-    if (reqRes.status === "fulfilled") setRequests(reqRes.value);
-    if (notifRes.status === "fulfilled") setNotifications(notifRes.value);
-    if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
-    if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
-    if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
-
-    // 핵심 목록·대시보드 조회가 모두 성공했을 때만 신선도 스탬프를 기록해 일시 장애 시 재시도가 막히지 않도록 보장
-    if (reqRes.status === "fulfilled" && dashRes.status === "fulfilled") {
-      lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
-    }
-
-    if (user.role === "ADMIN") {
-      const [trigRes, pubRes, usersRes, auditRes] = await Promise.allSettled([
-        listTriggersApi(),
-        listPublicationsApi(),
-        listUsersApi(),
-        listAuditLogsApi(),
-      ]);
-      if (gen !== hydrationGenRef.current) return;
-      if (trigRes.status === "fulfilled") setTriggers(trigRes.value);
-      if (pubRes.status === "fulfilled") setPublications(pubRes.value);
-      if (usersRes.status === "fulfilled") setUsers(usersRes.value);
-      if (auditRes.status === "fulfilled") setAudits(auditRes.value);
-    } else if (user.role === "REVIEWER") {
-      setTriggers([]);
-      setUsers([]);
-      setAudits([]);
-      const pubRes = await Promise.allSettled([listPublicationsApi()]);
-      if (gen !== hydrationGenRef.current) return;
-      if (pubRes[0].status === "fulfilled") setPublications(pubRes[0].value);
-      else setPublications([]);
-    } else {
-      setTriggers([]);
-      setPublications([]);
-      setUsers([]);
-      setAudits([]);
-    }
+  const clearDomainState = useCallback(() => {
+    setDashboardSummary(null);
+    setRequests([]);
+    setUsers([]);
+    setSchedules([]);
+    setTriggers([]);
+    setPublications([]);
+    setNotifications([]);
+    setAudits([]);
   }, []);
+
+  /** 실백엔드 연동 시 로그인 직후/새로고침 시 필요한 도메인 데이터를 병렬 조회 (교차 사용자 상태 잔류 및 로그아웃 부활 원천 차단 — v2.22) */
+  const hydrateFromServer = useCallback(
+    async (user: UserSummary): Promise<boolean> => {
+      const gen = ++hydrationGenRef.current;
+      const switchedUser =
+        lastHydratedRef.current !== null && lastHydratedRef.current.userId !== user.id;
+      if (user.mustChangePassword || switchedUser) {
+        lastHydratedRef.current = null;
+        clearDomainState();
+      }
+      if (user.mustChangePassword) {
+        return gen === hydrationGenRef.current;
+      }
+
+      const baseTasks = [
+        listRequestsApi(),
+        listNotificationsApi(),
+        listSchedulesApi(),
+        getPolicyApi(),
+        getDashboardSummaryApi(),
+      ] as const;
+
+      const [reqRes, notifRes, schedRes, policyRes, dashRes] = await Promise.allSettled(baseTasks);
+      if (gen !== hydrationGenRef.current) return false;
+      if (reqRes.status === "fulfilled") setRequests(reqRes.value);
+      if (notifRes.status === "fulfilled") setNotifications(notifRes.value);
+      if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
+      if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
+      if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
+
+      // 핵심 목록·대시보드 조회가 모두 성공했을 때만 신선도 스탬프를 기록해 일시 장애 시 재시도가 막히지 않도록 보장
+      if (reqRes.status === "fulfilled" && dashRes.status === "fulfilled") {
+        lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
+      }
+
+      if (user.role === "ADMIN") {
+        const [trigRes, pubRes, usersRes, auditRes] = await Promise.allSettled([
+          listTriggersApi(),
+          listPublicationsApi(),
+          listUsersApi(),
+          listAuditLogsApi(),
+        ]);
+        if (gen !== hydrationGenRef.current) return false;
+        if (trigRes.status === "fulfilled") setTriggers(trigRes.value);
+        if (pubRes.status === "fulfilled") setPublications(pubRes.value);
+        if (usersRes.status === "fulfilled") setUsers(usersRes.value);
+        if (auditRes.status === "fulfilled") setAudits(auditRes.value);
+      } else if (user.role === "REVIEWER") {
+        setTriggers([]);
+        setUsers([]);
+        setAudits([]);
+        const pubRes = await Promise.allSettled([listPublicationsApi()]);
+        if (gen !== hydrationGenRef.current) return false;
+        if (pubRes[0].status === "fulfilled") setPublications(pubRes[0].value);
+        else setPublications([]);
+      } else {
+        setTriggers([]);
+        setPublications([]);
+        setUsers([]);
+        setAudits([]);
+      }
+      return gen === hydrationGenRef.current;
+    },
+    [clearDomainState],
+  );
 
   const invalidateServerFreshness = useCallback(() => {
     lastHydratedRef.current = null;
@@ -2141,7 +2186,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         try {
           const res = await loginApi({ email: email.trim(), password, remember });
           setSessionExpired(false);
-          await hydrateFromServer(res.user);
+          if (currentUser && currentUser.id !== res.user.id) {
+            lastHydratedRef.current = null;
+            clearDomainState();
+          }
+          const stillCurrent = await hydrateFromServer(res.user);
+          if (!stillCurrent) {
+            return { ok: false, error: "세션이 변경되었습니다. 다시 로그인해 주세요." };
+          }
           setCurrentUser(res.user);
           return { ok: true };
         } catch (err) {
@@ -2223,7 +2275,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
       return { ok: true };
     },
-    [users, passwordHashes, hydrateFromServer],
+    [users, passwordHashes, currentUser, clearDomainState, hydrateFromServer],
   );
 
   const quickLoginAsRole = useCallback(
@@ -3969,14 +4021,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const markNotificationRead = useCallback(
     async (id: number) => {
-      const prevSnapshot = notifications.find((n) => n.id === id);
+      const gen = hydrationGenRef.current;
+      const wasUnread = notifications.some((n) => n.id === id && !n.read);
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
       if (!USE_MOCK_API) {
         try {
           await markNotificationReadApi(id);
         } catch {
-          if (prevSnapshot) {
-            setNotifications((prev) => prev.map((n) => (n.id === id ? prevSnapshot : n)));
+          if (hydrationGenRef.current === gen && wasUnread) {
+            setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: false } : n)));
           }
         }
       }
@@ -3985,14 +4038,19 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const markAllNotificationsRead = useCallback(async () => {
-    const prevSnapshot = notifications;
+    const gen = hydrationGenRef.current;
+    const unreadIds = new Set(notifications.filter((n) => !n.read).map((n) => n.id));
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     if (!USE_MOCK_API) {
       try {
         await markAllNotificationsReadApi();
       } catch {
-        setNotifications(prevSnapshot);
-        showToast("알림 읽음 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.", { type: "error" });
+        if (hydrationGenRef.current === gen) {
+          setNotifications((prev) =>
+            prev.map((n) => (unreadIds.has(n.id) ? { ...n, read: false } : n)),
+          );
+          showToast("알림 읽음 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.", { type: "error" });
+        }
       }
     }
   }, [notifications, showToast]);

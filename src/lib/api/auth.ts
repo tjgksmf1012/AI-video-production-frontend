@@ -1,4 +1,10 @@
-import { apiFetch, clearStoredAccessToken, setStoredAccessToken } from "@/lib/api/client";
+import {
+  apiFetch,
+  clearStoredAccessToken,
+  getStoredAccessToken,
+  markCookieSessionActive,
+  setStoredAccessToken,
+} from "@/lib/api/client";
 import type { ChangePasswordPayload, LoginPayload, LoginResponse } from "@/lib/api/types";
 import type { UserSummary } from "@/types/domain";
 
@@ -13,6 +19,8 @@ export async function loginApi(payload: LoginPayload): Promise<LoginResponse> {
   });
   if (res.accessToken) {
     setStoredAccessToken(res.accessToken, payload.remember ?? true);
+  } else {
+    markCookieSessionActive(true, true);
   }
   return res;
 }
@@ -29,10 +37,14 @@ export async function logoutApi(): Promise<void> {
 }
 
 export async function getMeApi(): Promise<UserSummary> {
-  return apiFetch<UserSummary>("/auth/me", {
+  const me = await apiFetch<UserSummary>("/auth/me", {
     method: "GET",
     skipAuthEvent: true,
   });
+  if (!getStoredAccessToken()) {
+    markCookieSessionActive(true);
+  }
+  return me;
 }
 
 export async function changePasswordApi(payload: ChangePasswordPayload): Promise<void> {

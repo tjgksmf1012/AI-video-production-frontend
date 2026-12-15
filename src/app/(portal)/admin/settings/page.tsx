@@ -101,7 +101,7 @@ function RolePermissionMatrixCard({
           <h2 className="text-base font-bold text-[#111827]">역할별 권한 설정</h2>
           <InfoTip
             label="역할별 권한 체크박스 안내"
-            text="체크박스를 변경한 뒤 ‘권한 저장’을 누르면 백엔드 API와 포털 화면 권한에 즉시 반영됩니다. MP4 로컬 다운로드는 외부 유출 방지를 위해 기본적으로 관리자 전용으로 잠겨 있습니다."
+            text="체크박스를 변경한 뒤 ‘권한 저장’을 누르면 서버와 포털 화면 권한에 즉시 반영됩니다. 완성 영상 파일 저장은 외부 유출 방지를 위해 기본적으로 관리자 전용으로 잠겨 있습니다."
           />
         </div>
         <span className="rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
@@ -376,7 +376,7 @@ function PolicyForm({
             <span>요청당 상한 ($)</span>
             <InfoTip
               label="요청당 상한 안내"
-              text="재생성·재시도 포함 1건당 누적 비용이 이 금액을 넘으면 추가 실행을 차단합니다. ($2~$50)"
+              text="재생성·재시도 포함 1건당 누적 비용이 이 금액을 넘으면 추가 실행을 차단합니다. (약 2,800원~70,000원 / $2~$50)"
             />
           </label>
           <input
@@ -415,7 +415,7 @@ function PolicyForm({
             <span>월 예산 ($)</span>
             <InfoTip
               label="월 예산 안내"
-              text="이번 달 전체 영상 요청의 누적 AI 비용 한도입니다. 80% 도달 시 경고, 100% 도달 시 유료 생성을 차단합니다. ($20~$2,000)"
+              text="이번 달 전체 영상 요청의 누적 AI 비용 한도입니다. 80% 도달 시 경고, 100% 도달 시 유료 생성을 차단합니다. (약 28,000원~280만원 / $20~$2,000)"
             />
           </label>
           <input
