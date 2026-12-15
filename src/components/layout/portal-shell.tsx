@@ -240,7 +240,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
           },
         ]
       : []),
-    ...(currentUser.role === "REVIEWER"
+    ...(currentUser.role === "REVIEWER" && canReviewVideo
       ? [
           {
             href: "/publications",

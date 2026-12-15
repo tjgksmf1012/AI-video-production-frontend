@@ -62,12 +62,14 @@ function PublicationsPageInner() {
   const currentUserId = currentUser?.id;
   const currentUserRole = currentUser?.role;
   const isAdmin = currentUserRole === "ADMIN";
-  const isReviewer = currentUserRole === "REVIEWER";
+  const canViewPublications =
+    isAdmin ||
+    (currentUserRole === "REVIEWER" && hasRolePermission(currentUserRole, "reviewVideo", policy));
   const canDownloadMp4 = hasRolePermission(currentUserRole, "downloadMp4", policy);
   useEffect(() => {
-    if (isMockMode || (!isAdmin && !isReviewer) || !currentUserId) return;
+    if (isMockMode || !canViewPublications || !currentUserId) return;
     void refreshServerData();
-  }, [isMockMode, currentUserId, isAdmin, isReviewer, refreshServerData]);
+  }, [isMockMode, currentUserId, canViewPublications, refreshServerData]);
 
   const pendingList = useMemo(
     () => requests.filter((r) => r.status === "PUBLISH_PENDING"),
@@ -82,15 +84,28 @@ function PublicationsPageInner() {
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [pubStatusFilter, setPubStatusFilter] = useState<"ALL" | PublicationRecord["status"]>("ALL");
   const [copiedId, setCopiedId] = useState<number | null>(null);
-  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [downloadingIds, setDownloadingIds] = useState<Set<number>>(() => new Set());
   const [pendingCancelPub, setPendingCancelPub] = useState<PublicationRecord | null>(null);
   const [pendingUnpublishPub, setPendingUnpublishPub] = useState<PublicationRecord | null>(null);
 
-  const isScheduledPast = useMemo(() => {
-    if (mode !== "SCHEDULED") return false;
-    if (!scheduledAt) return true;
-    return scheduledAt < getNowKstDateTimeLocal();
-  }, [mode, scheduledAt]);
+  const maxScheduleDateTime = useMemo(() => {
+    const nowStr = getNowKstDateTimeLocal();
+    const yr = Number(nowStr.slice(0, 4));
+    return Number.isFinite(yr) ? `${yr + 5}${nowStr.slice(4)}` : "2031-12-31T23:59";
+  }, []);
+
+  const scheduleValidationError = useMemo(() => {
+    if (mode !== "SCHEDULED") return null;
+    if (!scheduledAt) return "예약 배포 일시를 선택해 주세요.";
+    if (scheduledAt <= getNowKstDateTimeLocal()) {
+      return "예약 배포 일시는 현재 시각 이후로 선택해 주세요.";
+    }
+    if (scheduledAt > maxScheduleDateTime) {
+      return "예약 배포는 현재로부터 최대 5년 이내로만 설정할 수 있습니다.";
+    }
+    return null;
+  }, [mode, scheduledAt, maxScheduleDateTime]);
+  const isScheduledInvalid = Boolean(scheduleValidationError);
 
   const immediateRadioRef = useRef<HTMLButtonElement>(null);
   const scheduledRadioRef = useRef<HTMLButtonElement>(null);
@@ -165,7 +180,7 @@ function PublicationsPageInner() {
       : "발행 시 자동 생성"
     : "발행 시 자동 생성";
 
-  if (!isAdmin && !isReviewer) {
+  if (!canViewPublications) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
         <h1 className="text-lg font-bold text-[#0F172A]">열람 권한이 없습니다</h1>
@@ -198,9 +213,12 @@ function PublicationsPageInner() {
     fallbackTitle: string,
     fallbackDept: string,
   ) => {
-    const key = String(requestId);
-    if (downloadingKey === key) return;
-    setDownloadingKey(key);
+    if (downloadingIds.has(requestId)) return;
+    setDownloadingIds((prev) => {
+      const next = new Set(prev);
+      next.add(requestId);
+      return next;
+    });
     try {
       let req = requests.find((r) => r.id === requestId);
       if (!isMockMode && !req) {
@@ -234,11 +252,16 @@ function PublicationsPageInner() {
         type: "error",
       });
     } finally {
-      setDownloadingKey(null);
+      setDownloadingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(requestId);
+        return next;
+      });
     }
   };
 
   const handleCsvExport = () => {
+    if (filteredPubs.length === 0) return;
     downloadCsv(
       "cnsu_publications.csv",
       ["ID", "콘텐츠명", "학과/부서", "채널", "상태", "배포일시", "URL"],
@@ -246,7 +269,7 @@ function PublicationsPageInner() {
         p.id,
         p.requestTitle,
         p.dept,
-        p.channel,
+        p.channel === "HOMEPAGE" ? "홈페이지" : p.channel,
         getPubStatusMeta(p.status).label,
         p.publishedAt ?? p.scheduledAt ?? "-",
         p.externalUrl ?? "-",
@@ -307,8 +330,9 @@ function PublicationsPageInner() {
         </div>
         <button
           type="button"
+          disabled={filteredPubs.length === 0}
           onClick={handleCsvExport}
-          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#EEF2F6]"
+          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Download className="h-4 w-4" aria-hidden="true" />
           엑셀(CSV) 내려받기
@@ -374,12 +398,12 @@ function PublicationsPageInner() {
                       <button
                         type="button"
                         aria-label={`${r.title} MP4 다운로드`}
-                        disabled={downloadingKey === String(r.id)}
+                        disabled={downloadingIds.has(r.id)}
                         onClick={() => handleDownloadByRequestId(r.id, r.title, r.dept)}
                         className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-[0.8125rem] font-semibold hover:bg-[#EEF2F6] disabled:opacity-45"
                       >
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                        {downloadingKey === String(r.id) ? "준비 중" : "MP4"}
+                        {downloadingIds.has(r.id) ? "준비 중" : "MP4"}
                       </button>
                     </div>
                   </div>
@@ -506,9 +530,10 @@ function PublicationsPageInner() {
                   id="pub-scheduled-at"
                   type="datetime-local"
                   min={getNowKstDateTimeLocal()}
-                  aria-invalid={Boolean(publishError || isScheduledPast)}
+                  max={maxScheduleDateTime}
+                  aria-invalid={Boolean(publishError || isScheduledInvalid)}
                   aria-describedby={
-                    isScheduledPast
+                    isScheduledInvalid
                       ? "publish-scheduled-past-error"
                       : publishError
                         ? "publish-error-alert"
@@ -520,16 +545,16 @@ function PublicationsPageInner() {
                     setPublishError(null);
                   }}
                   className={`tnum h-10 w-full rounded-lg border px-3.5 focus:border-[#0F3D75] ${
-                    isScheduledPast ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong"
+                    isScheduledInvalid ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong"
                   }`}
                 />
-                {isScheduledPast && (
+                {scheduleValidationError && (
                   <p
                     id="publish-scheduled-past-error"
                     role="alert"
                     className="text-xs font-medium text-[#C81E1E]"
                   >
-                    예약 배포 일시는 현재 시각 이후로 선택해 주세요.
+                    {scheduleValidationError}
                   </p>
                 )}
               </div>
@@ -548,8 +573,22 @@ function PublicationsPageInner() {
 
           <button
             type="button"
-            disabled={!activeTargetId || publishing || isScheduledPast}
-            onClick={() => setPublishConfirmOpen(true)}
+            disabled={!activeTargetId || publishing || isScheduledInvalid}
+            onClick={() => {
+              if (mode === "SCHEDULED") {
+                const nowStr = getNowKstDateTimeLocal();
+                if (!scheduledAt || scheduledAt <= nowStr) {
+                  setPublishError("예약 배포 일시는 현재 시각 이후로 선택해 주세요.");
+                  return;
+                }
+                if (scheduledAt > maxScheduleDateTime) {
+                  setPublishError("예약 배포는 현재로부터 최대 5년 이내로만 설정할 수 있습니다.");
+                  return;
+                }
+              }
+              setPublishError(null);
+              setPublishConfirmOpen(true);
+            }}
             className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {publishing
@@ -699,7 +738,7 @@ function PublicationsPageInner() {
                     {canDownloadMp4 && (
                       <button
                         type="button"
-                        disabled={downloadingKey === String(p.requestId)}
+                        disabled={downloadingIds.has(p.requestId)}
                         aria-label={`${p.requestTitle} MP4 다운로드`}
                         onClick={() => handleDownloadByRequestId(p.requestId, p.requestTitle, p.dept)}
                         className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 font-semibold disabled:cursor-not-allowed disabled:opacity-45"
@@ -846,7 +885,7 @@ function PublicationsPageInner() {
                             <button
                               type="button"
                               aria-label={`${p.requestTitle} MP4 다운로드`}
-                              disabled={downloadingKey === String(p.requestId)}
+                              disabled={downloadingIds.has(p.requestId)}
                               onClick={() =>
                                 handleDownloadByRequestId(p.requestId, p.requestTitle, p.dept)
                               }
@@ -910,7 +949,7 @@ function PublicationsPageInner() {
         {totalPages > 1 && (
           <nav
             aria-label="배포 이력 페이지 이동"
-            className="tnum flex items-center justify-center gap-1.5 pt-1 text-[0.8125rem]"
+            className="tnum flex flex-wrap items-center justify-center gap-1.5 pt-1 text-[0.8125rem]"
           >
             <button
               type="button"

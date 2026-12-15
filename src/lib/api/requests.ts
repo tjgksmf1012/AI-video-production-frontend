@@ -326,6 +326,7 @@ export async function updateSubtitlesApi(
     {
       method: "PATCH",
       body,
+      timeoutMs: 210_000,
     },
   );
   return item ? normalizeRequestItem(item) : undefined;
@@ -349,6 +350,7 @@ export async function requestPartialRegenApi(
   const item = await apiFetch<ContentRequestItem | void>(`/requests/${id}/regenerate`, {
     method: "POST",
     body: payload,
+    timeoutMs: 240_000,
   });
   return item ? normalizeRequestItem(item) : undefined;
 }

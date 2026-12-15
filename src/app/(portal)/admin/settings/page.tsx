@@ -55,9 +55,11 @@ import {
 function RolePermissionMatrixCard({
   policy,
   onSave,
+  externalSaving = false,
 }: {
   policy: SystemPolicy;
   onSave: (next: SystemPolicy) => Promise<boolean>;
+  externalSaving?: boolean;
 }) {
   const initialMatrix = useMemo(
     () => sanitizeRolePermissions(policy.rolePermissions),
@@ -65,6 +67,7 @@ function RolePermissionMatrixCard({
   );
   const [draft, setDraft] = useState<RolePermissionsMatrix>(initialMatrix);
   const [saving, setSaving] = useState(false);
+  const busy = saving || externalSaving;
 
   const isDirty = useMemo(
     () => JSON.stringify(draft) !== JSON.stringify(initialMatrix),
@@ -72,6 +75,7 @@ function RolePermissionMatrixCard({
   );
 
   const toggleFlag = (role: "REQUESTER" | "REVIEWER", key: RoleFeatureKey) => {
+    if (busy) return;
     setDraft((prev) => ({
       ...prev,
       [role]: {
@@ -82,7 +86,7 @@ function RolePermissionMatrixCard({
   };
 
   const handleSavePermissions = async () => {
-    if (saving || !isDirty) return;
+    if (busy || !isDirty) return;
     setSaving(true);
     try {
       await onSave({
@@ -140,7 +144,7 @@ function RolePermissionMatrixCard({
                       type="button"
                       role="switch"
                       aria-checked={checked}
-                      disabled={saving}
+                      disabled={busy}
                       onClick={() => toggleFlag(role, row.key)}
                       className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition ${
                         checked
@@ -212,7 +216,7 @@ function RolePermissionMatrixCard({
                               type="checkbox"
                               aria-label={`${roleKo} ${row.label} 권한`}
                               checked={checked}
-                              disabled={saving}
+                              disabled={busy}
                               title={`${roleKo}에게 ${row.label} 권한 ${checked ? "허용됨" : "제한됨"}`}
                               onChange={() => toggleFlag(role, row.key)}
                               className="h-4 w-4 cursor-pointer accent-[#0F3D75]"
@@ -246,7 +250,7 @@ function RolePermissionMatrixCard({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={saving}
+            disabled={busy}
             onClick={() => setDraft(sanitizeRolePermissions(DEFAULT_ROLE_PERMISSIONS))}
             className="h-8 cursor-pointer rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-45"
           >
@@ -254,7 +258,7 @@ function RolePermissionMatrixCard({
           </button>
           <button
             type="button"
-            disabled={!isDirty || saving}
+            disabled={!isDirty || busy}
             onClick={() => void handleSavePermissions()}
             className="h-8 cursor-pointer rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
           >
@@ -293,9 +297,11 @@ function hasMaxTwoDecimals(n: number): boolean {
 function PolicyForm({
   policy,
   onSave,
+  externalSaving = false,
 }: {
   policy: SystemPolicy;
   onSave: (next: SystemPolicy) => Promise<boolean>;
+  externalSaving?: boolean;
 }) {
   const [costLimitText, setCostLimitText] = useState(String(policy.costLimitUsd));
   const [monthlyBudgetText, setMonthlyBudgetText] = useState(String(policy.monthlyBudgetUsd));
@@ -303,6 +309,7 @@ function PolicyForm({
   const [wmEnforced, setWmEnforced] = useState(policy.enforceAiWatermark);
   const [wmText, setWmText] = useState(policy.aiWatermarkText);
   const [saving, setSaving] = useState(false);
+  const busy = saving || externalSaving;
 
   const costLimit = Number(costLimitText);
   const monthlyBudget = Number(monthlyBudgetText);
@@ -348,7 +355,7 @@ function PolicyForm({
       noValidate
       onSubmit={async (e) => {
         e.preventDefault();
-        if (saving || hasValidationErr || !isPolicyDirty) return;
+        if (busy || hasValidationErr || !isPolicyDirty) return;
         setSaving(true);
         try {
           await onSave({
@@ -536,7 +543,7 @@ function PolicyForm({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="submit"
-          disabled={saving || hasValidationErr || !isPolicyDirty}
+          disabled={busy || hasValidationErr || !isPolicyDirty}
           className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
         >
           {saving ? "저장 중…" : "정책 저장"}
@@ -594,6 +601,11 @@ function AdminSettingsInner() {
   const [unlockingUserId, setUnlockingUserId] = useState<number | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<SystemRuntimeStatus | null>(null);
   const [klingQuota, setKlingQuota] = useState<KlingQuota | null>(null);
+  const [runtimeLoading, setRuntimeLoading] = useState(!isMockMode);
+  const [runtimeLoadFailed, setRuntimeLoadFailed] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [userModalReturnFocus, setUserModalReturnFocus] = useState<string | undefined>("#add-user-btn");
+  const [editScheduleReturnFocus, setEditScheduleReturnFocus] = useState<string | undefined>(undefined);
 
   // User search & filter states
   const [userQuery, setUserQuery] = useState("");
@@ -603,25 +615,60 @@ function AdminSettingsInner() {
   useEffect(() => {
     if (isMockMode || currentUserRole !== "ADMIN" || !currentUserId) return;
     const ctrl = new AbortController();
-    void getAdminSystemStatusApi(ctrl.signal)
+    const statusPromise = getAdminSystemStatusApi(ctrl.signal)
       .then((res) => {
-        if (!ctrl.signal.aborted) setRuntimeStatus(res);
+        if (!ctrl.signal.aborted) {
+          setRuntimeStatus(res);
+          setRuntimeLoadFailed(false);
+        }
       })
-      .catch(() => undefined);
-    void getKlingQuotaApi(false, ctrl.signal)
+      .catch(() => {
+        if (!ctrl.signal.aborted) setRuntimeLoadFailed(true);
+      });
+    const quotaPromise = getKlingQuotaApi(false, ctrl.signal)
       .then((res) => {
         if (!ctrl.signal.aborted) setKlingQuota(res);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!ctrl.signal.aborted) {
+          setKlingQuota({
+            state: "ERROR",
+            remainingUnits: 0,
+            totalUnits: 0,
+            packs: [],
+            checkedAtKst: "",
+            message: "남은 유닛을 불러오지 못했습니다.",
+          });
+        }
+      });
+    void Promise.allSettled([statusPromise, quotaPromise]).finally(() => {
+      if (!ctrl.signal.aborted) setRuntimeLoading(false);
+    });
     return () => ctrl.abort();
   }, [isMockMode, currentUserId, currentUserRole]);
 
   const handleRuntimeChange = useCallback(
     (info: { status: SystemRuntimeStatus | null; quota: KlingQuota | null }) => {
-      if (info.status) setRuntimeStatus(info.status);
+      if (info.status) {
+        setRuntimeStatus(info.status);
+        setRuntimeLoadFailed(false);
+      }
       if (info.quota) setKlingQuota(info.quota);
     },
     [],
+  );
+
+  const handleUpdatePolicy = useCallback(
+    async (next: SystemPolicy): Promise<boolean> => {
+      if (savingPolicy) return false;
+      setSavingPolicy(true);
+      try {
+        return await updatePolicy(next);
+      } finally {
+        setSavingPolicy(false);
+      }
+    },
+    [savingPolicy, updatePolicy],
   );
 
   const handleUnlockUser = async (userId: number) => {
@@ -826,8 +873,9 @@ function AdminSettingsInner() {
     setUserModalOpen(true);
   };
 
-  const openEditUserModal = (u: UserSummary) => {
+  const openEditUserModal = (u: UserSummary, returnSelector?: string) => {
     setEditingUser(u);
+    setUserModalReturnFocus(returnSelector);
     setUName(u.name);
     setUDept(u.dept);
     setUEmail(u.email);
@@ -1048,6 +1096,10 @@ function AdminSettingsInner() {
                   ? "LLM 실연동 · 영상 STUB (과금 없음)"
                   : "STUB 테스트 (과금 없음)"}
             </span>
+          ) : runtimeLoadFailed ? (
+            <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-[#92400E]">
+              서버 상태 조회 실패
+            </span>
           ) : (
             <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-[#475569]">
               {isMockMode ? "로컬 목업 모드" : "서버 상태 확인 중…"}
@@ -1079,19 +1131,32 @@ function AdminSettingsInner() {
               Kling {topQuotaDisplay.text}
             </button>
           )}
-          {runtimeStatus && (
-            <span
-              className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
-                runtimeStatus.ffmpeg.whisperModelReady
-                  ? "bg-emerald-50 text-[#157347]"
-                  : "bg-slate-100 text-[#475569]"
-              }`}
-            >
-              {runtimeStatus.ffmpeg.whisperModelReady
-                ? `자막 정렬: ${runtimeStatus.ffmpeg.subtitleAlignMode || "whisper-gpu"}`
-                : "자막 정렬: 균등 분배"}
-            </span>
-          )}
+          {runtimeStatus && (() => {
+            const alignMode = runtimeStatus.ffmpeg.subtitleAlignMode;
+            const alignLabel =
+              alignMode === "whisper-gpu"
+                ? "GPU 자동 정렬"
+                : alignMode === "whisper-cpu"
+                  ? "CPU 자동 정렬"
+                  : alignMode === "ffmpeg-silencedetect"
+                    ? "음성 구간 정렬"
+                    : "균등 분배";
+            const isSmartAlign =
+              alignMode === "whisper-gpu" ||
+              alignMode === "whisper-cpu" ||
+              alignMode === "ffmpeg-silencedetect";
+            return (
+              <span
+                className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
+                  isSmartAlign
+                    ? "bg-emerald-50 text-[#157347]"
+                    : "bg-slate-100 text-[#475569]"
+                }`}
+              >
+                자막 정렬: {alignLabel}
+              </span>
+            );
+          })()}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1129,7 +1194,7 @@ function AdminSettingsInner() {
           <div
             role="tablist"
             aria-label="시스템 설정 탭"
-            className="flex items-center gap-5 text-sm font-medium"
+            className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm font-medium"
           >
             {(
               [
@@ -1170,7 +1235,10 @@ function AdminSettingsInner() {
           <button
             id="add-user-btn"
             type="button"
-            onClick={openAddUserModal}
+            onClick={() => {
+              setUserModalReturnFocus("#add-user-btn");
+              openAddUserModal();
+            }}
             className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -1325,9 +1393,10 @@ function AdminSettingsInner() {
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       <button
+                        id={`edit-user-mobile-btn-${u.id}`}
                         type="button"
                         aria-label={`${u.name} 정보 수정`}
-                        onClick={() => openEditUserModal(u)}
+                        onClick={() => openEditUserModal(u, `#edit-user-mobile-btn-${u.id}`)}
                         className="min-h-8 cursor-pointer rounded-md border hairline-strong px-2.5 py-1 font-semibold"
                       >
                         수정
@@ -1460,9 +1529,10 @@ function AdminSettingsInner() {
                       <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
                         <div className="inline-flex items-center gap-1.5 lg:gap-2">
                           <button
+                            id={`edit-user-btn-${u.id}`}
                             type="button"
                             aria-label={`${u.name} 정보 수정`}
-                            onClick={() => openEditUserModal(u)}
+                            onClick={() => openEditUserModal(u, `#edit-user-btn-${u.id}`)}
                             className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-2.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6]"
                           >
                             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1570,6 +1640,8 @@ function AdminSettingsInner() {
                   id="new-sc-date"
                   required
                   type="date"
+                  min="2000-01-01"
+                  max="2100-12-31"
                   value={scDate}
                   onChange={(e) => {
                     setScDate(e.target.value);
@@ -1626,12 +1698,15 @@ function AdminSettingsInner() {
                       </span>
                       <div className="inline-flex items-center gap-2">
                         <button
+                          id={`edit-schedule-mobile-btn-${sc.id}`}
                           type="button"
                           aria-label={`${sc.name} 일정 수정`}
                           onClick={() => {
+                            setEditScheduleReturnFocus(`#edit-schedule-mobile-btn-${sc.id}`);
                             setEditingSchedule(sc);
                             setEditScName(sc.name);
                             setEditScDate(sc.baseDate);
+                            setEditScError(null);
                           }}
                           className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 py-1 font-semibold text-[#0F3D75]"
                         >
@@ -1700,12 +1775,15 @@ function AdminSettingsInner() {
                       <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
                         <div className="inline-flex items-center gap-3">
                           <button
+                            id={`edit-schedule-btn-${sc.id}`}
                             type="button"
                             aria-label={`${sc.name} 일정 수정`}
                             onClick={() => {
+                              setEditScheduleReturnFocus(`#edit-schedule-btn-${sc.id}`);
                               setEditingSchedule(sc);
                               setEditScName(sc.name);
                               setEditScDate(sc.baseDate);
+                              setEditScError(null);
                             }}
                             className="inline-flex cursor-pointer items-center gap-1 font-medium text-[#0F3D75] hover:underline"
                           >
@@ -1794,7 +1872,7 @@ function AdminSettingsInner() {
                   <span>{EXCHANGE_RATE_LABEL}</span>
                 </div>
                 <div className="rounded-lg border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-xs leading-relaxed text-[#475569]">
-                  대본 상담·한국어 음성·자막 재합성은 <strong className="text-[#157347]">무료($0)</strong>이며,
+                  대본 상담·한국어 음성·자막 재합성은 <strong className="text-[#157347]">무료(0원)</strong>이며,
                   실제 AI 영상 생성 시에만 요금이 발생합니다.
                   <details className="mt-1.5 text-[11px] text-[#64748B]">
                     <summary className="cursor-pointer select-none font-semibold text-[#0F3D75] hover:underline">
@@ -1809,7 +1887,12 @@ function AdminSettingsInner() {
               </div>
 
               {/* Keyed Policy Form */}
-              <PolicyForm key={policyFormKey} policy={policy} onSave={updatePolicy} />
+              <PolicyForm
+                key={policyFormKey}
+                policy={policy}
+                onSave={handleUpdatePolicy}
+                externalSaving={savingPolicy}
+              />
             </div>
 
             <div className="lg:col-span-7">
@@ -1817,7 +1900,8 @@ function AdminSettingsInner() {
               <RolePermissionMatrixCard
                 key={JSON.stringify(policy.rolePermissions ?? DEFAULT_ROLE_PERMISSIONS)}
                 policy={policy}
-                onSave={updatePolicy}
+                onSave={handleUpdatePolicy}
+                externalSaving={savingPolicy}
               />
             </div>
           </div>
@@ -1827,6 +1911,13 @@ function AdminSettingsInner() {
             isMockMode={isMockMode}
             initialStatus={runtimeStatus}
             initialQuota={klingQuota}
+            initialLoading={runtimeLoading}
+            initialError={
+              runtimeLoadFailed
+                ? "서버 런타임 상태를 불러오지 못했습니다. 백엔드 연결을 확인해 주세요."
+                : null
+            }
+            skipInitialFetch={!isMockMode}
             onRuntimeChange={handleRuntimeChange}
           />
 
@@ -1838,8 +1929,9 @@ function AdminSettingsInner() {
               </h2>
               <button
                 type="button"
+                disabled={filteredAudits.length === 0}
                 onClick={handleExportAuditCsv}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold hover:bg-[#EEF2F6]"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 이력 CSV
@@ -1949,7 +2041,7 @@ function AdminSettingsInner() {
         open={userModalOpen}
         onClose={() => setUserModalOpen(false)}
         title={editingUser ? "사용자 정보 수정" : "사용자 추가"}
-        returnFocusSelector={editingUser ? undefined : "#add-user-btn"}
+        returnFocusSelector={userModalReturnFocus}
       >
         <form noValidate onSubmit={handleSaveUser} className="space-y-4 text-sm">
           <div>
@@ -2080,6 +2172,7 @@ function AdminSettingsInner() {
           setEditScError(null);
         }}
         title="입시 일정 수정"
+        returnFocusSelector={editScheduleReturnFocus}
       >
         <form noValidate onSubmit={handleSaveEditSchedule} className="space-y-4 text-sm">
           <div>
@@ -2106,6 +2199,8 @@ function AdminSettingsInner() {
               id="edit-sc-date"
               required
               type="date"
+              min="2000-01-01"
+              max="2100-12-31"
               value={editScDate}
               onChange={(e) => {
                 setEditScDate(e.target.value);
@@ -2127,7 +2222,10 @@ function AdminSettingsInner() {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setEditingSchedule(null)}
+              onClick={() => {
+                setEditingSchedule(null);
+                setEditScError(null);
+              }}
               className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-semibold"
             >
               취소
@@ -2180,8 +2278,8 @@ function AdminSettingsInner() {
               <div className="text-xs text-[#4B5563]">
                 대상 계정: {issuedTempPassword.name} ({issuedTempPassword.email})
               </div>
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <code className="tnum select-all rounded bg-white px-3 py-1.5 text-base font-bold tracking-wider text-[#0F3D75] ring-1 ring-slate-200">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <code className="tnum break-all select-all rounded bg-white px-3 py-1.5 text-base font-bold tracking-wider text-[#0F3D75] ring-1 ring-slate-200">
                   {issuedTempPassword.tempPassword}
                 </code>
                 <button

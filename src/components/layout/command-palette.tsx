@@ -87,7 +87,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       sublabel: "목록",
       href: "/requests",
     });
-    if (currentUser?.role === "REVIEWER") {
+    if (
+      currentUser?.role === "REVIEWER" &&
+      hasRolePermission(currentUser.role, "reviewVideo", policy)
+    ) {
       items.push({
         key: "act-pub-review",
         label: "배포 현황",

@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import type { ReactNode } from "react";
 
 import { Providers } from "@/components/providers";
+import { PORTAL_META } from "@/lib/config";
 import "./globals.css";
 
 const pretendard = localFont({
@@ -12,7 +13,17 @@ const pretendard = localFont({
   display: "swap",
 });
 
+function resolveMetadataBase(): URL {
+  const candidate = (process.env.NEXT_PUBLIC_SITE_URL || PORTAL_META.admissionUrl).trim();
+  try {
+    return new URL(candidate);
+  } catch {
+    return new URL("https://ipsi.cnsu.ac.kr");
+  }
+}
+
 export const metadata: Metadata = {
+  metadataBase: resolveMetadataBase(),
   title: {
     default: "충남도립대학교 — 입시 홍보영상 자동 제작 포털",
     template: "%s | 충남도립대학교 입시 홍보영상 포털",

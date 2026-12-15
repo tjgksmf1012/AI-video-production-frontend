@@ -365,7 +365,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     }
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    if (err instanceof DOMException && err.name === "AbortError") {
+    if ((err instanceof DOMException || err instanceof Error) && err.name === "AbortError") {
       if (timedOut) {
         throw new ApiError(408, "서버 응답 시간이 초과되었습니다. 네트워크 상태를 확인해 주세요.", {
           code: "TIMEOUT",
@@ -444,7 +444,7 @@ export async function uploadToPresignedUrl(
     }
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    if (err instanceof DOMException && err.name === "AbortError") {
+    if ((err instanceof DOMException || err instanceof Error) && err.name === "AbortError") {
       throw new ApiError(408, "파일 업로드 시간이 초과되었습니다. 네트워크 상태를 확인해 주세요.", {
         code: "UPLOAD_TIMEOUT",
       });

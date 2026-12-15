@@ -1682,7 +1682,7 @@ interface AppStoreValue {
   advanceRequestStep: (
     id: number,
     signal?: AbortSignal,
-  ) => Promise<{ stopPolling?: boolean; status?: number }>;
+  ) => Promise<{ stopPolling?: boolean; status?: number; error?: boolean }>;
   retryFailedJob: (id: number) => Promise<void>;
   updateSubtitlesLightweight: (
     id: number,
@@ -1867,6 +1867,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
       }
 
+      const resolvedPolicy = policyRes.status === "fulfilled" ? policyRes.value : INITIAL_POLICY;
+      const canReadPublications =
+        user.role === "ADMIN" ||
+        (user.role === "REVIEWER" && hasRolePermission("REVIEWER", "reviewVideo", resolvedPolicy));
+
       if (user.role === "ADMIN") {
         const [trigRes, pubRes, usersRes, auditRes] = await Promise.allSettled([
           listTriggersApi(),
@@ -1879,7 +1884,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (pubRes.status === "fulfilled") setPublications(pubRes.value);
         if (usersRes.status === "fulfilled") setUsers(usersRes.value);
         if (auditRes.status === "fulfilled") setAudits(auditRes.value);
-      } else if (user.role === "REVIEWER") {
+      } else if (canReadPublications) {
         setTriggers([]);
         setUsers([]);
         setAudits([]);
@@ -3094,7 +3099,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     async (
       id: number,
       signal?: AbortSignal,
-    ): Promise<{ stopPolling?: boolean; status?: number }> => {
+    ): Promise<{ stopPolling?: boolean; status?: number; error?: boolean }> => {
       if (!USE_MOCK_API) {
         try {
           const prog = await getRequestProgressApi(id, signal);
@@ -3128,7 +3133,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               return { stopPolling: true, status: err.status };
             }
           }
-          return { stopPolling: false };
+          return { stopPolling: false, error: true };
         }
       }
 

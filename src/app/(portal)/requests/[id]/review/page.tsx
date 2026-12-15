@@ -60,12 +60,12 @@ const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 type PlaybackRate = (typeof PLAYBACK_RATES)[number];
 
 function formatVttTimestamp(sec: number): string {
-  const safe = Math.max(0, sec);
-  const mins = Math.floor(safe / 60);
-  const rem = safe - mins * 60;
-  const wholeSec = Math.floor(rem);
-  const ms = Math.round((rem - wholeSec) * 1000);
-  return `00:${String(mins).padStart(2, "0")}:${String(wholeSec).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+  const totalMs = Math.max(0, Math.round((Number.isFinite(sec) ? sec : 0) * 1000));
+  const hours = Math.floor(totalMs / 3_600_000);
+  const mins = Math.floor((totalMs % 3_600_000) / 60_000);
+  const wholeSec = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(wholeSec).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
 function buildWebVttText(cues: SubtitleCue[]): string {
@@ -96,6 +96,7 @@ export default function RequestReviewPage() {
   const isCurrentFetch = fetchState.id === numericId && fetchState.seq === reloadSeq;
   const fetching = !isMockMode && !req && isValidId && !isCurrentFetch;
   const isForbidden = isCurrentFetch && fetchState.status === "forbidden";
+  const isNotFound = isCurrentFetch && fetchState.status === "not_found";
   const isNetworkError = isCurrentFetch && fetchState.status === "network";
 
   useEffect(() => {
@@ -137,13 +138,13 @@ export default function RequestReviewPage() {
       document.title = `열람 권한 없음 | ${suffix}`;
     } else if (isNetworkError && !req) {
       document.title = `연결 오류 | ${suffix}`;
-    } else if (!fetching && !req) {
+    } else if (isNotFound || (!fetching && !req)) {
       document.title = `영상을 찾을 수 없습니다 | ${suffix}`;
     } else if (req) {
       const roleTitle = currentUser?.role === "REQUESTER" ? "영상 확인" : "검수실";
       document.title = `${req.title} · ${roleTitle} | ${suffix}`;
     }
-  }, [isForbidden, isNetworkError, fetching, req, currentUser?.role]);
+  }, [isForbidden, isNotFound, isNetworkError, fetching, req, currentUser?.role]);
 
   if (fetching) {
     return (
@@ -204,7 +205,7 @@ export default function RequestReviewPage() {
     );
   }
 
-  if (!req) {
+  if (isNotFound || !req) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-10 text-center text-base">
         <h1 className="text-lg font-bold text-[#0F172A]">영상을 찾을 수 없습니다</h1>
@@ -255,6 +256,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     requests,
     publications,
     policy,
+    refreshRequest,
     updateSubtitlesLightweight,
     submitReview,
     requestPartialRegen,
@@ -268,16 +270,20 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [trackedLatestVer, setTrackedLatestVer] = useState<number>(latestVersionNum);
   const [selectedVersion, setSelectedVersion] = useState<number>(latestVersionNum);
   const [videoLoadErrorUrl, setVideoLoadErrorUrl] = useState<string | null>(null);
+  const [thumbLoadErrorUrl, setThumbLoadErrorUrl] = useState<string | null>(null);
+  const [reloadingMedia, setReloadingMedia] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
   const [currentSec, setCurrentSec] = useState(0);
   const [draftCues, setDraftCues] = useState<SubtitleCue[] | null>(null);
+  const [cueTimeDrafts, setCueTimeDrafts] = useState<Record<string, string>>({});
 
   if (trackedLatestVer !== latestVersionNum) {
     setTrackedLatestVer(latestVersionNum);
     setSelectedVersion(latestVersionNum);
     setDraftCues(null);
+    setCueTimeDrafts({});
   }
   const [infoOpen, setInfoOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -302,6 +308,19 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     if (draftEndingCard !== null && draftEndingCard !== Boolean(req.includeEndingCard)) {
       return true;
     }
+    if (Object.keys(cueTimeDrafts).length > 0) {
+      for (const [k, raw] of Object.entries(cueTimeDrafts)) {
+        const [idxStr, field] = k.split("-");
+        const orig = latestCues[Number(idxStr)];
+        const origVal = field === "start" ? orig?.startSec : orig?.endSec;
+        if (raw.trim() === "" || !Number.isFinite(Number(raw)) || origVal === undefined) {
+          return true;
+        }
+        if (Math.abs(+Number(raw).toFixed(1) - origVal) > 0.01) {
+          return true;
+        }
+      }
+    }
     if (!draftCues) return false;
     if (draftCues.length !== latestCues.length) return true;
     return draftCues.some(
@@ -312,6 +331,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     );
   }, [
     draftCues,
+    cueTimeDrafts,
     latestCues,
     draftSubtitleStyle,
     req.subtitleStyle,
@@ -360,27 +380,44 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
   const CUE_MAX_CHARS = 60;
   const subtitleValidationError = useMemo(() => {
+    if (editedCues.length < 1 || editedCues.length > 30) {
+      return "자막은 1~30개 장면 범위여야 합니다.";
+    }
     let prevEnd = 0;
     for (let i = 0; i < editedCues.length; i++) {
       const c = editedCues[i];
+      const startRaw = cueTimeDrafts[`${i}-start`];
+      const endRaw = cueTimeDrafts[`${i}-end`];
+      if (startRaw !== undefined && (startRaw.trim() === "" || !Number.isFinite(Number(startRaw)))) {
+        return `${i + 1}장면 시작 시점을 올바른 숫자로 입력해 주세요.`;
+      }
+      if (endRaw !== undefined && (endRaw.trim() === "" || !Number.isFinite(Number(endRaw)))) {
+        return `${i + 1}장면 종료 시점을 올바른 숫자로 입력해 주세요.`;
+      }
+      const startVal =
+        startRaw !== undefined ? +Number(startRaw).toFixed(1) : +c.startSec.toFixed(1);
+      const endVal = endRaw !== undefined ? +Number(endRaw).toFixed(1) : +c.endSec.toFixed(1);
       const len = c.text.trim().length;
-      if (len === 0) return `${i + 1}컷 자막 내용을 비워둘 수 없습니다.`;
+      if (len === 0) return `${i + 1}장면 자막 내용을 비워둘 수 없습니다.`;
       if (len > CUE_MAX_CHARS) {
-        return `${i + 1}컷 자막은 최대 ${CUE_MAX_CHARS}자 이내로 입력해 주세요. (현재 ${len}자)`;
+        return `${i + 1}장면 자막은 최대 ${CUE_MAX_CHARS}자 이내로 입력해 주세요. (현재 ${len}자)`;
       }
-      if (!Number.isFinite(c.startSec) || !Number.isFinite(c.endSec) || c.startSec < 0 || c.endSec <= c.startSec) {
-        return `${i + 1}컷 종료 시점은 시작 시점보다 커야 합니다.`;
+      if (!Number.isFinite(startVal) || startVal < 0) {
+        return `${i + 1}장면 시작 시점은 0초 이상이어야 합니다.`;
       }
-      if (c.startSec + 0.001 < prevEnd) {
-        return `${i + 1}컷 시작 시점(${c.startSec}초)이 이전 컷 종료 시점(${prevEnd}초)과 겹칩니다.`;
+      if (!Number.isFinite(endVal) || endVal < 0.1 || endVal <= startVal) {
+        return `${i + 1}장면 종료 시점은 시작 시점보다 크고 0.1초 이상이어야 합니다.`;
       }
-      if (c.endSec > req.durationSec + 0.6) {
-        return `${i + 1}컷 종료 시점(${c.endSec}초)이 영상 길이(${req.durationSec}초)를 초과합니다.`;
+      if (startVal + 0.001 < prevEnd) {
+        return `${i + 1}장면 시작 시점(${startVal}초)이 이전 장면 종료 시점(${prevEnd}초)과 겹칩니다.`;
       }
-      prevEnd = c.endSec;
+      if (endVal > req.durationSec + 0.6) {
+        return `${i + 1}장면 종료 시점(${endVal}초)이 영상 길이(${req.durationSec}초)를 초과합니다.`;
+      }
+      prevEnd = endVal;
     }
     return null;
-  }, [editedCues, req.durationSec]);
+  }, [editedCues, cueTimeDrafts, req.durationSec]);
 
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -457,6 +494,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       }
     } else if (videoRef.current) {
       if (next) {
+        videoRef.current.muted = muted;
+        videoRef.current.playbackRate = playbackRate;
         videoRef.current.play().catch((err: unknown) => {
           const errName = err instanceof Error ? err.name : "";
           if (videoRef.current?.error && resolvedVideoUrl) {
@@ -469,7 +508,28 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         videoRef.current.pause();
       }
     }
-  }, [playing, useNativeVideo, resolvedVideoUrl, muted, req.ttsVoice]);
+  }, [playing, useNativeVideo, resolvedVideoUrl, muted, playbackRate, req.ttsVoice]);
+
+  const [trackedVideoUrl, setTrackedVideoUrl] = useState<string | null>(resolvedVideoUrl);
+  if (trackedVideoUrl !== resolvedVideoUrl) {
+    setTrackedVideoUrl(resolvedVideoUrl);
+    setCurrentSec(0);
+    setPlaying(false);
+  }
+
+  // 영상 소스 변경(버전 전환·자막 재합성·새로고침) 시 외부 미디어 재생 상태·위치 초기화
+  useEffect(() => {
+    currentSecRef.current = 0;
+    stopVoicePreview();
+    if (videoRef.current) {
+      videoRef.current.pause();
+      try {
+        videoRef.current.currentTime = 0;
+      } catch {
+        // ignore before metadata loaded
+      }
+    }
+  }, [resolvedVideoUrl]);
 
   // 재생 타이머 (실제 <video> 미지원/Stub 디코드 실패 시 배속 반영 시뮬레이션 + 오디오 연동)
   useEffect(() => {
@@ -720,6 +780,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setSelectedVersion(version);
     setCurrentSec(0);
     setPlaying(false);
+    setCueTimeDrafts({});
     if (version !== latestVersionNum) {
       setActivePanel("none");
     }
@@ -751,8 +812,39 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     if (!el) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
+    } else if (typeof el.requestFullscreen === "function") {
+      el.requestFullscreen().catch(() => {
+        const iosVideo = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+        if (typeof iosVideo?.webkitEnterFullscreen === "function") {
+          try {
+            iosVideo.webkitEnterFullscreen();
+          } catch {
+            // ignore
+          }
+        }
+      });
     } else {
-      el.requestFullscreen?.().catch(() => {});
+      const iosVideo = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+      if (typeof iosVideo?.webkitEnterFullscreen === "function") {
+        try {
+          iosVideo.webkitEnterFullscreen();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
+  const handleReloadVideo = async () => {
+    if (reloadingMedia) return;
+    setReloadingMedia(true);
+    setVideoLoadErrorUrl(null);
+    setThumbLoadErrorUrl(null);
+    setMediaDuration(null);
+    try {
+      await refreshRequest(req.id);
+    } finally {
+      setReloadingMedia(false);
     }
   };
 
@@ -900,7 +992,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
-  const requestRegenWithGuard = (
+  const requestRegenWithGuard = async (
     target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
     sceneNos?: number[],
     cutPromptsArg?: Record<number, string>,
@@ -916,7 +1008,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       });
       return;
     }
-    void executeRegen(target, sceneNos, cutPromptsArg, revisionOptions);
+    await executeRegen(target, sceneNos, cutPromptsArg, revisionOptions);
   };
 
   const selectedProposalObj = useMemo(
@@ -952,6 +1044,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       });
       if (ok) {
         setDraftCues(null);
+        setCueTimeDrafts({});
         setDraftSubtitleStyle(null);
         setDraftEndingCard(null);
       }
@@ -1135,7 +1228,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             <div
               role="group"
               aria-label="영상 버전 선택"
-              className="inline-flex rounded-lg bg-[#EEF2F6] p-1 text-xs"
+              className="inline-flex flex-wrap gap-1 rounded-lg bg-[#EEF2F6] p-1 text-xs"
             >
               {req.versions.map((v) => {
                 const isLatest = v.version === latestVersionObj?.version;
@@ -1190,15 +1283,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             data-surface="dark"
             role="region"
             aria-label="영상 미리보기 플레이어"
-            className="overflow-hidden rounded-2xl border border-slate-900/15 bg-[#0B0F17] text-white shadow-lg"
+            className="group/player overflow-hidden rounded-2xl border border-slate-900/15 bg-[#0B0F17] text-white shadow-lg [&:fullscreen]:flex [&:fullscreen]:h-full [&:fullscreen]:w-full [&:fullscreen]:flex-col [&:fullscreen]:justify-between [&:fullscreen]:rounded-none [&:fullscreen]:border-0"
           >
             {/* Video Stage Well */}
-            <div className="relative flex w-full items-center justify-center bg-[#070A10]">
+            <div className="relative flex w-full items-center justify-center bg-[#070A10] group-[:fullscreen]/player:min-h-0 group-[:fullscreen]/player:flex-1">
               <div
                 className={`relative overflow-hidden ${
                   aspectCode === "9:16"
-                    ? "mx-auto aspect-[9/16] h-[440px] max-h-[60vh] w-auto sm:h-[490px]"
-                    : "aspect-video w-full"
+                    ? "mx-auto aspect-[9/16] h-[440px] max-h-[60vh] w-auto sm:h-[490px] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-h-full"
+                    : "aspect-video w-full group-[:fullscreen]/player:h-full group-[:fullscreen]/player:w-full"
                 }`}
                 style={{
                   background: `linear-gradient(135deg, ${req.thumbColor} 0%, #0A0F18 75%)`,
@@ -1208,26 +1301,36 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   <video
                     ref={videoRef}
                     src={resolvedVideoUrl}
-                    poster={resolvedThumbUrl ?? undefined}
+                    poster={
+                      resolvedThumbUrl && thumbLoadErrorUrl !== resolvedThumbUrl
+                        ? resolvedThumbUrl
+                        : undefined
+                    }
+                    muted={muted}
                     aria-label={`${req.title} 검수 영상`}
                     playsInline
                     preload="metadata"
                     onLoadedMetadata={(e) => {
+                      e.currentTarget.muted = muted;
+                      e.currentTarget.playbackRate = playbackRate;
                       const dur = e.currentTarget.duration;
                       if (Number.isFinite(dur) && dur > 0) {
                         setMediaDuration({ url: resolvedVideoUrl, sec: +dur.toFixed(1) });
                       }
                     }}
+                    onPlay={() => setPlaying(true)}
+                    onPause={() => setPlaying(false)}
                     onTimeUpdate={(e) => {
                       currentSecRef.current = e.currentTarget.currentTime;
                       setCurrentSec(e.currentTarget.currentTime);
                     }}
                     onError={() => {
+                      setPlaying(false);
                       setMediaDuration(null);
                       setVideoLoadErrorUrl(resolvedVideoUrl);
                     }}
                     onEnded={() => setPlaying(false)}
-                    className="absolute inset-0 h-full w-full object-cover"
+                    className="absolute inset-0 h-full w-full object-cover group-[:fullscreen]/player:object-contain"
                   >
                     <track
                       ref={trackRef}
@@ -1237,12 +1340,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     />
                   </video>
                 ) : (
-                  resolvedThumbUrl && (
+                  resolvedThumbUrl &&
+                  thumbLoadErrorUrl !== resolvedThumbUrl && (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                       src={resolvedThumbUrl}
                       alt=""
                       aria-hidden="true"
+                      onError={() => setThumbLoadErrorUrl(resolvedThumbUrl)}
                       className="absolute inset-0 h-full w-full object-cover"
                     />
                   )
@@ -1312,6 +1417,21 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               </div>
             </div>
 
+            {videoLoadFailed && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-amber-950/70 px-4 py-2 text-xs text-amber-100">
+                <span>영상 스트림을 불러오지 못해 미리보기 모드로 표시 중입니다.</span>
+                <button
+                  type="button"
+                  disabled={reloadingMedia}
+                  onClick={() => void handleReloadVideo()}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md bg-white/15 px-2.5 font-semibold text-white hover:bg-white/25 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  {reloadingMedia ? "불러오는 중…" : "영상 다시 불러오기"}
+                </button>
+              </div>
+            )}
+
             {/* 실영상 자막·스타일 변경 시 이중 자막 겹침 대신 프레임 하단 전용 미리보기 배너로 명확히 안내 */}
             {hasRealVideoLoaded && isLatestVersion && cuesDirty && (
               <div className="border-t border-white/10 bg-[#111827] px-4 py-2.5 text-xs">
@@ -1322,7 +1442,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     </span>
                     {effectiveSubtitleStyle === "none" ? (
                       <span className="font-semibold text-white">
-                        자막 제거 예정 (우측 [변경사항 무료 적용]을 누르면 자막 없는 새 영상으로 교체됩니다)
+                        자막 제거 예정 ([변경사항 무료 적용] 버튼을 누르면 자막 없는 새 영상으로 교체됩니다)
                       </span>
                     ) : (
                       <span
@@ -1339,7 +1459,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     )}
                   </div>
                   <span className="shrink-0 text-slate-300">
-                    기존 자막은 우측 무료 적용 시 교체
+                    무료 적용 시 기존 자막 교체
                   </span>
                 </div>
               </div>
@@ -1360,7 +1480,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     type="button"
                     onClick={() => seekTo(c.startSec)}
                     title={c.sceneLabel}
-                    aria-label={`${idx + 1}컷 ${formatDurationTimecode(c.startSec)}~${formatDurationTimecode(c.endSec)} 구간으로 이동`}
+                    aria-label={`${idx + 1}장면 ${formatDurationTimecode(c.startSec)}~${formatDurationTimecode(c.endSec)} 구간으로 이동`}
                     className="group flex cursor-pointer items-center py-2"
                   >
                     <span
@@ -1386,7 +1506,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 step={0.1}
                 value={currentSec}
                 onChange={(e) => seekTo(Number(e.target.value))}
-                className="h-1.5 w-full cursor-pointer accent-sky-400"
+                className="h-2 w-full cursor-pointer accent-sky-400 sm:h-1.5"
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[13px]">
@@ -1394,7 +1514,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   <button
                     type="button"
                     onClick={togglePlay}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/16 px-3 font-medium text-white hover:bg-white/26 sm:h-9"
+                    className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-white/16 px-3.5 font-medium text-white hover:bg-white/26 sm:h-9 sm:px-3"
                   >
                     {playing ? (
                       <Pause className="h-4 w-4" aria-hidden="true" />
@@ -1412,7 +1532,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       seekTo(0);
                     }}
                     aria-label="처음으로"
-                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 sm:h-9 sm:w-9"
+                    className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 sm:h-9 sm:w-9"
                   >
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -1420,7 +1540,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     type="button"
                     onClick={toggleMute}
                     aria-label={muted ? "음소거 해제" : "음소거"}
-                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 sm:h-9 sm:w-9"
+                    className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 sm:h-9 sm:w-9"
                   >
                     {muted ? (
                       <VolumeX className="h-4 w-4" aria-hidden="true" />
@@ -1439,7 +1559,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       if (videoRef.current) videoRef.current.playbackRate = next;
                     }}
                     aria-label={`재생 속도 변경 (현재 ${playbackRate}배속)`}
-                    className="tnum h-8 cursor-pointer rounded-lg bg-white/10 px-2.5 text-xs font-medium text-white hover:bg-white/20 sm:h-9"
+                    className="tnum h-11 cursor-pointer rounded-lg bg-white/10 px-3 text-xs font-medium text-white hover:bg-white/20 sm:h-9 sm:px-2.5"
                   >
                     {playbackRate}배속
                   </button>
@@ -1447,7 +1567,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     type="button"
                     onClick={handleFullscreen}
                     aria-label="전체 화면"
-                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 sm:h-9 sm:w-9"
+                    className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 sm:h-9 sm:w-9"
                   >
                     <Maximize2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -1666,7 +1786,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       ? "반영 중…"
                       : effectiveSubtitleStyle === "none" && cuesDirty
                         ? "자막 없는 영상으로 적용 (무료)"
-                        : "변경사항 무료 적용 ($0)"}
+                        : "변경사항 무료 적용 (0원)"}
                   </button>
                 )}
               </div>
@@ -1705,10 +1825,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       disabled={Boolean(subtitleValidationError) || savingSubtitles}
                       onClick={() => void handleSaveSubtitles(true)}
                       className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-[#0F3D75]/30 bg-white px-2.5 py-1 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 disabled:cursor-not-allowed disabled:opacity-45"
-                      title="실제 영상의 한국어 음성 발화를 자동 분석해 자막 시작·종료 시점을 무료($0)로 맞춥니다."
+                      title="실제 영상의 한국어 음성 발화를 자동 분석해 자막 시작·종료 시점을 무료(0원)로 맞춥니다."
                     >
                       <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>음성 싱크 자동 맞춤 (무료)</span>
+                      <span>
+                        {savingSubtitles ? "싱크 분석 · 반영 중…" : "음성 싱크 자동 맞춤 (무료)"}
+                      </span>
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2">
@@ -1722,7 +1844,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       <span>끝부분 공식 충남도립대 엔딩카드(2.5초) 합성</span>
                     </label>
                     <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-[#157347]">
-                      무료 ($0)
+                      무료 (0원)
                     </span>
                   </div>
                 </div>
@@ -1823,15 +1945,30 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                                 min={0}
                                 max={req.durationSec}
                                 aria-label={`${idx + 1}장면 시작 초`}
-                                value={c.startSec}
+                                value={cueTimeDrafts[`${idx}-start`] ?? String(c.startSec)}
                                 onChange={(e) => {
-                                  const val = Number(e.target.value);
+                                  const raw = e.target.value;
+                                  const key = `${idx}-start`;
+                                  setCueTimeDrafts((prev) => ({ ...prev, [key]: raw }));
+                                  if (raw.trim() === "") return;
+                                  const val = Number(raw);
                                   if (!Number.isFinite(val)) return;
                                   setDraftCues((prev) =>
                                     (prev ?? latestCues).map((item, i) =>
                                       i === idx ? { ...item, startSec: +val.toFixed(1) } : item,
                                     ),
                                   );
+                                }}
+                                onBlur={() => {
+                                  const key = `${idx}-start`;
+                                  const raw = cueTimeDrafts[key];
+                                  if (raw !== undefined && raw.trim() !== "" && Number.isFinite(Number(raw))) {
+                                    setCueTimeDrafts((prev) => {
+                                      const next = { ...prev };
+                                      delete next[key];
+                                      return next;
+                                    });
+                                  }
                                 }}
                                 className="w-14 rounded border hairline bg-[#F8FAFC] px-1 py-0.5 text-center text-xs focus:border-[#0F3D75] focus:bg-white"
                               />
@@ -1842,15 +1979,30 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                                 min={0.1}
                                 max={req.durationSec + 0.5}
                                 aria-label={`${idx + 1}장면 종료 초`}
-                                value={c.endSec}
+                                value={cueTimeDrafts[`${idx}-end`] ?? String(c.endSec)}
                                 onChange={(e) => {
-                                  const val = Number(e.target.value);
+                                  const raw = e.target.value;
+                                  const key = `${idx}-end`;
+                                  setCueTimeDrafts((prev) => ({ ...prev, [key]: raw }));
+                                  if (raw.trim() === "") return;
+                                  const val = Number(raw);
                                   if (!Number.isFinite(val)) return;
                                   setDraftCues((prev) =>
                                     (prev ?? latestCues).map((item, i) =>
                                       i === idx ? { ...item, endSec: +val.toFixed(1) } : item,
                                     ),
                                   );
+                                }}
+                                onBlur={() => {
+                                  const key = `${idx}-end`;
+                                  const raw = cueTimeDrafts[key];
+                                  if (raw !== undefined && raw.trim() !== "" && Number.isFinite(Number(raw))) {
+                                    setCueTimeDrafts((prev) => {
+                                      const next = { ...prev };
+                                      delete next[key];
+                                      return next;
+                                    });
+                                  }
                                 }}
                                 className="w-14 rounded border hairline bg-[#F8FAFC] px-1 py-0.5 text-center text-xs focus:border-[#0F3D75] focus:bg-white"
                               />
@@ -2004,7 +2156,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               </div>
 
               {/* 2-Way Radio Plan Selector */}
-              <div role="radiogroup" aria-label="재생성 방식 선택" className="grid grid-cols-2 gap-2">
+              <div
+                role="radiogroup"
+                aria-label="재생성 방식 선택"
+                className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+              >
                 <button
                   ref={planARadioRef}
                   type="button"
@@ -2132,7 +2288,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   {selectedCutNos.length > 0 && (
                     <div className="space-y-2.5 border-t hairline pt-3">
                       <div className="font-semibold text-[#0F172A]">
-                        선택 장면 수정 지시 (좌측 영상을 보며 입력)
+                        선택 장면 수정 지시 (영상을 보며 수정할 내용 입력)
                       </div>
                       {selectedCutNos.map((cutNo) => {
                         const cue = activeCues[cutNo - 1];
@@ -2238,9 +2394,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     className="flex h-10 w-full cursor-pointer items-center justify-between rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-[#475569]"
                   >
                     <span>
-                      {selectedCutNos.length === 0
-                        ? "교체할 장면을 위에서 선택해 주세요"
-                        : `선택한 ${selectedCutNos.length}개 장면만 다시 만들기`}
+                      {submittingRegen
+                        ? "재생성 요청 중…"
+                        : selectedCutNos.length === 0
+                          ? "교체할 장면을 위에서 선택해 주세요"
+                          : `선택한 ${selectedCutNos.length}개 장면만 다시 만들기`}
                     </span>
                     {selectedCutNos.length > 0 && (
                       <span className="tnum shrink-0">
@@ -2304,7 +2462,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     }}
                     className="flex h-10 w-full cursor-pointer items-center justify-between rounded-lg bg-[#157347] px-3.5 text-xs font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-[#475569]"
                   >
-                    <span>지시 내용으로 2차 연속 버전 만들기</span>
+                    <span>
+                      {submittingRegen ? "2차 버전 요청 중…" : "지시 내용으로 2차 연속 버전 만들기"}
+                    </span>
                     <span className="tnum shrink-0">
                       {req.totalCostUsd + videoRegenCost > policy.costLimitUsd
                         ? "한도 초과"
@@ -2439,7 +2599,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       : "검수 승인 완료"}
               </button>
 
-              <div className="grid grid-cols-2 gap-2.5 font-semibold">
+              <div className="grid grid-cols-1 gap-2.5 font-semibold sm:grid-cols-2">
                 <button
                   type="button"
                   disabled={!isLatestVersion}
@@ -2448,7 +2608,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     setRejectError(null);
                     setActivePanel((p) => (p === "reject" ? "none" : "reject"));
                   }}
-                  className={`h-10 cursor-pointer rounded-lg border transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  className={`min-h-10 cursor-pointer rounded-lg border px-3 py-2 transition disabled:cursor-not-allowed disabled:opacity-45 ${
                     activePanel === "reject"
                       ? "border-[#C81E1E] bg-red-50 text-[#C81E1E]"
                       : "hairline-strong bg-white text-[#0F172A] hover:border-[#C81E1E]/50 hover:text-[#C81E1E]"
@@ -2470,7 +2630,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       setActivePanel("regen");
                     }
                   }}
-                  className={`h-10 cursor-pointer rounded-lg border transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  className={`min-h-10 cursor-pointer rounded-lg border px-3 py-2 transition disabled:cursor-not-allowed disabled:opacity-45 ${
                     rightTab === "regen"
                       ? "border-[#0F3D75] bg-[#0F3D75] !text-white"
                       : "hairline-strong bg-[#F8FAFC] text-[#0F172A] hover:bg-[#EEF2F6]"
@@ -2685,10 +2845,16 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
                           rv.decision === "APPROVED"
                             ? "bg-emerald-100 text-[#065F46]"
-                            : "bg-amber-100 text-[#92400E]"
+                            : rv.decision === "PARTIAL_REGEN"
+                              ? "bg-sky-100 text-[#0F3D75]"
+                              : "bg-amber-100 text-[#92400E]"
                         }`}
                       >
-                        {rv.decision === "APPROVED" ? "승인" : "수정/반려"}
+                        {rv.decision === "APPROVED"
+                          ? "승인"
+                          : rv.decision === "PARTIAL_REGEN"
+                            ? "부분 재생성"
+                            : "수정 요청(반려)"}
                       </span>
                       <span>{rv.reviewerName}</span>
                     </span>
@@ -2760,11 +2926,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           });
           if (!ok) return;
           const act = pendingAction;
-          if (act && act.type !== "version") {
+          if (act && (act.type === "navigate" || act.type === "back")) {
             leavingPageRef.current = true;
             bypassPopstateRef.current = true;
           }
           setDraftCues(null);
+          setCueTimeDrafts({});
           setDraftSubtitleStyle(null);
           setDraftEndingCard(null);
           setPendingAction(null);
@@ -2784,11 +2951,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         }}
         onSecondary={async () => {
           const act = pendingAction;
-          if (act && act.type !== "version") {
+          if (act && (act.type === "navigate" || act.type === "back")) {
             leavingPageRef.current = true;
             bypassPopstateRef.current = true;
           }
           setDraftCues(null);
+          setCueTimeDrafts({});
           setDraftSubtitleStyle(null);
           setDraftEndingCard(null);
           setPendingAction(null);
@@ -2844,8 +3012,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         onConfirm={async () => {
           if (!pendingRegen) return;
           const { target, sceneNos, cutPrompts: pendingCutPrompts, revisionOptions } = pendingRegen;
-          setPendingRegen(null);
-          requestRegenWithGuard(target, sceneNos, pendingCutPrompts, revisionOptions);
+          try {
+            await requestRegenWithGuard(target, sceneNos, pendingCutPrompts, revisionOptions);
+          } finally {
+            setPendingRegen(null);
+          }
         }}
       />
     </div>

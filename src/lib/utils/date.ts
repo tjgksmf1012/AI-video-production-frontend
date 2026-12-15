@@ -126,7 +126,7 @@ export function formatKrwApprox(usd: number | null | undefined): string {
 /** 원화 우선 + 달러 보조 표기: 약 2,400원 ($1.69) */
 export function formatKrwWithUsd(usd: number | null | undefined): string {
   const n = Number(usd ?? 0);
-  if (!Number.isFinite(n) || n <= 0) return "무료 ($0.00)";
+  if (!Number.isFinite(n) || n <= 0) return "무료 (0원)";
   return `${formatKrwApprox(n)} (${formatUsd(n)})`;
 }
 

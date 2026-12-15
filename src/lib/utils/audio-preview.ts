@@ -6,6 +6,7 @@ import { resolveMediaUrl } from "@/lib/config";
  */
 
 let currentAudio: HTMLAudioElement | null = null;
+let currentUtterance: SpeechSynthesisUtterance | null = null;
 let currentStopCallback: (() => void) | null = null;
 let playbackSeq = 0;
 
@@ -16,8 +17,12 @@ export function stopVoicePreview() {
   if (currentAudio) {
     currentAudio.onended = null;
     currentAudio.onerror = null;
-    currentAudio.pause();
-    currentAudio.currentTime = 0;
+    try {
+      currentAudio.pause();
+      currentAudio.currentTime = 0;
+    } catch {
+      // readyState === 0 등에서 발생하는 InvalidStateError 방어
+    }
     try {
       currentAudio.src = "";
       currentAudio.load();
@@ -26,12 +31,21 @@ export function stopVoicePreview() {
     }
     currentAudio = null;
   }
+  if (currentUtterance) {
+    currentUtterance.onend = null;
+    currentUtterance.onerror = null;
+    currentUtterance = null;
+  }
   if (typeof window !== "undefined" && typeof window.speechSynthesis !== "undefined") {
     try {
       window.speechSynthesis.pause();
       window.speechSynthesis.cancel();
     } catch {
-      window.speechSynthesis.cancel();
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speechSynthesis security/state errors
+      }
     }
   }
   if (currentStopCallback) {
@@ -54,6 +68,7 @@ export function playVoicePreview(
   const finish = () => {
     if (seq !== playbackSeq) return;
     currentAudio = null;
+    currentUtterance = null;
     currentStopCallback = null;
     callbacks?.onEnd?.();
   };
@@ -73,18 +88,28 @@ export function playVoicePreview(
     if (seq !== playbackSeq) return;
     audio.onended = null;
     audio.onerror = null;
+    try {
+      audio.src = "";
+    } catch {
+      // ignore
+    }
     currentAudio = null;
     if (typeof window.speechSynthesis !== "undefined") {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(
-        `안녕하세요. 충남도립대학교 입시 홍보영상 ${label} 안내 음성입니다.`,
-      );
-      utter.lang = "ko-KR";
-      utter.rate = 1.0;
-      utter.onend = finish;
-      utter.onerror = finish;
-      callbacks?.onStart?.();
-      window.speechSynthesis.speak(utter);
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(
+          `안녕하세요. 충남도립대학교 입시 홍보영상 ${label} 안내 음성입니다.`,
+        );
+        utter.lang = "ko-KR";
+        utter.rate = 1.0;
+        utter.onend = finish;
+        utter.onerror = finish;
+        // Chromium GC로 utterance가 중도 회수되어 onend 미발생하는 현상 방지
+        currentUtterance = utter;
+        window.speechSynthesis.speak(utter);
+      } catch {
+        finish();
+      }
     } else {
       finish();
     }

@@ -49,11 +49,14 @@ export async function unpublishPublicationApi(pubId: number): Promise<Publicatio
 }
 
 /** 비인증 공개 배포 영상 목록 조회 (/api/v1/public/publications) */
-export async function listPublicPublicationsApi(): Promise<PublicPublicationDetail[]> {
+export async function listPublicPublicationsApi(
+  signal?: AbortSignal,
+): Promise<PublicPublicationDetail[]> {
   try {
     const res = await apiFetch<ListApiResponse<PublicPublicationDetail>>("/public/publications", {
       method: "GET",
       skipAuthEvent: true,
+      signal,
     });
     return unwrapListResponse(res);
   } catch {
@@ -64,10 +67,12 @@ export async function listPublicPublicationsApi(): Promise<PublicPublicationDeta
 /** 비인증 공개 배포 영상 조회 (/api/v1/public/publications/{requestId}) */
 export async function getPublicPublicationApi(
   requestId: number,
+  signal?: AbortSignal,
 ): Promise<PublicPublicationDetail> {
   const res = await apiFetch<PublicPublicationDetail>(`/public/publications/${requestId}`, {
     method: "GET",
     skipAuthEvent: true,
+    signal,
   });
   const normalized = normalizeSubtitleCues(
     (Array.isArray(res.cues) ? res.cues : []).map((c, idx) => ({

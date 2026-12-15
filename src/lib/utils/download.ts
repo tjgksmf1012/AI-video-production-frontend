@@ -196,11 +196,20 @@ export async function downloadVideoAsset(opts: {
     }
   }
 
-  // 3) 최후 폴백: 자막 SRT 파일 다운로드
+  // 3) 최후 폴백: 자막 SRT 파일 다운로드 (정수 ms 변환으로 소수·60초+·.9995ms 반올림 오류 원천 차단)
+  const formatSrtTime = (sec: number): string => {
+    const totalMs = Math.round(Math.max(0, Number.isFinite(sec) ? sec : 0) * 1000);
+    const ms = totalMs % 1000;
+    const totalSec = Math.floor(totalMs / 1000);
+    const s = totalSec % 60;
+    const m = Math.floor(totalSec / 60) % 60;
+    const h = Math.floor(totalSec / 3600);
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+  };
   const srtLines = (opts.cues ?? [])
     .map(
       (c, i) =>
-        `${i + 1}\n00:00:${String(c.startSec).padStart(2, "0")},000 --> 00:00:${String(c.endSec).padStart(2, "0")},000\n${c.text}\n`,
+        `${i + 1}\n${formatSrtTime(c.startSec)} --> ${formatSrtTime(c.endSec)}\n${c.text}\n`,
     )
     .join("\n");
   const blob = new Blob(["\uFEFF" + (srtLines || opts.title)], {

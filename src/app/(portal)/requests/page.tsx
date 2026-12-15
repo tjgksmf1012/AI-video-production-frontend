@@ -1324,7 +1324,7 @@ function RequestsPageInner() {
           {totalPages > 1 && (
             <nav
               aria-label="요청 목록 페이지 이동"
-              className="tnum flex items-center justify-center gap-1.5 pt-2 text-[0.8125rem]"
+              className="tnum flex flex-wrap items-center justify-center gap-1.5 pt-2 text-[0.8125rem]"
             >
               <button
                 type="button"

@@ -50,6 +50,7 @@ export default function RequestProgressPage() {
   const isCurrentFetch = fetchState.id === numericId && fetchState.seq === reloadSeq;
   const fetching = !isMockMode && !req && isValidId && !isCurrentFetch;
   const isForbidden = isCurrentFetch && fetchState.status === "forbidden";
+  const isNotFound = isCurrentFetch && fetchState.status === "not_found";
   const isNetworkError = isCurrentFetch && fetchState.status === "network";
 
   // 실서버 모드에서 단건 최신 데이터 로드 (요청 ID 전환 시 상태 리셋 + 언마운트 시 AbortController 취소)
@@ -142,7 +143,7 @@ export default function RequestProgressPage() {
     );
   }
 
-  if (!req) {
+  if (isNotFound || !req) {
     return (
       <div className="surface-panel p-12 text-center text-base">
         <h1 className="text-lg font-bold text-[#111827]">요청을 찾을 수 없습니다</h1>
@@ -179,54 +180,93 @@ export default function RequestProgressPage() {
   return <RequestProgressView key={req.id} req={req} />;
 }
 
+function humanizeProgressText(raw?: string | null): string {
+  if (!raw) return "";
+  return raw
+    .replace(/Kling\s*네이티브\s*한국어\s*음성/gi, "AI 한국어 음성")
+    .replace(/Kling\s*네이티브/gi, "AI 한국어 음성")
+    .replace(/Kling\s*4\.0(?:\s*Omni)?/gi, "AI 영상 엔진")
+    .replace(/\bKling\b/gi, "AI 영상")
+    .replace(/외부\s*TTS\s*미사용/gi, "자연어 통합 음성 적용")
+    .replace(/FFmpeg\s*실합성\s*완료/gi, "최종 영상·자막 합성 완료")
+    .replace(/FFmpeg\s*합성/gi, "최종 영상 합성")
+    .replace(/\bFFmpeg\b/gi, "영상 합성 엔진")
+    .replace(/\bSRT\b/g, "자막 파일")
+    .replace(/\bBGM\b/g, "배경음악");
+}
+
 function RequestProgressView({ req }: { req: ContentRequestItem }) {
-  const { currentUser, policy, sessionExpired, advanceRequestStep, retryFailedJob } = useAppStore();
+  const { isMockMode, currentUser, policy, sessionExpired, advanceRequestStep, retryFailedJob } =
+    useAppStore();
   const [logsOpen, setLogsOpen] = useState(false);
   const [playingVoice, setPlayingVoice] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [pollError, setPollError] = useState<string | null>(null);
+  const [pollTrigger, setPollTrigger] = useState(0);
 
   const reqId = req.id;
   const isRunning = req.status === "GENERATING" || req.status === "QUEUED";
 
-  // 5초 주기 자동 폴링 (직전 요청 완료 전 중복 틱 억제, 401 세션 만료 중 일시 중지 후 재로그인 시 자동 재개 — QA13 FE-P2-3)
+  // 5초 주기 자동 폴링 (중복 틱 억제, 연속 일시 장애 안내, 탭 복귀 시 즉시 재조회 — v2.23)
   const currentUserId = currentUser?.id ?? null;
   useEffect(() => {
     if (!reqId || !isRunning || !currentUserId || sessionExpired) return;
     let stopped = false;
     let inFlight = false;
+    let consecutiveErrors = 0;
     let activeCtrl: AbortController | null = null;
-    const timer = window.setInterval(() => {
+
+    const runPoll = () => {
       if (stopped || inFlight || document.visibilityState !== "visible") return;
       inFlight = true;
       activeCtrl = new AbortController();
       void advanceRequestStep(reqId, activeCtrl.signal)
         .then((res) => {
           if (stopped || res?.status === 499) return;
+          if (res?.error) {
+            consecutiveErrors += 1;
+            if (consecutiveErrors >= 2) {
+              setPollError(
+                "서버 연결이 일시적으로 지연되고 있습니다. 자동 재연결을 시도 중입니다.",
+              );
+            }
+            return;
+          }
+          consecutiveErrors = 0;
           if (!res?.stopPolling) {
             setPollError(null);
             return;
           }
-          if (res?.stopPolling) {
-            stopped = true;
-            window.clearInterval(timer);
-            if (res.status === 404) {
-              setPollError("진행 상태를 불러올 수 없어 자동 갱신을 중단했습니다.");
-            } else if (res.status === 403) {
-              setPollError("이 요청의 진행 상태를 조회할 권한이 없습니다.");
-            }
+          stopped = true;
+          window.clearInterval(timer);
+          if (res.status === 404) {
+            setPollError("진행 상태를 불러올 수 없어 자동 갱신을 중단했습니다.");
+          } else if (res.status === 403) {
+            setPollError("이 요청의 진행 상태를 조회할 권한이 없습니다.");
           }
         })
         .finally(() => {
           inFlight = false;
         });
-    }, 5000);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        runPoll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    const timer = window.setInterval(runPoll, 5000);
+    if (pollTrigger > 0) {
+      runPoll();
+    }
     return () => {
       stopped = true;
       activeCtrl?.abort();
+      document.removeEventListener("visibilitychange", onVisibility);
       window.clearInterval(timer);
     };
-  }, [reqId, isRunning, advanceRequestStep, currentUserId, sessionExpired]);
+  }, [reqId, isRunning, advanceRequestStep, currentUserId, sessionExpired, pollTrigger]);
 
   useEffect(() => {
     return () => stopVoicePreview();
@@ -246,7 +286,8 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     (failedStep?.step === "TTS" && clipsDone) ||
     failedStep?.step === "SUBTITLE" ||
     failedStep?.step === "COMPOSE";
-  const overCostLimit = !isFreeRetryStep && req.totalCostUsd >= policy.costLimitUsd;
+  // 실서버에서는 이미 완료된 컷·무료 재합성 여부를 백엔드가 정확히 판정하므로 목업 모드에서만 클라이언트 사전 차단 적용 (v2.23)
+  const overCostLimit = isMockMode && !isFreeRetryStep && req.totalCostUsd >= policy.costLimitUsd;
 
   const isCompletedVideo =
     req.status === "REVIEW_PENDING" ||
@@ -411,9 +452,22 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
       {pollError && (
         <div
           role="alert"
-          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-[#92400E]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-[#92400E]"
         >
-          {pollError}
+          <span>{pollError}</span>
+          {isRunning && (
+            <button
+              type="button"
+              onClick={() => {
+                setPollError(null);
+                setPollTrigger((n) => n + 1);
+              }}
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              다시 확인
+            </button>
+          )}
         </div>
       )}
 
@@ -599,13 +653,13 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                             isFail ? "font-medium text-[#991B1B]" : "text-[#475569]"
                           }`}
                         >
-                          {st?.error ?? st?.log ?? "대기 중"}
+                          {humanizeProgressText(st?.error ?? st?.log) || "대기 중"}
                         </p>
                       )}
 
                       {isDone && st?.previewText && (
                         <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] leading-relaxed text-[#475569]">
-                          <span>{st.previewText}</span>
+                          <span>{humanizeProgressText(st.previewText)}</span>
                           {meta.key === "TTS" && (
                             <button
                               type="button"

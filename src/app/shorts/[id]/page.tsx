@@ -105,6 +105,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
   const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const trackRef = useRef<HTMLTrackElement | null>(null);
   const currentSecRef = useRef(0);
   const copiedTimerRef = useRef<number | null>(null);
 
@@ -151,22 +152,25 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
   useEffect(() => {
     if (isMockMode) return;
+    const controller = new AbortController();
     let cancelled = false;
     (async () => {
-      const list = await listPublicPublicationsApi();
+      const list = await listPublicPublicationsApi(controller.signal);
       if (!cancelled) setPublicCatalog(list);
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [isMockMode]);
 
   useEffect(() => {
     if (isMockMode || numericId === null) return;
+    const controller = new AbortController();
     let cancelled = false;
     (async () => {
       try {
-        const res = await getPublicPublicationApi(numericId);
+        const res = await getPublicPublicationApi(numericId, controller.signal);
         if (!cancelled) {
           setFetched({
             id: numericId,
@@ -177,7 +181,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
           });
         }
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && !controller.signal.aborted) {
           const isNotFoundErr =
             err instanceof ApiError &&
             (err.status === 404 || err.status === 400 || err.status === 403);
@@ -195,6 +199,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [isMockMode, numericId, reloadSeq]);
 
@@ -277,7 +282,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         const errName = err instanceof Error ? err.name : "";
         if ((v.error || errName === "NotSupportedError") && resolvedVideoUrl) {
           setMediaErrorUrl(resolvedVideoUrl);
-          setPlaying(true);
+          setPlaying(false);
         } else if (errName !== "AbortError") {
           setPlaying(false);
         }
@@ -305,19 +310,62 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
       | null;
     const containerEl = stageWrapRef.current;
     if (typeof document !== "undefined" && document.fullscreenElement) {
-      void document.exitFullscreen?.();
+      void document.exitFullscreen?.().catch(() => {});
+      return;
+    }
+    if (containerEl && typeof containerEl.requestFullscreen === "function") {
+      void containerEl.requestFullscreen().catch(() => {
+        if (videoEl && typeof videoEl.webkitEnterFullscreen === "function" && hasRealVideoLoaded) {
+          videoEl.webkitEnterFullscreen();
+        } else {
+          showToast("이 브라우저에서는 전체화면 전환이 제한되어 있습니다.");
+        }
+      });
       return;
     }
     if (videoEl && typeof videoEl.webkitEnterFullscreen === "function" && hasRealVideoLoaded) {
       videoEl.webkitEnterFullscreen();
       return;
     }
-    if (containerEl && typeof containerEl.requestFullscreen === "function") {
-      void containerEl.requestFullscreen().catch(() => {
-        showToast("이 브라우저에서는 전체화면 전환이 제한되어 있습니다.");
-      });
-    }
+    showToast("이 브라우저에서는 전체화면 전환이 제한되어 있습니다.");
   }, [hasRealVideoLoaded, showToast]);
+
+  const toggleMuted = useCallback(() => {
+    const next = !muted;
+    setMuted(next);
+    if (videoRef.current) {
+      videoRef.current.muted = next;
+    }
+  }, [muted]);
+
+  // CSP media-src 호환 WebVTT Blob URL 연결 (data: URI 차단, 소각 자막과 이중 표시 방지)
+  useEffect(() => {
+    const trackEl = trackRef.current;
+    const cues = data?.cues;
+    if (!trackEl || !cues?.length || isFallbackActive) return;
+    const fmtVtt = (sec: number) => {
+      const totalMs = Math.round(Math.max(0, Number.isFinite(sec) ? sec : 0) * 1000);
+      const ms = totalMs % 1000;
+      const totalSec = Math.floor(totalMs / 1000);
+      const s = totalSec % 60;
+      const m = Math.floor(totalSec / 60) % 60;
+      const h = Math.floor(totalSec / 3600);
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+    };
+    const body = cues
+      .map((c, idx) => `${idx + 1}\n${fmtVtt(c.startSec)} --> ${fmtVtt(c.endSec)}\n${c.text.replace(/\r?\n/g, " ").trim()}`)
+      .join("\n\n");
+    const blob = new Blob([`WEBVTT\n\n${body}\n`], { type: "text/vtt;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    trackEl.src = url;
+    if (trackEl.track) {
+      trackEl.track.mode = "hidden";
+    }
+    return () => {
+      trackEl.removeAttribute("src");
+      URL.revokeObjectURL(url);
+    };
+  }, [data, isFallbackActive]);
 
   // Keyboard shortcuts (Space: play/pause, M: mute, C: captions)
   useEffect(() => {
@@ -329,11 +377,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         togglePlay();
       } else if (e.key === "m" || e.key === "M") {
         e.preventDefault();
-        setMuted((prev) => {
-          const next = !prev;
-          if (videoRef.current) videoRef.current.muted = next;
-          return next;
-        });
+        toggleMuted();
       } else if (!hasRealVideoLoaded && (e.key === "c" || e.key === "C")) {
         e.preventDefault();
         setShowCaptions((prev) => !prev);
@@ -341,7 +385,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [data, togglePlay, hasRealVideoLoaded]);
+  }, [data, togglePlay, toggleMuted, hasRealVideoLoaded]);
 
   const activeCue = useMemo(
     () => selectActiveCue(data?.cues ?? [], currentSec),
@@ -369,7 +413,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
       typeof navigator !== "undefined" &&
       typeof navigator.share === "function" &&
       typeof window !== "undefined" &&
-      window.matchMedia("(max-width: 768px)").matches
+      window.matchMedia("(max-width: 639px)").matches
     ) {
       try {
         await navigator.share({
@@ -434,8 +478,13 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         allowClientFallback: isMockMode,
       });
       showToast("MP4 파일 다운로드를 시작했습니다.");
-    } catch {
-      showToast("다운로드할 영상 파일을 찾지 못했습니다.", { type: "error" });
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : "다운로드할 영상 파일을 찾지 못했습니다.",
+        { type: "error" },
+      );
     } finally {
       setDownloading(false);
     }
@@ -618,7 +667,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                     <div
                       className={`relative mx-auto overflow-hidden rounded-xl bg-black ${
                         data.aspectRatio === "9:16"
-                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[320px] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)]"
+                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[320px] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)] group-[&:fullscreen]/stage:w-auto group-[&:fullscreen]/stage:max-w-none"
                           : "aspect-video max-h-[calc(100dvh-185px)] w-full sm:max-h-[460px] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*16/9)] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)] group-[&:fullscreen]/stage:max-w-none"
                       }`}
                     >
@@ -627,6 +676,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           ref={videoRef}
                           src={resolvedVideoUrl}
                           poster={resolvedPosterUrl}
+                          aria-label={`${displayTitle || "충남도립대학교 입시 홍보영상"} 플레이어`}
                           playsInline
                           preload="metadata"
                           muted={muted}
@@ -648,19 +698,38 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                             setPlaying(false);
                           }}
                           className="h-full w-full object-contain"
-                        />
+                        >
+                          <track ref={trackRef} kind="captions" srcLang="ko" label="한국어 자막" />
+                        </video>
                       ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-[#0F3D75] via-[#1B365D] to-[#0B1324] px-4 py-4 text-center text-white">
-                          <CnsuLogo inverted className="h-9 w-9 shrink-0 sm:h-12 sm:w-12" />
-                          <div className="text-xs font-medium text-sky-200">{data.dept}</div>
-                          <div className="line-clamp-2 max-w-[92%] text-sm font-bold leading-snug sm:text-base">
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#0F3D75] via-[#1B365D] to-[#0B1324] px-3 py-2.5 text-center text-white sm:gap-1.5 sm:px-4 sm:py-4">
+                          <CnsuLogo inverted className="h-7 w-7 shrink-0 sm:h-11 sm:w-11" />
+                          <div className="shrink-0 text-[11px] font-medium text-sky-200 sm:text-xs">
+                            {data.dept}
+                          </div>
+                          <div className="line-clamp-1 max-w-[92%] shrink-0 text-xs font-bold leading-snug sm:line-clamp-2 sm:text-base">
                             {displayTitle}
                           </div>
-                          <div className="mt-1 rounded-full bg-white/15 px-3 py-0.5 text-xs text-white/90">
-                            {isStaff
-                              ? `미리보기 모드 (${data.resolution} · ${data.durationSec}초)`
-                              : `자막 안내 미리보기 (${data.durationSec}초)`}
+                          <div className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] text-white/90 sm:mt-0.5 sm:px-3 sm:text-xs">
+                            {mediaErrorUrl && resolvedVideoUrl === mediaErrorUrl
+                              ? "영상 연결이 만료되었거나 재생할 수 없습니다"
+                              : isStaff
+                                ? `미리보기 모드 (${data.resolution} · ${data.durationSec}초)`
+                                : `자막 안내 미리보기 (${data.durationSec}초)`}
                           </div>
+                          {mediaErrorUrl && resolvedVideoUrl === mediaErrorUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMediaErrorUrl(null);
+                                setPlaying(false);
+                                setReloadSeq((s) => s + 1);
+                              }}
+                              className="mt-0.5 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white/20 px-3 text-xs font-semibold text-white ring-1 ring-white/30 hover:bg-white/30 sm:mt-1 sm:min-h-[36px]"
+                            >
+                              영상 다시 불러오기
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -720,13 +789,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
                         <button
                           type="button"
-                          onClick={() => {
-                            setMuted((prev) => {
-                              const next = !prev;
-                              if (videoRef.current) videoRef.current.muted = next;
-                              return next;
-                            });
-                          }}
+                          onClick={toggleMuted}
                           aria-label={muted ? "음소거 해제" : "음소거"}
                           className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
                         >
@@ -833,7 +896,8 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                         <>
                           <Share2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
                           <Copy className="hidden h-4 w-4 sm:inline" aria-hidden="true" />
-                          <span>공유 링크 복사</span>
+                          <span className="sm:hidden">공유하기</span>
+                          <span className="hidden sm:inline">공유 링크 복사</span>
                         </>
                       )}
                     </button>
@@ -907,13 +971,13 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
                   {isStaff && safeExternalUrl && (
                     <div className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs text-[#475569]">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-[#334155]">홈페이지 대표 주소</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="shrink-0 font-medium text-[#334155]">홈페이지 대표 주소</span>
                         <a
                           href={safeExternalUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-[44px] items-center gap-1 font-semibold text-[#0F3D75] hover:underline"
+                          className="inline-flex min-h-[44px] min-w-0 max-w-full items-center gap-1 font-semibold text-[#0F3D75] hover:underline"
                         >
                           <span className="max-w-[200px] truncate">{safeExternalUrl}</span>
                           <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />

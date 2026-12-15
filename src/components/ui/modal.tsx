@@ -106,11 +106,21 @@ export function Modal({
             openerRef.current = null;
             if (target) {
               e.preventDefault();
-              window.requestAnimationFrame(() => {
+              const restore = () => {
+                if (!target.isConnected) return;
                 const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
                 const topDialog = dialogs.length > 0 ? dialogs[dialogs.length - 1] : null;
                 if (!topDialog || topDialog.contains(target)) {
-                  target.focus();
+                  target.focus({ preventScroll: true });
+                }
+              };
+              queueMicrotask(restore);
+              window.requestAnimationFrame(() => {
+                if (
+                  document.activeElement === document.body ||
+                  document.activeElement === document.documentElement
+                ) {
+                  restore();
                 }
               });
             }

@@ -82,20 +82,33 @@ export function SystemRuntimeCard({
   isMockMode,
   initialStatus,
   initialQuota,
+  initialLoading = false,
+  initialError = null,
+  skipInitialFetch = false,
   onRuntimeChange,
 }: {
   isMockMode: boolean;
   initialStatus?: SystemRuntimeStatus | null;
   initialQuota?: KlingQuota | null;
+  initialLoading?: boolean;
+  initialError?: string | null;
+  skipInitialFetch?: boolean;
   onRuntimeChange?: (info: { status: SystemRuntimeStatus | null; quota: KlingQuota | null }) => void;
 }) {
-  const [status, setStatus] = useState<SystemRuntimeStatus | null>(initialStatus ?? null);
-  const [loading, setLoading] = useState(!isMockMode && !initialStatus);
-  const [quotaLoading, setQuotaLoading] = useState(!isMockMode && !initialQuota);
-  const [error, setError] = useState<string | null>(null);
-  const [quota, setQuota] = useState<KlingQuota | null>(initialQuota ?? null);
+  const [fetchedStatus, setStatus] = useState<SystemRuntimeStatus | null>(null);
+  const [selfLoading, setLoading] = useState(!isMockMode && !initialStatus && !skipInitialFetch);
+  const [selfQuotaLoading, setQuotaLoading] = useState(!isMockMode && !initialQuota && !skipInitialFetch);
+  const [fetchedError, setError] = useState<string | null>(null);
+  const [fetchedQuota, setQuota] = useState<KlingQuota | null>(null);
   const initialStatusRef = useRef(initialStatus);
   const initialQuotaRef = useRef(initialQuota);
+  const skipInitialFetchRef = useRef(skipInitialFetch);
+
+  const status = fetchedStatus ?? initialStatus ?? null;
+  const quota = fetchedQuota ?? initialQuota ?? null;
+  const error = selfLoading ? null : (fetchedError ?? (!status ? initialError : null));
+  const loading = selfLoading || (!status && !error && initialLoading);
+  const quotaLoading = selfQuotaLoading || (!quota && initialLoading);
 
   const onRuntimeChangeRef = useRef(onRuntimeChange);
   useEffect(() => {
@@ -109,6 +122,12 @@ export function SystemRuntimeCard({
   const requestSeqRef = useRef(0);
   const quotaSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   // 남은 유닛은 상태 진단과 따로 불러와서, 조회가 실패해도 다른 진단 정보는 그대로 보여 줌
   const loadQuota = useCallback(
@@ -154,7 +173,7 @@ export function SystemRuntimeCard({
   }, [isMockMode, loadQuota]);
 
   useEffect(() => {
-    if (isMockMode) return;
+    if (isMockMode || skipInitialFetchRef.current) return;
     const needQuota = !initialQuotaRef.current;
     const needStatus = !initialStatusRef.current;
     if (!needQuota && !needStatus) return;
