@@ -360,7 +360,12 @@ export function RequestStudio({
   );
 
   const [documents, setDocuments] = useState<RequestDocument[]>(existing?.documents ?? []);
-  const [photos, setPhotos] = useState<RequestPhoto[]>(existing?.photos ?? []);
+  const [photos, setPhotos] = useState<RequestPhoto[]>(() =>
+    (existing?.photos ?? []).map((p) => ({
+      ...p,
+      sceneTag: p.sceneTag ?? inferDefaultSceneTag(p.name),
+    })),
+  );
   const [photoConsentConfirmed, setPhotoConsentConfirmed] = useState(
     Boolean(
       existing?.photos?.some(
@@ -419,11 +424,21 @@ export function RequestStudio({
   const docInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const photosRef = useRef<RequestPhoto[]>(photos);
+  const documentsRef = useRef<RequestDocument[]>(documents);
+  const extraExtractedFactsRef = useRef<string[]>(extraExtractedFacts);
+  const interviewTurnsRef = useRef<PromptInterviewTurn[]>(interviewTurns);
+  const dirtyRef = useRef(dirty);
   const requestsRef = useRef<ContentRequestItem[]>(requests);
   const clarifyInFlightRef = useRef(false);
+  const uploadingPhotoRef = useRef(false);
+  const uploadingDocRef = useRef(false);
+  const deletingDocRef = useRef(false);
   const coachAbortRef = useRef<AbortController | null>(null);
+  const proposalAbortRef = useRef<AbortController | null>(null);
+  const restoreAbortRef = useRef<AbortController | null>(null);
   const objectUrlsRef = useRef<string[]>([]);
   const duplicateAppliedRef = useRef(false);
+  const [loadingDuplicate, setLoadingDuplicate] = useState(false);
   const savingDraftRef = useRef(false);
   const mountedRef = useRef(true);
   const checkedDraftKeyRef = useRef<string | null>(null);
@@ -432,6 +447,22 @@ export function RequestStudio({
   useEffect(() => {
     photosRef.current = photos;
   }, [photos]);
+
+  useEffect(() => {
+    documentsRef.current = documents;
+  }, [documents]);
+
+  useEffect(() => {
+    extraExtractedFactsRef.current = extraExtractedFacts;
+  }, [extraExtractedFacts]);
+
+  useEffect(() => {
+    interviewTurnsRef.current = interviewTurns;
+  }, [interviewTurns]);
+
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
 
   useEffect(() => {
     requestsRef.current = requests;
@@ -588,6 +619,11 @@ export function RequestStudio({
 
     const applySource = (src: ContentRequestItem) => {
       if (cancelled) return;
+      if (dirtyRef.current) {
+        duplicateAppliedRef.current = true;
+        window.history.replaceState(window.history.state, "", "/requests/new");
+        return;
+      }
       duplicateAppliedRef.current = true;
       if (!canViewRequest(src, currentUser, policy)) {
         showToast("복제할 요청에 접근할 권한이 없습니다.", { type: "warning" });
@@ -634,7 +670,10 @@ export function RequestStudio({
           if (!isCrossUserNonAdmin) return true;
           return !p.imageUrl || p.imageUrl.startsWith("/samples/");
         })
-        .map((p) => ({ ...p }));
+        .map((p) => ({
+          ...p,
+          sceneTag: p.sceneTag ?? inferDefaultSceneTag(p.name),
+        }));
       const skippedPrivatePhotos = src.photos.length - clonedPhotos.length;
       setPhotos(clonedPhotos);
       setSelectedFacts(dupSelectedFacts);
@@ -674,14 +713,19 @@ export function RequestStudio({
     }
 
     (async () => {
-      const fetched = await refreshRequest(dupId, controller.signal);
-      if (cancelled || !mountedRef.current) return;
-      if (fetched) {
-        applySource(fetched);
-      } else {
-        duplicateAppliedRef.current = true;
-        showToast("복제할 원본 요청을 찾을 수 없습니다.", { type: "warning" });
-        window.history.replaceState(window.history.state, "", "/requests/new");
+      setLoadingDuplicate(true);
+      try {
+        const fetched = await refreshRequest(dupId, controller.signal);
+        if (cancelled || !mountedRef.current) return;
+        if (fetched) {
+          applySource(fetched);
+        } else {
+          duplicateAppliedRef.current = true;
+          showToast("복제할 원본 요청을 찾을 수 없습니다.", { type: "warning" });
+          window.history.replaceState(window.history.state, "", "/requests/new");
+        }
+      } finally {
+        if (mountedRef.current) setLoadingDuplicate(false);
       }
     })();
 
@@ -702,13 +746,42 @@ export function RequestStudio({
       checkedDraftKeyRef.current = autoDraftKey;
       return;
     }
-    checkedDraftKeyRef.current = autoDraftKey;
     const raf = window.requestAnimationFrame(() => {
+      checkedDraftKeyRef.current = autoDraftKey;
       try {
         const raw = window.localStorage.getItem(autoDraftKey);
         if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed.title !== "string") return;
+        const rawParsed = JSON.parse(raw) as Record<string, unknown> | null;
+        if (!rawParsed || typeof rawParsed !== "object" || typeof rawParsed.title !== "string") {
+          return;
+        }
+        const safeDuration: VideoDurationSec =
+          rawParsed.durationSec === 15 ||
+          rawParsed.durationSec === 20 ||
+          rawParsed.durationSec === 30
+            ? rawParsed.durationSec
+            : 30;
+        const parsed: NonNullable<typeof restorableDraft> = {
+          ...(rawParsed as unknown as NonNullable<typeof restorableDraft>),
+          title: rawParsed.title,
+          dept:
+            typeof rawParsed.dept === "string" && rawParsed.dept.trim()
+              ? rawParsed.dept
+              : (existing?.dept ?? currentUser?.dept ?? "입학홍보처"),
+          purpose: typeof rawParsed.purpose === "string" ? rawParsed.purpose : "",
+          durationSec: safeDuration,
+          resolution:
+            rawParsed.resolution === "720p" || rawParsed.resolution === "1080p"
+              ? rawParsed.resolution
+              : undefined,
+          aspectRatio:
+            rawParsed.aspectRatio === "16:9" || rawParsed.aspectRatio === "9:16"
+              ? rawParsed.aspectRatio
+              : undefined,
+          scriptMode: rawParsed.scriptMode === "MANUAL" ? "MANUAL" : "AI",
+          scriptText: typeof rawParsed.scriptText === "string" ? rawParsed.scriptText : "",
+          savedAt: typeof rawParsed.savedAt === "string" ? rawParsed.savedAt : "",
+        };
 
         if (existing) {
           const initialSelectedPropId =
@@ -787,7 +860,7 @@ export function RequestStudio({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [existing, autoDraftKey, isMockMode, policy.enforceAiWatermark]);
+  }, [existing, autoDraftKey, isMockMode, policy.enforceAiWatermark, currentUser?.dept]);
 
   // 작성 중 자동 임시저장 (3초 유휴 시 자동 저장 — proposalsStale 보존 & 고아 photoId 제거)
   useEffect(() => {
@@ -886,6 +959,8 @@ export function RequestStudio({
     return () => {
       mountedRef.current = false;
       coachAbortRef.current?.abort();
+      proposalAbortRef.current?.abort();
+      restoreAbortRef.current?.abort();
       stopVoicePreview();
       urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
       urlsRef.current = [];
@@ -1048,7 +1123,7 @@ export function RequestStudio({
             subtitleStyle,
             photoCount: latestPhotos.length,
             currentSlots: sanitizeCurrentSlotsForApi(initialSlots),
-            conversation: [],
+            conversation: sanitizeConversationForApi(interviewTurnsRef.current),
             photos: toApiPhotos(latestPhotos),
           },
           ctrl.signal,
@@ -1060,7 +1135,7 @@ export function RequestStudio({
         }
         step2AutoFetchedRef.current = true;
         lastStep2FingerprintRef.current = step2InputFingerprint;
-        applyCoachResponse(res.data, interviewTurns.length === 0);
+        applyCoachResponse(res.data, true);
         if (
           !isMockMode &&
           targetId > 0 &&
@@ -1327,13 +1402,13 @@ export function RequestStudio({
   };
 
   const handleDocFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0 || uploadingDoc || deletingDocId !== null) return;
+    if (!files || files.length === 0 || uploadingDocRef.current || deletingDocRef.current) return;
     setFileError(null);
     const validFiles: File[] = [];
-    const seenNames = new Set(documents.map((d) => d.name.toLowerCase()));
+    const seenNames = new Set(documentsRef.current.map((d) => d.name.toLowerCase()));
 
     for (const f of Array.from(files)) {
-      if (documents.length + validFiles.length >= 3) {
+      if (documentsRef.current.length + validFiles.length >= 3) {
         setFileError("참고 문서는 최대 3개까지 올릴 수 있습니다.");
         break;
       }
@@ -1361,15 +1436,17 @@ export function RequestStudio({
 
     if (validFiles.length === 0) return;
 
+    uploadingDocRef.current = true;
     setUploadingDoc(true);
     try {
       const ensured = await ensureServerDraftId();
-      if (!ensured) return;
+      if (!mountedRef.current || !ensured) return;
       const serverReqId = ensured.id;
 
       const uploaded: RequestDocument[] = [];
       for (const f of validFiles) {
         const res = await uploadDocument(serverReqId, f);
+        if (!mountedRef.current) return;
         if (!res.ok) {
           setFileError(res.error);
           continue;
@@ -1377,34 +1454,41 @@ export function RequestStudio({
         uploaded.push({ ...res.doc, name: sanitizeFileName(res.doc.name, "document") });
       }
 
-      if (uploaded.length > 0) {
-        const newFacts = uploaded.flatMap((d) => d.facts);
+      if (mountedRef.current && uploaded.length > 0) {
+        const remainingSlots = Math.max(0, 3 - documentsRef.current.length);
+        const kept = uploaded.slice(0, remainingSlots);
+        if (kept.length === 0) {
+          showToast("참고 문서는 최대 3개까지 올릴 수 있습니다.", { type: "warning" });
+          return;
+        }
+        const newFacts = kept.flatMap((d) => d.facts);
         newFacts.forEach((fact) => seenServerFactsRef.current.add(fact));
-        setDocuments((prev) => [...prev, ...uploaded]);
+        setDocuments((prev) => [...prev, ...kept].slice(0, 3));
         setSelectedFacts((prev) => Array.from(new Set([...prev, ...newFacts])));
         markDirty();
-        showToast(`참고 문서 ${uploaded.length}건에서 핵심 정보를 추출했습니다.`, {
+        showToast(`참고 문서 ${kept.length}건에서 핵심 정보를 추출했습니다.`, {
           type: "success",
         });
       }
     } finally {
-      setUploadingDoc(false);
+      uploadingDocRef.current = false;
+      if (mountedRef.current) setUploadingDoc(false);
     }
   };
 
   /** 로컬 모드: URL.createObjectURL / 실서버 모드: POST /uploads/presign → PUT (EXIF 자동 제거) */
   const handlePhotoFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0 || uploadingPhoto) return;
+    if (!files || files.length === 0 || uploadingPhotoRef.current) return;
     if (!photoConsentConfirmed) {
       setFileError("개인 사진 업로드 전 '초상권 동의 완료' 확인란에 체크해 주세요.");
       return;
     }
     setFileError(null);
     const validFiles: File[] = [];
-    const seenNames = new Set(photos.map((p) => p.name.toLowerCase()));
+    const seenNames = new Set(photosRef.current.map((p) => p.name.toLowerCase()));
 
     for (const f of Array.from(files)) {
-      if (photos.length + validFiles.length >= 6) {
+      if (photosRef.current.length + validFiles.length >= 6) {
         setFileError("사진은 최대 6장까지 올릴 수 있습니다.");
         break;
       }
@@ -1435,13 +1519,14 @@ export function RequestStudio({
 
     if (validFiles.length === 0) return;
 
+    uploadingPhotoRef.current = true;
     setUploadingPhoto(true);
     try {
       const added: RequestPhoto[] = [];
       for (const f of validFiles) {
         const res = await uploadPhoto(f, photoConsentConfirmed);
         if (!res.ok) {
-          setFileError(res.error);
+          if (mountedRef.current) setFileError(res.error);
           continue;
         }
         if (res.publicUrl.startsWith("blob:")) {
@@ -1455,7 +1540,7 @@ export function RequestStudio({
         added.push({
           id: `ph-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           name: safeUploadedName,
-          color: PHOTO_COLORS[(photos.length + added.length) % PHOTO_COLORS.length],
+          color: PHOTO_COLORS[(photosRef.current.length + added.length) % PHOTO_COLORS.length],
           ...(res.publicUrl.startsWith("blob:")
             ? { dataUrl: res.publicUrl }
             : { imageUrl: res.publicUrl }),
@@ -1466,11 +1551,30 @@ export function RequestStudio({
       }
 
       if (mountedRef.current && added.length > 0) {
-        setPhotos((prev) => [...prev, ...added].slice(0, 6));
+        const remainingSlots = Math.max(0, 6 - photosRef.current.length);
+        const kept = added.slice(0, remainingSlots);
+        const overflow = added.slice(remainingSlots);
+        for (const extra of overflow) {
+          if (extra.dataUrl?.startsWith("blob:")) {
+            URL.revokeObjectURL(extra.dataUrl);
+            objectUrlsRef.current = objectUrlsRef.current.filter((u) => u !== extra.dataUrl);
+          }
+        }
+        if (kept.length === 0) {
+          showToast("사진은 최대 6장까지 등록할 수 있습니다.", { type: "warning" });
+          return;
+        }
+        setPhotos((prev) => [...prev, ...kept].slice(0, 6));
         markDirty();
-        showToast(`사진 ${added.length}장을 추가했습니다.`, { type: "success" });
+        showToast(
+          overflow.length > 0
+            ? `사진 ${kept.length}장을 추가했습니다. (최대 6장 초과분 ${overflow.length}장은 제외됨)`
+            : `사진 ${kept.length}장을 추가했습니다.`,
+          { type: "success" },
+        );
       }
     } finally {
+      uploadingPhotoRef.current = false;
       if (mountedRef.current) setUploadingPhoto(false);
     }
   };
@@ -1597,7 +1701,8 @@ export function RequestStudio({
     : -1;
   const hasEmptyCut = emptyCutIndex >= 0;
   const busyUpload = uploadingDoc || uploadingPhoto || deletingDocId !== null;
-  const studioBusy = busyUpload || loadingClarify || generatingProposals || savingDraft || submitting;
+  const studioBusy =
+    busyUpload || loadingDuplicate || loadingClarify || generatingProposals || savingDraft || submitting;
   const step3SubmitBlocked =
     studioBusy ||
     activeProposalOverLimit ||
@@ -1687,30 +1792,37 @@ export function RequestStudio({
     if (!validateStep1()) return;
 
     generatingProposalsRef.current = true;
+    proposalAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    proposalAbortRef.current = ctrl;
     setProposalGenTick(0);
     setGeneratingProposals(true);
     try {
       const ensured = await ensureServerDraftId();
-      if (!mountedRef.current || !ensured) return;
+      if (ctrl.signal.aborted || !mountedRef.current || !ensured) return;
       const currentPhotos = photosRef.current.length > 0 ? photosRef.current : ensured.photos;
 
-      const res = await generateProposalsForRequest(ensured.id, {
-        title: title.trim(),
-        dept,
-        purpose: purpose.trim(),
-        durationSec,
-        resolution,
-        aspectRatio,
-        bgmPreset,
-        scriptMode,
-        scriptText: scriptMode === "MANUAL" ? normalizedScriptText.slice(0, 2000) : "",
-        selectedFacts: sanitizeSelectedFactsForApi(selectedFacts),
-        clarifyAnswers: sanitizeClarifyAnswersForApi(qaSelected),
-        photos: toApiPhotos(currentPhotos),
-      });
-      if (!mountedRef.current) return;
+      const res = await generateProposalsForRequest(
+        ensured.id,
+        {
+          title: title.trim(),
+          dept,
+          purpose: purpose.trim(),
+          durationSec,
+          resolution,
+          aspectRatio,
+          bgmPreset,
+          scriptMode,
+          scriptText: scriptMode === "MANUAL" ? normalizedScriptText.slice(0, 2000) : "",
+          selectedFacts: sanitizeSelectedFactsForApi(selectedFacts),
+          clarifyAnswers: sanitizeClarifyAnswersForApi(qaSelected),
+          photos: toApiPhotos(currentPhotos),
+        },
+        ctrl.signal,
+      );
+      if (ctrl.signal.aborted || !mountedRef.current) return;
       if (!res.ok) {
-        showToast(res.error, { type: "error" });
+        if (!res.aborted) showToast(res.error, { type: "error" });
         return;
       }
       if (res.proposals.length === 0) {
@@ -1720,8 +1832,8 @@ export function RequestStudio({
       // 서버가 사진 동기화 시 발급한 정규 DB photoId와 LLM 자동 배치 photoId를 정확히 일치시킴
       let canonicalPhotos = ensured.photos.length > 0 ? ensured.photos : currentPhotos;
       if (!isMockMode && ensured.id > 0) {
-        const refreshed = await refreshRequest(ensured.id);
-        if (!mountedRef.current) return;
+        const refreshed = await refreshRequest(ensured.id, ctrl.signal);
+        if (ctrl.signal.aborted || !mountedRef.current) return;
         if (refreshed?.photos) {
           canonicalPhotos = mergeCanonicalServerPhotos(refreshed.photos, currentPhotos);
         }
@@ -1982,13 +2094,19 @@ export function RequestStudio({
   };
 
   const handleSaveDraft = async (redirectTo?: string) => {
+    if (savingDraftRef.current || submittingRef.current) {
+      return;
+    }
     if (
-      savingDraftRef.current ||
-      submittingRef.current ||
       generatingProposalsRef.current ||
       clarifyInFlightRef.current ||
+      busyUpload ||
+      loadingDuplicate ||
       studioBusy
     ) {
+      showToast("AI 분석·시안 생성 또는 파일 업로드가 완료된 뒤 임시저장할 수 있습니다.", {
+        type: "warning",
+      });
       return;
     }
     if (!title.trim()) {
@@ -2256,7 +2374,7 @@ export function RequestStudio({
       {/* Responsive Focus Mode Header */}
       <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
         <div className="portal-container flex h-14 items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-3 sm:gap-5">
+          <div className="flex min-w-0 items-center gap-3 max-[380px]:gap-1.5 sm:gap-5">
             <button
               type="button"
               disabled={submitting || savingDraft}
@@ -2266,7 +2384,7 @@ export function RequestStudio({
               <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>나가기</span>
             </button>
-            <span aria-hidden="true" className="text-slate-300">
+            <span aria-hidden="true" className="text-slate-300 max-[380px]:hidden">
               |
             </span>
 
@@ -2325,14 +2443,14 @@ export function RequestStudio({
               type="button"
               disabled={studioBusy}
               onClick={() => handleSaveDraft()}
-              className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
+              className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 max-[380px]:px-2.5 sm:px-4"
             >
               {savingDraft ? "저장 중…" : "임시저장"}
             </button>
             {step === 1 && (
               <button
                 type="button"
-                disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+                disabled={studioBusy || estOverCostLimit}
                 title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
                 onClick={goGenerateProposals}
                 className="hidden h-9 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-50 md:inline-flex"
@@ -2372,6 +2490,17 @@ export function RequestStudio({
             </span>
           )}
         </div>
+
+        {/* Duplicate Fetch Status Banner (v2.28 M2) */}
+        {loadingDuplicate && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-5 rounded-xl border border-[#0F3D75]/20 bg-[#0F3D75]/[0.05] px-5 py-3 text-sm font-medium text-[#0F3D75]"
+          >
+            복제할 기존 영상 요청 내용을 불러오는 중입니다…
+          </div>
+        )}
 
         {/* Auto-draft Restore Banner */}
         {restorableDraft && !dirty && (
@@ -2433,10 +2562,11 @@ export function RequestStudio({
                   );
                   const restoredPhotoIdRemap = new Map<string, string>();
                   const restoredPhotos = rawRestoredPhotos.map((p) => {
+                    const normalizedTag = p.sceneTag ?? inferDefaultSceneTag(p.name);
                     const match = existingByKey.get(photoStableKey(p));
-                    if (!match) return p;
+                    if (!match) return { ...p, sceneTag: normalizedTag };
                     if (p.id !== match.id) restoredPhotoIdRemap.set(p.id, match.id);
-                    return { ...p, id: match.id, imageUrl: match.imageUrl };
+                    return { ...p, id: match.id, imageUrl: match.imageUrl, sceneTag: normalizedTag };
                   });
                   if (Array.isArray(restorableDraft.photos)) {
                     photosRef.current = restoredPhotos;
@@ -2453,7 +2583,11 @@ export function RequestStudio({
                     setDraftRequestId(refreshTargetId);
                   }
                   if (!isMockMode && refreshTargetId) {
-                    void refreshRequest(refreshTargetId).then((refreshed) => {
+                    restoreAbortRef.current?.abort();
+                    const restoreCtrl = new AbortController();
+                    restoreAbortRef.current = restoreCtrl;
+                    void refreshRequest(refreshTargetId, restoreCtrl.signal).then((refreshed) => {
+                      if (!mountedRef.current || restoreCtrl.signal.aborted) return;
                       if (!refreshed || !canEditRequest(refreshed, currentUser, policy)) {
                         if (!existing && draftRequestIdRef.current === refreshTargetId) {
                           draftRequestIdRef.current = undefined;
@@ -2735,6 +2869,9 @@ export function RequestStudio({
                       }}
                       wrapperClassName="w-full"
                     >
+                      {dept && !(CNSU_DEPARTMENTS as readonly string[]).includes(dept) && (
+                        <option value={dept}>{dept}</option>
+                      )}
                       {CNSU_DEPARTMENTS.map((d) => (
                         <option key={d} value={d}>
                           {d}
@@ -2922,17 +3059,19 @@ export function RequestStudio({
                           </div>
                           <button
                             type="button"
-                            disabled={deletingDocId !== null || uploadingDoc}
+                            disabled={deletingDocId !== null || uploadingDoc || studioBusy}
                             onClick={async () => {
-                              if (deletingDocId !== null || uploadingDoc) return;
+                              if (deletingDocRef.current || uploadingDocRef.current || studioBusy) return;
+                              deletingDocRef.current = true;
                               setDeletingDocId(d.id);
                               try {
                                 const currentId = draftRequestIdRef.current ?? draftRequestId;
                                 if (!isMockMode && currentId) {
                                   const ok = await deleteDocument(currentId, d.id);
-                                  if (!ok) return;
+                                  if (!mountedRef.current || !ok) return;
                                 }
-                                const remainingDocs = documents.filter((item) => item.id !== d.id);
+                                if (!mountedRef.current) return;
+                                const remainingDocs = documentsRef.current.filter((item) => item.id !== d.id);
                                 const removedFacts = new Set(d.facts);
                                 const remainingDocFacts = new Set(
                                   remainingDocs.flatMap((doc) => doc.facts),
@@ -2940,7 +3079,7 @@ export function RequestStudio({
                                 const nextExtraFacts =
                                   remainingDocs.length === 0
                                     ? []
-                                    : extraExtractedFacts.filter(
+                                    : extraExtractedFactsRef.current.filter(
                                         (f) => !removedFacts.has(f) || remainingDocFacts.has(f),
                                       );
                                 const allowedFactSet = new Set([
@@ -2954,11 +3093,12 @@ export function RequestStudio({
                                 );
                                 markDirty();
                               } finally {
-                                setDeletingDocId(null);
+                                deletingDocRef.current = false;
+                                if (mountedRef.current) setDeletingDocId(null);
                               }
                             }}
                             aria-label={`${d.name} 삭제`}
-                            className="cursor-pointer p-1 text-[#64748B] hover:text-[#C81E1E] disabled:cursor-not-allowed disabled:opacity-45"
+                            className="flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center p-1 text-[#64748B] hover:text-[#C81E1E] disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-0 sm:min-w-0"
                           >
                             <X className="h-4 w-4" aria-hidden="true" />
                           </button>
@@ -3103,9 +3243,10 @@ export function RequestStudio({
                                   {idx > 0 && (
                                     <button
                                       type="button"
+                                      disabled={studioBusy}
                                       onClick={() => movePhoto(idx, -1)}
                                       aria-label={`${displayName} 앞으로 이동`}
-                                      className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75] sm:h-7 sm:w-7"
+                                      className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-45 sm:h-7 sm:w-7"
                                     >
                                       <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                                     </button>
@@ -3113,18 +3254,20 @@ export function RequestStudio({
                                   {idx < photos.length - 1 && (
                                     <button
                                       type="button"
+                                      disabled={studioBusy}
                                       onClick={() => movePhoto(idx, 1)}
                                       aria-label={`${displayName} 뒤로 이동`}
-                                      className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75] sm:h-7 sm:w-7"
+                                      className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-45 sm:h-7 sm:w-7"
                                     >
                                       <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                                     </button>
                                   )}
                                   <button
                                     type="button"
+                                    disabled={studioBusy}
                                     onClick={() => removePhoto(p)}
                                     aria-label={`${displayName} 삭제`}
-                                    className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-red-300 hover:text-[#C81E1E] sm:h-7 sm:w-7"
+                                    className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-red-300 hover:text-[#C81E1E] disabled:cursor-not-allowed disabled:opacity-45 sm:h-7 sm:w-7"
                                   >
                                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                                   </button>
@@ -3184,18 +3327,19 @@ export function RequestStudio({
                         <button
                           id="campus-photo-lib-btn"
                           type="button"
+                          disabled={studioBusy}
                           onClick={() => {
                             setPhotoLibOpenerSelector("#campus-photo-lib-btn");
                             setPhotoLibraryOpen(true);
                           }}
-                          className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-[#0F3D75]/[0.04] py-3 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/10"
+                          className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-[#0F3D75]/[0.04] py-3 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/10 disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <FolderOpen className="h-4 w-4" aria-hidden="true" />
                           <span>충남도립대 공식 사진함</span>
                         </button>
                         <button
                           type="button"
-                          disabled={uploadingPhoto}
+                          disabled={studioBusy}
                           aria-busy={uploadingPhoto}
                           onClick={() => {
                             if (!photoConsentConfirmed) {
@@ -3242,7 +3386,7 @@ export function RequestStudio({
               <div className="flex flex-wrap items-center justify-between gap-3 border-t hairline pt-5 text-sm">
                 <button
                   type="button"
-                  disabled={loadingClarify || generatingProposals || busyUpload}
+                  disabled={studioBusy}
                   onClick={() => goToStep(2)}
                   className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-wait disabled:opacity-60 md:w-auto"
                 >
@@ -3253,7 +3397,7 @@ export function RequestStudio({
                 </button>
                 <button
                   type="button"
-                  disabled={generatingProposals || loadingClarify || busyUpload || estOverCostLimit}
+                  disabled={studioBusy || estOverCostLimit}
                   title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
                   onClick={goGenerateProposals}
                   className="hidden h-11 cursor-pointer items-center gap-1 rounded-lg bg-[#0F3D75] px-6 font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55 md:inline-flex"
@@ -3901,12 +4045,12 @@ export function RequestStudio({
                   <button
                     id="step2-photo-lib-btn"
                     type="button"
-                    disabled={loadingClarify || generatingProposals}
+                    disabled={studioBusy}
                     onClick={() => {
                       setPhotoLibOpenerSelector("#step2-photo-lib-btn");
                       setPhotoLibraryOpen(true);
                     }}
-                    className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.06] px-2.5 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-[#0F3D75]/[0.06] px-2.5 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                   >
                     <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>공식 사진함</span>
@@ -3914,7 +4058,7 @@ export function RequestStudio({
                   <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border hairline bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-medium text-[#334155]">
                     <input
                       type="checkbox"
-                      disabled={loadingClarify || generatingProposals}
+                      disabled={studioBusy}
                       checked={photoConsentConfirmed}
                       onChange={(e) => {
                         setPhotoConsentConfirmed(e.target.checked);
@@ -3926,7 +4070,7 @@ export function RequestStudio({
                   </label>
                   <button
                     type="button"
-                    disabled={uploadingPhoto || loadingClarify || generatingProposals || photos.length >= 6}
+                    disabled={studioBusy || photos.length >= 6}
                     onClick={() => {
                       if (!photoConsentConfirmed) {
                         setFileError(
@@ -3940,7 +4084,7 @@ export function RequestStudio({
                       setFileError(null);
                       photoInputRef.current?.click();
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-white px-2.5 py-1.5 font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-white px-2.5 py-1.5 font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                   >
                     <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{uploadingPhoto ? "업로드 중…" : "내 PC 사진 추가"}</span>
@@ -3963,7 +4107,7 @@ export function RequestStudio({
                   </span>
                   <button
                     type="button"
-                    disabled={loadingClarify || generatingProposals}
+                    disabled={studioBusy}
                     onClick={() => {
                       setPhotoLibOpenerSelector("#step2-photo-lib-btn");
                       setPhotoLibraryOpen(true);
@@ -4021,10 +4165,10 @@ export function RequestStudio({
                               </span>
                               <button
                                 type="button"
-                                disabled={loadingClarify || generatingProposals}
+                                disabled={studioBusy}
                                 onClick={() => removePhoto(p)}
                                 aria-label={`${displayName} 삭제`}
-                                className="flex h-7 w-7 min-h-[28px] min-w-[28px] shrink-0 cursor-pointer items-center justify-center rounded text-[#475569] hover:text-[#C81E1E] disabled:cursor-not-allowed disabled:opacity-45"
+                                className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded text-[#475569] hover:text-[#C81E1E] disabled:cursor-not-allowed disabled:opacity-45 sm:h-7 sm:w-7"
                               >
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
@@ -4933,7 +5077,7 @@ export function RequestStudio({
               <button
                 key={item.id}
                 type="button"
-                disabled={added || atLimit}
+                disabled={added || atLimit || studioBusy}
                 onClick={() => addFromLibrary(item)}
                 className={`group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left transition hover:border-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-55 ${
                   item.official ? "border-[#0F3D75]/35 bg-[#F8FBFF]" : "hairline bg-white"

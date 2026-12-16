@@ -17,6 +17,7 @@ export default function GlobalError({
       <body
         style={{
           margin: 0,
+          boxSizing: "border-box",
           minHeight: "100vh",
           display: "flex",
           alignItems: "center",
@@ -29,6 +30,7 @@ export default function GlobalError({
       >
         <div
           style={{
+            boxSizing: "border-box",
             width: "100%",
             maxWidth: "420px",
             backgroundColor: "#FFFFFF",
@@ -92,7 +94,7 @@ export default function GlobalError({
               오류 코드: {error.digest}
             </p>
           )}
-          <div style={{ display: "flex", justifyContent: "center", gap: "10px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "10px" }}>
             <button
               type="button"
               onClick={() => reset()}

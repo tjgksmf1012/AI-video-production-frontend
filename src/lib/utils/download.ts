@@ -151,10 +151,16 @@ export async function downloadVideoAsset(opts: {
             if (e.data.size > 0) chunks.push(e.data);
           };
 
+          let recorderErrored = false;
           const done = new Promise<Blob>((resolve, reject) => {
             recorder.onstop = () => resolve(new Blob(chunks, { type: picked.mime }));
-            recorder.onerror = () => reject(new Error("MediaRecorder encoding failed"));
+            recorder.onerror = () => {
+              recorderErrored = true;
+              reject(new Error("MediaRecorder encoding failed"));
+            };
           });
+          // 프레임 루프 도중 MediaRecorder가 비동기 실패해도 unhandledrejection이 발생하지 않도록 즉시 핸들러 연결 (v2.28 L2)
+          done.catch(() => {});
 
           const drawFrame = (progress: number) => {
             const grad = ctx.createLinearGradient(0, 0, width, height);
@@ -193,10 +199,11 @@ export async function downloadVideoAsset(opts: {
           recorder.start();
           const steps = 16;
           for (let i = 0; i <= steps; i++) {
+            if (recorderErrored) break;
             drawFrame(i / steps);
             await new Promise((r) => window.setTimeout(r, 60));
           }
-          if (recorder.state !== "inactive") {
+          if (!recorderErrored && recorder.state !== "inactive") {
             recorder.stop();
           }
           const blob = await done;

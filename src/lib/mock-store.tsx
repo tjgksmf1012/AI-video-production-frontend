@@ -1679,8 +1679,10 @@ interface AppStoreValue {
   generateProposalsForRequest: (
     requestId: number,
     payload: GenerateProposalsPayload,
+    signal?: AbortSignal,
   ) => Promise<
-    { ok: true; proposals: ProposalVariant[]; generationCostUsd?: number } | { ok: false; error: string }
+    | { ok: true; proposals: ProposalVariant[]; generationCostUsd?: number }
+    | { ok: false; error: string; aborted?: boolean }
   >;
   saveProposalEdits: (
     requestId: number,
@@ -2913,10 +2915,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const generateProposalsForRequest: AppStoreValue["generateProposalsForRequest"] = useCallback(
-    async (requestId, payload) => {
+    async (requestId, payload, signal) => {
       if (!USE_MOCK_API) {
+        const genAtStart = hydrationGenRef.current;
         try {
-          const res = await generateProposalsApi(requestId, payload);
+          const res = await generateProposalsApi(requestId, payload, signal);
+          if (hydrationGenRef.current !== genAtStart || signal?.aborted) {
+            return { ok: false, error: "요청이 취소되었습니다.", aborted: true };
+          }
           // 시안 생성 직후 상태(PROPOSAL_READY) 및 누적 비용(+$0.01)을 스토어·대시보드에 즉시 동기화
           invalidateServerFreshness();
           void refreshRequest(requestId);
@@ -2927,6 +2933,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             generationCostUsd: res.generationCostUsd,
           };
         } catch (err) {
+          if (signal?.aborted || (err instanceof ApiError && err.code === "ABORTED")) {
+            return { ok: false, error: "요청이 취소되었습니다.", aborted: true };
+          }
           return {
             ok: false,
             error: extractErrorMessage(err, "AI 3안 시안 생성에 실패했습니다."),

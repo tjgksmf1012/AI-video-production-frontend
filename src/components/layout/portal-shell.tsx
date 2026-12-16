@@ -253,7 +253,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
       href: "/requests",
       label: "제작 현황",
       mobileLabel: "제작",
-      match: (p) => p === "/requests" || (p.startsWith("/requests/") && !p.endsWith("/review")),
+      match: (p) =>
+        p === "/requests" ||
+        (p.startsWith("/requests/") && (!canReviewVideo || !p.endsWith("/review"))),
     },
     ...(canReviewVideo
       ? [
@@ -411,9 +413,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
       {!isFocusStudio && (
         <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
-          <div className="portal-container flex h-14 items-center justify-between gap-2">
+          <div className="portal-container flex h-14 items-center justify-between gap-2 max-[380px]:gap-1">
             {/* Brand + Single-Row Responsive Nav */}
-            <div className="flex min-w-0 items-center gap-2 sm:gap-3 lg:gap-6">
+            <div className="flex min-w-0 items-center gap-2 max-[380px]:gap-1 sm:gap-3 lg:gap-6">
               <Link
                 href="/"
                 aria-label={`${PORTAL_META.universityName} 입시 홍보영상 홈`}
@@ -462,7 +464,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
             </div>
 
             {/* Right Utilities */}
-            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            <div className="flex shrink-0 items-center gap-1 max-[380px]:gap-0.5 sm:gap-1.5">
               <button
                 id="cmd-trigger"
                 type="button"
@@ -686,7 +688,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     id="user-menu-trigger"
                     type="button"
                     aria-label={`${currentUser.name} (${ROLE_LABEL[currentUser.role]}) 계정 메뉴`}
-                    className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-lg px-2 text-[0.8125rem] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] sm:gap-1 sm:px-2.5 md:h-9 md:gap-1.5"
+                    className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-lg px-2 text-[0.8125rem] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] max-[380px]:px-1.5 sm:gap-1 sm:px-2.5 md:h-9 md:gap-1.5"
                   >
                     <span className="font-semibold text-[#0F172A] lg:hidden">
                       {ROLE_LABEL[currentUser.role]}
@@ -800,7 +802,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               {canCreateRequest && (
                 <Link
                   href="/requests/new"
-                  className="inline-flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#0F3D75]/35 bg-[#0F3D75]/[0.05] px-2.5 text-xs font-semibold text-[#0F3D75] transition hover:border-[#0F3D75]/60 hover:bg-[#0F3D75]/10 active:scale-[0.98] sm:px-3 lg:h-9 lg:gap-1.5 lg:px-3.5 lg:text-[0.8125rem]"
+                  className="inline-flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#0F3D75]/35 bg-[#0F3D75]/[0.05] px-2.5 text-xs font-semibold text-[#0F3D75] transition hover:border-[#0F3D75]/60 hover:bg-[#0F3D75]/10 active:scale-[0.98] max-[380px]:px-2 sm:px-3 lg:h-9 lg:gap-1.5 lg:px-3.5 lg:text-[0.8125rem]"
                 >
                   <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>새 영상</span>

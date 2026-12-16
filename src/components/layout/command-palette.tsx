@@ -235,85 +235,96 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             type="button"
             onClick={handleClose}
             aria-label="검색 창 닫기"
-            className="inline-flex min-h-[40px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded border hairline-strong px-2 py-0.5 text-xs font-medium text-[#475569] hover:bg-[#EEF2F6] sm:min-h-0 sm:min-w-0"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded border hairline-strong px-2 py-0.5 text-xs font-medium text-[#475569] hover:bg-[#EEF2F6] sm:min-h-0 sm:min-w-0"
           >
             ESC
           </button>
         </div>
 
-        <div
-          id="cmd-listbox"
-          role="listbox"
-          aria-label="검색 결과"
-          className="max-h-96 overflow-y-auto p-2.5 text-sm"
-        >
-          {quickActions.length > 0 && (
-            <>
-              <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-[#475569]">
-                빠른 이동
-              </div>
-              {quickActions.map((item, idx) => (
-                <button
-                  key={item.key}
-                  id={`cmd-opt-${item.key}`}
-                  role="option"
-                  tabIndex={-1}
-                  aria-selected={safeActiveIdx === idx}
-                  type="button"
-                  onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => navigate(item.href)}
-                  className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-left ${
-                    safeActiveIdx === idx ? "bg-[#EEF2F6]" : "hover:bg-[#EEF2F6]/60"
-                  }`}
+        <div className="max-h-96 overflow-y-auto p-2.5 text-sm">
+          <div id="cmd-listbox" role="listbox" aria-label="검색 결과">
+            {quickActions.length > 0 && (
+              <div role="group" aria-labelledby="cmd-group-quick">
+                <span
+                  id="cmd-group-quick"
+                  className="block px-3 py-1.5 text-xs font-semibold text-[#475569]"
                 >
-                  <span className={item.accent ? "font-semibold text-[#0F3D75]" : "text-[#111418]"}>
-                    {item.label}
-                  </span>
-                  <span className="text-[0.8125rem] text-[#475569]">{item.sublabel}</span>
-                </button>
-              ))}
-            </>
-          )}
+                  빠른 이동
+                </span>
+                {quickActions.map((item, idx) => (
+                  <button
+                    key={item.key}
+                    id={`cmd-opt-${item.key}`}
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={safeActiveIdx === idx}
+                    type="button"
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => navigate(item.href)}
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-left ${
+                      safeActiveIdx === idx ? "bg-[#EEF2F6]" : "hover:bg-[#EEF2F6]/60"
+                    }`}
+                  >
+                    <span className={item.accent ? "font-semibold text-[#0F3D75]" : "text-[#111418]"}>
+                      {item.label}
+                    </span>
+                    <span className="text-[0.8125rem] text-[#475569]">{item.sublabel}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
-          <div
-            role="presentation"
-            className={`${quickActions.length > 0 ? "mt-2 border-t hairline pt-2.5" : ""} px-3 pb-1.5 text-xs font-semibold text-[#475569]`}
-          >
-            영상 요청
+            {matchedRequests.length > 0 && (
+              <div
+                role="group"
+                aria-labelledby="cmd-group-requests"
+                className={quickActions.length > 0 ? "mt-2 border-t hairline pt-2.5" : ""}
+              >
+                <span
+                  id="cmd-group-requests"
+                  className="block px-3 pb-1.5 text-xs font-semibold text-[#475569]"
+                >
+                  영상 요청
+                </span>
+                {matchedRequests.map((entry, idx) => {
+                  const globalIdx = quickActions.length + idx;
+                  const r = entry.request!;
+                  return (
+                    <button
+                      key={entry.key}
+                      id={`cmd-opt-${entry.key}`}
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={safeActiveIdx === globalIdx}
+                      type="button"
+                      onMouseEnter={() => setActiveIdx(globalIdx)}
+                      onClick={() => navigate(entry.href)}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left ${
+                        safeActiveIdx === globalIdx ? "bg-[#EEF2F6]" : "hover:bg-[#EEF2F6]/60"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-[#111418]">
+                          <span className="tnum mr-1.5 text-xs font-medium text-[#64748B]">#{r.id}</span>
+                          {r.title}
+                        </div>
+                        <div className="text-xs text-[#475569]">{r.dept}</div>
+                      </div>
+                      <StatusBadge status={r.status} />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          {matchedRequests.length === 0 ? (
-            <div role="presentation" className="px-3 py-6 text-center text-sm text-[#475569]">
+
+          {matchedRequests.length === 0 && (
+            <div
+              role="status"
+              className={`${quickActions.length > 0 ? "mt-2 border-t hairline pt-4" : ""} px-3 py-6 text-center text-sm text-[#475569]`}
+            >
               일치하는 요청이 없습니다.
             </div>
-          ) : (
-            matchedRequests.map((entry, idx) => {
-              const globalIdx = quickActions.length + idx;
-              const r = entry.request!;
-              return (
-                <button
-                  key={entry.key}
-                  id={`cmd-opt-${entry.key}`}
-                  role="option"
-                  tabIndex={-1}
-                  aria-selected={safeActiveIdx === globalIdx}
-                  type="button"
-                  onMouseEnter={() => setActiveIdx(globalIdx)}
-                  onClick={() => navigate(entry.href)}
-                  className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left ${
-                    safeActiveIdx === globalIdx ? "bg-[#EEF2F6]" : "hover:bg-[#EEF2F6]/60"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-[#111418]">
-                      <span className="tnum mr-1.5 text-xs font-medium text-[#64748B]">#{r.id}</span>
-                      {r.title}
-                    </div>
-                    <div className="text-xs text-[#475569]">{r.dept}</div>
-                  </div>
-                  <StatusBadge status={r.status} />
-                </button>
-              );
-            })
           )}
         </div>
 

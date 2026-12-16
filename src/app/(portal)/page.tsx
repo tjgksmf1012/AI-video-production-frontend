@@ -116,9 +116,12 @@ export default function DashboardPage() {
   const isInitialLoading =
     !isMockMode && domainHydrating && !dashboardSummary && requests.length === 0;
   const recentEight = visibleRequests.slice(0, 8);
-  const budgetPctRaw = Math.round(
-    (counts.monthlyCost / Math.max(1, policy.monthlyBudgetUsd)) * 100,
-  );
+  const safeBudget =
+    Number.isFinite(Number(policy.monthlyBudgetUsd)) && Number(policy.monthlyBudgetUsd) > 0
+      ? Number(policy.monthlyBudgetUsd)
+      : 1;
+  const safeCost = Number.isFinite(Number(counts.monthlyCost)) ? Number(counts.monthlyCost) : 0;
+  const budgetPctRaw = Math.round((safeCost / Math.max(1, safeBudget)) * 100);
   const budgetPct = Math.min(100, Math.max(0, budgetPctRaw));
   const budgetTone =
     budgetPctRaw >= 100 ? "danger" : budgetPctRaw >= 80 ? "warning" : "normal";
@@ -208,7 +211,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => void refreshServerData(true)}
-            className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60"
+            className="inline-flex min-h-[44px] cursor-pointer items-center rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60 sm:h-9 sm:min-h-0"
           >
             다시 불러오기
           </button>
@@ -486,7 +489,7 @@ export default function DashboardPage() {
               onClick={() => setViewMode("grid")}
               aria-label="썸네일 보기"
               aria-pressed={viewMode === "grid"}
-              className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition ${
+              className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition sm:min-h-[32px] ${
                 viewMode === "grid" ? "bg-white font-semibold text-[#0F172A] shadow-xs" : "text-[#475569]"
               }`}
             >
@@ -498,7 +501,7 @@ export default function DashboardPage() {
               onClick={() => setViewMode("list")}
               aria-label="목록 보기"
               aria-pressed={viewMode === "list"}
-              className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition ${
+              className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition sm:min-h-[32px] ${
                 viewMode === "list" ? "bg-white font-semibold text-[#0F172A] shadow-xs" : "text-[#475569]"
               }`}
             >

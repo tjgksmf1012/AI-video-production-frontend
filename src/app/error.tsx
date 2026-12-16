@@ -32,17 +32,17 @@ export default function RouteError({
             </p>
           )}
         </div>
-        <div className="flex justify-center gap-2.5 pt-1 text-sm">
+        <div className="flex flex-wrap justify-center gap-2.5 pt-1 text-sm">
           <button
             type="button"
             onClick={() => reset()}
-            className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
+            className="min-h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] sm:h-10 sm:min-h-0"
           >
             다시 시도
           </button>
           <Link
             href="/"
-            className="inline-flex h-10 items-center rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+            className="inline-flex min-h-11 items-center rounded-lg border hairline-strong bg-white px-5 font-semibold text-[#0F172A] hover:bg-[#F8FAFC] sm:h-10 sm:min-h-0"
           >
             홈으로 이동
           </Link>

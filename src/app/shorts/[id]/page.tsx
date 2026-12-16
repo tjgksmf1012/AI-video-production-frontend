@@ -102,18 +102,35 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
   const [mediaDuration, setMediaDuration] = useState<{ url: string; sec: number } | null>(null);
   const [copiedMode, setCopiedMode] = useState<"link" | "embed" | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const trackRef = useRef<HTMLTrackElement | null>(null);
   const currentSecRef = useRef(0);
   const copiedTimerRef = useRef<number | null>(null);
+  const downloadingRef = useRef(false);
+  const catalogLoadedRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
       }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const syncFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    document.addEventListener("webkitfullscreenchange", syncFullscreen as EventListener);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreen);
+      document.removeEventListener("webkitfullscreenchange", syncFullscreen as EventListener);
     };
   }, []);
 
@@ -151,18 +168,21 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
   }, [isMockMode, numericId, requests, publications, policy]);
 
   useEffect(() => {
-    if (isMockMode) return;
+    if (isMockMode || catalogLoadedRef.current) return;
     const controller = new AbortController();
     let cancelled = false;
     (async () => {
       const list = await listPublicPublicationsApi(controller.signal);
-      if (!cancelled) setPublicCatalog(list);
+      if (!cancelled) {
+        if (list.length > 0) catalogLoadedRef.current = true;
+        setPublicCatalog(list);
+      }
     })();
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [isMockMode]);
+  }, [isMockMode, reloadSeq]);
 
   useEffect(() => {
     if (isMockMode || numericId === null) return;
@@ -276,7 +296,13 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
       if (currentSecRef.current >= durationSec) {
         currentSecRef.current = 0;
         setCurrentSec(0);
-        v.currentTime = 0;
+        if (v.readyState > 0) {
+          try {
+            v.currentTime = 0;
+          } catch {
+            // WebKit 메타데이터 미로딩 상태의 InvalidStateError 방어
+          }
+        }
       }
       void v.play().catch((err: unknown) => {
         const errName = err instanceof Error ? err.name : "";
@@ -313,9 +339,19 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
       | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
       | null;
     const containerEl = stageWrapRef.current;
-    if (typeof document !== "undefined" && document.fullscreenElement) {
-      void document.exitFullscreen?.().catch(() => {});
-      return;
+    if (typeof document !== "undefined") {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (typeof doc.exitFullscreen === "function") {
+          void doc.exitFullscreen().catch(() => {});
+        } else if (typeof doc.webkitExitFullscreen === "function") {
+          void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+        }
+        return;
+      }
     }
     if (containerEl && typeof containerEl.requestFullscreen === "function") {
       void containerEl.requestFullscreen().catch(() => {
@@ -382,7 +418,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
   useEffect(() => {
     if (!data) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (shouldIgnoreViewerShortcut(e)) return;
+      if (e.repeat || e.isComposing || shouldIgnoreViewerShortcut(e)) return;
       if (e.code === "Space") {
         e.preventDefault();
         togglePlay();
@@ -467,7 +503,8 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
   };
 
   const handleDownload = async () => {
-    if (!data || (!data.videoUrl && !isMockMode) || downloading) return;
+    if (!data || (!data.videoUrl && !isMockMode) || downloadingRef.current) return;
+    downloadingRef.current = true;
     setDownloading(true);
     try {
       let resolvedUrl = resolveMediaUrl(data.videoUrl);
@@ -497,6 +534,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         { type: "error" },
       );
     } finally {
+      downloadingRef.current = false;
       setDownloading(false);
     }
   };
@@ -615,10 +653,10 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                 </a>
                 <a
                   href={`tel:${PORTAL_META.phone}`}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
                 >
-                  <Phone className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
-                  <span>입학상담 {PORTAL_META.phone}</span>
+                  <Phone className="h-4 w-4 shrink-0 text-[#0F3D75]" aria-hidden="true" />
+                  <span className="whitespace-nowrap">입학상담 {PORTAL_META.phone}</span>
                 </a>
               </div>
               {isStaff && (
@@ -847,8 +885,9 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                         <button
                           type="button"
                           onClick={handleFullscreen}
-                          aria-label="전체화면 보기"
-                          title="전체화면"
+                          aria-label={isFullscreen ? "전체화면 종료" : "전체화면 보기"}
+                          aria-pressed={isFullscreen}
+                          title={isFullscreen ? "전체화면 종료" : "전체화면 보기"}
                           className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
                         >
                           <Maximize2 className="h-4 w-4" aria-hidden="true" />
@@ -968,10 +1007,10 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                       </a>
                       <a
                         href={`tel:${PORTAL_META.phone}`}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
                       >
                         <Phone className="h-4 w-4 shrink-0 text-[#0F3D75]" aria-hidden="true" />
-                        <span>입학상담 {PORTAL_META.phone}</span>
+                        <span className="whitespace-nowrap">입학상담 {PORTAL_META.phone}</span>
                       </a>
                     </div>
                     <a
@@ -1022,6 +1061,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           <li key={cue.index ?? cue.id ?? idx}>
                             <button
                               type="button"
+                              aria-current={isCurrent ? "true" : undefined}
                               onClick={() => seekTo(cue.startSec)}
                               className={`flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition ${
                                 isCurrent

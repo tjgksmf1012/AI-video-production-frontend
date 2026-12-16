@@ -2053,7 +2053,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   return (
                     <div
                       key={c.index}
-                      className={`group rounded-xl border p-3 transition ${
+                      className={`group scroll-mt-24 rounded-xl border p-3 transition ${
                         isActive
                           ? "border-[#0F3D75] bg-[#0F3D75]/[0.04]"
                           : "hairline bg-white hover:border-[#0F3D75]/35 hover:bg-[#F8FAFC]"

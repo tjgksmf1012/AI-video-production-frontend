@@ -235,11 +235,13 @@ export async function generateClarifyQuestionsApi(
 export async function generateProposalsApi(
   requestId: number,
   payload: GenerateProposalsPayload,
+  signal?: AbortSignal,
 ): Promise<GenerateProposalsResponse> {
   const res = await apiFetch<GenerateProposalsResponse>(`/requests/${requestId}/proposals`, {
     method: "POST",
     body: payload,
     timeoutMs: 180_000,
+    signal,
   });
   return {
     ...res,

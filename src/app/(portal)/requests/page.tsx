@@ -101,9 +101,18 @@ function RequestsPageInner() {
     rawStatus && (ALL_STATUSES as string[]).includes(rawStatus)
       ? (rawStatus as RequestStatus)
       : "ALL";
+  const allVisibleDepts = useMemo(() => {
+    const set = new Set<string>(CNSU_DEPARTMENTS);
+    for (const r of requests) {
+      if (canViewRequest(r, currentUser, policy) && r.dept) {
+        set.add(r.dept);
+      }
+    }
+    return Array.from(set);
+  }, [requests, currentUser, policy]);
+
   const rawDept = searchParams.get("dept");
-  const deptFilter =
-    rawDept && (CNSU_DEPARTMENTS as readonly string[]).includes(rawDept) ? rawDept : "ALL";
+  const deptFilter = rawDept && allVisibleDepts.includes(rawDept) ? rawDept : "ALL";
   const urlQuery = searchParams.get("q") || "";
   const rawSort = searchParams.get("sort");
   const sortBy: RequestSortKey =
@@ -145,32 +154,48 @@ function RequestsPageInner() {
     ids: number[];
   }>({ scopeKey: selectionScopeKey, ids: [] });
   const [bulkDeleteTargets, setBulkDeleteTargets] = useState<typeof requests | null>(null);
-  const [cancelingId, setCancelingId] = useState<number | null>(null);
-  const [togglingTriggerId, setTogglingTriggerId] = useState<number | null>(null);
+  const [cancelingIds, setCancelingIds] = useState<Set<number>>(() => new Set());
+  const [togglingTriggerIds, setTogglingTriggerIds] = useState<Set<number>>(() => new Set());
   const cancelingIdsRef = useRef<Set<number>>(new Set());
   const togglingTriggerIdsRef = useRef<Set<number>>(new Set());
 
   const handleCancelQueued = async (id: number) => {
-    if (cancelingIdsRef.current.has(id) || cancelingId !== null) return;
+    if (cancelingIdsRef.current.has(id)) return;
     cancelingIdsRef.current.add(id);
-    setCancelingId(id);
+    setCancelingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
     try {
       await cancelRequest(id);
     } finally {
       cancelingIdsRef.current.delete(id);
-      setCancelingId(null);
+      setCancelingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
   const handleToggleTrigger = async (id: number) => {
-    if (togglingTriggerIdsRef.current.has(id) || togglingTriggerId !== null) return;
+    if (togglingTriggerIdsRef.current.has(id)) return;
     togglingTriggerIdsRef.current.add(id);
-    setTogglingTriggerId(id);
+    setTogglingTriggerIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
     try {
       await toggleTrigger(id);
     } finally {
       togglingTriggerIdsRef.current.delete(id);
-      setTogglingTriggerId(null);
+      setTogglingTriggerIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -299,8 +324,8 @@ function RequestsPageInner() {
     if (currentUser?.role === "REQUESTER") {
       return depts.length <= 1 ? [] : depts;
     }
-    return CNSU_DEPARTMENTS;
-  }, [requests, currentUser, policy]);
+    return allVisibleDepts;
+  }, [requests, currentUser, policy, allVisibleDepts]);
 
   const sortSelectValue =
     sortBy === "latest"
@@ -537,7 +562,7 @@ function RequestsPageInner() {
               tabIndex={activeTab === "list" ? 0 : -1}
               onKeyDown={handleTabKeyDown}
               onClick={() => updateParams({ tab: "list", page: null })}
-              className={`cursor-pointer whitespace-nowrap pb-1 ${
+              className={`inline-flex min-h-[44px] cursor-pointer items-center whitespace-nowrap pb-1 sm:min-h-0 ${
                 activeTab === "list"
                   ? "border-b-2 border-[#0F3D75] font-semibold text-[#0F3D75]"
                   : "text-[#475569] hover:text-[#0F172A]"
@@ -556,7 +581,7 @@ function RequestsPageInner() {
                 tabIndex={activeTab === "triggers" ? 0 : -1}
                 onKeyDown={handleTabKeyDown}
                 onClick={() => updateParams({ tab: "triggers", page: null })}
-                className={`cursor-pointer whitespace-nowrap pb-1 ${
+                className={`inline-flex min-h-[44px] cursor-pointer items-center whitespace-nowrap pb-1 sm:min-h-0 ${
                   activeTab === "triggers"
                     ? "border-b-2 border-[#0F3D75] font-semibold text-[#0F3D75]"
                     : "text-[#475569] hover:text-[#0F172A]"
@@ -1084,7 +1109,7 @@ function RequestsPageInner() {
                         <Link
                           href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                           aria-label={`${r.title} ${getActionLabel(r)}`}
-                          className="inline-flex h-8 items-center font-semibold text-[#0F3D75]"
+                          className="inline-flex min-h-[44px] items-center font-semibold text-[#0F3D75] sm:min-h-[32px]"
                         >
                           {getActionLabel(r)}
                         </Link>
@@ -1093,7 +1118,7 @@ function RequestsPageInner() {
                             type="button"
                             aria-label={`${r.title} 복제`}
                             onClick={() => handleDuplicate(r.id)}
-                            className="inline-flex h-8 cursor-pointer items-center gap-1 font-semibold text-[#475569] hover:text-[#111827]"
+                            className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 font-semibold text-[#475569] hover:text-[#111827] sm:min-h-[32px]"
                           >
                             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                             복제
@@ -1104,12 +1129,12 @@ function RequestsPageInner() {
                           (currentUser?.role === "ADMIN" || r.requesterId === currentUser?.id) && (
                             <button
                               type="button"
-                              disabled={cancelingId === r.id}
+                              disabled={cancelingIds.has(r.id)}
                               aria-label={`${r.title} 대기 취소`}
                               onClick={() => void handleCancelQueued(r.id)}
-                              className="inline-flex h-8 cursor-pointer items-center font-semibold text-[#C81E1E] disabled:opacity-45"
+                              className="inline-flex min-h-[44px] cursor-pointer items-center font-semibold text-[#C81E1E] disabled:opacity-45 sm:min-h-[32px]"
                             >
-                              {cancelingId === r.id ? "취소 중…" : "취소"}
+                              {cancelingIds.has(r.id) ? "취소 중…" : "취소"}
                             </button>
                           )}
                       </div>
@@ -1344,12 +1369,12 @@ function RequestsPageInner() {
                               (currentUser?.role === "ADMIN" || r.requesterId === currentUser?.id) && (
                                 <button
                                   type="button"
-                                  disabled={cancelingId === r.id}
+                                  disabled={cancelingIds.has(r.id)}
                                   aria-label={`${r.title} 대기 취소`}
                                   onClick={() => void handleCancelQueued(r.id)}
                                   className="inline-flex h-8 cursor-pointer items-center rounded-md px-2 font-medium text-[#C81E1E] hover:bg-red-50 disabled:opacity-45"
                                 >
-                                  {cancelingId === r.id ? "취소 중…" : "취소"}
+                                  {cancelingIds.has(r.id) ? "취소 중…" : "취소"}
                                 </button>
                               )}
                           </div>
@@ -1452,11 +1477,11 @@ function RequestsPageInner() {
                       </div>
                       <button
                         type="button"
-                        disabled={togglingTriggerId === t.id}
+                        disabled={togglingTriggerIds.has(t.id)}
                         aria-label={`${t.name} 규칙 활성화 토글 (현재 ${t.active ? "ON" : "OFF"})`}
                         aria-pressed={t.active}
                         onClick={() => void handleToggleTrigger(t.id)}
-                        className={`min-h-[32px] shrink-0 cursor-pointer rounded-full px-3 py-1 text-xs font-bold disabled:opacity-45 ${
+                        className={`min-h-[44px] min-w-[44px] shrink-0 cursor-pointer rounded-full px-3 py-1 text-xs font-bold disabled:opacity-45 sm:min-h-[32px] sm:min-w-0 ${
                           t.active
                             ? "bg-[#E7F5EE] text-[#065F46]"
                             : "bg-slate-200 text-[#334155]"
@@ -1474,7 +1499,7 @@ function RequestsPageInner() {
                           type="button"
                           aria-label={`${t.name} 규칙 수정`}
                           onClick={() => openEditTriggerModal(t)}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1 font-semibold text-[#0F3D75]"
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 font-semibold text-[#0F3D75] sm:min-h-[32px]"
                         >
                           <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                           수정
@@ -1483,7 +1508,7 @@ function RequestsPageInner() {
                           type="button"
                           aria-label={`${t.name} 규칙 삭제`}
                           onClick={() => setPendingDeleteTrigger(t)}
-                          className="inline-flex h-8 cursor-pointer items-center font-semibold text-[#C81E1E]"
+                          className="inline-flex min-h-[44px] cursor-pointer items-center font-semibold text-[#C81E1E] sm:min-h-[32px]"
                         >
                           삭제
                         </button>
@@ -1547,7 +1572,7 @@ function RequestsPageInner() {
                         <td className="whitespace-nowrap px-4 py-3.5">
                           <button
                             type="button"
-                            disabled={togglingTriggerId === t.id}
+                            disabled={togglingTriggerIds.has(t.id)}
                             aria-label={`${t.name} 규칙 활성화 토글 (현재 ${t.active ? "ON" : "OFF"})`}
                             onClick={() => void handleToggleTrigger(t.id)}
                             aria-pressed={t.active}

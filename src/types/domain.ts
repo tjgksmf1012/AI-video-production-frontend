@@ -125,8 +125,10 @@ export function calcVideoClipsCostUsd(
   durationSec: number,
   resolution: VideoResolution = "720p",
 ): number {
-  const rateMilliUsd = Math.round(VIDEO_AI_RATES_USD_PER_SEC[resolution] * 1000);
-  const totalMilliUsd = Math.round(durationSec * rateMilliUsd);
+  const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
+  const rate = VIDEO_AI_RATES_USD_PER_SEC[resolution] ?? VIDEO_AI_RATES_USD_PER_SEC["720p"];
+  const rateMilliUsd = Math.round(rate * 1000);
+  const totalMilliUsd = Math.round(safeDuration * rateMilliUsd);
   const totalCents = Math.floor((totalMilliUsd + 5) / 10);
   return totalCents / 100;
 }
@@ -192,7 +194,7 @@ export const SCRIPT_CUT_WARN_MAX = 24;
 
 /** 공백(스페이스·줄바꿈)을 제외한 실제 발화 글자수(그래핌 단위) 계산 */
 export function countSpeechChars(text: string): number {
-  return Array.from(text.replace(/\s+/g, "")).length;
+  return Array.from(String(text ?? "").replace(/\s+/g, "")).length;
 }
 
 /** 공백 제외 글자수 기반 예상 한국어 발화 시간(초) 계산 */
