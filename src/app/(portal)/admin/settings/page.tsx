@@ -143,10 +143,11 @@ function RolePermissionMatrixCard({
                       key={role}
                       type="button"
                       role="switch"
+                      aria-label={`${roleKo} ${row.label} 권한`}
                       aria-checked={checked}
                       disabled={busy}
                       onClick={() => toggleFlag(role, row.key)}
-                      className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition ${
+                      className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition ${
                         checked
                           ? "border-[#0F3D75] bg-[#E8EFF8] text-[#0F3D75]"
                           : "border-slate-300 bg-white text-[#475569]"
@@ -252,7 +253,7 @@ function RolePermissionMatrixCard({
             type="button"
             disabled={busy}
             onClick={() => setDraft(sanitizeRolePermissions(DEFAULT_ROLE_PERMISSIONS))}
-            className="h-8 cursor-pointer rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-45"
+            className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-45 sm:h-8 sm:min-h-0"
           >
             기본값 복원
           </button>
@@ -260,7 +261,7 @@ function RolePermissionMatrixCard({
             type="button"
             disabled={!isDirty || busy}
             onClick={() => void handleSavePermissions()}
-            className="h-8 cursor-pointer rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:min-h-0"
           >
             {saving ? "저장 중…" : "권한 저장"}
           </button>
@@ -453,7 +454,7 @@ function PolicyForm({
         <div className="space-y-1">
           <label
             htmlFor="policy-wm-enabled"
-            className={`flex items-center justify-between font-medium ${
+            className={`flex min-h-11 items-center justify-between font-medium sm:min-h-0 ${
               wmEnforced ? "cursor-not-allowed text-[#475569]" : "cursor-pointer text-[#0F172A]"
             }`}
           >
@@ -476,9 +477,9 @@ function PolicyForm({
 
         {/* 하위 종속 정책으로 시각적 들여쓰기 */}
         <div className="ml-3 rounded-lg border-l-2 border-[#0F3D75]/35 bg-[#F8FAFC] py-2.5 pr-3 pl-3.5">
-          <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-[#0F172A]">
+          <div className="flex min-h-11 items-center justify-between gap-2 text-[13px] font-medium text-[#0F172A] sm:min-h-0">
             <div className="flex items-center gap-1.5">
-              <label htmlFor="policy-wm-enforce" className="cursor-pointer">
+              <label htmlFor="policy-wm-enforce" className="cursor-pointer py-1 sm:py-0">
                 요청자 임의 해제 금지 (필수 고정)
               </label>
               <InfoTip
@@ -555,6 +556,7 @@ function AdminSettingsInner() {
   const {
     currentUser,
     isMockMode,
+    sessionExpired,
     users,
     schedules,
     triggers,
@@ -591,12 +593,27 @@ function AdminSettingsInner() {
     schedules: null,
     policy: null,
   });
-  const [unlockingUserId, setUnlockingUserId] = useState<number | null>(null);
+  const [unlockingUserIds, setUnlockingUserIds] = useState<Set<number>>(() => new Set());
   const [runtimeStatus, setRuntimeStatus] = useState<SystemRuntimeStatus | null>(null);
   const [klingQuota, setKlingQuota] = useState<KlingQuota | null>(null);
   const [runtimeLoading, setRuntimeLoading] = useState(!isMockMode);
   const [runtimeLoadFailed, setRuntimeLoadFailed] = useState(false);
+  const [prevSessionExpired, setPrevSessionExpired] = useState(sessionExpired);
+  const [runtimeReloadSeq, setRuntimeReloadSeq] = useState(0);
   const [savingPolicy, setSavingPolicy] = useState(false);
+
+  if (prevSessionExpired !== sessionExpired) {
+    setPrevSessionExpired(sessionExpired);
+    if (
+      prevSessionExpired &&
+      !sessionExpired &&
+      !isMockMode &&
+      (runtimeLoadFailed || klingQuota?.state === "ERROR")
+    ) {
+      setRuntimeReloadSeq((n) => n + 1);
+      setRuntimeLoading(true);
+    }
+  }
   const [userModalReturnFocus, setUserModalReturnFocus] = useState<string | undefined>("#add-user-btn");
   const [editScheduleReturnFocus, setEditScheduleReturnFocus] = useState<string | undefined>(undefined);
 
@@ -638,7 +655,7 @@ function AdminSettingsInner() {
       if (!ctrl.signal.aborted) setRuntimeLoading(false);
     });
     return () => ctrl.abort();
-  }, [isMockMode, currentUserId, currentUserRole]);
+  }, [isMockMode, currentUserId, currentUserRole, runtimeReloadSeq]);
 
   const handleRuntimeChange = useCallback(
     (info: { status: SystemRuntimeStatus | null; quota: KlingQuota | null }) => {
@@ -652,7 +669,7 @@ function AdminSettingsInner() {
   );
 
   const savingPolicyRef = useRef(false);
-  const unlockingUserRef = useRef(false);
+  const unlockingUserIdsRef = useRef<Set<number>>(new Set());
   const submittingUserRef = useRef(false);
   const submittingScheduleRef = useRef(false);
   const submittingEditScheduleRef = useRef(false);
@@ -683,14 +700,22 @@ function AdminSettingsInner() {
   );
 
   const handleUnlockUser = async (userId: number) => {
-    if (unlockingUserRef.current) return;
-    unlockingUserRef.current = true;
-    setUnlockingUserId(userId);
+    if (unlockingUserIdsRef.current.has(userId)) return;
+    unlockingUserIdsRef.current.add(userId);
+    setUnlockingUserIds((prev) => {
+      const next = new Set(prev);
+      next.add(userId);
+      return next;
+    });
     try {
       await unlockUser(userId);
     } finally {
-      unlockingUserRef.current = false;
-      setUnlockingUserId(null);
+      unlockingUserIdsRef.current.delete(userId);
+      setUnlockingUserIds((prev) => {
+        const next = new Set(prev);
+        next.delete(userId);
+        return next;
+      });
     }
   };
 
@@ -1193,7 +1218,7 @@ function AdminSettingsInner() {
           <button
             type="button"
             onClick={() => setTab("policy")}
-            className={`tnum inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold transition ${
+            className={`tnum inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full px-3 py-1 font-semibold transition sm:min-h-0 sm:px-2.5 sm:py-0.5 ${
               isOverBudget
                 ? "bg-red-50 text-[#B91C1C] hover:bg-red-100"
                 : isWarnBudget
@@ -1207,7 +1232,7 @@ function AdminSettingsInner() {
             <button
               type="button"
               onClick={() => setTab("policy")}
-              className={`tnum inline-flex cursor-pointer items-center rounded-full px-2.5 py-0.5 font-semibold ${
+              className={`tnum inline-flex min-h-11 cursor-pointer items-center rounded-full px-3 py-1 font-semibold sm:min-h-0 sm:px-2.5 sm:py-0.5 ${
                 topQuotaDisplay.tone === "warn"
                   ? "bg-amber-50 text-[#92400E]"
                   : "bg-emerald-50 text-[#157347]"
@@ -1248,7 +1273,7 @@ function AdminSettingsInner() {
           {runtimeStatus && runtimeStatus.scheduler.failedJobs > 0 && (
             <Link
               href="/requests?status=FAILED"
-              className="tnum inline-flex cursor-pointer items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 font-semibold text-[#B91C1C] hover:bg-red-100"
+              className="tnum inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full bg-red-50 px-3 py-1 font-semibold text-[#B91C1C] hover:bg-red-100 sm:min-h-0 sm:px-2.5 sm:py-0.5"
             >
               <AlertTriangle className="h-3 w-3" aria-hidden="true" />
               실패 작업 {runtimeStatus.scheduler.failedJobs}건 →
@@ -1263,7 +1288,7 @@ function AdminSettingsInner() {
                 setUserRoleFilter("ALL");
                 setUserStatusFilter("LOCKED");
               }}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-semibold text-[#92400E] hover:bg-amber-100"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 font-semibold text-[#92400E] hover:bg-amber-100 sm:min-h-0 sm:px-2.5 sm:py-0.5"
             >
               <LockOpen className="h-3 w-3" aria-hidden="true" />
               잠금 계정 {lockedUsersCount}건 확인 →
@@ -1303,7 +1328,7 @@ function AdminSettingsInner() {
                   tabIndex={selected ? 0 : -1}
                   onClick={() => setTab(t.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, t.id)}
-                  className={`cursor-pointer whitespace-nowrap pb-1 ${
+                  className={`inline-flex min-h-11 cursor-pointer items-center whitespace-nowrap sm:min-h-0 sm:pb-1 ${
                     selected
                       ? "border-b-2 border-[#0F3D75] font-semibold text-[#0F3D75]"
                       : "text-[#475569] hover:text-[#0F172A]"
@@ -1356,7 +1381,7 @@ function AdminSettingsInner() {
                   value={userQuery}
                   onChange={(e) => setUserQuery(e.target.value)}
                   placeholder="이름 · 이메일 · 학과 검색"
-                  className="h-9 w-full rounded-lg border hairline-strong bg-white pr-3 pl-8 text-xs focus:border-[#0F3D75]"
+                  className="h-11 w-full rounded-lg border hairline-strong bg-white pr-3 pl-8 text-xs focus:border-[#0F3D75] sm:h-9"
                 />
               </div>
               <div className="w-32">
@@ -1397,7 +1422,7 @@ function AdminSettingsInner() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => setUserStatusFilter(st.id)}
-                    className={`tnum h-8 cursor-pointer rounded-full px-3 font-semibold transition ${
+                    className={`tnum min-h-11 cursor-pointer rounded-full px-3 font-semibold transition sm:h-8 sm:min-h-0 ${
                       active
                         ? "bg-[#0F3D75] text-white"
                         : st.id === "LOCKED" && lockedUsersCount > 0
@@ -1422,7 +1447,7 @@ function AdminSettingsInner() {
                   setUserRoleFilter("ALL");
                   setUserStatusFilter("ALL");
                 }}
-                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#F8FAFC]"
+                className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#F8FAFC] sm:h-9 sm:min-h-0"
               >
                 필터 초기화
               </button>
@@ -1482,27 +1507,27 @@ function AdminSettingsInner() {
                         type="button"
                         aria-label={`${u.name} 정보 수정`}
                         onClick={() => openEditUserModal(u, `#edit-user-mobile-btn-${u.id}`)}
-                        className="min-h-8 cursor-pointer rounded-md border hairline-strong px-2.5 py-1 font-semibold"
+                        className="min-h-11 cursor-pointer rounded-md border hairline-strong px-3 py-1 font-semibold"
                       >
                         수정
                       </button>
                       {u.status === "LOCKED" && (
                         <button
                           type="button"
-                          disabled={unlockingUserId === u.id}
+                          disabled={unlockingUserIds.has(u.id)}
                           aria-label={`${u.name} 계정 잠금 해제`}
                           onClick={() => void handleUnlockUser(u.id)}
-                          className="min-h-8 cursor-pointer rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-[#92400E] hover:bg-amber-100 disabled:opacity-45"
+                          className="min-h-11 cursor-pointer rounded-md border border-amber-300 bg-amber-50 px-3 py-1 font-semibold text-[#92400E] hover:bg-amber-100 disabled:opacity-45"
                         >
-                          {unlockingUserId === u.id ? "해제 중…" : "잠금 해제"}
+                          {unlockingUserIds.has(u.id) ? "해제 중…" : "잠금 해제"}
                         </button>
                       )}
-                      {!isSelf && (
+                      {!isSelf && u.status !== "INACTIVE" && (
                         <button
                           type="button"
                           aria-label={`${u.name} 비밀번호 초기화`}
                           onClick={() => setPendingResetUser(u)}
-                          className="min-h-8 cursor-pointer rounded-md border hairline-strong px-2.5 py-1 font-semibold"
+                          className="min-h-11 cursor-pointer rounded-md border hairline-strong px-3 py-1 font-semibold"
                         >
                           비밀번호 초기화
                         </button>
@@ -1512,7 +1537,7 @@ function AdminSettingsInner() {
                           type="button"
                           aria-label={`${u.name} 계정 ${u.status === "ACTIVE" ? "비활성화" : "활성화"}`}
                           onClick={() => setPendingToggleUser(u)}
-                          className={`min-h-8 cursor-pointer rounded-md border px-2.5 py-1 font-semibold ${
+                          className={`min-h-11 cursor-pointer rounded-md border px-3 py-1 font-semibold ${
                             u.status === "ACTIVE"
                               ? "border-red-200 text-[#C81E1E]"
                               : "border-[#157347]/30 text-[#157347]"
@@ -1626,16 +1651,16 @@ function AdminSettingsInner() {
                           {u.status === "LOCKED" && (
                             <button
                               type="button"
-                              disabled={unlockingUserId === u.id}
+                              disabled={unlockingUserIds.has(u.id)}
                               aria-label={`${u.name} 계정 잠금 해제`}
                               onClick={() => void handleUnlockUser(u.id)}
                               className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 font-semibold text-[#92400E] hover:bg-amber-100 disabled:opacity-45"
                             >
                               <LockOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                              {unlockingUserId === u.id ? "해제 중…" : "잠금 해제"}
+                              {unlockingUserIds.has(u.id) ? "해제 중…" : "잠금 해제"}
                             </button>
                           )}
-                          {!isSelf && (
+                          {!isSelf && u.status !== "INACTIVE" && (
                             <button
                               type="button"
                               aria-label={`${u.name} 비밀번호 초기화`}
@@ -1706,6 +1731,8 @@ function AdminSettingsInner() {
                   required
                   maxLength={100}
                   value={scName}
+                  aria-invalid={Boolean(scError && scError.includes("일정명"))}
+                  aria-describedby={scError ? "new-sc-error" : undefined}
                   onChange={(e) => {
                     setScName(e.target.value);
                     if (scError) setScError(null);
@@ -1728,6 +1755,8 @@ function AdminSettingsInner() {
                   min="2000-01-01"
                   max="2100-12-31"
                   value={scDate}
+                  aria-invalid={Boolean(scError && !scError.includes("일정명"))}
+                  aria-describedby={scError ? "new-sc-error" : undefined}
                   onChange={(e) => {
                     setScDate(e.target.value);
                     if (scError) setScError(null);
@@ -1747,7 +1776,7 @@ function AdminSettingsInner() {
               </button>
             </div>
             {scError && (
-              <p role="alert" className="text-xs font-medium text-[#C81E1E]">
+              <p id="new-sc-error" role="alert" className="text-xs font-medium text-[#C81E1E]">
                 {scError}
               </p>
             )}
@@ -1794,7 +1823,7 @@ function AdminSettingsInner() {
                             setEditScDate(sc.baseDate);
                             setEditScError(null);
                           }}
-                          className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 py-1 font-semibold text-[#0F3D75]"
+                          className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-3 py-1 font-semibold text-[#0F3D75]"
                         >
                           <Pencil className="h-3 w-3" aria-hidden="true" />
                           수정
@@ -1803,7 +1832,7 @@ function AdminSettingsInner() {
                           type="button"
                           aria-label={`${sc.name} 일정 삭제`}
                           onClick={() => setPendingDeleteSchedule(sc)}
-                          className="min-h-8 cursor-pointer rounded-md border border-red-200 px-2.5 py-1 font-semibold text-[#C81E1E]"
+                          className="min-h-11 cursor-pointer rounded-md border border-red-200 px-3 py-1 font-semibold text-[#C81E1E]"
                         >
                           삭제
                         </button>
@@ -2018,7 +2047,7 @@ function AdminSettingsInner() {
                 type="button"
                 disabled={filteredAudits.length === 0}
                 onClick={handleExportAuditCsv}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:min-h-0 sm:px-2.5"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 이력 CSV
@@ -2038,7 +2067,7 @@ function AdminSettingsInner() {
                     setAuditPage(1);
                   }}
                   placeholder="작업자·작업 내용·대상 검색"
-                  className="h-9 w-full rounded-lg border hairline-strong px-3 text-[13px] focus:border-[#0F3D75]"
+                  className="h-11 w-full rounded-lg border hairline-strong px-3 text-[13px] focus:border-[#0F3D75] sm:h-9"
                 />
               </div>
               <div className="sm:w-36">
@@ -2090,7 +2119,7 @@ function AdminSettingsInner() {
                       type="button"
                       disabled={safeAuditPage <= 1}
                       onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
-                      className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
+                      className="min-h-11 cursor-pointer rounded-md border hairline-strong bg-white px-3 font-medium disabled:opacity-40 sm:h-8 sm:min-h-0 sm:px-2.5"
                     >
                       이전
                     </button>
@@ -2101,7 +2130,7 @@ function AdminSettingsInner() {
                       type="button"
                       disabled={safeAuditPage >= auditTotalPages}
                       onClick={() => setAuditPage((p) => Math.min(auditTotalPages, p + 1))}
-                      className="h-8 cursor-pointer rounded-md border hairline-strong bg-white px-2.5 font-medium disabled:opacity-40"
+                      className="min-h-11 cursor-pointer rounded-md border hairline-strong bg-white px-3 font-medium disabled:opacity-40 sm:h-8 sm:min-h-0 sm:px-2.5"
                     >
                       다음
                     </button>
@@ -2112,7 +2141,7 @@ function AdminSettingsInner() {
                     type="button"
                     disabled={loadingMoreAudits}
                     onClick={() => void handleLoadMoreAudits()}
-                    className="h-8 cursor-pointer rounded-md border hairline-strong bg-[#F8FAFC] px-2.5 font-semibold text-[#0F3D75] hover:bg-[#EEF2F6] disabled:opacity-45"
+                    className="min-h-11 cursor-pointer rounded-md border hairline-strong bg-[#F8FAFC] px-3 font-semibold text-[#0F3D75] hover:bg-[#EEF2F6] disabled:opacity-45 sm:h-8 sm:min-h-0 sm:px-2.5"
                   >
                     {loadingMoreAudits ? "불러오는 중…" : "이전 이력 더 불러오기"}
                   </button>
@@ -2209,6 +2238,7 @@ function AdminSettingsInner() {
               wrapperClassName="w-full"
               disabled={isRoleLocked}
               aria-invalid={Boolean(userError && userErrorField === "role")}
+              aria-describedby={userError ? "u-modal-error" : undefined}
               value={uRole}
               onChange={(e) => {
                 setURole(e.target.value as UserRole);
@@ -2284,6 +2314,8 @@ function AdminSettingsInner() {
               required
               maxLength={100}
               value={editScName}
+              aria-invalid={Boolean(editScError && editScError.includes("일정명"))}
+              aria-describedby={editScError ? "edit-sc-error" : undefined}
               onChange={(e) => {
                 setEditScName(e.target.value);
                 if (editScError) setEditScError(null);
@@ -2302,6 +2334,8 @@ function AdminSettingsInner() {
               min="2000-01-01"
               max="2100-12-31"
               value={editScDate}
+              aria-invalid={Boolean(editScError && !editScError.includes("일정명"))}
+              aria-describedby={editScError ? "edit-sc-error" : undefined}
               onChange={(e) => {
                 setEditScDate(e.target.value);
                 if (editScError) setEditScError(null);
@@ -2315,7 +2349,7 @@ function AdminSettingsInner() {
             )}
           </div>
           {editScError && (
-            <p role="alert" className="text-xs font-medium text-[#C81E1E]">
+            <p id="edit-sc-error" role="alert" className="text-xs font-medium text-[#C81E1E]">
               {editScError}
             </p>
           )}
@@ -2389,7 +2423,7 @@ function AdminSettingsInner() {
                 <button
                   type="button"
                   onClick={() => handleCopyTempPassword(issuedTempPassword.tempPassword)}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold hover:bg-[#EEF2F6]"
+                  className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0"
                 >
                   {tempPwCopied ? (
                     <>

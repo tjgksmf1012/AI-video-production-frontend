@@ -193,4 +193,26 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
       expect(screen.getByText("4.0 Bearer 키 필요")).toBeTruthy();
     });
   });
+
+  it("treats active Tier 2 ffmpeg-silencedetect subtitle alignment as ready instead of amber fallback (v2.29)", async () => {
+    getAdminSystemStatusApiMock.mockResolvedValueOnce(
+      makeStatus({
+        ffmpeg: {
+          available: true,
+          binary: "ffmpeg",
+          version: "ffmpeg version 9.1",
+          fontPath: "C:/Windows/Fonts/malgun.ttf",
+          fontExists: true,
+          whisperModelReady: false,
+          subtitleAlignMode: "ffmpeg-silencedetect",
+        },
+      }),
+    );
+
+    render(<SystemRuntimeCard isMockMode={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("음성 구간 정렬")).toBeTruthy();
+    });
+    expect(screen.queryByText("균등 분배 폴백")).toBeNull();
+  });
 });

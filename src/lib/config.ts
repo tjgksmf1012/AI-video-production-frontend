@@ -4,8 +4,11 @@
  * - NEXT_PUBLIC_USE_MOCK: "true"를 명시할 때만 로컬 목업 스토어 동작 (기본값 false — Fail-Closed 실서버 연동)
  * - NEXT_PUBLIC_DEMO_MODE: 개발자 빠른 로그인 버튼 노출 여부 (실서비스 기본 false)
  */
+const defaultApiBase =
+  process.env.NODE_ENV === "production" ? "/api/v1" : "http://localhost:8080/api/v1";
+
 export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080/api/v1"
+  process.env.NEXT_PUBLIC_API_BASE_URL?.trim() || defaultApiBase
 ).replace(/\/+$/, "");
 
 export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK === "true";
@@ -18,7 +21,7 @@ export const PORTAL_META = {
   address: "충청남도 청양군 청양읍 학사길 55",
   phone: "041-635-6600",
   admissionUrl: "https://ipsi.cnsu.ac.kr",
-  version: "v2.28",
+  version: "v2.29",
 } as const;
 
 /** 외부 수험생·학부모 공개 화면에서 내부 QA/테스트 접두어를 안전하게 제거합니다. */

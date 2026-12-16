@@ -1,4 +1,5 @@
 import { apiFetch, uploadToPresignedUrl } from "@/lib/api/client";
+import { sanitizeFileName } from "@/lib/config";
 import {
   unwrapListResponse,
   type ClarifyRequestPayload,
@@ -200,7 +201,7 @@ export async function uploadPhotoAssetApi(
 ): Promise<{ publicUrl: string; fileKey?: string }> {
   const contentType = inferImageContentType(file);
   const presigned = await presignPhotoUploadApi({
-    fileName: file.name,
+    fileName: sanitizeFileName(file.name, "photo.jpg").slice(0, 255),
     contentType,
     sizeBytes: file.size,
     portraitConsentConfirmed,

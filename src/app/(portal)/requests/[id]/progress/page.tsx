@@ -40,8 +40,10 @@ export default function RequestProgressPage() {
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
   const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
   const req = isValidId ? requests.find((r) => r.id === numericId) : undefined;
+  const currentUserId = currentUser?.id ?? null;
   const [reloadSeq, setReloadSeq] = useState(0);
   const [prevId, setPrevId] = useState(numericId);
+  const [prevUserId, setPrevUserId] = useState(currentUserId);
   const [prevSessionExpired, setPrevSessionExpired] = useState(sessionExpired);
   const [fetchState, setFetchState] = useState<{
     id: number | null;
@@ -59,6 +61,12 @@ export default function RequestProgressPage() {
     setPrevId(numericId);
     setReloadSeq((prev) => prev + 1);
   }
+  if (prevUserId !== currentUserId) {
+    setPrevUserId(currentUserId);
+    if (currentUserId !== null) {
+      setReloadSeq((prev) => prev + 1);
+    }
+  }
   if (prevSessionExpired !== sessionExpired) {
     setPrevSessionExpired(sessionExpired);
     if (prevSessionExpired && !sessionExpired && isNetworkError) {
@@ -73,8 +81,10 @@ export default function RequestProgressPage() {
     let active = true;
     (async () => {
       try {
-        await refreshRequest(numericId, controller.signal, { throwOnError: true });
-        if (active) setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+        const loaded = await refreshRequest(numericId, controller.signal, { throwOnError: true });
+        if (active && loaded) {
+          setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+        }
       } catch (err) {
         if (!active || controller.signal.aborted) return;
         if (err instanceof ApiError && err.status === 403) {
@@ -215,11 +225,16 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const [playingVoice, setPlayingVoice] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const retryingRef = useRef(false);
-  const [pollError, setPollError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<{
+    message: string;
+    terminal?: boolean;
+  } | null>(null);
   const [pollTrigger, setPollTrigger] = useState(0);
 
   const reqId = req.id;
   const isRunning = req.status === "GENERATING" || req.status === "QUEUED";
+  const visiblePollError =
+    pollError && (pollError.terminal || isRunning) ? pollError.message : null;
 
   // 5초 주기 자동 폴링 (중복 틱 억제, 연속 일시 장애 안내, 탭 복귀 시 즉시 재조회 — v2.23)
   const currentUserId = currentUser?.id ?? null;
@@ -241,9 +256,9 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           if (res?.error) {
             consecutiveErrors += 1;
             if (consecutiveErrors >= 2) {
-              setPollError(
-                "서버 연결이 일시적으로 지연되고 있습니다. 자동 재연결을 시도 중입니다.",
-              );
+              setPollError({
+                message: "서버 연결이 일시적으로 지연되고 있습니다. 자동 재연결을 시도 중입니다.",
+              });
             }
             return;
           }
@@ -255,9 +270,15 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           stopped = true;
           window.clearInterval(timer);
           if (res.status === 404) {
-            setPollError("진행 상태를 불러올 수 없어 자동 갱신을 중단했습니다.");
+            setPollError({
+              message: "진행 상태를 불러올 수 없어 자동 갱신을 중단했습니다.",
+              terminal: true,
+            });
           } else if (res.status === 403) {
-            setPollError("이 요청의 진행 상태를 조회할 권한이 없습니다.");
+            setPollError({
+              message: "이 요청의 진행 상태를 조회할 권한이 없습니다.",
+              terminal: true,
+            });
           } else {
             // 정상 완료/실패 터미널 전환 시 이전 일시 지연 경고를 정리 (v2.25)
             setPollError(null);
@@ -479,12 +500,12 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
         </div>
       </div>
 
-      {pollError && (
+      {visiblePollError && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-[#92400E]"
         >
-          <span>{pollError}</span>
+          <span>{visiblePollError}</span>
           {isRunning && (
             <button
               type="button"
@@ -492,7 +513,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                 setPollError(null);
                 setPollTrigger((n) => n + 1);
               }}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60 sm:h-8 sm:min-h-0"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               다시 확인
@@ -516,7 +537,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
             <div className="text-lg font-bold text-[#111827]">{statusHeadline}</div>
             <p className="text-[0.8125rem] text-[#475569]">{statusSubcopy}</p>
           </div>
-          {isRunning && !pollError && (
+          {isRunning && !visiblePollError && (
             <div className="flex items-center gap-2 text-[0.8125rem] text-[#475569]">
               <span>5초 자동 갱신</span>
               <InfoTip
@@ -693,8 +714,9 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                           {meta.key === "TTS" && (
                             <button
                               type="button"
+                              aria-pressed={playingVoice}
                               onClick={handleVoiceToggle}
-                              className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition ${
+                              className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition sm:min-h-[32px] ${
                                 playingVoice
                                   ? "bg-[#0F3D75] text-white"
                                   : "bg-white text-[#0F3D75] ring-1 ring-[#0F3D75]/30 hover:bg-[#0F3D75]/10"
@@ -752,6 +774,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           <button
             type="button"
             aria-expanded={logsOpen}
+            aria-controls="progress-raw-logs"
             onClick={() => setLogsOpen((v) => !v)}
             className="flex w-full cursor-pointer items-center justify-between px-6 py-4 text-sm font-bold text-[#111827] hover:bg-[#F8FAFC]"
           >
@@ -764,7 +787,10 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           </button>
         </h2>
         {logsOpen && (
-          <div className="divide-y divide-hairline border-t hairline px-6 py-2.5 text-[0.8125rem]">
+          <div
+            id="progress-raw-logs"
+            className="divide-y divide-hairline border-t hairline px-6 py-2.5 text-[0.8125rem]"
+          >
             {safeSteps.map((s) => {
               const meta = PIPELINE_STEPS.find((p) => p.key === s.step);
               const stLabel =

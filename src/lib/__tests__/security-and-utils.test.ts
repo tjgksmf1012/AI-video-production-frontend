@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { ApiError, extractErrorMessage, normalizeFieldErrors } from "@/lib/api/client";
+import {
+  ApiError,
+  extractErrorMessage,
+  normalizeFieldErrors,
+  uploadToPresignedUrl,
+} from "@/lib/api/client";
 import { unwrapListResponse } from "@/lib/api/types";
 import {
   buildPublicShareUrl,
@@ -110,12 +115,12 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(formatKrwApprox(10)).toContain("원");
   });
 
-  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.28 version", () => {
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.29 version", () => {
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
     expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v2.28");
+    expect(PORTAL_META.version).toBe("v2.29");
   });
 
   it("guards calcVideoClipsCostUsd and countSpeechChars against invalid or nullish inputs (v2.28)", () => {
@@ -245,7 +250,56 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(addDays("2026-02-28", 1)).toBe("2026-03-01");
   });
 
-  it("exposes v2.28 portal metadata version", () => {
-    expect(PORTAL_META.version).toBe("v2.28");
+  it("exposes v2.29 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
+    expect(PORTAL_META.version).toBe("v2.29");
+
+    const file = new File([new Uint8Array([1, 2, 3])], "fake.png", { type: "image/png" });
+
+    // Case 1: Local storage PUT returns structured JSON error
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            code: "INVALID_IMAGE_CONTENT",
+            message: "이미지 파일 형식이 손상되었거나 지원하지 않는 형식입니다.",
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    try {
+      await expect(
+        uploadToPresignedUrl("http://localhost:8080/api/v1/uploads/direct/photos/test.png", file),
+      ).rejects.toMatchObject({
+        status: 400,
+        code: "INVALID_IMAGE_CONTENT",
+        message: "이미지 파일 형식이 손상되었거나 지원하지 않는 형식입니다.",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    // Case 2: S3/MinIO returns non-JSON XML error -> clean fallback preserved
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response("<Error><Code>AccessDenied</Code></Error>", {
+          status: 403,
+          headers: { "Content-Type": "application/xml" },
+        }),
+      ),
+    );
+    try {
+      await expect(
+        uploadToPresignedUrl("https://bucket.s3.ap-northeast-2.amazonaws.com/test.png", file),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: "PRESIGNED_UPLOAD_FAILED",
+        message: "파일 스토리지 업로드에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

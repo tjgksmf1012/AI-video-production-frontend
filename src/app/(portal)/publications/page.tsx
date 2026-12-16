@@ -101,6 +101,7 @@ function PublicationsPageInner() {
   }, []);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [downloadingIds, setDownloadingIds] = useState<Set<number>>(() => new Set());
+  const downloadingIdsRef = useRef<Set<number>>(new Set());
   const [pendingCancelPub, setPendingCancelPub] = useState<PublicationRecord | null>(null);
   const [pendingUnpublishPub, setPendingUnpublishPub] = useState<PublicationRecord | null>(null);
 
@@ -249,7 +250,8 @@ function PublicationsPageInner() {
     fallbackTitle: string,
     fallbackDept: string,
   ) => {
-    if (downloadingIds.has(requestId)) return;
+    if (downloadingIdsRef.current.has(requestId)) return;
+    downloadingIdsRef.current.add(requestId);
     setDownloadingIds((prev) => {
       const next = new Set(prev);
       next.add(requestId);
@@ -288,6 +290,7 @@ function PublicationsPageInner() {
         type: "error",
       });
     } finally {
+      downloadingIdsRef.current.delete(requestId);
       setDownloadingIds((prev) => {
         const next = new Set(prev);
         next.delete(requestId);
@@ -341,6 +344,7 @@ function PublicationsPageInner() {
   const resetSearch = () => {
     setSearchInput("");
     setDebouncedQuery("");
+    setLastPushedQuery(urlQuery !== "" ? "" : null);
     updateParams({ q: null, page: "1" });
   };
 
@@ -433,7 +437,7 @@ function PublicationsPageInner() {
                       <Link
                         href={`/requests/${r.id}/review`}
                         aria-label={`${r.title} 검수 화면 보기`}
-                        className="text-xs font-semibold text-[#475569] hover:text-[#0F3D75] hover:underline"
+                        className="inline-flex min-h-11 items-center px-1.5 text-xs font-semibold text-[#475569] hover:text-[#0F3D75] hover:underline md:min-h-8"
                       >
                         보기
                       </Link>
@@ -442,7 +446,7 @@ function PublicationsPageInner() {
                         aria-label={`${r.title} MP4 다운로드`}
                         disabled={downloadingIds.has(r.id)}
                         onClick={() => handleDownloadByRequestId(r.id, r.title, r.dept)}
-                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-[0.8125rem] font-semibold hover:bg-[#EEF2F6] disabled:opacity-45"
+                        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-[0.8125rem] font-semibold hover:bg-[#EEF2F6] disabled:opacity-45 md:h-8 md:min-h-0"
                       >
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
                         {downloadingIds.has(r.id) ? "준비 중" : "MP4"}
@@ -535,7 +539,7 @@ function PublicationsPageInner() {
                   setMode("IMMEDIATE");
                   setPublishError(null);
                 }}
-                className={`h-9 cursor-pointer rounded-md text-sm font-semibold transition ${
+                className={`min-h-11 cursor-pointer rounded-md text-sm font-semibold transition sm:h-9 sm:min-h-0 ${
                   mode === "IMMEDIATE"
                     ? "bg-white text-[#0F172A] shadow-xs"
                     : "text-[#475569] hover:text-[#0F172A]"
@@ -554,7 +558,7 @@ function PublicationsPageInner() {
                   setMode("SCHEDULED");
                   setPublishError(null);
                 }}
-                className={`h-9 cursor-pointer rounded-md text-sm font-semibold transition ${
+                className={`min-h-11 cursor-pointer rounded-md text-sm font-semibold transition sm:h-9 sm:min-h-0 ${
                   mode === "SCHEDULED"
                     ? "bg-white text-[#0F172A] shadow-xs"
                     : "text-[#475569] hover:text-[#0F172A]"
@@ -674,14 +678,14 @@ function PublicationsPageInner() {
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="콘텐츠 · 학과 검색"
-                className="h-10 w-full rounded-lg border hairline-strong bg-white pr-8 pl-9 text-sm focus:border-[#0F3D75]"
+                className="h-11 w-full rounded-lg border hairline-strong bg-white pr-11 pl-9 text-sm focus:border-[#0F3D75] sm:h-10 sm:pr-8"
               />
               {searchInput && (
                 <button
                   type="button"
                   aria-label="검색어 지우기"
                   onClick={resetSearch}
-                  className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
+                  className="absolute top-1/2 right-0 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A] sm:right-1.5 sm:h-7 sm:w-7"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -703,7 +707,7 @@ function PublicationsPageInner() {
               <option value="FAILED">실패</option>
             </Select>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="tnum whitespace-nowrap text-[0.8125rem] text-[#475569]">
               전체 {filteredPubs.length}건 중 {filteredPubs.length ? start + 1 : 0}–
               {Math.min(start + pageSize, filteredPubs.length)}
@@ -737,7 +741,7 @@ function PublicationsPageInner() {
                     resetSearch();
                     setPubStatusFilter("ALL");
                   }}
-                  className="cursor-pointer font-semibold text-[#0F3D75] hover:underline"
+                  className="inline-flex min-h-11 cursor-pointer items-center px-3 font-semibold text-[#0F3D75] hover:underline"
                 >
                   필터 초기화
                 </button>
@@ -768,7 +772,7 @@ function PublicationsPageInner() {
                     <Link
                       href={`/requests/${p.requestId}/review`}
                       aria-label={`${p.requestTitle} 영상 보기`}
-                      className="inline-flex h-8 items-center rounded-md border hairline-strong px-2.5 font-semibold text-[#334155]"
+                      className="inline-flex min-h-11 items-center rounded-md border hairline-strong px-3 font-semibold text-[#334155]"
                     >
                       영상 보기
                     </Link>
@@ -778,7 +782,7 @@ function PublicationsPageInner() {
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label={`${p.requestTitle} 공개 페이지 열기`}
-                        className="inline-flex h-8 items-center gap-1 rounded-md border border-[#0F3D75]/25 bg-[#E8EFF8] px-2.5 font-semibold text-[#0F3D75]"
+                        className="inline-flex min-h-11 items-center gap-1 rounded-md border border-[#0F3D75]/25 bg-[#E8EFF8] px-3 font-semibold text-[#0F3D75]"
                       >
                         <Globe className="h-3.5 w-3.5" aria-hidden="true" />
                         공개 페이지
@@ -790,7 +794,7 @@ function PublicationsPageInner() {
                         disabled={downloadingIds.has(p.requestId)}
                         aria-label={`${p.requestTitle} MP4 다운로드`}
                         onClick={() => handleDownloadByRequestId(p.requestId, p.requestTitle, p.dept)}
-                        className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                        className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-3 font-semibold disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
                         MP4
@@ -801,7 +805,7 @@ function PublicationsPageInner() {
                         type="button"
                         aria-label={`${p.requestTitle} URL 복사`}
                         onClick={() => copyUrl(p.id, p.externalUrl!)}
-                        className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-2.5 font-semibold"
+                        className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md border hairline-strong px-3 font-semibold"
                       >
                         {copiedId === p.id ? "복사됨" : "URL 복사"}
                       </button>
@@ -811,7 +815,7 @@ function PublicationsPageInner() {
                         type="button"
                         aria-label={`${p.requestTitle} 예약 취소`}
                         onClick={() => setPendingCancelPub(p)}
-                        className="inline-flex h-8 cursor-pointer items-center px-1.5 font-semibold text-[#C81E1E]"
+                        className="inline-flex min-h-11 cursor-pointer items-center px-2.5 font-semibold text-[#C81E1E]"
                       >
                         예약 취소
                       </button>
@@ -821,7 +825,7 @@ function PublicationsPageInner() {
                         type="button"
                         aria-label={`${p.requestTitle} 게시 내리기`}
                         onClick={() => setPendingUnpublishPub(p)}
-                        className="inline-flex h-8 cursor-pointer items-center px-1.5 font-semibold text-[#C81E1E]"
+                        className="inline-flex min-h-11 cursor-pointer items-center px-2.5 font-semibold text-[#C81E1E]"
                       >
                         게시 내리기
                       </button>
@@ -1004,7 +1008,7 @@ function PublicationsPageInner() {
               type="button"
               disabled={safePage <= 1}
               onClick={() => updateParams({ page: String(safePage - 1) })}
-              className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45"
+              className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45 sm:h-9 sm:min-h-0"
             >
               이전
             </button>
@@ -1015,7 +1019,7 @@ function PublicationsPageInner() {
                 aria-label={`${p}페이지`}
                 aria-current={p === safePage ? "page" : undefined}
                 onClick={() => updateParams({ page: String(p) })}
-                className={`h-9 min-w-9 cursor-pointer rounded-lg border px-3 font-semibold ${
+                className={`min-h-11 min-w-11 cursor-pointer rounded-lg border px-3 font-semibold sm:h-9 sm:min-h-0 sm:min-w-9 ${
                   p === safePage
                     ? "border-[#0F3D75] bg-[#0F3D75] text-white"
                     : "hairline-strong bg-white hover:bg-[#F8FAFC]"
@@ -1028,7 +1032,7 @@ function PublicationsPageInner() {
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => updateParams({ page: String(safePage + 1) })}
-              className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45"
+              className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45 sm:h-9 sm:min-h-0"
             >
               다음
             </button>

@@ -301,7 +301,7 @@ export function SystemRuntimeCard({
             type="button"
             disabled={refreshing}
             onClick={() => void fetchStatus()}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-45"
+            className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 text-xs font-semibold text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-45 sm:h-8 sm:min-h-0"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
@@ -432,18 +432,30 @@ export function SystemRuntimeCard({
                 <StatusPill ok={status.ffmpeg.fontExists} okLabel="정상 인식" failLabel="기본 폴백" />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <span className="text-[#475569]">자막 정밀 정렬 (whisper-gpu)</span>
-                <StatusPill
-                  ok={Boolean(status.ffmpeg.whisperModelReady)}
-                  okLabel={
-                    status.ffmpeg.subtitleAlignMode === "whisper-gpu"
+                <span className="text-[#475569]">자막 자동 정렬</span>
+                {(() => {
+                  const alignMode = status.ffmpeg.subtitleAlignMode;
+                  const alignReady =
+                    Boolean(status.ffmpeg.whisperModelReady) ||
+                    alignMode === "whisper-gpu" ||
+                    alignMode === "whisper-cpu" ||
+                    alignMode === "ffmpeg-silencedetect";
+                  const alignOkLabel =
+                    alignMode === "whisper-gpu"
                       ? "GPU 정렬 활성"
-                      : status.ffmpeg.subtitleAlignMode === "whisper-cpu"
+                      : alignMode === "whisper-cpu"
                         ? "CPU 정렬 활성"
-                        : "준비됨"
-                  }
-                  failLabel="균등 분배 폴백"
-                />
+                        : alignMode === "ffmpeg-silencedetect"
+                          ? "음성 구간 정렬"
+                          : "준비됨";
+                  return (
+                    <StatusPill
+                      ok={alignReady}
+                      okLabel={alignOkLabel}
+                      failLabel="균등 분배 폴백"
+                    />
+                  );
+                })()}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="text-[#475569]">BGM 프리셋 오디오</span>

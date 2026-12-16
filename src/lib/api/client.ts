@@ -287,12 +287,15 @@ export function normalizeFieldErrors(raw: unknown): Record<string, string> | und
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-async function parseErrorPayload(res: Response): Promise<{
+async function parseErrorPayload(
+  res: Response,
+  fallbackOverride?: string,
+): Promise<{
   message: string;
   code?: string;
   fieldErrors?: Record<string, string>;
 }> {
-  const fallback = defaultStatusMessage(res.status);
+  const fallback = fallbackOverride ?? defaultStatusMessage(res.status);
   try {
     const text = await res.text();
     if (!text) return { message: fallback };
@@ -506,11 +509,14 @@ export async function uploadToPresignedUrl(
     });
 
     if (!res.ok) {
-      throw new ApiError(
-        res.status,
+      const errPayload = await parseErrorPayload(
+        res,
         "파일 스토리지 업로드에 실패했습니다. 잠시 후 다시 시도해 주세요.",
-        { code: "PRESIGNED_UPLOAD_FAILED" },
       );
+      throw new ApiError(res.status, errPayload.message, {
+        code: errPayload.code ?? "PRESIGNED_UPLOAD_FAILED",
+        fieldErrors: errPayload.fieldErrors,
+      });
     }
   } catch (err) {
     if (err instanceof ApiError) throw err;

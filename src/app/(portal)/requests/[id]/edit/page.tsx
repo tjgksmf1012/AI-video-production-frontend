@@ -12,14 +12,16 @@ import { useAppStore } from "@/lib/mock-store";
 function EditRequestContent() {
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
-  const { requests, isMockMode, refreshRequest, sessionExpired } = useAppStore();
+  const { currentUser, requests, isMockMode, refreshRequest, sessionExpired } = useAppStore();
 
   const rawId = (params.id ?? "").trim();
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
   const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
   const req = isValidId ? requests.find((r) => r.id === numericId) : undefined;
+  const currentUserId = currentUser?.id ?? null;
   const [reloadSeq, setReloadSeq] = useState(0);
   const [prevId, setPrevId] = useState(numericId);
+  const [prevUserId, setPrevUserId] = useState(currentUserId);
   const [prevSessionExpired, setPrevSessionExpired] = useState(sessionExpired);
   const [fetchState, setFetchState] = useState<{
     id: number | null;
@@ -34,10 +36,16 @@ function EditRequestContent() {
   const isNotFound = isCurrentFetch && fetchState.status === "not_found";
   const isNetworkError = isCurrentFetch && fetchState.status === "network";
 
-  // 요청 ID 전환 또는 세션 만료 재로그인 복구 시 렌더 단계에서 즉시 재조회 시퀀스 증가 (v2.27)
+  // 요청 ID 전환, 타 탭 계정 전환, 또는 세션 만료 재로그인 복구 시 렌더 단계에서 즉시 재조회 시퀀스 증가 (v2.29)
   if (!Object.is(prevId, numericId)) {
     setPrevId(numericId);
     setReloadSeq((prev) => prev + 1);
+  }
+  if (prevUserId !== currentUserId) {
+    setPrevUserId(currentUserId);
+    if (currentUserId !== null) {
+      setReloadSeq((prev) => prev + 1);
+    }
   }
   if (prevSessionExpired !== sessionExpired) {
     setPrevSessionExpired(sessionExpired);
@@ -53,8 +61,10 @@ function EditRequestContent() {
     let active = true;
     (async () => {
       try {
-        await refreshRequest(numericId, controller.signal, { throwOnError: true });
-        if (active) setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+        const loaded = await refreshRequest(numericId, controller.signal, { throwOnError: true });
+        if (active && loaded) {
+          setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+        }
       } catch (err) {
         if (!active || controller.signal.aborted) return;
         if (err instanceof ApiError && err.status === 403) {

@@ -717,14 +717,14 @@ export default function LoginPage() {
                 setResetEmail("");
                 setResetError(null);
               }}
-              className="h-10 cursor-pointer rounded-lg border hairline-strong px-4 font-medium text-[#475569] hover:bg-[#EEF2F6] disabled:opacity-45"
+              className="min-h-11 cursor-pointer rounded-lg border hairline-strong px-4 font-medium text-[#475569] hover:bg-[#EEF2F6] disabled:opacity-45 sm:h-10 sm:min-h-0"
             >
               취소
             </button>
             <button
               type="submit"
               disabled={resetSubmitting}
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-45"
+              className="min-h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-45 sm:h-10 sm:min-h-0"
             >
               {resetSubmitting ? "전송 중…" : "요청하기"}
             </button>

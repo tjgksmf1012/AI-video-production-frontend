@@ -17,6 +17,7 @@ import {
   cancelPublicationApi,
   cancelRequestApi,
   changePasswordApi,
+  clearStoredAccessToken,
   createPublicationApi,
   createRequestApi,
   createScheduleApi,
@@ -1812,6 +1813,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const currentUserRef = useRef<UserSummary | null>(currentUser);
   const lastHydratedRef = useRef<{ userId: number; role: UserRole; at: number } | null>(null);
   const hydrationGenRef = useRef(0);
+  const sessionGenRef = useRef(0);
   const hydratingPromiseRef = useRef<{
     userId: number;
     role: UserRole;
@@ -1873,6 +1875,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const task = (async (): Promise<boolean> => {
         const gen = ++hydrationGenRef.current;
+        const sessionGen = sessionGenRef.current;
         const notifGenAtStart = notifMutationGenRef.current;
         const switchedUser =
           lastHydratedRef.current !== null && lastHydratedRef.current.userId !== user.id;
@@ -1882,7 +1885,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         }
         if (mustChange) {
           setDomainHydrating(false);
-          return gen === hydrationGenRef.current;
+          return gen === hydrationGenRef.current && sessionGen === sessionGenRef.current;
         }
         setDomainHydrating(true);
         setDomainSyncError(false);
@@ -1896,7 +1899,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         ] as const;
 
         const [reqRes, notifRes, schedRes, policyRes, dashRes] = await Promise.allSettled(baseTasks);
-        if (gen !== hydrationGenRef.current) return false;
+        if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
         if (reqRes.status === "fulfilled") setRequests(reqRes.value);
         if (
           notifRes.status === "fulfilled" &&
@@ -1928,7 +1931,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             listUsersApi(),
             listAuditLogsApi(),
           ]);
-          if (gen !== hydrationGenRef.current) return false;
+          if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
           if (trigRes.status === "fulfilled") setTriggers(trigRes.value);
           if (pubRes.status === "fulfilled") setPublications(pubRes.value);
           if (usersRes.status === "fulfilled") setUsers(usersRes.value);
@@ -1938,7 +1941,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           setUsers([]);
           setAudits([]);
           const pubRes = await Promise.allSettled([listPublicationsApi()]);
-          if (gen !== hydrationGenRef.current) return false;
+          if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
           if (pubRes[0].status === "fulfilled") setPublications(pubRes[0].value);
           else setPublications([]);
         } else {
@@ -1947,7 +1950,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           setUsers([]);
           setAudits([]);
         }
-        return gen === hydrationGenRef.current;
+        return gen === hydrationGenRef.current && sessionGen === sessionGenRef.current;
       })();
 
       const entry = {
@@ -1974,10 +1977,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const refreshDashboardSummary = useCallback(async () => {
     if (USE_MOCK_API) return;
-    const gen = hydrationGenRef.current;
+    const gen = sessionGenRef.current;
     try {
       const summary = await getDashboardSummaryApi();
-      if (hydrationGenRef.current === gen) {
+      if (sessionGenRef.current === gen) {
         setDashboardSummary(summary);
       }
     } catch {
@@ -1987,10 +1990,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const refreshAuditLogs = useCallback(async () => {
     if (USE_MOCK_API) return;
-    const gen = hydrationGenRef.current;
+    const gen = sessionGenRef.current;
     try {
       const list = await listAuditLogsApi();
-      if (hydrationGenRef.current === gen) {
+      if (sessionGenRef.current === gen) {
         setAudits(list);
       }
     } catch {
@@ -2000,12 +2003,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const refreshNotifications = useCallback(async () => {
     if (USE_MOCK_API) return;
-    const gen = hydrationGenRef.current;
+    const gen = sessionGenRef.current;
     const notifGen = notifMutationGenRef.current;
     try {
       const list = await listNotificationsApi();
       if (
-        hydrationGenRef.current === gen &&
+        sessionGenRef.current === gen &&
         notifInFlightRef.current === 0 &&
         notifMutationGenRef.current === notifGen
       ) {
@@ -2049,14 +2052,26 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return () => window.cancelAnimationFrame(raf);
       }
       let cancelled = false;
+      const tokenAtStart = syncAccessTokenFromStorage();
+      const genAtStart = sessionGenRef.current;
       (async () => {
         try {
           const me = await getMeApi();
-          if (cancelled) return;
+          if (cancelled || sessionGenRef.current !== genAtStart) return;
           setCurrentUser(me);
           await hydrateFromServer(me);
-        } catch {
-          if (!cancelled) setCurrentUser(null);
+        } catch (err) {
+          if (
+            !cancelled &&
+            sessionGenRef.current === genAtStart &&
+            err instanceof ApiError &&
+            err.status === 401 &&
+            tokenAtStart &&
+            syncAccessTokenFromStorage() === tokenAtStart
+          ) {
+            clearStoredAccessToken();
+          }
+          if (!cancelled && sessionGenRef.current === genAtStart) setCurrentUser(null);
         } finally {
           if (!cancelled) setHydrated(true);
         }
@@ -2114,6 +2129,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (!USE_MOCK_API) {
         const hardLogout = () => {
           resetLocalSessionState();
+          sessionGenRef.current += 1;
           hydrationGenRef.current += 1;
           hydratingPromiseRef.current = null;
           lastHydratedRef.current = null;
@@ -2150,9 +2166,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 if (hydrationGenRef.current !== gen || syncAccessTokenFromStorage() !== nextToken) {
                   return;
                 }
-                if (currentUserRef.current && currentUserRef.current.id !== me.id) {
-                  lastHydratedRef.current = null;
-                  clearDomainState();
+                if (!currentUserRef.current || currentUserRef.current.id !== me.id) {
+                  sessionGenRef.current += 1;
+                  if (currentUserRef.current) {
+                    lastHydratedRef.current = null;
+                    clearDomainState();
+                  }
                 }
                 setCurrentUser(me);
                 setSessionExpired(false);
@@ -2279,9 +2298,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (!USE_MOCK_API) {
         try {
           const res = await loginApi({ email: email.trim(), password, remember });
-          if (currentUserRef.current && currentUserRef.current.id !== res.user.id) {
-            lastHydratedRef.current = null;
-            clearDomainState();
+          if (!currentUserRef.current || currentUserRef.current.id !== res.user.id) {
+            sessionGenRef.current += 1;
+            if (currentUserRef.current) {
+              lastHydratedRef.current = null;
+              clearDomainState();
+            }
           }
           const stillCurrent = await hydrateFromServer(res.user, { force: true });
           if (!stillCurrent) {
@@ -2444,8 +2466,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           await changePasswordApi({ currentPassword, newPassword });
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           const wasMandatory = Boolean(currentUser.mustChangePassword);
           const nextUser: UserSummary = { ...currentUser, mustChangePassword: false };
           setCurrentUser(nextUser);
@@ -2458,6 +2484,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           showToast("비밀번호가 안전하게 변경되었습니다.", { type: "success" });
           return { ok: true };
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           return {
             ok: false,
             error: extractErrorMessage(err, "비밀번호 변경에 실패했습니다."),
@@ -2486,6 +2515,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    sessionGenRef.current += 1;
     hydrationGenRef.current += 1;
     hydratingPromiseRef.current = null;
     lastHydratedRef.current = null;
@@ -2507,6 +2537,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     if (!USE_MOCK_API) {
       await logoutApi().catch(() => {});
       // logoutApi 대기 중 실행된 백그라운드 hydration이 clearDomainState 이후 상태를 복원하지 못하도록 세대 재증가 (v2.24)
+      sessionGenRef.current += 1;
       hydrationGenRef.current += 1;
       hydratingPromiseRef.current = null;
       lastHydratedRef.current = null;
@@ -2534,10 +2565,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       options?: { throwOnError?: boolean },
     ): Promise<ContentRequestItem | null> => {
       if (!USE_MOCK_API) {
-        const gen = hydrationGenRef.current;
+        const gen = sessionGenRef.current;
         try {
           const item = await getRequestApi(id, signal);
-          if (hydrationGenRef.current !== gen) {
+          if (sessionGenRef.current !== gen) {
             return null;
           }
           upsertRequestInState(item);
@@ -2570,6 +2601,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }));
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         let saved: ContentRequestItem | undefined;
         try {
           const isFinalSelect = input.status === "GENERATING" && Boolean(input.selectedProposalId);
@@ -2607,6 +2639,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           saved = input.id
             ? await updateRequestApi(input.id, payload)
             : await createRequestApi(payload);
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
 
           upsertRequestInState(saved);
 
@@ -2621,6 +2656,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 aspectRatio: resolvedAspectRatio,
                 bgmPreset: resolvedBgmPreset,
               });
+              if (sessionGenRef.current !== genAtStart) {
+                return { ok: false, error: "세션이 변경되었습니다." };
+              }
               upsertRequestInState(saved);
             }
           }
@@ -2629,6 +2667,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           void refreshDashboardSummary();
           return { ok: true, item: saved };
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           return {
             ok: false,
             error: extractErrorMessage(err, "영상 요청 저장에 실패했습니다."),
@@ -2853,10 +2894,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const deleteDocument: AppStoreValue["deleteDocument"] = useCallback(
     async (requestId, docId) => {
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           await deleteRequestDocumentApi(requestId, docId);
-          return true;
+          return sessionGenRef.current === genAtStart;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           if (err instanceof ApiError && err.status === 404) {
             // 아직 서버 DB에 저장되지 않은 로컬 복제 문서 ID인 경우 UI 정리 허용
             return true;
@@ -2917,10 +2960,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const generateProposalsForRequest: AppStoreValue["generateProposalsForRequest"] = useCallback(
     async (requestId, payload, signal) => {
       if (!USE_MOCK_API) {
-        const genAtStart = hydrationGenRef.current;
+        const genAtStart = sessionGenRef.current;
         try {
           const res = await generateProposalsApi(requestId, payload, signal);
-          if (hydrationGenRef.current !== genAtStart || signal?.aborted) {
+          if (sessionGenRef.current !== genAtStart || signal?.aborted) {
             return { ok: false, error: "요청이 취소되었습니다.", aborted: true };
           }
           // 시안 생성 직후 상태(PROPOSAL_READY) 및 누적 비용(+$0.01)을 스토어·대시보드에 즉시 동기화
@@ -2963,10 +3006,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const saveProposalEdits: AppStoreValue["saveProposalEdits"] = useCallback(
     async (requestId, proposalId, scenes) => {
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           await updateProposalApi(requestId, proposalId, { scenes });
-          return true;
+          return sessionGenRef.current === genAtStart;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "시안 수정 내용 저장에 실패했습니다."), {
             type: "error",
           });
@@ -2986,8 +3031,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const cloned = await duplicateRequestApi(id);
+          if (sessionGenRef.current !== genAtStart) return null;
           upsertRequestInState(cloned);
           invalidateServerFreshness();
           void refreshDashboardSummary();
@@ -2996,6 +3043,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           });
           return cloned;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return null;
           showToast(extractErrorMessage(err, "요청 복제에 실패했습니다."), { type: "error" });
           return null;
         }
@@ -3080,14 +3128,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           await deleteRequestsBulkApi(deletableIds);
+          if (sessionGenRef.current !== genAtStart) return false;
           setRequests((prev) => prev.filter((r) => !deletableIds.includes(r.id)));
           invalidateServerFreshness();
           void refreshDashboardSummary();
           showToast(`${deletableIds.length}건을 삭제했습니다.`, { type: "success" });
           return true;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "선택한 요청 삭제에 실패했습니다."), {
             type: "error",
           });
@@ -3142,8 +3193,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await cancelRequestApi(id);
+          if (sessionGenRef.current !== genAtStart) return;
           if (updated) {
             upsertRequestInState(updated);
           } else {
@@ -3158,6 +3211,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           void refreshDashboardSummary();
           showToast("대기 중인 요청을 취소했습니다.", { type: "success" });
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return;
           showToast(extractErrorMessage(err, "요청 취소에 실패했습니다."), { type: "error" });
         }
         return;
@@ -3204,18 +3258,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       signal?: AbortSignal,
     ): Promise<{ stopPolling?: boolean; status?: number; error?: boolean }> => {
       if (!USE_MOCK_API) {
-        const genAtStart = hydrationGenRef.current;
+        const genAtStart = sessionGenRef.current;
         try {
           const prog = await getRequestProgressApi(id, signal);
-          if (genAtStart !== hydrationGenRef.current) {
+          if (genAtStart !== sessionGenRef.current) {
             return { stopPolling: true };
           }
           if (prog.status !== "QUEUED" && prog.status !== "GENERATING") {
             // 터미널 전환 시 progress 페이지 폴링 effect가 isRunning=false로 정리되며 signal을 abort할 수 있어
             // 상태 갱신 전에 독립 요청으로 최종 versions(videoUrl/cues/thumbnailUrl)를 원자 반영합니다 (v2.25).
-            // 로그아웃/세션 전환 시 사적 상태 재삽입을 막기 위해 hydrationGenRef 세대 토큰을 재확인합니다.
+            // 로그아웃/세션 전환 시 사적 상태 재삽입을 막기 위해 sessionGenRef 세대 토큰을 재확인합니다.
             const full = await getRequestApi(id).catch(() => null);
-            if (genAtStart !== hydrationGenRef.current) {
+            if (genAtStart !== sessionGenRef.current) {
               return { stopPolling: true };
             }
             if (full) {
@@ -3334,18 +3388,22 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await retryFailedRequestApi(id);
+          if (sessionGenRef.current !== genAtStart) return;
           if (updated) {
             upsertRequestInState(updated);
           } else {
             const full = await getRequestApi(id).catch(() => null);
+            if (sessionGenRef.current !== genAtStart) return;
             if (full) upsertRequestInState(full);
           }
           invalidateServerFreshness();
           void refreshDashboardSummary();
           showToast("실패한 단계부터 다시 시작했습니다.", { type: "success" });
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return;
           showToast(extractErrorMessage(err, "실패 단계 재시도에 실패했습니다."), {
             type: "error",
           });
@@ -3422,8 +3480,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const normalizedCues = cues.map((c, idx) => ({ ...c, index: idx + 1 }));
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await updateSubtitlesApi(id, version, normalizedCues, options);
+          if (sessionGenRef.current !== genAtStart) return false;
           if (updated) {
             upsertRequestInState(updated);
           } else {
@@ -3456,6 +3516,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           showToast(toastMsg, { type: "success" });
           return true;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "자막 재합성에 실패했습니다."), { type: "error" });
           return false;
         }
@@ -3524,12 +3585,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await submitReviewApi(id, { decision, reasonCode, comment });
+          if (sessionGenRef.current !== genAtStart) return false;
           if (updated) {
             upsertRequestInState(updated);
           } else {
             const full = await getRequestApi(id).catch(() => null);
+            if (sessionGenRef.current !== genAtStart) return false;
             if (full) upsertRequestInState(full);
           }
           invalidateServerFreshness();
@@ -3542,6 +3606,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           );
           return true;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "검수 처리에 실패했습니다."), { type: "error" });
           return false;
         }
@@ -3636,6 +3701,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         cleanCutPrompts && Object.keys(cleanCutPrompts).length > 0 ? cleanCutPrompts : undefined;
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await requestPartialRegenApi(id, {
             target,
@@ -3646,10 +3712,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             revisionPrompt: revisionOptions?.revisionPrompt?.trim() || undefined,
             keepProtagonist: revisionOptions?.keepProtagonist,
           });
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           if (updated) {
             upsertRequestInState(updated);
           } else {
             const full = await getRequestApi(id).catch(() => null);
+            if (sessionGenRef.current !== genAtStart) {
+              return { ok: false, error: "세션이 변경되었습니다." };
+            }
             if (full) upsertRequestInState(full);
           }
           invalidateServerFreshness();
@@ -3661,6 +3733,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           showToast(`${targetKo} 단계부터 다시 제작을 시작했습니다.`, { type: "success" });
           return { ok: true };
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           const msg = extractErrorMessage(err, "부분 재생성 요청에 실패했습니다.");
           showToast(msg, { type: "error" });
           return { ok: false, error: msg };
@@ -3798,12 +3873,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
       const target = triggers.find((t) => t.id === id);
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await toggleTriggerApi(id, !(target?.active ?? false));
+          if (sessionGenRef.current !== genAtStart) return;
           setTriggers((prev) => prev.map((t) => (t.id === id ? updated : t)));
           void refreshAuditLogs();
           showToast("자동 생성 규칙 상태를 변경했습니다.", { type: "success" });
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return;
           showToast(extractErrorMessage(err, "규칙 상태 변경에 실패했습니다."), { type: "error" });
         }
         return;
@@ -3825,13 +3903,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const created = await createTriggerApi(t);
+          if (sessionGenRef.current !== genAtStart) return false;
           setTriggers((prev) => [created, ...prev]);
           void refreshAuditLogs();
           showToast("자동 생성 규칙을 추가했습니다.", { type: "success" });
           return true;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "자동 생성 규칙 등록에 실패했습니다."), {
             type: "error",
           });
@@ -3857,13 +3938,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await updateTriggerApi(id, patch);
+          if (sessionGenRef.current !== genAtStart) return false;
           setTriggers((prev) => prev.map((t) => (t.id === id ? updated : t)));
           void refreshAuditLogs();
           showToast("자동 생성 규칙을 수정했습니다.", { type: "success" });
           return true;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "자동 생성 규칙 수정에 실패했습니다."), {
             type: "error",
           });
@@ -3886,12 +3970,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           await deleteTriggerApi(id);
+          if (sessionGenRef.current !== genAtStart) return;
           setTriggers((prev) => prev.filter((t) => t.id !== id));
           void refreshAuditLogs();
           showToast("자동 생성 규칙을 삭제했습니다.", { type: "success" });
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return;
           showToast(extractErrorMessage(err, "자동 생성 규칙 삭제에 실패했습니다."), {
             type: "error",
           });
@@ -3932,8 +4019,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const created = await createPublicationApi({ requestId, mode, scheduledAt });
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           setPublications((prev) => [created, ...prev]);
           const now = formatKstNow();
           setRequests((prev) =>
@@ -3956,6 +4047,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           );
           return { ok: true };
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           return {
             ok: false,
             error: extractErrorMessage(err, "배포 요청 처리에 실패했습니다."),
@@ -4029,16 +4123,19 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const target = publications.find((p) => p.id === pubId);
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
-          await cancelPublicationApi(pubId);
+          const updated = await cancelPublicationApi(pubId);
+          if (sessionGenRef.current !== genAtStart) return;
           const now = formatKstNow();
           setPublications((prev) =>
-            prev.map((p) => (p.id === pubId ? { ...p, status: "CANCELED" } : p)),
+            prev.map((p) => (p.id === pubId ? (updated ?? { ...p, status: "CANCELED" }) : p)),
           );
-          if (target) {
+          const reqId = updated?.requestId ?? target?.requestId;
+          if (reqId) {
             setRequests((prev) =>
               prev.map((r) =>
-                r.id === target.requestId && r.status === "PUBLISH_SCHEDULED"
+                r.id === reqId && r.status === "PUBLISH_SCHEDULED"
                   ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
                   : r,
               ),
@@ -4051,6 +4148,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             type: "success",
           });
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return;
           showToast(extractErrorMessage(err, "예약 배포 취소에 실패했습니다."), { type: "error" });
         }
         return;
@@ -4107,20 +4205,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const target = publications.find((p) => p.id === pubId);
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
-          await unpublishPublicationApi(pubId);
+          const updated = await unpublishPublicationApi(pubId);
+          if (sessionGenRef.current !== genAtStart) return;
           const now = formatKstNow();
           setPublications((prev) =>
-            prev.map((p) => (p.id === pubId ? { ...p, status: "CANCELED" } : p)),
+            prev.map((p) => (p.id === pubId ? (updated ?? { ...p, status: "CANCELED" }) : p)),
           );
-          if (target) {
+          const reqId = updated?.requestId ?? target?.requestId;
+          if (reqId) {
             setRequests((prev) =>
               prev.map((r) =>
-                r.id === target.requestId && r.status === "PUBLISHED"
+                r.id === reqId && r.status === "PUBLISHED"
                   ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
                   : r,
               ),
             );
+            // 게시 내리기 시 백엔드가 mediaTokenVersion을 회전시켜 기존 서명 URL이 403 무효화되므로 즉시 새 서명 URL로 동기화
+            void refreshRequest(reqId);
           }
           invalidateServerFreshness();
           void refreshDashboardSummary();
@@ -4129,6 +4232,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             type: "success",
           });
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return;
           showToast(extractErrorMessage(err, "공개 게시 내리기에 실패했습니다."), { type: "error" });
         }
         return;
@@ -4152,6 +4256,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [
       currentUser,
       publications,
+      refreshRequest,
       refreshAuditLogs,
       appendAudit,
       showToast,
@@ -4162,7 +4267,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const markNotificationRead = useCallback(
     async (id: number) => {
-      const gen = hydrationGenRef.current;
+      const gen = sessionGenRef.current;
       notifMutationGenRef.current += 1;
       const wasUnread = notifications.some((n) => n.id === id && !n.read);
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
@@ -4171,7 +4276,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         try {
           await markNotificationReadApi(id);
         } catch {
-          if (hydrationGenRef.current === gen && wasUnread) {
+          if (sessionGenRef.current === gen && wasUnread) {
             notifMutationGenRef.current += 1;
             setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: false } : n)));
           }
@@ -4184,7 +4289,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const markAllNotificationsRead = useCallback(async () => {
-    const gen = hydrationGenRef.current;
+    const gen = sessionGenRef.current;
     notifMutationGenRef.current += 1;
     const unreadIds = new Set(notifications.filter((n) => !n.read).map((n) => n.id));
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
@@ -4193,7 +4298,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       try {
         await markAllNotificationsReadApi();
       } catch {
-        if (hydrationGenRef.current === gen) {
+        if (sessionGenRef.current === gen) {
           notifMutationGenRef.current += 1;
           setNotifications((prev) =>
             prev.map((n) => (unreadIds.has(n.id) ? { ...n, read: false } : n)),
@@ -4212,6 +4317,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: "관리자만 사용자를 등록할 수 있습니다." };
       }
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const created = await createUserApi({
             name: u.name.trim(),
@@ -4219,6 +4325,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             email: u.email.trim().toLowerCase(),
             role: u.role,
           });
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           // 임시 비밀번호는 목록 상태에 남기지 않고 호출한 화면에만 한 번 전달
           const { tempPassword, ...summary } = created;
           setUsers((prev) => [...prev, summary]);
@@ -4228,6 +4337,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           });
           return { ok: true, tempPassword };
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           return {
             ok: false,
             error: extractErrorMessage(err, "사용자 추가에 실패했습니다."),
@@ -4293,14 +4405,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await updateUserApi(id, patch);
+          if (sessionGenRef.current !== genAtStart) return false;
           setUsers((prev) => prev.map((u) => (u.id === id ? updated : u)));
           if (currentUser.id === id) setCurrentUser(updated);
           void refreshAuditLogs();
           showToast("사용자 정보를 수정했습니다.", { type: "success" });
           return true;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "사용자 정보 수정에 실패했습니다."), { type: "error" });
           return false;
         }
@@ -4324,8 +4439,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await unlockUserApi(id);
+          if (sessionGenRef.current !== genAtStart) return;
           setUsers((prev) =>
             prev.map((u) =>
               u.id === id ? (updated ?? { ...u, status: "ACTIVE", failedLoginCount: 0 }) : u,
@@ -4334,6 +4451,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           void refreshAuditLogs();
           showToast("계정 잠금을 해제했습니다.", { type: "success" });
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return;
           showToast(extractErrorMessage(err, "계정 잠금 해제에 실패했습니다."), { type: "error" });
         }
         return;
@@ -4360,8 +4478,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return null;
       }
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const res = await resetUserPasswordApi(id);
+          if (sessionGenRef.current !== genAtStart) return null;
           setUsers((prev) =>
             prev.map((u) =>
               u.id === id
@@ -4377,6 +4497,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           void refreshAuditLogs();
           return res;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return null;
           showToast(extractErrorMessage(err, "임시 비밀번호 발급에 실패했습니다."), {
             type: "error",
           });
@@ -4386,6 +4507,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const target = users.find((u) => u.id === id);
       if (!target) return null;
+      if (target.status === "INACTIVE") {
+        showToast("비활성화된 계정은 먼저 활성화한 뒤 임시 비밀번호를 발급해 주세요.", {
+          type: "warning",
+        });
+        return null;
+      }
       const rand = Math.floor(1000 + Math.random() * 9000);
       const tempPassword = `Cnsu!${rand}`;
       const normEmail = target.email.toLowerCase();
@@ -4432,8 +4559,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await toggleUserStatusApi(id, nextStatus);
+          if (sessionGenRef.current !== genAtStart) return;
           setUsers((prev) => prev.map((u) => (u.id === id ? updated : u)));
           void refreshAuditLogs();
           showToast(
@@ -4441,6 +4570,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             { type: nextStatus === "INACTIVE" ? "warning" : "success" },
           );
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return;
           showToast(extractErrorMessage(err, "계정 상태 변경에 실패했습니다."), { type: "error" });
         }
         return;
@@ -4466,13 +4596,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const created = await createScheduleApi({ name, baseDate });
+          if (sessionGenRef.current !== genAtStart) return false;
           setSchedules((prev) => [...prev, created]);
           void refreshAuditLogs();
           showToast("입시 일정을 등록했습니다.", { type: "success" });
           return true;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "입시 일정 등록에 실패했습니다."), { type: "error" });
           return false;
         }
@@ -4496,13 +4629,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const updated = await updateScheduleApi(id, { name, baseDate });
+          if (sessionGenRef.current !== genAtStart) return false;
           setSchedules((prev) => prev.map((s) => (s.id === id ? updated : s)));
           void refreshAuditLogs();
           showToast("입시 일정을 수정했습니다.", { type: "success" });
           return true;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "입시 일정 수정에 실패했습니다."), { type: "error" });
           return false;
         }
@@ -4524,13 +4660,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: msg };
       }
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           await deleteScheduleApi(id);
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           setSchedules((prev) => prev.filter((s) => s.id !== id));
           void refreshAuditLogs();
           showToast("입시 일정을 삭제했습니다.", { type: "success" });
           return { ok: true };
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) {
+            return { ok: false, error: "세션이 변경되었습니다." };
+          }
           const msg = extractErrorMessage(err, "입시 일정 삭제에 실패했습니다.");
           showToast(msg, { type: "warning" });
           return { ok: false, error: msg };
@@ -4568,8 +4711,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       };
 
       if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
         try {
           const saved = await updatePolicyApi(normalized);
+          if (sessionGenRef.current !== genAtStart) return false;
           setPolicy(saved);
           invalidateServerFreshness();
           void refreshDashboardSummary();
@@ -4577,6 +4722,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           showToast("운영 정책을 저장했습니다.", { type: "success" });
           return true;
         } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
           showToast(extractErrorMessage(err, "운영 정책 저장에 실패했습니다."), { type: "error" });
           return false;
         }

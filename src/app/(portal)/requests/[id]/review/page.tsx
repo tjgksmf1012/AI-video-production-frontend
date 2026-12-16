@@ -95,8 +95,10 @@ export default function RequestReviewPage() {
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
   const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
   const req = isValidId ? requests.find((r) => r.id === numericId) : undefined;
+  const currentUserId = currentUser?.id ?? null;
   const [reloadSeq, setReloadSeq] = useState(0);
   const [prevId, setPrevId] = useState(numericId);
+  const [prevUserId, setPrevUserId] = useState(currentUserId);
   const [prevSessionExpired, setPrevSessionExpired] = useState(sessionExpired);
   const [fetchState, setFetchState] = useState<{
     id: number | null;
@@ -114,6 +116,12 @@ export default function RequestReviewPage() {
     setPrevId(numericId);
     setReloadSeq((prev) => prev + 1);
   }
+  if (prevUserId !== currentUserId) {
+    setPrevUserId(currentUserId);
+    if (currentUserId !== null) {
+      setReloadSeq((prev) => prev + 1);
+    }
+  }
   if (prevSessionExpired !== sessionExpired) {
     setPrevSessionExpired(sessionExpired);
     if (prevSessionExpired && !sessionExpired && isNetworkError) {
@@ -127,8 +135,10 @@ export default function RequestReviewPage() {
     let active = true;
     (async () => {
       try {
-        await refreshRequest(numericId, controller.signal, { throwOnError: true });
-        if (active) setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+        const loaded = await refreshRequest(numericId, controller.signal, { throwOnError: true });
+        if (active && loaded) {
+          setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+        }
       } catch (err) {
         if (!active || controller.signal.aborted) return;
         if (err instanceof ApiError && err.status === 403) {
