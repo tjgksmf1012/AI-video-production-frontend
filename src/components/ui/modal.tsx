@@ -81,18 +81,31 @@ export function Modal({
     }
   }, [open]);
 
+  const isUsableReturnTarget = (el: HTMLElement | null): el is HTMLElement =>
+    Boolean(
+      el &&
+        el.isConnected &&
+        el !== document.body &&
+        el !== document.documentElement &&
+        !el.hasAttribute("disabled") &&
+        el.getAttribute("aria-disabled") !== "true" &&
+        isVisibleFocusable(el),
+    );
+
   const resolveReturnFocusTarget = (): HTMLElement | null => {
     const saved = openerRef.current;
-    if (
-      saved &&
-      saved.isConnected &&
-      saved !== document.body &&
-      saved !== document.documentElement
-    ) {
+    if (isUsableReturnTarget(saved)) {
       return saved;
     }
     if (returnFocusSelector) {
-      return document.querySelector<HTMLElement>(returnFocusSelector);
+      const explicit = document.querySelector<HTMLElement>(returnFocusSelector);
+      if (isUsableReturnTarget(explicit)) {
+        return explicit;
+      }
+    }
+    const main = document.getElementById("main-content");
+    if (main instanceof HTMLElement && isVisibleFocusable(main)) {
+      return main;
     }
     return null;
   };

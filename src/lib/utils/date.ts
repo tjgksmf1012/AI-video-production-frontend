@@ -65,28 +65,32 @@ function parseDateParts(dateStr: string): [number, number, number] | null {
   return [y, m, d];
 }
 
-/** 기준일자에서 offsetDays일 이전 날짜(YYYY-MM-DD) 반환 (음수는 0으로 보정) */
+/** 기준일자에서 offsetDays일 이전 날짜(YYYY-MM-DD) 반환 (음수는 0으로 보정, 4자리 연도 범위 초과 시 "-") */
 export function subtractDays(dateStr: string, offsetDays: number): string {
   const parts = parseDateParts(dateStr);
   if (!parts) return "-";
   const safeOffset = Math.max(0, Math.floor(Number.isFinite(offsetDays) ? offsetDays : 0));
   const utc = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] - safeOffset));
+  if (!Number.isFinite(utc.getTime())) return "-";
   const y = utc.getUTCFullYear();
+  if (y < 1000 || y > 9999) return "-";
   const m = String(utc.getUTCMonth() + 1).padStart(2, "0");
   const d = String(utc.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return `${String(y).padStart(4, "0")}-${m}-${d}`;
 }
 
-/** 기준일자에서 offsetDays일 이후 날짜(YYYY-MM-DD) 반환 (음수는 0으로 보정) */
+/** 기준일자에서 offsetDays일 이후 날짜(YYYY-MM-DD) 반환 (음수는 0으로 보정, 4자리 연도 범위 초과 시 오늘 날짜) */
 export function addDays(dateStr: string, offsetDays: number): string {
   const parts = parseDateParts(dateStr);
   if (!parts) return getTodayKstStr();
   const safeOffset = Math.max(0, Math.floor(Number.isFinite(offsetDays) ? offsetDays : 0));
   const utc = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + safeOffset));
+  if (!Number.isFinite(utc.getTime())) return getTodayKstStr();
   const y = utc.getUTCFullYear();
+  if (y < 1000 || y > 9999) return getTodayKstStr();
   const m = String(utc.getUTCMonth() + 1).padStart(2, "0");
   const d = String(utc.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return `${String(y).padStart(4, "0")}-${m}-${d}`;
 }
 
 /** 오늘(KST) 대비 목표 일자의 일수 차이 (양수: 남음, 0: 당일, 음수: 경과) */

@@ -357,7 +357,14 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
       return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
     };
     const body = cues
-      .map((c, idx) => `${idx + 1}\n${fmtVtt(c.startSec)} --> ${fmtVtt(c.endSec)}\n${c.text.replace(/\r?\n/g, " ").trim()}`)
+      .map((c, idx) => {
+        const safeText = c.text
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+          .replace(/-->/g, "→")
+          .replace(/\r?\n/g, " ")
+          .trim();
+        return `${idx + 1}\n${fmtVtt(c.startSec)} --> ${fmtVtt(c.endSec)}\n${safeText}`;
+      })
       .join("\n\n");
     const blob = new Blob([`WEBVTT\n\n${body}\n`], { type: "text/vtt;charset=utf-8" });
     const url = URL.createObjectURL(blob);

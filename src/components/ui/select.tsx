@@ -164,7 +164,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
               sideOffset={6}
               collisionPadding={12}
               onEscapeKeyDown={(e) => e.stopPropagation()}
-              className="radix-popover-content z-[60] max-h-64 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl"
+              className="radix-popover-content z-[60] max-h-[min(16rem,var(--radix-select-content-available-height,16rem))] min-w-[var(--radix-select-trigger-width)] max-w-[min(calc(100vw-24px),var(--radix-select-content-available-width,calc(100vw-24px)))] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl"
             >
               <SelectPrimitive.Viewport className="p-1">
                 {options.map((opt, idx) => (
@@ -174,7 +174,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
                     disabled={opt.disabled}
                     className="relative flex cursor-pointer items-center justify-between gap-2 rounded-lg py-2 pr-8 pl-3 text-[0.8125rem] text-[#111827] outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-45 data-[highlighted]:bg-[#EEF2F6] data-[state=checked]:bg-[#0F3D75]/10 data-[state=checked]:font-semibold data-[state=checked]:text-[#0F3D75]"
                   >
-                    <SelectPrimitive.ItemText>{opt.label}</SelectPrimitive.ItemText>
+                    <span className="min-w-0 flex-1 truncate">
+                      <SelectPrimitive.ItemText>{opt.label}</SelectPrimitive.ItemText>
+                    </span>
                     <SelectPrimitive.ItemIndicator className="absolute right-2.5 inline-flex items-center text-[#0F3D75]">
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
                     </SelectPrimitive.ItemIndicator>

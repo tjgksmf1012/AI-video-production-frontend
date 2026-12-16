@@ -376,16 +376,13 @@ function PolicyForm({
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
-          <label
-            htmlFor="policy-cost-limit"
-            className="mb-1.5 flex min-h-[24px] items-center gap-1.5 text-[13px] font-medium text-[#475569]"
-          >
-            <span>요청당 상한 ($)</span>
+          <div className="mb-1.5 flex min-h-[24px] items-center gap-1.5 text-[13px] font-medium text-[#475569]">
+            <label htmlFor="policy-cost-limit">요청당 상한 ($)</label>
             <InfoTip
               label="요청당 상한 안내"
               text="재생성·재시도 포함 1건당 누적 비용이 이 금액을 넘으면 추가 실행을 차단합니다. (약 2,800원~70,000원 / $2~$50)"
             />
-          </label>
+          </div>
           <input
             id="policy-cost-limit"
             type="number"
@@ -415,16 +412,13 @@ function PolicyForm({
           )}
         </div>
         <div>
-          <label
-            htmlFor="policy-monthly-budget"
-            className="mb-1.5 flex min-h-[24px] items-center gap-1.5 text-[13px] font-medium text-[#475569]"
-          >
-            <span>월 예산 ($)</span>
+          <div className="mb-1.5 flex min-h-[24px] items-center gap-1.5 text-[13px] font-medium text-[#475569]">
+            <label htmlFor="policy-monthly-budget">월 예산 ($)</label>
             <InfoTip
               label="월 예산 안내"
               text="이번 달 전체 영상 요청의 누적 AI 비용 한도입니다. 80% 도달 시 경고, 100% 도달 시 유료 생성을 차단합니다. (약 28,000원~280만원 / $20~$2,000)"
             />
-          </label>
+          </div>
           <input
             id="policy-monthly-budget"
             type="number"
@@ -482,17 +476,16 @@ function PolicyForm({
 
         {/* 하위 종속 정책으로 시각적 들여쓰기 */}
         <div className="ml-3 rounded-lg border-l-2 border-[#0F3D75]/35 bg-[#F8FAFC] py-2.5 pr-3 pl-3.5">
-          <label
-            htmlFor="policy-wm-enforce"
-            className="flex cursor-pointer items-center justify-between gap-2 text-[13px] font-medium text-[#0F172A]"
-          >
-            <span className="flex items-center gap-1.5">
-              <span>요청자 임의 해제 금지 (필수 고정)</span>
+          <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-[#0F172A]">
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="policy-wm-enforce" className="cursor-pointer">
+                요청자 임의 해제 금지 (필수 고정)
+              </label>
               <InfoTip
                 label="AI 생성 표기 필수 고정 안내"
                 text="공공기관 AI 기본법 제31조 준수를 위해 제작 화면에서 AI 생성 표기를 해제하지 못하도록 잠급니다."
               />
-            </span>
+            </div>
             <input
               id="policy-wm-enforce"
               type="checkbox"
@@ -501,9 +494,9 @@ function PolicyForm({
                 setWmEnforced(e.target.checked);
                 if (e.target.checked) setWmEnabled(true);
               }}
-              className="h-4 w-4 shrink-0 accent-[#0F3D75]"
+              className="h-4 w-4 shrink-0 cursor-pointer accent-[#0F3D75]"
             />
-          </label>
+          </div>
         </div>
 
         <div>
@@ -2375,6 +2368,7 @@ function AdminSettingsInner() {
       <Modal
         open={Boolean(issuedTempPassword)}
         preventClose
+        returnFocusSelector="#add-user-btn"
         onClose={() => {
           setIssuedTempPassword(null);
           setTempPwCopied(false);

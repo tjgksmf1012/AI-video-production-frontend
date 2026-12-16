@@ -27,16 +27,17 @@ export async function loginApi(payload: LoginPayload): Promise<LoginResponse> {
 }
 
 export async function logoutApi(): Promise<void> {
-  try {
-    await apiFetch<void>("/auth/logout", {
-      method: "POST",
-      skipAuthEvent: true,
-      timeoutMs: 5_000,
-    });
-  } finally {
-    markIntentionalLogout();
-    clearStoredAccessToken();
-  }
+  // 서버 응답 대기(최대 5초) 전 로컬 토큰·세션 에포크·로그아웃 마커를 즉시 정리하고,
+  // 서버 블랙리스트 폐기를 위해 스냅샷 토큰을 Authorization 헤더로 전달 (v2.27)
+  const tokenToRevoke = getStoredAccessToken();
+  markIntentionalLogout();
+  clearStoredAccessToken();
+  await apiFetch<void>("/auth/logout", {
+    method: "POST",
+    token: tokenToRevoke ?? undefined,
+    skipAuthEvent: true,
+    timeoutMs: 5_000,
+  });
 }
 
 export async function getMeApi(): Promise<UserSummary> {

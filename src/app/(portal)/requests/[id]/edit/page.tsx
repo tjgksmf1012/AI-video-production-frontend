@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 import { RequestStudio } from "@/components/requests/request-studio";
 import { ApiError } from "@/lib/api/client";
@@ -13,13 +13,14 @@ function EditRequestContent() {
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const { requests, isMockMode, refreshRequest, sessionExpired } = useAppStore();
-  const prevSessionExpiredRef = useRef(sessionExpired);
 
   const rawId = (params.id ?? "").trim();
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
   const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
   const req = isValidId ? requests.find((r) => r.id === numericId) : undefined;
   const [reloadSeq, setReloadSeq] = useState(0);
+  const [prevId, setPrevId] = useState(numericId);
+  const [prevSessionExpired, setPrevSessionExpired] = useState(sessionExpired);
   const [fetchState, setFetchState] = useState<{
     id: number | null;
     seq: number;
@@ -32,6 +33,18 @@ function EditRequestContent() {
   const isForbidden = isCurrentFetch && fetchState.status === "forbidden";
   const isNotFound = isCurrentFetch && fetchState.status === "not_found";
   const isNetworkError = isCurrentFetch && fetchState.status === "network";
+
+  // 요청 ID 전환 또는 세션 만료 재로그인 복구 시 렌더 단계에서 즉시 재조회 시퀀스 증가 (v2.27)
+  if (!Object.is(prevId, numericId)) {
+    setPrevId(numericId);
+    setReloadSeq((prev) => prev + 1);
+  }
+  if (prevSessionExpired !== sessionExpired) {
+    setPrevSessionExpired(sessionExpired);
+    if (prevSessionExpired && !sessionExpired && isNetworkError) {
+      setReloadSeq((prev) => prev + 1);
+    }
+  }
 
   // 실서버 모드에서는 캐시된 항목이 있어도 최신 반려 사유·권한·버전 동기화를 위해 요청 ID 전환 시 항상 조회
   useEffect(() => {
@@ -66,15 +79,6 @@ function EditRequestContent() {
       controller.abort();
     };
   }, [isMockMode, isValidId, numericId, reloadSeq, refreshRequest]);
-
-  // 세션 만료 후 재로그인 복구 시 네트워크 오류 상태였다면 최신 요청을 자동 재조회 (v2.24)
-  useEffect(() => {
-    const wasExpired = prevSessionExpiredRef.current;
-    prevSessionExpiredRef.current = sessionExpired;
-    if (wasExpired && !sessionExpired && fetchState.status === "network") {
-      setReloadSeq((prev) => prev + 1);
-    }
-  }, [sessionExpired, fetchState.status]);
 
   const stepParam = Number(searchParams.get("step"));
   const hasProposals = Array.isArray(req?.proposals) && req.proposals.length > 0;

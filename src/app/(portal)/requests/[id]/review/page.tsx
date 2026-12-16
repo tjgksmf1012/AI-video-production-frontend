@@ -90,12 +90,14 @@ function buildWebVttText(cues: SubtitleCue[]): string {
 
 export default function RequestReviewPage() {
   const params = useParams<{ id: string }>();
-  const { currentUser, isMockMode, requests, policy, refreshRequest } = useAppStore();
+  const { currentUser, isMockMode, requests, policy, refreshRequest, sessionExpired } = useAppStore();
   const rawId = (params.id ?? "").trim();
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
   const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
   const req = isValidId ? requests.find((r) => r.id === numericId) : undefined;
   const [reloadSeq, setReloadSeq] = useState(0);
+  const [prevId, setPrevId] = useState(numericId);
+  const [prevSessionExpired, setPrevSessionExpired] = useState(sessionExpired);
   const [fetchState, setFetchState] = useState<{
     id: number | null;
     seq: number;
@@ -107,6 +109,17 @@ export default function RequestReviewPage() {
   const isForbidden = isCurrentFetch && fetchState.status === "forbidden";
   const isNotFound = isCurrentFetch && fetchState.status === "not_found";
   const isNetworkError = isCurrentFetch && fetchState.status === "network";
+
+  if (!Object.is(prevId, numericId)) {
+    setPrevId(numericId);
+    setReloadSeq((prev) => prev + 1);
+  }
+  if (prevSessionExpired !== sessionExpired) {
+    setPrevSessionExpired(sessionExpired);
+    if (prevSessionExpired && !sessionExpired && isNetworkError) {
+      setReloadSeq((prev) => prev + 1);
+    }
+  }
 
   useEffect(() => {
     if (isMockMode || !isValidId) return;
@@ -523,8 +536,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         videoRef.current.playbackRate = playbackRate;
         videoRef.current.play().catch((err: unknown) => {
           const errName = err instanceof Error ? err.name : "";
-          if (videoRef.current?.error && resolvedVideoUrl) {
+          if ((videoRef.current?.error || errName === "NotSupportedError") && resolvedVideoUrl) {
             setVideoLoadErrorUrl(resolvedVideoUrl);
+            setPlaying(false);
           } else if (errName !== "AbortError") {
             setPlaying(false);
           }
@@ -614,7 +628,18 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       const inPlayerControls = Boolean(playerContainerRef.current?.contains(target));
 
       if (e.code === "Space") {
-        if (tag === "BUTTON" || tag === "A") return;
+        if (
+          tag === "BUTTON" ||
+          tag === "A" ||
+          tag === "SUMMARY" ||
+          Boolean(
+            target.closest(
+              'button, a, summary, [role="button"], [role="link"], [role="tab"], [role="radio"], [role="switch"]',
+            ),
+          )
+        ) {
+          return;
+        }
         e.preventDefault();
         togglePlay();
       } else if (e.key === "ArrowLeft") {
@@ -2785,14 +2810,27 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       {rejectError}
                     </p>
                   )}
-                  <button
-                    type="button"
-                    disabled={anyReviewActionBusy}
-                    onClick={handleRejectClick}
-                    className="h-10 w-full cursor-pointer rounded-lg bg-[#C81E1E] font-semibold text-white hover:bg-[#A61717] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {submittingReview ? "반려 처리 중…" : "수정 요청 확정"}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={anyReviewActionBusy}
+                      onClick={() => {
+                        setRejectError(null);
+                        setActivePanel("none");
+                      }}
+                      className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      취소
+                    </button>
+                    <button
+                      type="button"
+                      disabled={anyReviewActionBusy}
+                      onClick={handleRejectClick}
+                      className="h-10 flex-1 cursor-pointer rounded-lg bg-[#C81E1E] font-semibold text-white hover:bg-[#A61717] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {submittingReview ? "반려 처리 중…" : "수정 요청 확정"}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

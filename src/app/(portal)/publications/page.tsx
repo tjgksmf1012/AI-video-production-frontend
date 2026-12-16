@@ -107,7 +107,14 @@ function PublicationsPageInner() {
   const maxScheduleDateTime = useMemo(() => {
     const nowStr = getNowKstDateTimeLocal();
     const yr = Number(nowStr.slice(0, 4));
-    return Number.isFinite(yr) ? `${yr + 5}${nowStr.slice(4)}` : "2031-12-31T23:59";
+    if (!Number.isFinite(yr)) return "2031-12-31T23:59";
+    const nextYr = yr + 5;
+    const rest = nowStr.slice(4);
+    const isNextLeap = (nextYr % 4 === 0 && nextYr % 100 !== 0) || nextYr % 400 === 0;
+    if (!isNextLeap && rest.startsWith("-02-29")) {
+      return `${nextYr}-02-28${rest.slice(6)}`;
+    }
+    return `${nextYr}${rest}`;
   }, []);
 
   const scheduleValidationError = useMemo(() => {
@@ -126,22 +133,28 @@ function PublicationsPageInner() {
   const immediateRadioRef = useRef<HTMLButtonElement>(null);
   const scheduledRadioRef = useRef<HTMLButtonElement>(null);
 
-  // URL-synced history state with 250ms debounced search (외부 내비게이션 시 역류 방지)
+  // URL-synced history state with 250ms debounced search (자신이 push한 URL 에코로 키 입력 유실 방지 — v2.27)
   const urlQuery = searchParams.get("q") || "";
   const [prevUrlQuery, setPrevUrlQuery] = useState(urlQuery);
+  const [lastPushedQuery, setLastPushedQuery] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState(urlQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(urlQuery);
 
   if (prevUrlQuery !== urlQuery) {
     setPrevUrlQuery(urlQuery);
-    setSearchInput(urlQuery);
-    setDebouncedQuery(urlQuery);
+    if (lastPushedQuery === urlQuery) {
+      setLastPushedQuery(null);
+    } else {
+      setSearchInput(urlQuery);
+      setDebouncedQuery(urlQuery);
+    }
   }
 
   const pageSize = ([10, 20, 50].includes(Number(searchParams.get("size")))
     ? Number(searchParams.get("size"))
     : 10) as 10 | 20 | 50;
-  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const rawPage = Number(searchParams.get("page"));
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
 
   const updateParams = useCallback(
     (patch: Record<string, string | null>) => {
@@ -165,6 +178,7 @@ function PublicationsPageInner() {
       const trimmedUrl = urlQuery.trim();
       setDebouncedQuery(trimmedInput);
       if (trimmedInput !== trimmedUrl) {
+        setLastPushedQuery(trimmedInput);
         updateParams({ q: trimmedInput || null, page: "1" });
       }
     }, 250);

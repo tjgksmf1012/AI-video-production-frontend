@@ -129,6 +129,19 @@ export function clearStoredAccessToken(): void {
   setStoredAccessToken(null);
 }
 
+/** 타 탭 명시적 로그아웃·스토리지 초기화 수신 시 로컬 세션 캐시/에포크 정리 (localStorage 재쓰기 금지 — v2.27) */
+export function resetLocalSessionState(): void {
+  memoryAccessToken = null;
+  cookieSessionActive = false;
+  sessionEpoch += 1;
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(TOKEN_SESSION_KEY);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -150,7 +163,9 @@ export class ApiError extends Error {
 export function extractErrorMessage(err: unknown, fallback = "요청 처리 중 오류가 발생했습니다."): string {
   if (err instanceof ApiError) {
     if (err.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
-      const firstDetail = Object.values(err.fieldErrors).find((v) => Boolean(v?.trim()));
+      const firstDetail = Object.values(err.fieldErrors).find(
+        (v) => typeof v === "string" && v.trim().length > 0,
+      );
       if (firstDetail && !err.message.includes(firstDetail)) {
         return `${err.message} (${firstDetail})`;
       }
@@ -232,6 +247,46 @@ const RAW_ENGLISH_HTTP_ERRORS = new Set([
   "No message available",
 ]);
 
+/** Spring / RFC7807 배열형·맵형 fieldErrors/errors 응답을 안전하게 Record<string, string>으로 정규화 (v2.27) */
+export function normalizeFieldErrors(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, string> = {};
+  if (Array.isArray(raw)) {
+    raw.forEach((entry, idx) => {
+      if (typeof entry === "string" && entry.trim()) {
+        out[String(idx)] = entry.trim();
+      } else if (entry && typeof entry === "object") {
+        const rec = entry as Record<string, unknown>;
+        const msg =
+          typeof rec.defaultMessage === "string" && rec.defaultMessage.trim()
+            ? rec.defaultMessage.trim()
+            : typeof rec.message === "string" && rec.message.trim()
+              ? rec.message.trim()
+              : "";
+        if (msg) {
+          const key =
+            typeof rec.field === "string" && rec.field.trim()
+              ? rec.field.trim()
+              : String(idx);
+          if (!out[key]) out[key] = msg;
+        }
+      }
+    });
+  } else {
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof value === "string" && value.trim()) {
+        out[key] = value.trim();
+      } else if (Array.isArray(value)) {
+        const firstStr = value.find(
+          (item): item is string => typeof item === "string" && item.trim().length > 0,
+        );
+        if (firstStr) out[key] = firstStr.trim();
+      }
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 async function parseErrorPayload(res: Response): Promise<{
   message: string;
   code?: string;
@@ -241,23 +296,20 @@ async function parseErrorPayload(res: Response): Promise<{
   try {
     const text = await res.text();
     if (!text) return { message: fallback };
-    const parsed = JSON.parse(text) as {
-      message?: string;
-      detail?: string;
-      title?: string;
-      error?: string;
-      code?: string;
-      fieldErrors?: Record<string, string>;
-      errors?: Record<string, string>;
-    };
+    const parsedRaw: unknown = JSON.parse(text);
+    if (!parsedRaw || typeof parsedRaw !== "object" || Array.isArray(parsedRaw)) {
+      return { message: fallback };
+    }
+    const parsed = parsedRaw as Record<string, unknown>;
     const candidates = [parsed.message, parsed.detail, parsed.title, parsed.error];
     const cleanMsg = candidates.find(
-      (c) => typeof c === "string" && c.trim().length > 0 && !RAW_ENGLISH_HTTP_ERRORS.has(c.trim()),
+      (c): c is string =>
+        typeof c === "string" && c.trim().length > 0 && !RAW_ENGLISH_HTTP_ERRORS.has(c.trim()),
     );
-    const fieldErrors = parsed.fieldErrors ?? parsed.errors;
+    const fieldErrors = normalizeFieldErrors(parsed.fieldErrors ?? parsed.errors);
     return {
       message: cleanMsg ?? fallback,
-      code: parsed.code,
+      code: typeof parsed.code === "string" ? parsed.code : undefined,
       fieldErrors,
     };
   } catch {
@@ -294,22 +346,25 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   const controller = new AbortController();
   let timedOut = false;
-  const timeoutId =
-    typeof window !== "undefined"
-      ? window.setTimeout(() => {
-          timedOut = true;
-          controller.abort();
-        }, timeoutMs)
-      : setTimeout(() => {
-          timedOut = true;
-          controller.abort();
-        }, timeoutMs);
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
-  const onExternalAbort = () => controller.abort();
+  const onExternalAbort = () => {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+      timeoutId = undefined;
+    }
+    controller.abort();
+  };
+
   if (signal?.aborted) {
     controller.abort();
   } else {
     signal?.addEventListener("abort", onExternalAbort, { once: true });
+    timeoutId = setTimeout(() => {
+      if (signal?.aborted) return;
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
   }
 
   try {
@@ -379,7 +434,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if ((err instanceof DOMException || err instanceof Error) && err.name === "AbortError") {
-      if (timedOut) {
+      if (timedOut && !signal?.aborted) {
         throw new ApiError(408, "서버 응답 시간이 초과되었습니다. 네트워크 상태를 확인해 주세요.", {
           code: "TIMEOUT",
         });
@@ -392,7 +447,9 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
       { code: "NETWORK_ERROR" },
     );
   } finally {
-    clearTimeout(timeoutId);
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
     signal?.removeEventListener("abort", onExternalAbort);
   }
 }

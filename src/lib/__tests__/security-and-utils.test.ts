@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { ApiError, extractErrorMessage, normalizeFieldErrors } from "@/lib/api/client";
 import { unwrapListResponse } from "@/lib/api/types";
 import {
   buildPublicShareUrl,
@@ -10,7 +11,15 @@ import {
   stripMediaSignatureQuery,
 } from "@/lib/config";
 import { neutralizeCsvCell } from "@/lib/utils/csv";
-import { formatDDay, formatDurationTimecode, formatKrwApprox, formatUsd, subtractDays } from "@/lib/utils/date";
+import {
+  addDays,
+  formatDDay,
+  formatDurationTimecode,
+  formatKrwApprox,
+  formatUsd,
+  getTodayKstStr,
+  subtractDays,
+} from "@/lib/utils/date";
 import { diffWords, shouldUseTwoLineDiff } from "@/lib/utils/diff";
 import { evaluateLocalPromptCoach, sanitizeCurrentSlotsForApi } from "@/lib/utils/prompt-coach";
 import {
@@ -101,12 +110,12 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(formatKrwApprox(10)).toContain("원");
   });
 
-  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.26 version", () => {
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.27 version", () => {
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
     expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v2.26");
+    expect(PORTAL_META.version).toBe("v2.27");
   });
 });
 
@@ -192,7 +201,42 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(charSlot?.value).toBe("수험생+선배 2인 대화 · 캐주얼 사복/과잠");
   });
 
-  it("exposes v2.26 portal metadata version", () => {
-    expect(PORTAL_META.version).toBe("v2.26");
+  it("normalizes Spring array/object error shapes and handles non-string fieldErrors safely (v2.27)", () => {
+    expect(
+      normalizeFieldErrors([
+        { field: "title", defaultMessage: "제목을 입력해 주세요." },
+        { field: "dept", message: "학과가 필요합니다." },
+      ]),
+    ).toEqual({
+      title: "제목을 입력해 주세요.",
+      dept: "학과가 필요합니다.",
+    });
+    expect(normalizeFieldErrors({ email: ["올바른 이메일 형식이 아닙니다."], count: 42 })).toEqual({
+      email: "올바른 이메일 형식이 아닙니다.",
+    });
+    expect(normalizeFieldErrors(["유효성 오류"])).toEqual({ "0": "유효성 오류" });
+    expect(normalizeFieldErrors(null)).toBeUndefined();
+
+    const weirdErr = new ApiError(400, "입력값 검증 실패", {
+      fieldErrors: { bad: 123 as unknown as string, ok: "이메일 필수" },
+    });
+    expect(extractErrorMessage(weirdErr)).toBe("입력값 검증 실패 (이메일 필수)");
+    const onlyWeirdErr = new ApiError(400, "입력값 검증 실패", {
+      fieldErrors: { bad: { nested: true } as unknown as string },
+    });
+    expect(extractErrorMessage(onlyWeirdErr)).toBe("입력값 검증 실패");
+  });
+
+  it("guards subtractDays and addDays against extreme offsets and sub-4-digit years (v2.27)", () => {
+    expect(subtractDays("2026-01-01", 10_000_000_000)).toBe("-");
+    expect(subtractDays("1000-01-01", 5)).toBe("-");
+    expect(subtractDays("2026-03-01", 1)).toBe("2026-02-28");
+    expect(addDays("9999-12-30", 5)).toBe(getTodayKstStr());
+    expect(addDays("2026-03-01", 10_000_000_000)).toBe(getTodayKstStr());
+    expect(addDays("2026-02-28", 1)).toBe("2026-03-01");
+  });
+
+  it("exposes v2.27 portal metadata version", () => {
+    expect(PORTAL_META.version).toBe("v2.27");
   });
 });

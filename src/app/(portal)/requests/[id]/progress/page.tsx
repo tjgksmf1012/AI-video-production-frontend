@@ -34,13 +34,15 @@ import {
 
 export default function RequestProgressPage() {
   const params = useParams<{ id: string }>();
-  const { currentUser, isMockMode, requests, policy, refreshRequest } = useAppStore();
+  const { currentUser, isMockMode, requests, policy, refreshRequest, sessionExpired } = useAppStore();
 
   const rawId = (params.id ?? "").trim();
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
   const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
   const req = isValidId ? requests.find((r) => r.id === numericId) : undefined;
   const [reloadSeq, setReloadSeq] = useState(0);
+  const [prevId, setPrevId] = useState(numericId);
+  const [prevSessionExpired, setPrevSessionExpired] = useState(sessionExpired);
   const [fetchState, setFetchState] = useState<{
     id: number | null;
     seq: number;
@@ -52,6 +54,17 @@ export default function RequestProgressPage() {
   const isForbidden = isCurrentFetch && fetchState.status === "forbidden";
   const isNotFound = isCurrentFetch && fetchState.status === "not_found";
   const isNetworkError = isCurrentFetch && fetchState.status === "network";
+
+  if (!Object.is(prevId, numericId)) {
+    setPrevId(numericId);
+    setReloadSeq((prev) => prev + 1);
+  }
+  if (prevSessionExpired !== sessionExpired) {
+    setPrevSessionExpired(sessionExpired);
+    if (prevSessionExpired && !sessionExpired && isNetworkError) {
+      setReloadSeq((prev) => prev + 1);
+    }
+  }
 
   // 실서버 모드에서 단건 최신 데이터 로드 (요청 ID 전환 시 상태 리셋 + 언마운트 시 AbortController 취소)
   useEffect(() => {

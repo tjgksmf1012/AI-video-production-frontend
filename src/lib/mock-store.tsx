@@ -51,6 +51,7 @@ import {
   markNotificationReadApi,
   requestPartialRegenApi,
   requestPasswordResetApi,
+  resetLocalSessionState,
   resetUserPasswordApi,
   retryFailedRequestApi,
   selectProposalApi,
@@ -59,7 +60,6 @@ import {
   toggleTriggerApi,
   toggleUserStatusApi,
   TOKEN_LOCAL_KEY,
-  TOKEN_SESSION_KEY,
   unlockUserApi,
   unpublishPublicationApi,
   updatePolicyApi,
@@ -2111,12 +2111,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     const onStorage = (e: StorageEvent) => {
       if (!USE_MOCK_API) {
         const hardLogout = () => {
-          try {
-            window.sessionStorage.removeItem(TOKEN_SESSION_KEY);
-          } catch {
-            // ignore
-          }
-          syncAccessTokenFromStorage();
+          resetLocalSessionState();
           hydrationGenRef.current += 1;
           hydratingPromiseRef.current = null;
           lastHydratedRef.current = null;
@@ -2537,8 +2532,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       options?: { throwOnError?: boolean },
     ): Promise<ContentRequestItem | null> => {
       if (!USE_MOCK_API) {
+        const gen = hydrationGenRef.current;
         try {
           const item = await getRequestApi(id, signal);
+          if (hydrationGenRef.current !== gen) {
+            return null;
+          }
           upsertRequestInState(item);
           return item;
         } catch (err) {
