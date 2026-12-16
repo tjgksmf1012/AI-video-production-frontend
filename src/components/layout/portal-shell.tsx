@@ -415,7 +415,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
           <div className="portal-container flex h-14 items-center justify-between gap-2 max-[380px]:gap-1">
             {/* Brand + Single-Row Responsive Nav */}
-            <div className="flex min-w-0 items-center gap-2 max-[380px]:gap-1 sm:gap-3 lg:gap-6">
+            <div className="flex min-w-0 items-center gap-2 max-[380px]:gap-1 sm:gap-3 lg:gap-3 xl:gap-6">
               <Link
                 href="/"
                 aria-label={`${PORTAL_META.universityName} 입시 홍보영상 홈`}
@@ -433,7 +433,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 </div>
               </Link>
 
-              <nav aria-label="주 메뉴" className="hidden items-center gap-0.5 lg:flex lg:gap-1">
+              <nav aria-label="주 메뉴" className="hidden items-center gap-0.5 lg:flex xl:gap-1">
                 {navItems.map((item) => {
                   const active = item.match(pathname);
                   return (
@@ -442,7 +442,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "relative flex h-14 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-sm transition-colors lg:px-3",
+                        "relative flex h-14 shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors xl:px-3",
                         active
                           ? "font-semibold text-[#0F3D75]"
                           : "font-medium text-[#475569] hover:text-[#0F172A]",
@@ -470,10 +470,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => setCmdOpen(true)}
                 aria-label="통합 검색 열기 (Ctrl+K)"
-                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8FAFC] text-[0.8125rem] text-[#475569] transition hover:bg-[#EEF2F6] lg:h-9 lg:w-auto lg:px-2.5 xl:px-3"
+                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-[#F8FAFC] text-[0.8125rem] text-[#475569] transition hover:bg-[#EEF2F6] lg:h-9 lg:w-9 xl:w-auto xl:px-3"
               >
                 <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="hidden lg:inline">검색</span>
+                <span className="hidden xl:inline">검색</span>
                 <kbd className="tnum hidden rounded border hairline bg-white px-1.5 py-0.5 font-sans text-[0.6875rem] font-medium text-[#475569] xl:inline">
                   Ctrl K
                 </kbd>
@@ -690,10 +690,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     aria-label={`${currentUser.name} (${ROLE_LABEL[currentUser.role]}) 계정 메뉴`}
                     className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-lg px-2 text-[0.8125rem] font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] max-[380px]:px-1.5 sm:gap-1 sm:px-2.5 md:h-9 md:gap-1.5"
                   >
-                    <span className="font-semibold text-[#0F172A] lg:hidden">
+                    <span className="font-semibold text-[#0F172A] xl:hidden">
                       {ROLE_LABEL[currentUser.role]}
                     </span>
-                    <span className="hidden whitespace-nowrap lg:inline">
+                    <span className="hidden whitespace-nowrap xl:inline">
                       <span className="font-semibold text-[#0F172A]">{currentUser.name}</span>{" "}
                       <span className="text-xs text-[#475569]">
                         ({ROLE_LABEL[currentUser.role]})

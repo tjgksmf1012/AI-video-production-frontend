@@ -48,6 +48,7 @@ import {
 } from "@/lib/utils/date";
 import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
 import { hasRolePermission } from "@/lib/utils/permissions";
+import { parsePositiveSafeId } from "@/lib/utils/public-viewer";
 import {
   sanitizeClarifyAnswersForApi,
   sanitizeConversationForApi,
@@ -387,6 +388,8 @@ export function RequestStudio({
   const [refinedPromptPreview, setRefinedPromptPreview] = useState("");
   const [interviewTurns, setInterviewTurns] = useState<PromptInterviewTurn[]>([]);
   const [coachFreeText, setCoachFreeText] = useState("");
+  const [clarifyError, setClarifyError] = useState<string | null>(null);
+  const [clarifyRetrySeq, setClarifyRetrySeq] = useState(0);
   const [extraExtractedFacts, setExtraExtractedFacts] = useState<string[]>([]);
   const [selectedFacts, setSelectedFacts] = useState<string[]>(() =>
     existing?.selectedFacts?.length
@@ -480,34 +483,37 @@ export function RequestStudio({
     sentSnapshot?: RequestPhoto[],
   ): RequestPhoto[] => {
     const prev = photosRef.current;
-    const prevByKey = new Map(prev.map((p) => [photoStableKey(p), p]));
+    const serverByKey = new Map(serverPhotos.map((sp) => [photoStableKey(sp), sp]));
     const sentKeys = sentSnapshot ? new Set(sentSnapshot.map(photoStableKey)) : null;
 
     const idRemap = new Map<string, { id: string; imageUrl?: string }>();
-    const survivingSynced = serverPhotos
-      .filter((sp) => prevByKey.has(photoStableKey(sp)))
-      .map((sp) => {
-        const local = prevByKey.get(photoStableKey(sp))!;
+    const seenMergedKeys = new Set<string>();
+    const mergedList: RequestPhoto[] = [];
+
+    // 현재 로컬 사진 순서(movePhoto 등 사용자 수동 정렬)를 보존하면서 서버의 정규 ID·서명 URL을 병합합니다.
+    for (const local of prev) {
+      const key = photoStableKey(local);
+      if (seenMergedKeys.has(key)) continue;
+      const sp = serverByKey.get(key);
+      if (sp) {
         const nextPhoto: RequestPhoto = {
           ...sp,
           dataUrl: local.dataUrl ?? sp.dataUrl,
           sceneTag: local.sceneTag ?? sp.sceneTag,
           description: local.description !== undefined ? local.description : sp.description,
         };
-        if (local.id !== sp.id || local.imageUrl !== sp.imageUrl) {
+        if (local.id !== sp.id || local.imageUrl !== nextPhoto.imageUrl) {
           idRemap.set(local.id, { id: sp.id, imageUrl: nextPhoto.imageUrl });
         }
-        return nextPhoto;
-      });
+        seenMergedKeys.add(key);
+        mergedList.push(nextPhoto);
+      } else if (!sentKeys || !sentKeys.has(key)) {
+        seenMergedKeys.add(key);
+        mergedList.push(local);
+      }
+    }
 
-    const syncedKeys = new Set(survivingSynced.map(photoStableKey));
-    const addedDuringSave = prev.filter((p) => {
-      const key = photoStableKey(p);
-      if (syncedKeys.has(key)) return false;
-      return sentKeys ? !sentKeys.has(key) : true;
-    });
-
-    const merged = [...survivingSynced, ...addedDuringSave].slice(0, 6);
+    const merged = mergedList.slice(0, 6);
     photosRef.current = merged;
     setPhotos(merged);
     if (idRemap.size > 0) {
@@ -606,8 +612,8 @@ export function RequestStudio({
     if (typeof window === "undefined") return;
     const dupParam = new URLSearchParams(window.location.search).get("duplicate");
     if (!dupParam) return;
-    const dupId = Number(dupParam);
-    if (!Number.isInteger(dupId) || dupId <= 0) {
+    const dupId = parsePositiveSafeId(dupParam.trim());
+    if (dupId === null) {
       duplicateAppliedRef.current = true;
       showToast("유효하지 않은 복제 요청 ID입니다.", { type: "warning" });
       window.history.replaceState(window.history.state, "", "/requests/new");
@@ -1087,6 +1093,7 @@ export function RequestStudio({
     const seqRef = clarifyAutoFetchSeqRef;
     const seq = ++seqRef.current;
     (async () => {
+      setClarifyError(null);
       setLoadingClarify(true);
       try {
         let targetId = draftRequestIdRef.current ?? existing?.id ?? 0;
@@ -1094,7 +1101,11 @@ export function RequestStudio({
         let latestPhotos = photosRef.current;
         if (!isMockMode && !targetId) {
           const ensured = await ensureServerDraftId();
-          if (cancelled || ctrl.signal.aborted || !mountedRef.current || seqRef.current !== seq || !ensured) return;
+          if (cancelled || ctrl.signal.aborted || !mountedRef.current || seqRef.current !== seq) return;
+          if (!ensured) {
+            setClarifyError("초안 준비 중 오류가 발생해 AI 질문을 불러오지 못했습니다. 다시 시도해 주세요.");
+            return;
+          }
           targetId = ensured.id;
           targetDocIds = ensured.documents.map((d) => d.id);
           latestPhotos = photosRef.current.length > 0 ? photosRef.current : ensured.photos;
@@ -1130,9 +1141,13 @@ export function RequestStudio({
         );
         if (cancelled || ctrl.signal.aborted || !mountedRef.current || seqRef.current !== seq) return;
         if (!res.ok) {
-          if (!res.aborted) showToast(res.error, { type: "error" });
+          if (!res.aborted) {
+            setClarifyError(res.error);
+            showToast(res.error, { type: "error" });
+          }
           return;
         }
+        setClarifyError(null);
         step2AutoFetchedRef.current = true;
         lastStep2FingerprintRef.current = step2InputFingerprint;
         applyCoachResponse(res.data, true);
@@ -1162,7 +1177,7 @@ export function RequestStudio({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasAccess, isMockMode, step]);
+  }, [hasAccess, isMockMode, step, clarifyRetrySeq]);
 
   if (!hasAccess && !submitting) {
     const canViewExisting = Boolean(
@@ -1402,7 +1417,19 @@ export function RequestStudio({
   };
 
   const handleDocFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0 || uploadingDocRef.current || deletingDocRef.current) return;
+    if (
+      !files ||
+      files.length === 0 ||
+      uploadingDocRef.current ||
+      deletingDocRef.current ||
+      savingDraftRef.current ||
+      submittingRef.current ||
+      generatingProposalsRef.current ||
+      clarifyInFlightRef.current ||
+      loadingDuplicate
+    ) {
+      return;
+    }
     setFileError(null);
     const validFiles: File[] = [];
     const seenNames = new Set(documentsRef.current.map((d) => d.name.toLowerCase()));
@@ -1478,7 +1505,18 @@ export function RequestStudio({
 
   /** 로컬 모드: URL.createObjectURL / 실서버 모드: POST /uploads/presign → PUT (EXIF 자동 제거) */
   const handlePhotoFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0 || uploadingPhotoRef.current) return;
+    if (
+      !files ||
+      files.length === 0 ||
+      uploadingPhotoRef.current ||
+      savingDraftRef.current ||
+      submittingRef.current ||
+      generatingProposalsRef.current ||
+      clarifyInFlightRef.current ||
+      loadingDuplicate
+    ) {
+      return;
+    }
     if (!photoConsentConfirmed) {
       setFileError("개인 사진 업로드 전 '초상권 동의 완료' 확인란에 체크해 주세요.");
       return;
@@ -1583,6 +1621,7 @@ export function RequestStudio({
     e.preventDefault();
     e.stopPropagation();
     setDocDragging(false);
+    if (studioBusy) return;
     void handleDocFiles(e.dataTransfer.files);
   };
 
@@ -1590,6 +1629,7 @@ export function RequestStudio({
     e.preventDefault();
     e.stopPropagation();
     setPhotoDragging(false);
+    if (studioBusy) return;
     void handlePhotoFiles(e.dataTransfer.files);
   };
 
@@ -1771,6 +1811,27 @@ export function RequestStudio({
     return true;
   };
 
+  const buildMergedClarifyAnswers = (): {
+    merged: Record<string, string[]>;
+    hadPendingFreeText: boolean;
+  } => {
+    const trimmed = coachFreeText.trim().slice(0, 500);
+    if (!trimmed) {
+      return { merged: qaSelected, hadPendingFreeText: false };
+    }
+    const chunks: string[] = [];
+    for (let i = 0; i < trimmed.length; i += 200) {
+      chunks.push(trimmed.slice(i, i + 200));
+    }
+    return {
+      merged: {
+        ...qaSelected,
+        extraRequest: [...(qaSelected.extraRequest ?? []), ...chunks],
+      },
+      hadPendingFreeText: true,
+    };
+  };
+
   const goGenerateProposals = async () => {
     if (
       generatingProposalsRef.current ||
@@ -1801,6 +1862,7 @@ export function RequestStudio({
       const ensured = await ensureServerDraftId();
       if (ctrl.signal.aborted || !mountedRef.current || !ensured) return;
       const currentPhotos = photosRef.current.length > 0 ? photosRef.current : ensured.photos;
+      const { merged: mergedClarify, hadPendingFreeText } = buildMergedClarifyAnswers();
 
       const res = await generateProposalsForRequest(
         ensured.id,
@@ -1815,7 +1877,7 @@ export function RequestStudio({
           scriptMode,
           scriptText: scriptMode === "MANUAL" ? normalizedScriptText.slice(0, 2000) : "",
           selectedFacts: sanitizeSelectedFactsForApi(selectedFacts),
-          clarifyAnswers: sanitizeClarifyAnswersForApi(qaSelected),
+          clarifyAnswers: sanitizeClarifyAnswersForApi(mergedClarify),
           photos: toApiPhotos(currentPhotos),
         },
         ctrl.signal,
@@ -1840,6 +1902,10 @@ export function RequestStudio({
       }
       const validIds = new Set(canonicalPhotos.map((p) => p.id));
       const cleanProposals = sanitizeProposalsPhotoRefs(res.proposals, validIds);
+      if (hadPendingFreeText) {
+        setQaSelected(sanitizeClarifyAnswersForApi(mergedClarify));
+        setCoachFreeText("");
+      }
       setProposals(cleanProposals);
       setSelectedPropId(cleanProposals[0].id);
       setProposalsGenerated(true);
@@ -1864,8 +1930,14 @@ export function RequestStudio({
       guardPushedRef.current || Boolean(window.history.state?.cnsuStudioGuard);
     guardPushedRef.current = false;
     if (href === "__BACK__") {
-      if (hasSentinel) window.history.go(-2);
-      else window.history.back();
+      if (hasSentinel) {
+        if (window.history.length <= 2) router.replace("/requests");
+        else window.history.go(-2);
+      } else if (window.history.length <= 1) {
+        router.replace("/requests");
+      } else {
+        window.history.back();
+      }
       return;
     }
     if (hasSentinel) {
@@ -1973,6 +2045,7 @@ export function RequestStudio({
     coachAbortRef.current = ctrl;
     const seq = ++clarifyAutoFetchSeqRef.current;
     const prevTurns = interviewTurns;
+    setClarifyError(null);
     setLoadingClarify(true);
     try {
       let targetId = draftRequestIdRef.current ?? existing?.id ?? 0;
@@ -2025,9 +2098,13 @@ export function RequestStudio({
       if (ctrl.signal.aborted || !mountedRef.current || clarifyAutoFetchSeqRef.current !== seq) return;
       if (!res.ok) {
         setInterviewTurns(prevTurns);
-        if (!res.aborted) showToast(res.error, { type: "error" });
+        if (!res.aborted) {
+          setClarifyError(res.error);
+          showToast(res.error, { type: "error" });
+        }
         return;
       }
+      setClarifyError(null);
       step2AutoFetchedRef.current = true;
       lastStep2FingerprintRef.current = step2InputFingerprint;
       applyCoachResponse(res.data, true);
@@ -2143,6 +2220,7 @@ export function RequestStudio({
       const hasIncompatibleProposals = proposals.some((p) => p.scenes.length !== cutCount);
       const saveAsProposalReady = step === 3 && !hasIncompatibleProposals && proposals.length > 0;
       const sentPhotosSnapshot = photosRef.current;
+      const { merged: mergedClarify, hadPendingFreeText } = buildMergedClarifyAnswers();
       const res = await createOrUpdateRequest({
         id: draftRequestIdRef.current ?? draftRequestId,
         title: title.trim(),
@@ -2163,7 +2241,7 @@ export function RequestStudio({
         photos: sentPhotosSnapshot,
         proposals: hasIncompatibleProposals ? [] : proposals,
         selectedProposalId: saveAsProposalReady ? selectedPropId : null,
-        clarifyAnswers: sanitizeClarifyAnswersForApi(qaSelected),
+        clarifyAnswers: sanitizeClarifyAnswersForApi(mergedClarify),
         selectedFacts: sanitizeSelectedFactsForApi(selectedFacts),
         status: saveAsProposalReady ? "PROPOSAL_READY" : "DRAFT",
       });
@@ -2171,6 +2249,10 @@ export function RequestStudio({
       if (!res.ok) {
         showToast(res.error, { type: "error" });
         return;
+      }
+      if (hadPendingFreeText) {
+        setQaSelected(sanitizeClarifyAnswersForApi(mergedClarify));
+        setCoachFreeText("");
       }
       draftRequestIdRef.current = res.item.id;
       setDraftRequestId(res.item.id);
@@ -2261,6 +2343,7 @@ export function RequestStudio({
         if (!mountedRef.current) return;
       }
       const targetId = draftRequestIdRef.current ?? draftRequestId;
+      const { merged: mergedClarify, hadPendingFreeText } = buildMergedClarifyAnswers();
       const res = await createOrUpdateRequest({
         id: targetId,
         title: title.trim(),
@@ -2281,7 +2364,7 @@ export function RequestStudio({
         photos: photosRef.current,
         proposals,
         selectedProposalId: activeProposal.id,
-        clarifyAnswers: sanitizeClarifyAnswersForApi(qaSelected),
+        clarifyAnswers: sanitizeClarifyAnswersForApi(mergedClarify),
         selectedFacts: sanitizeSelectedFactsForApi(selectedFacts),
         status: "GENERATING",
       });
@@ -2293,6 +2376,10 @@ export function RequestStudio({
         }
         showToast(res.error, { type: "error" });
         return;
+      }
+      if (hadPendingFreeText) {
+        setQaSelected(sanitizeClarifyAnswersForApi(mergedClarify));
+        setCoachFreeText("");
       }
       draftRequestIdRef.current = res.item.id;
       setDraftRequestId(res.item.id);
@@ -2379,7 +2466,7 @@ export function RequestStudio({
               type="button"
               disabled={submitting || savingDraft}
               onClick={handleLeave}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-11 sm:min-h-0 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 sm:py-1.5 text-sm font-medium text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>나가기</span>
@@ -2443,7 +2530,7 @@ export function RequestStudio({
               type="button"
               disabled={studioBusy}
               onClick={() => handleSaveDraft()}
-              className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 max-[380px]:px-2.5 sm:px-4"
+              className="h-11 sm:h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-50 max-[380px]:px-2.5 sm:px-4"
             >
               {savingDraft ? "저장 중…" : "임시저장"}
             </button>
@@ -2715,14 +2802,14 @@ export function RequestStudio({
                     { type: skipped > 0 ? "warning" : "success" },
                   );
                 }}
-                className="h-8 cursor-pointer rounded-lg bg-[#0F3D75] px-3 font-semibold text-white hover:bg-[#0A2E5C]"
+                className="h-11 sm:h-8 cursor-pointer rounded-lg bg-[#0F3D75] px-3 font-semibold text-white hover:bg-[#0A2E5C]"
               >
                 불러오기
               </button>
               <button
                 type="button"
                 onClick={clearAutoDraft}
-                className="h-8 cursor-pointer rounded-lg border hairline-strong bg-white px-3 font-semibold text-[#4B5563]"
+                className="h-11 sm:h-8 cursor-pointer rounded-lg border hairline-strong bg-white px-3 font-semibold text-[#4B5563]"
               >
                 무시
               </button>
@@ -2920,7 +3007,7 @@ export function RequestStudio({
                           setScriptMode("AI");
                           markDirty();
                         }}
-                        className={`cursor-pointer rounded-md px-3 py-1 font-semibold transition ${
+                        className={`min-h-11 sm:min-h-0 cursor-pointer rounded-md px-3 py-2 sm:py-1 font-semibold transition ${
                           scriptMode === "AI" ? "bg-white text-[#111827] shadow-xs" : "text-[#4B5563]"
                         }`}
                       >
@@ -2933,7 +3020,7 @@ export function RequestStudio({
                           setScriptMode("MANUAL");
                           markDirty();
                         }}
-                        className={`cursor-pointer rounded-md px-3 py-1 font-semibold transition ${
+                        className={`min-h-11 sm:min-h-0 cursor-pointer rounded-md px-3 py-2 sm:py-1 font-semibold transition ${
                           scriptMode === "MANUAL"
                             ? "bg-white text-[#111827] shadow-xs"
                             : "text-[#4B5563]"
@@ -3028,9 +3115,9 @@ export function RequestStudio({
                     </div>
                     <button
                       type="button"
-                      disabled={uploadingDoc || deletingDocId !== null || documents.length >= 3}
+                      disabled={uploadingDoc || deletingDocId !== null || documents.length >= 3 || studioBusy}
                       onClick={() => docInputRef.current?.click()}
-                      className="inline-flex cursor-pointer items-center gap-1 text-[13px] font-semibold text-[#0F3D75] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
+                      className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 px-2 sm:px-0 text-[13px] font-semibold text-[#0F3D75] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>추가</span>
@@ -3120,10 +3207,10 @@ export function RequestStudio({
                     {documents.length < 3 && (
                       <button
                         type="button"
-                        disabled={uploadingDoc || deletingDocId !== null}
+                        disabled={uploadingDoc || deletingDocId !== null || studioBusy}
                         aria-busy={uploadingDoc || deletingDocId !== null}
                         onClick={() => docInputRef.current?.click()}
-                        className={`w-full cursor-pointer rounded-lg border border-dashed py-5 text-[13px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${
+                        className={`w-full cursor-pointer rounded-lg border border-dashed py-5 text-[13px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
                           docDragging
                             ? "border-[#0F3D75] bg-white text-[#0F3D75]"
                             : "hairline-strong text-[#4B5563] hover:bg-[#F8FAFC]"
@@ -3512,7 +3599,7 @@ export function RequestStudio({
                           setDurationSec(d);
                           markDirty();
                         }}
-                        className={`tnum cursor-pointer whitespace-nowrap rounded-md px-3 py-1 text-[13px] font-semibold transition ${
+                        className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-2 sm:py-1 text-[13px] font-semibold transition ${
                           durationSec === d
                             ? "bg-white text-[#111827] shadow-xs"
                             : "text-[#4B5563] hover:text-[#111827]"
@@ -3547,7 +3634,7 @@ export function RequestStudio({
                           setResolution(resOpt.code);
                           markDirty(false);
                         }}
-                        className={`tnum cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
+                        className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-medium transition ${
                           resolution === resOpt.code
                             ? "bg-white font-semibold text-[#0F172A] shadow-xs"
                             : "text-[#475569] hover:text-[#0F172A]"
@@ -3575,7 +3662,7 @@ export function RequestStudio({
                           setAspectRatio(ar.code);
                           markDirty();
                         }}
-                        className={`tnum cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
+                        className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-medium transition ${
                           aspectRatio === ar.code
                             ? "bg-white font-semibold text-[#0F172A] shadow-xs"
                             : "text-[#475569] hover:text-[#0F172A]"
@@ -3655,7 +3742,7 @@ export function RequestStudio({
                       aria-label={playingVoice ? "미리듣기 정지" : "목소리 미리듣기"}
                       title={playingVoice ? "정지" : "미리듣기 (PC 스피커 확인)"}
                       onClick={handleVoiceToggle}
-                      className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition ${
+                      className={`flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition ${
                         playingVoice
                           ? "border-[#0F3D75] bg-[#0F3D75] text-white"
                           : "hairline-strong bg-white text-[#0F3D75] hover:bg-[#EEF2F6]"
@@ -3686,7 +3773,7 @@ export function RequestStudio({
                           setSubtitleStyle(st.code);
                           markDirty(false);
                         }}
-                        className={`cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-semibold transition ${
+                        className={`min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-semibold transition ${
                           subtitleStyle === st.code
                             ? "bg-white text-[#111827] shadow-xs"
                             : "text-[#4B5563] hover:text-[#111827]"
@@ -3869,7 +3956,7 @@ export function RequestStudio({
                 disabled={loadingClarify || generatingProposals || busyUpload || estOverCostLimit}
                 title={estOverCostLimit ? step3SubmitDisabledReason : undefined}
                 onClick={goGenerateProposals}
-                className="cursor-pointer text-sm font-semibold text-[#475569] hover:text-[#0F172A] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center text-sm font-semibold text-[#475569] hover:text-[#0F172A] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
               >
                 질문 건너뛰고 시안 보기 <span aria-hidden="true">→</span>
               </button>
@@ -4267,6 +4354,29 @@ export function RequestStudio({
             )}
 
             <div className="space-y-4">
+              {clarifyError && !loadingClarify && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-[#991B1B]"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="font-bold">AI 맞춤 질문을 불러오지 못했습니다</div>
+                    <p className="text-xs text-[#7F1D1D]">{clarifyError}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={studioBusy}
+                    onClick={() => {
+                      lastStep2FingerprintRef.current = null;
+                      setClarifyError(null);
+                      setClarifyRetrySeq((n) => n + 1);
+                    }}
+                    className="inline-flex min-h-11 sm:min-h-9 shrink-0 cursor-pointer items-center rounded-lg bg-[#0F3D75] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    AI 질문 다시 불러오기
+                  </button>
+                </div>
+              )}
               {loadingClarify && coachSlots.length === 0 ? (
                 <div
                   role="status"
@@ -4401,7 +4511,10 @@ export function RequestStudio({
                   type="text"
                   maxLength={500}
                   value={coachFreeText}
-                  onChange={(e) => setCoachFreeText(e.target.value)}
+                  onChange={(e) => {
+                    setCoachFreeText(e.target.value);
+                    markDirty();
+                  }}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Enter" && !e.shiftKey && !loadingClarify) {
@@ -4410,13 +4523,13 @@ export function RequestStudio({
                     }
                   }}
                   placeholder="예: 1번 본관 사진은 첫 장면에 넣고, 3번 실습실은 선배가 밝게 안내하는 느낌으로"
-                  className="h-10 flex-1 rounded-lg border hairline-strong bg-white px-3 text-sm text-[#0F172A] focus:border-[#0F3D75]"
+                  className="h-11 sm:h-10 flex-1 rounded-lg border hairline-strong bg-white px-3 text-sm text-[#0F172A] focus:border-[#0F3D75]"
                 />
                 <button
                   type="button"
                   disabled={loadingClarify || generatingProposals}
                   onClick={() => void runPromptCoachTurn()}
-                  className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/40 bg-[#0F3D75]/[0.05] px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12 disabled:cursor-wait disabled:opacity-55"
+                  className="inline-flex h-11 sm:h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/40 bg-[#0F3D75]/[0.05] px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/12 disabled:cursor-wait disabled:opacity-55"
                 >
                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{loadingClarify ? "점검 중…" : "답변 반영하고 다음 점검"}</span>
@@ -4548,7 +4661,7 @@ export function RequestStudio({
                 type="button"
                 disabled={studioBusy}
                 onClick={() => changeStep(1)}
-                className="cursor-pointer text-sm font-semibold text-[#4B5563] hover:text-[#111827] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center text-sm font-semibold text-[#4B5563] hover:text-[#111827] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span aria-hidden="true">← </span>입력 수정
               </button>
@@ -4905,7 +5018,7 @@ export function RequestStudio({
                                   [sc.sceneNo]: !prev[sc.sceneNo],
                                 }))
                               }
-                              className="flex w-full cursor-pointer items-center justify-between text-xs font-medium text-[#475569] hover:text-[#0F3D75]"
+                              className="flex min-h-11 sm:min-h-0 w-full cursor-pointer items-center justify-between py-2 sm:py-0 text-xs font-medium text-[#475569] hover:text-[#0F3D75]"
                             >
                               <span>전문가용 화면 지시서 보기 (자동 작성됨 · 수정 불필요)</span>
                               <ChevronDown
@@ -4959,6 +5072,11 @@ export function RequestStudio({
 
               {/* Step 3 Bottom Primary CTA Row + Reassurance Note */}
               <div className="space-y-2 border-t hairline pt-5 text-sm">
+                {step3SubmitDisabledReason && !studioBusy && (
+                  <p role="status" className="text-right text-xs font-semibold text-[#C81E1E]">
+                    {step3SubmitDisabledReason}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
@@ -5031,18 +5149,25 @@ export function RequestStudio({
           </div>
         )}
         {step === 3 && (
-          <button
-            type="button"
-            disabled={step3SubmitBlocked}
-            title={step3SubmitDisabledReason}
-            onClick={() => {
-              if (!validateStep1() || step3SubmitBlocked) return;
-              setFinalSubmitConfirmOpen(true);
-            }}
-            className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {submitting ? "요청 중…" : `영상 제작 요청 (예상 ${formatKrwApprox(estVideoCost)})`}
-          </button>
+          <div className="space-y-1.5">
+            {step3SubmitDisabledReason && !studioBusy && (
+              <p role="status" className="text-center text-xs font-semibold text-[#C81E1E]">
+                {step3SubmitDisabledReason}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={step3SubmitBlocked}
+              title={step3SubmitDisabledReason}
+              onClick={() => {
+                if (!validateStep1() || step3SubmitBlocked) return;
+                setFinalSubmitConfirmOpen(true);
+              }}
+              className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {submitting ? "요청 중…" : `영상 제작 요청 (예상 ${formatKrwApprox(estVideoCost)})`}
+            </button>
+          </div>
         )}
       </div>
 

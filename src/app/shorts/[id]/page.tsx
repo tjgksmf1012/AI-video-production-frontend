@@ -356,7 +356,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     if (containerEl && typeof containerEl.requestFullscreen === "function") {
       void containerEl.requestFullscreen().catch(() => {
         if (videoEl && typeof videoEl.webkitEnterFullscreen === "function" && hasRealVideoLoaded) {
-          videoEl.webkitEnterFullscreen();
+          try {
+            videoEl.webkitEnterFullscreen();
+          } catch {
+            showToast("이 브라우저에서는 전체화면 전환이 제한되어 있습니다.");
+          }
         } else {
           showToast("이 브라우저에서는 전체화면 전환이 제한되어 있습니다.");
         }
@@ -364,7 +368,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
       return;
     }
     if (videoEl && typeof videoEl.webkitEnterFullscreen === "function" && hasRealVideoLoaded) {
-      videoEl.webkitEnterFullscreen();
+      try {
+        videoEl.webkitEnterFullscreen();
+      } catch {
+        showToast("이 브라우저에서는 전체화면 전환이 제한되어 있습니다.");
+      }
       return;
     }
     showToast("이 브라우저에서는 전체화면 전환이 제한되어 있습니다.");
@@ -425,7 +433,12 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
       } else if (e.key === "m" || e.key === "M") {
         e.preventDefault();
         toggleMuted();
-      } else if (!hasRealVideoLoaded && (e.key === "c" || e.key === "C")) {
+      } else if (
+        !hasRealVideoLoaded &&
+        data.subtitleStyle !== "none" &&
+        data.cues.length > 0 &&
+        (e.key === "c" || e.key === "C")
+      ) {
         e.preventDefault();
         setShowCaptions((prev) => !prev);
       }
@@ -710,14 +723,14 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                 <div
                   ref={stageWrapRef}
                   data-surface="dark"
-                  className="group/stage overflow-hidden rounded-2xl bg-[#0B0F17] shadow-md [&:fullscreen]:flex [&:fullscreen]:flex-col [&:fullscreen]:justify-center [&:fullscreen]:rounded-none"
+                  className="group/stage overflow-hidden rounded-2xl bg-[#0B0F17] shadow-md [&:fullscreen]:flex [&:fullscreen]:h-full [&:fullscreen]:w-full [&:fullscreen]:flex-col [&:fullscreen]:justify-between [&:fullscreen]:rounded-none"
                 >
-                  <div className="relative flex items-center justify-center p-2.5 sm:p-4 [@media(orientation:landscape)_and_(max-height:500px)]:p-1.5">
+                  <div className="relative flex items-center justify-center p-2.5 sm:p-4 [@media(orientation:landscape)_and_(max-height:500px)]:p-1.5 group-[&:fullscreen]/stage:min-h-0 group-[&:fullscreen]/stage:flex-1">
                     <div
                       className={`relative mx-auto overflow-hidden rounded-xl bg-black ${
                         data.aspectRatio === "9:16"
-                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[min(320px,calc(65dvh*9/16))] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*9/16)] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)] group-[&:fullscreen]/stage:w-auto group-[&:fullscreen]/stage:max-w-none"
-                          : "aspect-video max-h-[calc(100dvh-185px)] w-full sm:max-h-[460px] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*16/9)] group-[&:fullscreen]/stage:max-h-[calc(100dvh-130px)] group-[&:fullscreen]/stage:max-w-none"
+                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[min(320px,calc(65dvh*9/16))] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*9/16)] group-[&:fullscreen]/stage:h-full group-[&:fullscreen]/stage:max-h-full group-[&:fullscreen]/stage:w-auto group-[&:fullscreen]/stage:max-w-full"
+                          : "aspect-video max-h-[calc(100dvh-185px)] w-full sm:max-h-[460px] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*16/9)] group-[&:fullscreen]/stage:h-full group-[&:fullscreen]/stage:max-h-full group-[&:fullscreen]/stage:w-full group-[&:fullscreen]/stage:max-w-full"
                       }`}
                     >
                       {resolvedVideoUrl && !isFallbackActive ? (
@@ -858,28 +871,33 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
                       <div className="flex items-center gap-1.5">
                         {hasRealVideoLoaded ? (
-                          <span
-                            title="최종 배포 영상에 한글 자막이 포함되어 있습니다."
-                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-white/10 px-3 text-xs font-medium text-slate-200"
-                          >
-                            <Subtitles className="h-4 w-4" aria-hidden="true" />
-                            <span>자막 포함</span>
-                          </span>
+                          data.subtitleStyle !== "none" && (
+                            <span
+                              title="최종 배포 영상에 한글 자막이 포함되어 있습니다."
+                              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-white/10 px-3 text-xs font-medium text-slate-200"
+                            >
+                              <Subtitles className="h-4 w-4" aria-hidden="true" />
+                              <span>자막 포함</span>
+                            </span>
+                          )
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => setShowCaptions((prev) => !prev)}
-                            aria-label={showCaptions ? "자막 끄기" : "자막 켜기"}
-                            aria-pressed={showCaptions}
-                            className={`inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-xs font-semibold ${
-                              showCaptions
-                                ? "bg-white/20 text-white"
-                                : "bg-white/5 text-slate-400 hover:bg-white/10"
-                            }`}
-                          >
-                            <Subtitles className="h-4 w-4" aria-hidden="true" />
-                            <span>자막</span>
-                          </button>
+                          data.subtitleStyle !== "none" &&
+                          data.cues.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowCaptions((prev) => !prev)}
+                              aria-label={showCaptions ? "자막 끄기" : "자막 켜기"}
+                              aria-pressed={showCaptions}
+                              className={`inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-xs font-semibold ${
+                                showCaptions
+                                  ? "bg-white/20 text-white"
+                                  : "bg-white/5 text-slate-400 hover:bg-white/10"
+                              }`}
+                            >
+                              <Subtitles className="h-4 w-4" aria-hidden="true" />
+                              <span>자막</span>
+                            </button>
+                          )
                         )}
 
                         <button

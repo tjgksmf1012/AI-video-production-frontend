@@ -111,8 +111,23 @@ function RequestsPageInner() {
     return Array.from(set);
   }, [requests, currentUser, policy]);
 
+  const visibleDeptOptions = useMemo(() => {
+    const depts = Array.from(
+      new Set(
+        requests
+          .filter((r) => canViewRequest(r, currentUser, policy))
+          .map((r) => r.dept)
+          .filter(Boolean),
+      ),
+    ).sort((a, b) => a.localeCompare(b, "ko"));
+    if (currentUser?.role === "REQUESTER") {
+      return depts.length <= 1 ? [] : depts;
+    }
+    return allVisibleDepts;
+  }, [requests, currentUser, policy, allVisibleDepts]);
+
   const rawDept = searchParams.get("dept");
-  const deptFilter = rawDept && allVisibleDepts.includes(rawDept) ? rawDept : "ALL";
+  const deptFilter = rawDept && visibleDeptOptions.includes(rawDept) ? rawDept : "ALL";
   const urlQuery = searchParams.get("q") || "";
   const rawSort = searchParams.get("sort");
   const sortBy: RequestSortKey =
@@ -312,21 +327,6 @@ function RequestsPageInner() {
     );
   };
 
-  const visibleDeptOptions = useMemo(() => {
-    const depts = Array.from(
-      new Set(
-        requests
-          .filter((r) => canViewRequest(r, currentUser, policy))
-          .map((r) => r.dept)
-          .filter(Boolean),
-      ),
-    ).sort((a, b) => a.localeCompare(b, "ko"));
-    if (currentUser?.role === "REQUESTER") {
-      return depts.length <= 1 ? [] : depts;
-    }
-    return allVisibleDepts;
-  }, [requests, currentUser, policy, allVisibleDepts]);
-
   const sortSelectValue =
     sortBy === "latest"
       ? "latest"
@@ -473,6 +473,11 @@ function RequestsPageInner() {
       document.getElementById("trig-offset")?.focus();
       return;
     }
+    if (isComputedRunDatePast) {
+      setTrigError("예정 생성일이 오늘 이전입니다. 기준 입시일정 또는 며칠 전 값을 조정해 주세요.");
+      document.getElementById("trig-offset")?.focus();
+      return;
+    }
     trigSubmittingRef.current = true;
     setTrigSubmitting(true);
     try {
@@ -599,7 +604,7 @@ function RequestsPageInner() {
               type="button"
               onClick={handleCsvExport}
               disabled={filtered.length === 0}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3.5 text-sm font-semibold text-[#111827] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45 sm:h-10 sm:min-h-0"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
               엑셀(CSV) 내려받기
@@ -610,7 +615,7 @@ function RequestsPageInner() {
               id="add-trigger-btn"
               type="button"
               onClick={openNewTriggerModal}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C] sm:h-10 sm:min-h-0"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               일정 알림 추가
@@ -677,7 +682,7 @@ function RequestsPageInner() {
                     type="button"
                     aria-pressed={chip.active}
                     onClick={chip.onClick}
-                    className={`tnum inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[0.8125rem] font-semibold transition ${
+                    className={`tnum inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[0.8125rem] font-semibold transition sm:h-9 sm:min-h-0 ${
                       chip.active
                         ? "bg-[#0F3D75] text-white shadow-2xs"
                         : "bg-transparent text-[#334155] hover:bg-white hover:text-[#0F172A]"
@@ -733,7 +738,7 @@ function RequestsPageInner() {
                           page: "1",
                         })
                       }
-                      className={`tnum inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[0.8125rem] font-semibold transition ${
+                      className={`tnum inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[0.8125rem] font-semibold transition sm:h-9 sm:min-h-0 ${
                         active
                           ? "bg-[#0F3D75] text-white shadow-2xs"
                           : "bg-transparent text-[#334155] hover:bg-white hover:text-[#0F172A]"
@@ -782,7 +787,7 @@ function RequestsPageInner() {
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     placeholder="제목 · 학과 · 요청자 검색"
-                    className="h-10 w-full rounded-lg border hairline-strong bg-white pr-8 pl-9 text-sm focus:border-[#0F3D75]"
+                    className="h-11 w-full rounded-lg border hairline-strong bg-white pr-11 pl-9 text-sm focus:border-[#0F3D75] sm:h-10 sm:pr-8"
                   />
                   {searchInput && (
                     <button
@@ -794,7 +799,7 @@ function RequestsPageInner() {
                         setLastCommittedUrlQuery("");
                         updateParams({ q: null, page: "1" });
                       }}
-                      className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
+                      className="absolute top-1/2 right-0 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A] sm:right-1.5 sm:h-7 sm:w-7"
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -806,7 +811,7 @@ function RequestsPageInner() {
                   type="button"
                   aria-expanded={mobileFiltersOpen}
                   onClick={() => setMobileFiltersOpen((v) => !v)}
-                  className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] md:hidden"
+                  className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] md:hidden"
                 >
                   <span>필터 · 정렬</span>
                   {hasFilters && (
@@ -920,7 +925,7 @@ function RequestsPageInner() {
                     type="button"
                     aria-label="분류 필터 해제"
                     onClick={() => updateParams({ group: null, page: "1" })}
-                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A]"
+                    className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#0F172A] sm:h-6 sm:w-6"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -933,7 +938,7 @@ function RequestsPageInner() {
                     type="button"
                     aria-label="학과 필터 해제"
                     onClick={() => updateParams({ dept: null, page: "1" })}
-                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
+                    className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] sm:h-6 sm:w-6"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -946,7 +951,7 @@ function RequestsPageInner() {
                     type="button"
                     aria-label="상태 필터 해제"
                     onClick={() => updateParams({ status: null, page: "1" })}
-                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
+                    className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] sm:h-6 sm:w-6"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -964,7 +969,7 @@ function RequestsPageInner() {
                       setLastCommittedUrlQuery("");
                       updateParams({ q: null, page: "1" });
                     }}
-                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]"
+                    className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] sm:h-6 sm:w-6"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -973,7 +978,7 @@ function RequestsPageInner() {
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="ml-1 cursor-pointer font-semibold text-[#0F3D75] hover:underline"
+                className="ml-1 inline-flex min-h-11 cursor-pointer items-center px-2 font-semibold text-[#0F3D75] hover:underline sm:min-h-0 sm:px-0"
               >
                 전체 초기화
               </button>
@@ -991,7 +996,7 @@ function RequestsPageInner() {
                 <button
                   type="button"
                   onClick={() => setBulkDeleteTargets(selectedItems)}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3.5 text-[0.8125rem] font-semibold hover:bg-white/25"
+                  className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3.5 text-[0.8125rem] font-semibold hover:bg-white/25 sm:h-9 sm:min-h-0"
                 >
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
                   선택 삭제
@@ -999,7 +1004,7 @@ function RequestsPageInner() {
                 <button
                   type="button"
                   onClick={() => setSelectedIdsForScope(new Set())}
-                  className="h-9 cursor-pointer rounded-lg px-2.5 text-[0.8125rem] hover:bg-white/15"
+                  className="min-h-11 cursor-pointer rounded-lg px-3 text-[0.8125rem] hover:bg-white/15 sm:h-9 sm:min-h-0 sm:px-2.5"
                 >
                   해제
                 </button>
@@ -1045,7 +1050,7 @@ function RequestsPageInner() {
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         {canSelectAny && (
-                          <label className="inline-flex min-h-[32px] min-w-[32px] shrink-0 cursor-pointer items-center justify-center">
+                          <label className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center">
                             <input
                               type="checkbox"
                               aria-label={`${r.title} 선택`}
@@ -1397,7 +1402,7 @@ function RequestsPageInner() {
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => updateParams({ page: String(safePage - 1) })}
-                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45"
+                className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45 sm:h-9 sm:min-h-0"
               >
                 이전
               </button>
@@ -1408,7 +1413,7 @@ function RequestsPageInner() {
                   aria-label={`${p}페이지`}
                   aria-current={p === safePage ? "page" : undefined}
                   onClick={() => updateParams({ page: String(p) })}
-                  className={`h-9 min-w-9 cursor-pointer rounded-lg border px-3 font-semibold ${
+                  className={`min-h-11 min-w-11 cursor-pointer rounded-lg border px-3 font-semibold sm:h-9 sm:min-h-0 sm:min-w-9 ${
                     p === safePage
                       ? "border-[#0F3D75] bg-[#0F3D75] text-white"
                       : "hairline-strong bg-white text-[#111827] hover:bg-[#F8FAFC]"
@@ -1421,7 +1426,7 @@ function RequestsPageInner() {
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => updateParams({ page: String(safePage + 1) })}
-                className="h-9 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45"
+                className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 font-medium hover:bg-[#F8FAFC] disabled:opacity-45 sm:h-9 sm:min-h-0"
               >
                 다음
               </button>
@@ -1666,7 +1671,7 @@ function RequestsPageInner() {
                   type="button"
                   onClick={() => {
                     const schedPrefix = selectedSchedule ? `${selectedSchedule.name} · ` : "";
-                    setTrigName(`${schedPrefix}${topic}`);
+                    setTrigName(`${schedPrefix}${topic}`.slice(0, 120));
                     if (trigError) setTrigError(null);
                   }}
                   className="cursor-pointer rounded-full border hairline-strong bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-medium text-[#334155] hover:border-[#0F3D75] hover:text-[#0F3D75]"

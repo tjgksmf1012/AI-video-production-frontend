@@ -11,8 +11,8 @@ export function ToastViewport() {
   return (
     <Toaster
       position="top-right"
-      offset={{ top: 68, right: 20 }}
-      mobileOffset={{ top: 64, right: 12, left: 12 }}
+      offset={{ top: 76, right: 20 }}
+      mobileOffset={{ top: 76, right: 12, left: 12 }}
       closeButton
       expand={false}
       duration={4500}
