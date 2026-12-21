@@ -21,10 +21,12 @@ import {
   createPublicationApi,
   createRequestApi,
   createScheduleApi,
+  createScenarioPresetApi,
   createTriggerApi,
   createUserApi,
   deleteRequestDocumentApi,
   deleteRequestsBulkApi,
+  deleteScenarioPresetApi,
   deleteScheduleApi,
   deleteTriggerApi,
   duplicateRequestApi,
@@ -41,6 +43,7 @@ import {
   listNotificationsApi,
   listPublicationsApi,
   listRequestsApi,
+  listScenarioPresetsApi,
   listSchedulesApi,
   listTriggersApi,
   listUsersApi,
@@ -66,6 +69,7 @@ import {
   updatePolicyApi,
   updateProposalApi,
   updateRequestApi,
+  updateScenarioPresetApi,
   updateScheduleApi,
   updateSubtitlesApi,
   updateTriggerApi,
@@ -76,6 +80,7 @@ import {
   type ClarifyResponse,
   type DashboardSummaryResponse,
   type GenerateProposalsPayload,
+  type ScenarioPresetPayload,
 } from "@/lib/api";
 import { buildPublicShareUrl, getNextPublicationId, sanitizeFileName, USE_MOCK_API } from "@/lib/config";
 import {
@@ -96,6 +101,7 @@ import {
   calcVideoClipsCostUsd,
   CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
+  DEFAULT_SCENARIO_PRESETS,
   getCutCountForDuration,
   PIPELINE_STEPS,
   VIDEO_CUT_SEC,
@@ -114,6 +120,7 @@ import {
   type RequestDocument,
   type RequestPhoto,
   type RequestStatus,
+  type ScenarioPreset,
   type ScriptMode,
   type StepState,
   type SubtitleCue,
@@ -1487,6 +1494,7 @@ interface PersistedState {
   passwordHashes: Record<string, string>;
   requests: ContentRequestItem[];
   schedules: AdmissionSchedule[];
+  scenarioPresets: ScenarioPreset[];
   triggers: AutoTrigger[];
   publications: PublicationRecord[];
   notifications: NotificationItem[];
@@ -1575,6 +1583,10 @@ function loadPersistedState(): PersistedState | null {
           : INITIAL_PASSWORD_HASHES,
       requests: migratedRequests,
       schedules: Array.isArray(parsed.schedules) ? parsed.schedules : INITIAL_SCHEDULES,
+      scenarioPresets:
+        Array.isArray(parsed.scenarioPresets) && parsed.scenarioPresets.length > 0
+          ? parsed.scenarioPresets
+          : DEFAULT_SCENARIO_PRESETS,
       triggers: Array.isArray(parsed.triggers) ? parsed.triggers : INITIAL_TRIGGERS,
       publications: Array.isArray(parsed.publications)
         ? parsed.publications
@@ -1622,6 +1634,7 @@ interface AppStoreValue {
   users: UserSummary[];
   requests: ContentRequestItem[];
   schedules: AdmissionSchedule[];
+  scenarioPresets: ScenarioPreset[];
   triggers: AutoTrigger[];
   publications: PublicationRecord[];
   notifications: NotificationItem[];
@@ -1763,6 +1776,9 @@ interface AppStoreValue {
   addSchedule: (name: string, baseDate: string) => Promise<boolean>;
   updateSchedule: (id: number, name: string, baseDate: string) => Promise<boolean>;
   deleteSchedule: (id: number) => Promise<{ ok: boolean; error?: string }>;
+  addScenarioPreset: (payload: ScenarioPresetPayload) => Promise<boolean>;
+  updateScenarioPreset: (id: number, payload: ScenarioPresetPayload) => Promise<boolean>;
+  deleteScenarioPreset: (id: number) => Promise<boolean>;
   updatePolicy: (next: SystemPolicy) => Promise<boolean>;
 }
 
@@ -1796,6 +1812,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
   const [schedules, setSchedules] = useState<AdmissionSchedule[]>(
     USE_MOCK_API ? INITIAL_SCHEDULES : [],
+  );
+  const [scenarioPresets, setScenarioPresets] = useState<ScenarioPreset[]>(
+    DEFAULT_SCENARIO_PRESETS,
   );
   const [triggers, setTriggers] = useState<AutoTrigger[]>(USE_MOCK_API ? INITIAL_TRIGGERS : []);
   const [publications, setPublications] = useState<PublicationRecord[]>(
@@ -1852,6 +1871,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setRequests([]);
     setUsers([]);
     setSchedules([]);
+    setScenarioPresets(DEFAULT_SCENARIO_PRESETS);
     setTriggers([]);
     setPublications([]);
     setNotifications([]);
@@ -1896,9 +1916,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           listSchedulesApi(),
           getPolicyApi(),
           getDashboardSummaryApi(),
+          listScenarioPresetsApi(),
         ] as const;
 
-        const [reqRes, notifRes, schedRes, policyRes, dashRes] = await Promise.allSettled(baseTasks);
+        const [reqRes, notifRes, schedRes, policyRes, dashRes, presetsRes] =
+          await Promise.allSettled(baseTasks);
         if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
         if (reqRes.status === "fulfilled") setRequests(reqRes.value);
         if (
@@ -1911,6 +1933,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
         if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
         if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
+        if (presetsRes.status === "fulfilled") setScenarioPresets(presetsRes.value);
         setDomainHydrating(false);
         setDomainSyncError(reqRes.status === "rejected" && dashRes.status === "rejected");
 
@@ -2195,6 +2218,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           setNotifications(saved.notifications);
           setPolicy(saved.policy);
           setAudits(saved.audits);
+          setScenarioPresets(saved.scenarioPresets);
         }
       } else if (e.key === STORAGE_AUTH_LOCAL && !e.newValue) {
         if (!window.sessionStorage.getItem(STORAGE_AUTH_SESSION)) {
@@ -2215,6 +2239,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         passwordHashes,
         requests: sanitizeRequestsForStorage(requests),
         schedules,
+        scenarioPresets,
         triggers,
         publications,
         notifications,
@@ -2253,6 +2278,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     passwordHashes,
     requests,
     schedules,
+    scenarioPresets,
     triggers,
     publications,
     notifications,
@@ -4695,6 +4721,121 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, triggers, schedules, refreshAuditLogs, appendAudit, showToast],
   );
 
+  const addScenarioPreset = useCallback(
+    async (payload: ScenarioPresetPayload) => {
+      if (currentUser?.role !== "ADMIN") {
+        showToast("관리자만 시나리오 프리셋을 등록할 수 있습니다.", { type: "warning" });
+        return false;
+      }
+      if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
+        try {
+          const created = await createScenarioPresetApi(payload);
+          if (sessionGenRef.current !== genAtStart) return false;
+          setScenarioPresets((prev) =>
+            [...prev, created].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+          );
+          void refreshAuditLogs();
+          showToast(`‘${created.label}’ 시나리오 프리셋을 등록했습니다.`, { type: "success" });
+          return true;
+        } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
+          showToast(extractErrorMessage(err, "시나리오 프리셋 등록에 실패했습니다."), {
+            type: "error",
+          });
+          return false;
+        }
+      }
+
+      const created: ScenarioPreset = {
+        id: nextUniqueId(scenarioPresets.map((p) => p.id)),
+        code: `custom-${Date.now()}`,
+        ...payload,
+        updatedAt: formatKstNow(),
+      };
+      setScenarioPresets((prev) =>
+        [...prev, created].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+      );
+      appendAudit("시나리오 프리셋 등록", `${payload.label} (${payload.dept} · ${payload.durationSec}초)`);
+      showToast(`‘${payload.label}’ 시나리오 프리셋을 등록했습니다.`, { type: "success" });
+      return true;
+    },
+    [currentUser, scenarioPresets, refreshAuditLogs, appendAudit, showToast],
+  );
+
+  const updateScenarioPreset = useCallback(
+    async (id: number, payload: ScenarioPresetPayload) => {
+      if (currentUser?.role !== "ADMIN") {
+        showToast("관리자만 시나리오 프리셋을 수정할 수 있습니다.", { type: "warning" });
+        return false;
+      }
+      if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
+        try {
+          const updated = await updateScenarioPresetApi(id, payload);
+          if (sessionGenRef.current !== genAtStart) return false;
+          setScenarioPresets((prev) =>
+            prev
+              .map((p) => (p.id === id ? updated : p))
+              .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+          );
+          void refreshAuditLogs();
+          showToast(`‘${updated.label}’ 시나리오 프리셋을 저장했습니다.`, { type: "success" });
+          return true;
+        } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
+          showToast(extractErrorMessage(err, "시나리오 프리셋 수정에 실패했습니다."), {
+            type: "error",
+          });
+          return false;
+        }
+      }
+
+      setScenarioPresets((prev) =>
+        prev
+          .map((p) => (p.id === id ? { ...p, ...payload, updatedAt: formatKstNow() } : p))
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+      );
+      appendAudit("시나리오 프리셋 수정", `${payload.label} (${payload.dept} · ${payload.durationSec}초)`);
+      showToast(`‘${payload.label}’ 시나리오 프리셋을 저장했습니다.`, { type: "success" });
+      return true;
+    },
+    [currentUser, refreshAuditLogs, appendAudit, showToast],
+  );
+
+  const deleteScenarioPreset = useCallback(
+    async (id: number) => {
+      if (currentUser?.role !== "ADMIN") {
+        showToast("관리자만 시나리오 프리셋을 삭제할 수 있습니다.", { type: "warning" });
+        return false;
+      }
+      if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
+        try {
+          await deleteScenarioPresetApi(id);
+          if (sessionGenRef.current !== genAtStart) return false;
+          setScenarioPresets((prev) => prev.filter((p) => p.id !== id));
+          void refreshAuditLogs();
+          showToast("시나리오 프리셋을 삭제했습니다.", { type: "success" });
+          return true;
+        } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
+          showToast(extractErrorMessage(err, "시나리오 프리셋 삭제에 실패했습니다."), {
+            type: "error",
+          });
+          return false;
+        }
+      }
+
+      const target = scenarioPresets.find((p) => p.id === id);
+      setScenarioPresets((prev) => prev.filter((p) => p.id !== id));
+      appendAudit("시나리오 프리셋 삭제", target?.label ?? String(id));
+      showToast("시나리오 프리셋을 삭제했습니다.", { type: "success" });
+      return true;
+    },
+    [currentUser, scenarioPresets, refreshAuditLogs, appendAudit, showToast],
+  );
+
   const updatePolicy = useCallback(
     async (next: SystemPolicy) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4770,6 +4911,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       users,
       requests,
       schedules,
+      scenarioPresets,
       triggers,
       publications,
       notifications: scopedNotifications,
@@ -4821,6 +4963,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       addSchedule,
       updateSchedule,
       deleteSchedule,
+      addScenarioPreset,
+      updateScenarioPreset,
+      deleteScenarioPreset,
       updatePolicy,
     }),
     [
@@ -4831,6 +4976,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       users,
       requests,
       schedules,
+      scenarioPresets,
       triggers,
       publications,
       scopedNotifications,
@@ -4882,6 +5028,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       addSchedule,
       updateSchedule,
       deleteSchedule,
+      addScenarioPreset,
+      updateScenarioPreset,
+      deleteScenarioPreset,
       updatePolicy,
     ],
   );

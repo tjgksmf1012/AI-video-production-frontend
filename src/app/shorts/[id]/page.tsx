@@ -1090,6 +1090,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                               <span className="tnum shrink-0 rounded bg-white px-2 py-0.5 text-xs font-semibold text-[#0F3D75]">
                                 {formatDurationTimecode(cue.startSec)}
                               </span>
+                              {cue.speaker && (
+                                <span className="shrink-0 rounded-full bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                                  {cue.speaker}
+                                </span>
+                              )}
                               <span className="leading-relaxed">{cue.text}</span>
                             </button>
                           </li>

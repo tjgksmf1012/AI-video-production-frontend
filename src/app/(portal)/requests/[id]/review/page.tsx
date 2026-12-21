@@ -358,6 +358,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     return draftCues.some(
       (c, i) =>
         c.text.trim() !== (latestCues[i]?.text ?? "").trim() ||
+        (c.speaker ?? "").trim() !== (latestCues[i]?.speaker ?? "").trim() ||
         Math.abs(c.startSec - (latestCues[i]?.startSec ?? 0)) > 0.01 ||
         Math.abs(c.endSec - (latestCues[i]?.endSec ?? 0)) > 0.01,
     );
@@ -429,8 +430,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       const startVal =
         startRaw !== undefined ? +Number(startRaw).toFixed(1) : +c.startSec.toFixed(1);
       const endVal = endRaw !== undefined ? +Number(endRaw).toFixed(1) : +c.endSec.toFixed(1);
-      if (DISALLOWED_SUBTITLE_CTRL_RE.test(c.text) || DISALLOWED_SUBTITLE_CTRL_RE.test(c.sceneLabel ?? "")) {
+      if (
+        DISALLOWED_SUBTITLE_CTRL_RE.test(c.text) ||
+        DISALLOWED_SUBTITLE_CTRL_RE.test(c.sceneLabel ?? "") ||
+        DISALLOWED_SUBTITLE_CTRL_RE.test(c.speaker ?? "")
+      ) {
         return `${i + 1}장면 자막에 허용되지 않는 제어 문자가 포함되어 있습니다.`;
+      }
+      if ((c.speaker ?? "").trim().length > 30) {
+        return `${i + 1}장면 화자 이름은 30자 이내로 입력해 주세요.`;
       }
       const trimmed = c.text.trim();
       const len = trimmed.length;
@@ -1177,7 +1185,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     savingSubtitlesRef.current = true;
     setSavingSubtitles(true);
     try {
-      const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
+      const normalized = editedCues.map((c) => {
+        const sp = (c.speaker ?? "").trim();
+        return {
+          ...c,
+          text: c.text.trim(),
+          speaker: sp ? sp : null,
+        };
+      });
       const ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized, {
         subtitleStyle: effectiveSubtitleStyle,
         autoAlignTiming,
@@ -1757,6 +1772,128 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             </div>
           )}
 
+          {/* v2.31 V8 버전별 시나리오 스냅샷 (v1 ↔ v2 생성 당시 6컷 구성 확인·비교) */}
+          {activeVersionObj?.planSnapshot && (() => {
+            const snap = activeVersionObj.planSnapshot;
+            const prevSnap = prevVersionObj?.planSnapshot ?? null;
+            const snapScenes = snap.scenes ?? [];
+            const prevScenesByNo = new Map(
+              (prevSnap?.scenes ?? []).map((sc) => [sc.sceneNo, sc]),
+            );
+            const changedSceneCount = prevSnap
+              ? snapScenes.filter((sc) => {
+                  const prevSc = prevScenesByNo.get(sc.sceneNo);
+                  return (
+                    !prevSc ||
+                    (prevSc.narrationKo ?? "").trim() !== (sc.narrationKo ?? "").trim() ||
+                    (prevSc.visualPromptEn ?? "").trim() !== (sc.visualPromptEn ?? "").trim()
+                  );
+                }).length
+              : 0;
+            return (
+              <details className="surface-panel group overflow-hidden text-xs">
+                <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 font-semibold text-[#0F172A] hover:bg-[#F8FAFC] sm:min-h-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-[#E8EFF8] px-2 py-0.5 text-[11px] font-bold text-[#0F3D75]">
+                      v{selectedVersion} 시나리오 스냅샷
+                    </span>
+                    <span className="text-[#334155]">
+                      {snap.proposalName
+                        ? `${snap.proposalCode ? `${snap.proposalCode}안 · ` : ""}${snap.proposalName}`
+                        : `${snapScenes.length}개 장면 구성`}
+                    </span>
+                    {changedSceneCount > 0 && prevVersionObj && (
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
+                        v{prevVersionObj.version} 대비 {changedSceneCount}장면 변경
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-medium text-[#64748B] group-open:hidden">
+                    펼쳐서 보기 ▾
+                  </span>
+                  <span className="hidden text-[11px] font-medium text-[#64748B] group-open:inline">
+                    접기 ▴
+                  </span>
+                </summary>
+                <div className="space-y-3 border-t hairline bg-[#F8FAFC]/60 px-4 py-3.5">
+                  <div className="space-y-1">
+                    {snap.title && (
+                      <div className="text-sm font-bold text-[#0F172A]">{snap.title}</div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#475569]">
+                      {snap.dept && <span>{snap.dept}</span>}
+                      {snap.durationSec && <span>· {snap.durationSec}초</span>}
+                      {snap.tone && <span>· 톤: {snap.tone}</span>}
+                    </div>
+                    {snap.purpose && (
+                      <p className="whitespace-pre-line leading-relaxed text-[#334155]">
+                        {snap.purpose}
+                      </p>
+                    )}
+                  </div>
+                  {snapScenes.length > 0 && (
+                    <div className="space-y-2">
+                      {snapScenes.map((sc) => {
+                        const prevSc = prevScenesByNo.get(sc.sceneNo);
+                        const sceneChanged = Boolean(
+                          prevSnap &&
+                            (!prevSc ||
+                              (prevSc.narrationKo ?? "").trim() !== (sc.narrationKo ?? "").trim() ||
+                              (prevSc.visualPromptEn ?? "").trim() !==
+                                (sc.visualPromptEn ?? "").trim()),
+                        );
+                        return (
+                          <div
+                            key={sc.sceneNo}
+                            className={`rounded-lg border p-2.5 ${
+                              sceneChanged
+                                ? "border-emerald-300 bg-emerald-50/60"
+                                : "hairline bg-white"
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0F172A]">
+                                <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] text-[#0F3D75]">
+                                  {sc.sceneNo}컷
+                                </span>
+                                {sc.timeRangeLabel && (
+                                  <span className="tnum text-[11px] text-[#64748B]">
+                                    {sc.timeRangeLabel}
+                                  </span>
+                                )}
+                                {sc.label && <span>{sc.label}</span>}
+                              </div>
+                              {sceneChanged && prevVersionObj && (
+                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-[#065F46]">
+                                  v{prevVersionObj.version} 대비 변경
+                                </span>
+                              )}
+                            </div>
+                            {sc.narrationKo && (
+                              <p className="mt-1 text-xs leading-relaxed text-[#1E293B]">
+                                {sc.narrationKo}
+                              </p>
+                            )}
+                            {sc.visualPromptEn && (
+                              <details className="mt-1">
+                                <summary className="cursor-pointer text-[11px] text-[#64748B] hover:text-[#0F3D75]">
+                                  영상 연출 상세 보기
+                                </summary>
+                                <p className="mt-1 rounded bg-[#F8FAFC] p-2 font-mono text-[11px] leading-relaxed text-[#475569]">
+                                  {sc.visualPromptEn}
+                                </p>
+                              </details>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </details>
+            );
+          })()}
+
           {/* v2.14 Player-Synced Cut Revision Bar (영상 재생 중 타임라인 보며 바로 5초 컷 수정 요청) */}
           {canPerformReviewActions && activeCue && (
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#0F3D75]/20 bg-[#F4F7FB] px-4 py-2.5 text-xs">
@@ -2163,6 +2300,30 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                               <span>초</span>
                             </div>
                           )}
+                          {editable ? (
+                            <input
+                              type="text"
+                              maxLength={30}
+                              disabled={anyReviewActionBusy}
+                              aria-label={`${idx + 1}장면 화자 이름`}
+                              value={c.speaker ?? ""}
+                              onChange={(e) => {
+                                if (anyReviewActionBusy) return;
+                                const val = e.target.value;
+                                setDraftCues((prev) =>
+                                  (prev ?? latestCues).map((item, i) =>
+                                    i === idx ? { ...item, speaker: val } : item,
+                                  ),
+                                );
+                              }}
+                              placeholder="화자 (선택)"
+                              className="w-24 rounded-full border hairline bg-[#F8FAFC] px-2.5 py-0.5 text-xs font-medium text-[#0F3D75] placeholder:text-[#94A3B8] focus:border-[#0F3D75] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+                            />
+                          ) : c.speaker ? (
+                            <span className="rounded-full bg-[#E8EFF8] px-2 py-0.5 text-xs font-semibold text-[#0F3D75]">
+                              {c.speaker}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="flex items-center gap-1.5">
                           <span
@@ -3094,7 +3255,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           setSavingSubtitles(true);
           let ok = false;
           try {
-            const normalized = editedCues.map((c) => ({ ...c, text: c.text.trim() }));
+            const normalized = editedCues.map((c) => {
+              const sp = (c.speaker ?? "").trim();
+              return {
+                ...c,
+                text: c.text.trim(),
+                speaker: sp ? sp : null,
+              };
+            });
             ok = await updateSubtitlesLightweight(req.id, latestVersionNum, normalized, {
               subtitleStyle: effectiveSubtitleStyle,
               includeEndingCard: effectiveEndingCard,

@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 
 import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -62,6 +62,7 @@ import {
   CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
   countSpeechChars,
+  DEFAULT_SCENARIO_PRESETS,
   estimateSpeechSec,
   getCutCountForDuration,
   getPhotoSceneTagLabel,
@@ -86,84 +87,6 @@ import {
   type VideoDurationSec,
   type VideoResolution,
 } from "@/types/domain";
-
-const CNSU_PRESETS = [
-  {
-    label: "수시 1차 전액장학금",
-    dept: "입학홍보처",
-    title: "2027 수시 1차 전액장학금 안내",
-    purpose: "수시 1차 원서접수 일정과 전액장학금·기숙사 혜택을 수험생에게 안내",
-    dur: 20 as VideoDurationSec,
-    script:
-      "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교! 2027 수시 1차 원서접수가 9월 8일부터 시작됩니다. 등록금 걱정 없이 내일을 준비하세요.",
-  },
-  {
-    label: "컴퓨터공학과",
-    dept: "컴퓨터공학과",
-    title: "컴퓨터공학과 실무 프로젝트 · 면접 40%",
-    purpose: "IT·AI 관심 수험생 대상 실무 실습실과 면접 40% 전형 홍보",
-    dur: 15 as VideoDurationSec,
-    script:
-      "실무 중심 코딩과 AI 프로젝트! 최신 실습실과 면접 40% 전형으로 성장하는 충남도립대학교 컴퓨터공학과에 도전하세요.",
-  },
-  {
-    label: "자치·경찰행정",
-    dept: "자치행정학과",
-    title: "공직 진출 명문, 자치·경찰행정학과",
-    purpose: "공무원·공기업 진로 희망 수험생 대상 공립대 공직 지원 프로그램 안내",
-    dur: 20 as VideoDurationSec,
-    script:
-      "충청남도가 직접 설립한 공립대학의 힘! 체계적인 공무원 시험 합격 지원과 전액장학금, 최신 기숙사 혜택으로 공직의 꿈을 이루는 자치·경찰행정학과입니다.",
-  },
-  {
-    label: "호텔조리·작업치료",
-    dept: "호텔조리제빵학과",
-    title: "면접 80%로 나를 보여주다",
-    purpose: "면접 비중 80% 학과 특성 및 최신 실습 환경 소개",
-    dur: 30 as VideoDurationSec,
-    script:
-      "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과와 작업치료학과는 면접 80%로 여러분의 잠재력을 봅니다. 최신 현장 실습실과 전액장학금 혜택 속에 칠갑산 캠퍼스에서 현장 전문가의 꿈을 시작하세요.",
-  },
-  {
-    label: "스토리 시나리오 (캠퍼스 드라마)",
-    dept: "컴퓨터공학과",
-    title: "등록금 고민 끝, 내 꿈을 찾은 하루 — 캠퍼스 스토리 시나리오",
-    purpose:
-      "1. 진로와 등록금 때문에 망설이던 수험생의 고민\n2. 충남도립대학교 캠퍼스 투어에서 선배와 첫 만남\n3. 컴퓨터·게임 3D 실습실과 예지관 IoT 실습실 직접 체험\n4. 전국 최초 전액장학금·신축 기숙사로 걱정 해소\n5. 확신에 찬 미소로 2027 수시 지원 결심 (기승전결 단편 드라마 스토리)",
-    dur: 30 as VideoDurationSec,
-    script:
-      "등록금도, 진로도 막막했던 그날. 충남도립대학교 캠퍼스에서 선배를 만났어요. 최신 3D 게임·IoT 실습실에서 직접 코드를 돌려보며 내 길이 보였죠. 전국 최초 전액장학금까지 든든하니까, 이제 고민 끝! 2027 수시, 충남도립대학교 컴퓨터공학과에서 시작해요.",
-    autoOfficialPhotos: true,
-    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
-    charPreset: "대학생(여) · 캐주얼 사복/과잠",
-  },
-  {
-    label: "반전 스토리 (1인 독백 · 30초)",
-    dept: "컴퓨터공학과",
-    title: "여기선 등록금이 0원이라고? — 30초 반전 스토리 (1인 독백)",
-    purpose:
-      "1. 초반 10초 호기심·긴장감 도입: 대학 등록금·취업 걱정으로 고민하는 수험생\n2. 반전 전환(10~20초): 충남도립대학교 3D 게임·예지관 IoT 실습실 줌인 체험으로 시선 집중\n3. 반전 핵심(20~25초): 전국 최초 전액장학금·신축 기숙사로 등록금 0원 반전 공개\n4. 임팩트 마무리(25~30초): 봄 캠퍼스 전경과 함께 2027 수시 지원 핵심 카피",
-    dur: 30 as VideoDurationSec,
-    script:
-      "대학 가고 싶은데 등록금이 막막했죠. 그런데 반전이 있었어요! 충남도립대학교 3D 게임·IoT 실습실은 무료고, 전국 최초 전액장학금에 신축 기숙사까지! 2027 수시, 충남도립대학교에서 시작하세요.",
-    autoOfficialPhotos: true,
-    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
-    charPreset: "대학생(여) · 캐주얼 사복/과잠",
-  },
-  {
-    label: "캠퍼스 체험 (2인 대화 · 30초)",
-    dept: "컴퓨터공학과",
-    title: "선배, 여기 진짜 전액장학금이에요? — 30초 캠퍼스 체험 (2인 대화)",
-    purpose:
-      "1. 캠퍼스 여름 전경 오프닝\n2. 수험생(화자A) 질문: 진로와 등록금 고민을 선배에게 질문\n3. 선배(화자B) 답변: 3D 게임·예지관 IoT 실습실을 함께 둘러보며 실무 교육 안내\n4. 수험생(화자A) 감탄 & 선배(화자B) 전액장학금·취업 지원 확신 전달\n5. 봄 캠퍼스에서 2027 수시 지원 결심 마무리 (2인 대화형)",
-    dur: 30 as VideoDurationSec,
-    script:
-      "충남도립대학교 캠퍼스 투어 시작! 선배, 코딩이 처음인데 괜찮을까요? 최신 3D·IoT 실습실에서 같이 배워요! 등록금 부담은 어때요? 전국 최초 전액장학금에 취업까지 든든해요! 2027 수시, 꼭 지원할게요!",
-    autoOfficialPhotos: true,
-    voicePreset: "2인 대화 · 수험생 질문 ↔ 선배 친근한 안내 톤",
-    charPreset: "수험생+선배 2인 대화 · 캐주얼 사복/과잠",
-  },
-];
 
 const PHOTO_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#4A3F35"];
 
@@ -270,8 +193,14 @@ export function RequestStudio({
     generateProposalsForRequest,
     currentUser,
     policy,
+    scenarioPresets,
     showToast,
   } = useAppStore();
+
+  const activePresets = useMemo(() => {
+    const list = scenarioPresets.filter((p) => p.active);
+    return list.length > 0 ? list : DEFAULT_SCENARIO_PRESETS;
+  }, [scenarioPresets]);
 
   const [draftRequestId, setDraftRequestId] = useState<number | undefined>(existing?.id);
   const draftRequestIdRef = useRef<number | undefined>(existing?.id);
@@ -1250,17 +1179,14 @@ export function RequestStudio({
   };
 
   const applyPresetImmediately = (idx: number) => {
-    const p = CNSU_PRESETS[idx] as (typeof CNSU_PRESETS)[number] & {
-      autoOfficialPhotos?: boolean;
-      voicePreset?: string;
-      charPreset?: string;
-    };
+    const p = activePresets[idx];
+    if (!p) return;
     setTitle(p.title);
     setDept(p.dept);
     setPurpose(p.purpose);
-    setDurationSec(p.dur);
+    setDurationSec(p.durationSec);
     if (scriptMode === "MANUAL") {
-      setScriptText(p.script);
+      setScriptText(p.scriptText ?? "");
     }
     const addedOfficialPhotos = Boolean(p.autoOfficialPhotos && photos.length === 0);
     if (addedOfficialPhotos) {
@@ -1302,7 +1228,8 @@ export function RequestStudio({
   };
 
   const requestPreset = (idx: number) => {
-    const p = CNSU_PRESETS[idx];
+    const p = activePresets[idx];
+    if (!p) return;
     const hasTyped = Boolean(
       title.trim() || purpose.trim() || (scriptMode === "MANUAL" && scriptText.trim()),
     );
@@ -1311,8 +1238,8 @@ export function RequestStudio({
       title === p.title &&
       dept === p.dept &&
       purpose === p.purpose &&
-      durationSec === p.dur &&
-      (scriptMode !== "MANUAL" || scriptText === p.script);
+      durationSec === p.durationSec &&
+      (scriptMode !== "MANUAL" || scriptText === (p.scriptText ?? ""));
 
     if (hasTyped && !matchesCurrentPreset) {
       setPendingPresetIdx(idx);
@@ -2876,17 +2803,27 @@ export function RequestStudio({
           <div className="grid grid-cols-1 gap-7 lg:grid-cols-12">
             {/* Left Main Document Canvas */}
             <div className="surface-panel space-y-7 p-5 sm:p-7 lg:col-span-8">
-              {/* Quick CNSU Department Templates */}
+              {/* Quick CNSU Department & Scenario Presets (DB-driven v2.31) */}
               <div className="space-y-2">
-                <div className="text-xs font-semibold text-[#4B5563]">
-                  자주 쓰는 템플릿으로 채우기 (선택)
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-[#4B5563]">
+                    자주 쓰는 시나리오 프리셋으로 채우기 (선택)
+                  </div>
+                  {currentUser?.role === "ADMIN" && (
+                    <Link
+                      href="/admin/settings?tab=presets"
+                      className="text-xs font-semibold text-[#0F3D75] hover:underline"
+                    >
+                      프리셋 관리 →
+                    </Link>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {CNSU_PRESETS.map((p, i) => {
+                  {activePresets.map((p, i) => {
                     const isActive = activePresetIdx === i;
                     return (
                       <button
-                        key={p.label}
+                        key={p.id}
                         type="button"
                         aria-pressed={isActive}
                         onClick={() => requestPreset(i)}

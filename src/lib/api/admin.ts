@@ -14,9 +14,12 @@ import type {
   AdmissionSchedule,
   AuditLogItem,
   NotificationItem,
+  ScenarioPreset,
+  ScenarioPresetCategory,
   SystemPolicy,
   UserStatus,
   UserSummary,
+  VideoDurationSec,
 } from "@/types/domain";
 
 /**
@@ -109,6 +112,54 @@ export async function updateScheduleApi(
 
 export async function deleteScheduleApi(id: number): Promise<void> {
   await apiFetch<void>(`/admin/schedules/${id}`, { method: "DELETE" });
+}
+
+// ---------- Scenario Presets (V9) ----------
+
+export interface ScenarioPresetPayload {
+  label: string;
+  category: ScenarioPresetCategory;
+  dept: string;
+  title: string;
+  purpose: string;
+  durationSec: VideoDurationSec;
+  scriptText: string;
+  voicePreset?: string | null;
+  charPreset?: string | null;
+  autoOfficialPhotos: boolean;
+  sortOrder: number;
+  active: boolean;
+}
+
+export async function listScenarioPresetsApi(activeOnly = false): Promise<ScenarioPreset[]> {
+  const res = await apiFetch<ListApiResponse<ScenarioPreset>>("/admin/scenario-presets", {
+    method: "GET",
+    params: { activeOnly: activeOnly ? true : undefined },
+  });
+  return unwrapListResponse(res);
+}
+
+export async function createScenarioPresetApi(
+  payload: ScenarioPresetPayload,
+): Promise<ScenarioPreset> {
+  return apiFetch<ScenarioPreset>("/admin/scenario-presets", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function updateScenarioPresetApi(
+  id: number,
+  payload: ScenarioPresetPayload,
+): Promise<ScenarioPreset> {
+  return apiFetch<ScenarioPreset>(`/admin/scenario-presets/${id}`, {
+    method: "PUT",
+    body: payload,
+  });
+}
+
+export async function deleteScenarioPresetApi(id: number): Promise<void> {
+  await apiFetch<void>(`/admin/scenario-presets/${id}`, { method: "DELETE" });
 }
 
 // ---------- Policy & Audit Logs ----------

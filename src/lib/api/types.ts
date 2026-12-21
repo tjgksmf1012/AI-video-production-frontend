@@ -277,6 +277,7 @@ export interface PublicPublicationDetail {
     endSec: number;
     sceneLabel: string;
     text: string;
+    speaker?: string | null;
   }[];
   showAiWatermark: boolean;
   aiWatermarkText: string;

@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
+import { ScenarioPresetsPanel } from "@/components/admin/scenario-presets-panel";
 import { formatKlingQuota, SystemRuntimeCard } from "@/components/admin/system-runtime-card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
@@ -271,7 +272,7 @@ function RolePermissionMatrixCard({
   );
 }
 
-type SettingsTab = "users" | "schedules" | "policy";
+type SettingsTab = "users" | "schedules" | "presets" | "policy";
 type AuditCategory = "ALL" | "USER" | "SCHEDULE" | "POLICY" | "WORKFLOW";
 
 const AUDIT_CATEGORIES: { id: AuditCategory; label: string }[] = [
@@ -287,7 +288,7 @@ const STRICT_CNSU_EMAIL_REGEX = /^[a-z0-9](?:[a-z0-9._%+-]{0,62}[a-z0-9])?@cnsu\
 function classifyAuditCategory(action: string): Exclude<AuditCategory, "ALL"> {
   if (/사용자|계정|비밀번호|잠금|로그인|로그아웃/.test(action)) return "USER";
   if (/일정|규칙|트리거/.test(action)) return "SCHEDULE";
-  if (/정책|예산|표기|워터마크/.test(action)) return "POLICY";
+  if (/정책|예산|표기|워터마크|프리셋|시나리오/.test(action)) return "POLICY";
   return "WORKFLOW";
 }
 
@@ -559,6 +560,7 @@ function AdminSettingsInner() {
     sessionExpired,
     users,
     schedules,
+    scenarioPresets,
     triggers,
     requests,
     policy,
@@ -573,6 +575,9 @@ function AdminSettingsInner() {
     addSchedule,
     updateSchedule,
     deleteSchedule,
+    addScenarioPreset,
+    updateScenarioPreset,
+    deleteScenarioPreset,
     updatePolicy,
     showToast,
   } = useAppStore();
@@ -586,11 +591,14 @@ function AdminSettingsInner() {
 
   const tabParam = searchParams.get("tab");
   const tab: SettingsTab =
-    tabParam === "schedules" || tabParam === "policy" ? tabParam : "users";
+    tabParam === "schedules" || tabParam === "presets" || tabParam === "policy"
+      ? tabParam
+      : "users";
 
   const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
     users: null,
     schedules: null,
+    presets: null,
     policy: null,
   });
   const [unlockingUserIds, setUnlockingUserIds] = useState<Set<number>>(() => new Set());
@@ -729,7 +737,7 @@ function AdminSettingsInner() {
     }
   };
 
-  const tabOrder: SettingsTab[] = ["users", "schedules", "policy"];
+  const tabOrder: SettingsTab[] = ["users", "schedules", "presets", "policy"];
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, current: SettingsTab) => {
     const idx = tabOrder.indexOf(current);
     if (e.key === "ArrowRight") {
@@ -1310,6 +1318,7 @@ function AdminSettingsInner() {
               [
                 { id: "users", label: `사용자 (${users.length})` },
                 { id: "schedules", label: `입시 일정 (${schedules.length})` },
+                { id: "presets", label: `시나리오 프리셋 (${scenarioPresets.length})` },
                 { id: "policy", label: "비용 · 정책 · 권한" },
               ] as const
             ).map((t) => {
@@ -1925,7 +1934,23 @@ function AdminSettingsInner() {
         </div>
       )}
 
-      {/* TAB 3: POLICY, COST GUARDRAIL, PERMISSIONS & FULL AUDIT LOGS */}
+      {/* TAB 3: SCENARIO PRESETS (v2.31 V9 DB CRUD) */}
+      {tab === "presets" && (
+        <div
+          id="settings-panel-presets"
+          role="tabpanel"
+          aria-labelledby="settings-tab-presets"
+        >
+          <ScenarioPresetsPanel
+            presets={scenarioPresets}
+            onAdd={addScenarioPreset}
+            onUpdate={updateScenarioPreset}
+            onDelete={deleteScenarioPreset}
+          />
+        </div>
+      )}
+
+      {/* TAB 4: POLICY, COST GUARDRAIL, PERMISSIONS & FULL AUDIT LOGS */}
       {tab === "policy" && (
         <div
           id="settings-panel-policy"

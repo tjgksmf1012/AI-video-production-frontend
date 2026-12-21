@@ -1,6 +1,6 @@
 # Admission Shorts Studio — 충남도립대학교 입시 홍보영상 자동 제작 포털 (Frontend)
 
-충남도립대학교 입학홍보처 및 학과 담당자가 입시 홍보영상(기본 **30초 연속 멀티샷 · 5초 단위 6구간 편집**, 15·20·30초 선택 · `16:9` 가로형 / `9:16` 쇼츠형 · `720p` / `1080p`)을 **요청 입력·공식 캠퍼스 실사 사진 첨부 → 로컬 GPU AI 프롬프트 코치(`Ollama exaone3.5:7.8b`, `무료 0원`) → 3안 시안(반전 스토리·캠퍼스 체험 · 1인 독백/2인 대화) 비교·구간별 실사 자동 매핑 → `Kling 4.0 / 4.0 Flash` 연속 멀티샷 영상·네이티브 한국어 음성 생성 → 검수(`무료 0원` 자막 없음/스타일 전환·음성 싱크 자동 맞춤·2.5초 공식 엔딩카드 · 주인공 고정 방안 A/B 수정) → 대학 홈페이지 배포**까지 한 곳에서 처리하는 **Next.js 16** 포털입니다. *(현재 버전: **`v2.30`**)*
+충남도립대학교 입학홍보처 및 학과 담당자가 입시 홍보영상(기본 **30초 연속 멀티샷 · 5초 단위 6구간 편집**, 15·20·30초 선택 · `16:9` 가로형 / `9:16` 쇼츠형 · `720p` / `1080p`)을 **DB 시나리오 프리셋·공식 캠퍼스 실사 사진 자동 첨부 → 로컬 GPU AI 프롬프트 코치(`Ollama exaone3.5:7.8b`, `무료 0원`) → 3안 시안(반전 스토리·캠퍼스 체험 · 1인 독백/2인 대화) 비교·구간별 실사 자동 매핑 → `Kling 4.0 / 4.0 Flash` 연속 멀티샷 영상·네이티브 한국어 음성 생성 → 검수(`v1↔v2` 시나리오 스냅샷 비교 · 화자별 자막 편집 · `무료 0원` 자막 없음/스타일 전환·음성 싱크 자동 맞춤·2.5초 공식 엔딩카드 · 주인공 고정 방안 A/B 수정) → 대학 홈페이지 배포**까지 한 곳에서 처리하는 **Next.js 16** 포털입니다. *(현재 버전: **`v2.31`**)*
 
 - **라이브 미리보기 (Vercel 자동 배포)**: https://admission-shorts-studio.vercel.app
 
@@ -10,8 +10,8 @@
 
 | 영역 | 저장소 | 기술 스택 |
 | --- | --- | --- |
-| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`41/41` 통과) |
-| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V8`), Spring Security (JWT), 로컬 GPU LLM(`Ollama` `exaone3.5:7.8b`), `Kling 4.0 / 4.0 Flash`(연속 멀티샷 15~30초 · 네이티브 음성), FFmpeg (`166/166` 통과) |
+| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`42/42` 통과) |
+| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V9`), Spring Security (JWT), 로컬 GPU LLM(`Ollama` `exaone3.5:7.8b`), `Kling 4.0 / 4.0 Flash`(연속 멀티샷 15~30초 · 네이티브 음성), FFmpeg (`168/168` 통과) |
 
 ---
 
@@ -72,7 +72,7 @@ NEXT_PUBLIC_DEMO_MODE=false
 브라우저에서 **`http://localhost:3000`**에 접속해 백엔드 최초 시드 계정(`admin@cnsu.ac.kr` 등 — 비밀번호는 백엔드 `.env`의 `APP_SEED_PASSWORD` 또는 백엔드 최초 시작 로그에 1회 출력된 랜덤 비밀번호)으로 로그인합니다.
 
 - **권장 첫 테스트 동선**:
-  1. **S08 시스템 설정 (`/admin/settings` → `비용 · 정책 · 권한` 탭)**: `AI · 서버 런타임 진단` 카드에서 **`v2.30`** · `대본 코치 (로컬 GPU): 연결됨` · `연속 멀티샷` · `자막 자동 정렬` (`GPU 정렬 활성` 또는 `음성 구간 정렬`) · `Kling 남은 유닛` · `FFmpeg` 상태 확인
+  1. **S08 시스템 설정 (`/admin/settings` → `비용 · 정책 · 권한` 탭 / `시나리오 프리셋` 탭)**: `AI · 서버 런타임 진단` 카드에서 **`v2.31`** · `대본 코치 (로컬 GPU): 연결됨` · `연속 멀티샷` · `자막 자동 정렬` (`GPU 정렬 활성` 또는 `음성 구간 정렬`) · `Kling 남은 유닛` · `FFmpeg` 상태 및 DB 시나리오 프리셋 7종 확인
   2. **S03 새 영상 만들기 (`/requests/new`)**: 기본 `30초(5초×6컷)` 및 **7종 프리셋**(`반전 스토리 (1인 독백 · 30초)`, `캠퍼스 체험 (2인 대화 · 30초)` 등) · `공식 엔딩카드 (2.5초 · 무료)` 확인 → **`공식 사진함`** 공식 실사 4장 자동 첨부 → 2단계 **AI 프롬프트 코치** → 3단계 **3안 시안 · 6컷 실사 자동 매핑 · 최종 제작 확인 모달** 확인
   3. **S06 검수실 (`/requests/[id]/review`)**: 2탭 작업 공간(**`자막 · 엔딩카드 (무료)`** | **`영상 재생성 · 수정`**)에서 `자막 없음` 전환 · `음성 싱크 자동 맞춤 (무료)` · `변경사항 무료 적용 (0원)` · `끝부분 공식 충남도립대 엔딩카드(2.5초) 합성` 및 **`방안 A · 5초 장면 교체` / `방안 B · 전체 2차 개편`** · 최종 승인 확인 모달 확인
 

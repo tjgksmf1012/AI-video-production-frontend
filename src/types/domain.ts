@@ -425,6 +425,32 @@ export interface SubtitleCue {
   endSec: number;
   sceneLabel: string;
   text: string;
+  speaker?: string | null;
+}
+
+export interface VideoVersionPlanSnapshotScene {
+  sceneNo: number;
+  durationSec?: number | null;
+  timeRangeLabel?: string | null;
+  label?: string | null;
+  narrationKo?: string | null;
+  visualPromptEn?: string | null;
+  photoId?: string | null;
+  bg?: string | null;
+}
+
+export interface VideoVersionPlanSnapshot {
+  title?: string | null;
+  dept?: string | null;
+  purpose?: string | null;
+  durationSec?: number | null;
+  scriptMode?: string | null;
+  scriptText?: string | null;
+  proposalId?: string | null;
+  proposalCode?: string | null;
+  proposalName?: string | null;
+  tone?: string | null;
+  scenes?: VideoVersionPlanSnapshotScene[];
 }
 
 export interface VideoVersion {
@@ -435,6 +461,7 @@ export interface VideoVersion {
   resolution?: VideoResolution;
   cues: SubtitleCue[];
   note?: string;
+  planSnapshot?: VideoVersionPlanSnapshot | null;
 }
 
 export interface ReviewEntry {
@@ -564,3 +591,155 @@ export interface AuditLogItem {
   target: string;
   createdAt: string;
 }
+
+export type ScenarioPresetCategory = "STORY" | "DEPT" | "ADMISSION" | "CUSTOM";
+
+export const SCENARIO_PRESET_CATEGORIES: { code: ScenarioPresetCategory; label: string }[] = [
+  { code: "STORY", label: "스토리·대화형" },
+  { code: "ADMISSION", label: "입시·장학 안내" },
+  { code: "DEPT", label: "학과 홍보" },
+  { code: "CUSTOM", label: "사용자 지정" },
+];
+
+export interface ScenarioPreset {
+  id: number;
+  code: string;
+  label: string;
+  category: ScenarioPresetCategory;
+  dept: string;
+  title: string;
+  purpose: string;
+  durationSec: VideoDurationSec;
+  scriptText: string;
+  voicePreset?: string | null;
+  charPreset?: string | null;
+  autoOfficialPhotos: boolean;
+  sortOrder: number;
+  active: boolean;
+  updatedAt?: string;
+}
+
+export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
+  {
+    id: 1,
+    code: "admission-early-scholarship",
+    label: "수시 1차 전액장학금",
+    category: "ADMISSION",
+    dept: "입학홍보처",
+    title: "2027 수시 1차 전액장학금 안내",
+    purpose: "수시 1차 원서접수 일정과 전액장학금·기숙사 혜택을 수험생에게 안내",
+    durationSec: 20,
+    scriptText:
+      "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교! 2027 수시 1차 원서접수가 9월 8일부터 시작됩니다. 등록금 걱정 없이 내일을 준비하세요.",
+    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
+    charPreset: "대학생(여) · 캐주얼 사복/과잠",
+    autoOfficialPhotos: true,
+    sortOrder: 10,
+    active: true,
+  },
+  {
+    id: 2,
+    code: "dept-computer-engineering",
+    label: "컴퓨터공학과",
+    category: "DEPT",
+    dept: "컴퓨터공학과",
+    title: "컴퓨터공학과 실무 프로젝트 · 면접 40%",
+    purpose: "IT·AI 관심 수험생 대상 실무 실습실과 면접 40% 전형 홍보",
+    durationSec: 15,
+    scriptText:
+      "실무 중심 코딩과 AI 프로젝트! 최신 실습실과 면접 40% 전형으로 성장하는 충남도립대학교 컴퓨터공학과에 도전하세요.",
+    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
+    charPreset: "대학생(여) · 캐주얼 사복/과잠",
+    autoOfficialPhotos: true,
+    sortOrder: 20,
+    active: true,
+  },
+  {
+    id: 3,
+    code: "dept-public-police-admin",
+    label: "자치·경찰행정",
+    category: "DEPT",
+    dept: "자치행정학과",
+    title: "공직 진출 명문, 자치·경찰행정학과",
+    purpose: "공무원·공기업 진로 희망 수험생 대상 공립대 공직 지원 프로그램 안내",
+    durationSec: 20,
+    scriptText:
+      "충청남도가 직접 설립한 공립대학의 힘! 체계적인 공무원 시험 합격 지원과 전액장학금, 최신 기숙사 혜택으로 공직의 꿈을 이루는 자치·경찰행정학과입니다.",
+    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
+    charPreset: "대학생(남) · 단정한 사복/과잠",
+    autoOfficialPhotos: true,
+    sortOrder: 30,
+    active: true,
+  },
+  {
+    id: 4,
+    code: "dept-culinary-therapy-interview80",
+    label: "호텔조리·작업치료",
+    category: "DEPT",
+    dept: "호텔조리제빵학과",
+    title: "면접 80%로 나를 보여주다",
+    purpose: "면접 비중 80% 학과 특성 및 최신 실습 환경 소개",
+    durationSec: 30,
+    scriptText:
+      "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과와 작업치료학과는 면접 80%로 여러분의 잠재력을 봅니다. 최신 현장 실습실과 전액장학금 혜택 속에 칠갑산 캠퍼스에서 현장 전문가의 꿈을 시작하세요.",
+    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
+    charPreset: "대학생(여) · 캐주얼 사복/과잠",
+    autoOfficialPhotos: true,
+    sortOrder: 40,
+    active: true,
+  },
+  {
+    id: 5,
+    code: "story-campus-drama-30s",
+    label: "스토리 시나리오 (캠퍼스 드라마)",
+    category: "STORY",
+    dept: "컴퓨터공학과",
+    title: "등록금 고민 끝, 내 꿈을 찾은 하루 — 캠퍼스 스토리 시나리오",
+    purpose:
+      "1. 진로와 등록금 때문에 망설이던 수험생의 고민\n2. 충남도립대학교 캠퍼스 투어에서 선배와 첫 만남\n3. 컴퓨터·게임 3D 실습실과 예지관 IoT 실습실 직접 체험\n4. 전국 최초 전액장학금·신축 기숙사로 걱정 해소\n5. 확신에 찬 미소로 2027 수시 지원 결심 (기승전결 단편 드라마 스토리)",
+    durationSec: 30,
+    scriptText:
+      "등록금도, 진로도 막막했던 그날. 충남도립대학교 캠퍼스에서 선배를 만났어요. 최신 3D 게임·IoT 실습실에서 직접 코드를 돌려보며 내 길이 보였죠. 전국 최초 전액장학금까지 든든하니까, 이제 고민 끝! 2027 수시, 충남도립대학교 컴퓨터공학과에서 시작해요.",
+    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
+    charPreset: "대학생(여) · 캐주얼 사복/과잠",
+    autoOfficialPhotos: true,
+    sortOrder: 50,
+    active: true,
+  },
+  {
+    id: 6,
+    code: "story-twist-monologue-30s",
+    label: "반전 스토리 (1인 독백 · 30초)",
+    category: "STORY",
+    dept: "컴퓨터공학과",
+    title: "여기선 등록금이 0원이라고? — 30초 반전 스토리 (1인 독백)",
+    purpose:
+      "1. 초반 10초 호기심·긴장감 도입: 대학 등록금·취업 걱정으로 고민하는 수험생\n2. 반전 전환(10~20초): 충남도립대학교 3D 게임·예지관 IoT 실습실 줌인 체험으로 시선 집중\n3. 반전 핵심(20~25초): 전국 최초 전액장학금·신축 기숙사로 등록금 0원 반전 공개\n4. 임팩트 마무리(25~30초): 봄 캠퍼스 전경과 함께 2027 수시 지원 핵심 카피",
+    durationSec: 30,
+    scriptText:
+      "대학 가고 싶은데 등록금이 막막했죠. 그런데 반전이 있었어요! 충남도립대학교 3D 게임·IoT 실습실은 무료고, 전국 최초 전액장학금에 신축 기숙사까지! 2027 수시, 충남도립대학교에서 시작하세요.",
+    voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
+    charPreset: "대학생(여) · 캐주얼 사복/과잠",
+    autoOfficialPhotos: true,
+    sortOrder: 60,
+    active: true,
+  },
+  {
+    id: 7,
+    code: "story-campus-tour-dialogue-30s",
+    label: "캠퍼스 체험 (2인 대화 · 30초)",
+    category: "STORY",
+    dept: "컴퓨터공학과",
+    title: "선배, 여기 진짜 전액장학금이에요? — 30초 캠퍼스 체험 (2인 대화)",
+    purpose:
+      "1. 캠퍼스 여름 전경 오프닝\n2. 수험생(화자A) 질문: 진로와 등록금 고민을 선배에게 질문\n3. 선배(화자B) 답변: 3D 게임·예지관 IoT 실습실을 함께 둘러보며 실무 교육 안내\n4. 수험생(화자A) 감탄 & 선배(화자B) 전액장학금·취업 지원 확신 전달\n5. 봄 캠퍼스에서 2027 수시 지원 결심 마무리 (2인 대화형)",
+    durationSec: 30,
+    scriptText:
+      "충남도립대학교 캠퍼스 투어 시작! 선배, 코딩이 처음인데 괜찮을까요? 최신 3D·IoT 실습실에서 같이 배워요! 등록금 부담은 어때요? 전국 최초 전액장학금에 취업까지 든든해요! 2027 수시, 꼭 지원할게요!",
+    voicePreset: "2인 대화 · 수험생 질문 ↔ 선배 친근한 안내 톤",
+    charPreset: "수험생+선배 2인 대화 · 캐주얼 사복/과잠",
+    autoOfficialPhotos: true,
+    sortOrder: 70,
+    active: true,
+  },
+];
