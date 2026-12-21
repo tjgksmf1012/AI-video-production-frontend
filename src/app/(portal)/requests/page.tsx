@@ -1779,8 +1779,10 @@ function RequestsPageInner() {
                 value={trigDur}
                 onChange={(e) => setTrigDur(Number(e.target.value) as VideoDurationSec)}
               >
+                <option value={10}>10초</option>
                 <option value={15}>15초</option>
                 <option value={20}>20초</option>
+                <option value={25}>25초</option>
                 <option value={30}>30초</option>
               </Select>
             </div>

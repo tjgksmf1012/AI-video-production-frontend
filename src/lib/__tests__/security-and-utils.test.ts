@@ -104,8 +104,10 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
   it("counts non-space Korean chars at 4.2 chars/sec standard", () => {
     expect(countSpeechChars("충남도립대 컴퓨터공학과 전액장학금")).toBe(16);
     expect(estimateSpeechSec("충남도립대 컴퓨터공학과 전액장학금")).toBe(3.8);
+    expect(SCRIPT_CHAR_LIMITS[10].hardMax).toBe(48);
     expect(SCRIPT_CHAR_LIMITS[15].hardMax).toBe(72);
     expect(SCRIPT_CHAR_LIMITS[20].hardMax).toBe(96);
+    expect(SCRIPT_CHAR_LIMITS[25].hardMax).toBe(120);
     expect(SCRIPT_CHAR_LIMITS[30].hardMax).toBe(144);
   });
 
@@ -116,17 +118,19 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(formatKrwApprox(10)).toContain("원");
   });
 
-  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.31 version", () => {
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.32 version", () => {
+    expect(calcVideoClipsCostUsd(10, "720p")).toBe(1.57);
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
     expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
+    expect(calcVideoClipsCostUsd(25, "720p")).toBe(3.93);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v2.31");
+    expect(PORTAL_META.version).toBe("v2.32");
   });
 
-  it("auto-attaches official CNSU campus photos on all 7 default scenario presets (v2.31)", () => {
+  it("keeps official photo auto-attach OFF on all 7 default scenario presets (v2.32)", () => {
     expect(DEFAULT_SCENARIO_PRESETS).toHaveLength(7);
-    expect(DEFAULT_SCENARIO_PRESETS.every((p) => p.autoOfficialPhotos && p.active)).toBe(true);
+    expect(DEFAULT_SCENARIO_PRESETS.every((p) => !p.autoOfficialPhotos && p.active)).toBe(true);
   });
 
   it("guards calcVideoClipsCostUsd and countSpeechChars against invalid or nullish inputs (v2.28)", () => {
@@ -256,8 +260,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(addDays("2026-02-28", 1)).toBe("2026-03-01");
   });
 
-  it("exposes v2.31 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
-    expect(PORTAL_META.version).toBe("v2.31");
+  it("exposes v2.32 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
+    expect(PORTAL_META.version).toBe("v2.32");
 
     const file = new File([new Uint8Array([1, 2, 3])], "fake.png", { type: "image/png" });
 

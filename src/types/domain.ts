@@ -17,7 +17,8 @@ export type RequestStatus =
 export type PipelineStep = "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE" | "COMPOSE";
 export type StepStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
 export type ScriptMode = "AI" | "MANUAL";
-export type VideoDurationSec = 15 | 20 | 30;
+export type VideoDurationSec = 10 | 15 | 20 | 25 | 30;
+export const VIDEO_DURATIONS: readonly VideoDurationSec[] = [10, 15, 20, 25, 30] as const;
 export type VideoResolution = "720p" | "1080p";
 export type AspectRatioCode = "16:9" | "9:16";
 export type BgmPresetCode = "campus_bright" | "acoustic_calm" | "trendy_beat" | "none";
@@ -113,11 +114,10 @@ export function buildVideoCommonPromptSuffix(
 /** 12/3 비교 테스트 + 12/6 노션 가이드 반영 기본 공통 영문 프롬프트 */
 export const VIDEO_COMMON_PROMPT_SUFFIX = buildVideoCommonPromptSuffix("16:9", false);
 
-/** 영상 총 길이(15/20/30초)를 5초 단위 장면 컷 수(3/4/6컷)로 변환 */
-export function getCutCountForDuration(durationSec: VideoDurationSec): 3 | 4 | 6 {
-  if (durationSec === 15) return 3;
-  if (durationSec === 20) return 4;
-  return 6;
+/** 영상 총 길이(10/15/20/25/30초)를 5초 단위 장면 컷 수(2/3/4/5/6컷)로 변환 */
+export function getCutCountForDuration(durationSec: VideoDurationSec): 2 | 3 | 4 | 5 | 6 {
+  const cuts = Math.max(2, Math.min(6, Math.round(durationSec / 5)));
+  return cuts as 2 | 3 | 4 | 5 | 6;
 }
 
 /** 확정 영상 AI(Kling 기준) 최종 클립 생성 예상 비용(USD) 계산 — 백엔드 BigDecimal HALF_UP과 일치하는 정수 밀리달러 반올림 */
@@ -139,8 +139,8 @@ export const VIDEO_RESOLUTIONS: {
   ratePerSecUsd: number;
   desc: string;
 }[] = [
-  { code: "720p", label: "일반 화질 (추천)", ratePerSecUsd: 0.157, desc: "720p · $0.157/초 (Flash $0.094)" },
-  { code: "1080p", label: "고화질 (큰 화면용)", ratePerSecUsd: 0.235, desc: "1080p · $0.235/초 (Kling 4.0)" },
+  { code: "720p", label: "표준 (720p)", ratePerSecUsd: 0.157, desc: "720p · $0.157/초 (Flash $0.094)" },
+  { code: "1080p", label: "고화질 (1080p)", ratePerSecUsd: 0.235, desc: "1080p · $0.235/초 (Kling 4.0)" },
 ];
 
 export const ASPECT_RATIOS: { code: AspectRatioCode; label: string; short: string }[] = [
@@ -202,13 +202,15 @@ export function estimateSpeechSec(text: string): number {
   return +(countSpeechChars(text) / SCRIPT_CHARS_PER_SEC).toFixed(1);
 }
 
-/** 영상 길이별 공백 제외 발화 글자수 권장·상한 규격 (15초=3컷, 20초=4컷, 30초=6컷) */
+/** 영상 길이별 공백 제외 발화 글자수 권장·상한 규격 (10~30초, 5초 단위 2~6컷) */
 export const SCRIPT_CHAR_LIMITS: Record<
   VideoDurationSec,
   { recommendedMin: number; recommendedMax: number; hardMax: number }
 > = {
+  10: { recommendedMin: 32, recommendedMax: 40, hardMax: 48 },
   15: { recommendedMin: 48, recommendedMax: 60, hardMax: 72 },
   20: { recommendedMin: 64, recommendedMax: 80, hardMax: 96 },
+  25: { recommendedMin: 80, recommendedMax: 100, hardMax: 120 },
   30: { recommendedMin: 96, recommendedMax: 120, hardMax: 144 },
 };
 
@@ -633,7 +635,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
       "전국 최초 전액장학금으로 꿈을 키우는 충남도립대학교! 2027 수시 1차 원서접수가 9월 8일부터 시작됩니다. 등록금 걱정 없이 내일을 준비하세요.",
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
-    autoOfficialPhotos: true,
+    autoOfficialPhotos: false,
     sortOrder: 10,
     active: true,
   },
@@ -650,7 +652,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
       "실무 중심 코딩과 AI 프로젝트! 최신 실습실과 면접 40% 전형으로 성장하는 충남도립대학교 컴퓨터공학과에 도전하세요.",
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
-    autoOfficialPhotos: true,
+    autoOfficialPhotos: false,
     sortOrder: 20,
     active: true,
   },
@@ -667,7 +669,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
       "충청남도가 직접 설립한 공립대학의 힘! 체계적인 공무원 시험 합격 지원과 전액장학금, 최신 기숙사 혜택으로 공직의 꿈을 이루는 자치·경찰행정학과입니다.",
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(남) · 단정한 사복/과잠",
-    autoOfficialPhotos: true,
+    autoOfficialPhotos: false,
     sortOrder: 30,
     active: true,
   },
@@ -684,7 +686,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
       "내신보다 열정과 가능성으로 평가받는 기회! 충남도립대학교 호텔조리제빵학과와 작업치료학과는 면접 80%로 여러분의 잠재력을 봅니다. 최신 현장 실습실과 전액장학금 혜택 속에 칠갑산 캠퍼스에서 현장 전문가의 꿈을 시작하세요.",
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
-    autoOfficialPhotos: true,
+    autoOfficialPhotos: false,
     sortOrder: 40,
     active: true,
   },
@@ -702,7 +704,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
       "등록금도, 진로도 막막했던 그날. 충남도립대학교 캠퍼스에서 선배를 만났어요. 최신 3D 게임·IoT 실습실에서 직접 코드를 돌려보며 내 길이 보였죠. 전국 최초 전액장학금까지 든든하니까, 이제 고민 끝! 2027 수시, 충남도립대학교 컴퓨터공학과에서 시작해요.",
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
-    autoOfficialPhotos: true,
+    autoOfficialPhotos: false,
     sortOrder: 50,
     active: true,
   },
@@ -720,7 +722,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
       "대학 가고 싶은데 등록금이 막막했죠. 그런데 반전이 있었어요! 충남도립대학교 3D 게임·IoT 실습실은 무료고, 전국 최초 전액장학금에 신축 기숙사까지! 2027 수시, 충남도립대학교에서 시작하세요.",
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
-    autoOfficialPhotos: true,
+    autoOfficialPhotos: false,
     sortOrder: 60,
     active: true,
   },
@@ -738,7 +740,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
       "충남도립대학교 캠퍼스 투어 시작! 선배, 코딩이 처음인데 괜찮을까요? 최신 3D·IoT 실습실에서 같이 배워요! 등록금 부담은 어때요? 전국 최초 전액장학금에 취업까지 든든해요! 2027 수시, 꼭 지원할게요!",
     voicePreset: "2인 대화 · 수험생 질문 ↔ 선배 친근한 안내 톤",
     charPreset: "수험생+선배 2인 대화 · 캐주얼 사복/과잠",
-    autoOfficialPhotos: true,
+    autoOfficialPhotos: false,
     sortOrder: 70,
     active: true,
   },

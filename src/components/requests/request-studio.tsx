@@ -26,9 +26,11 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEven
 
 import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DurationSlider } from "@/components/ui/duration-slider";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { SubtitleStyleSelect } from "@/components/ui/subtitle-style-select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import type {
   ClarifyQuestionDto,
@@ -71,7 +73,6 @@ import {
   SCRIPT_CHAR_LIMITS,
   SCRIPT_CHARS_PER_SEC,
   SCRIPT_CUT_WARN_MAX,
-  SUBTITLE_STYLES,
   TTS_VOICES,
   VIDEO_CUT_SEC,
   VIDEO_RESOLUTIONS,
@@ -255,6 +256,7 @@ export function RequestStudio({
   const [photoLibraryOpen, setPhotoLibraryOpen] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [playingVoice, setPlayingVoice] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"main" | "ending">("main");
   const [proposalsGenerated, setProposalsGenerated] = useState(Boolean(existing?.proposals?.length));
   const [proposalsStale, setProposalsStale] = useState(false);
   const [openPromptScenes, setOpenPromptScenes] = useState<Record<number, boolean>>({});
@@ -691,8 +693,10 @@ export function RequestStudio({
           return;
         }
         const safeDuration: VideoDurationSec =
+          rawParsed.durationSec === 10 ||
           rawParsed.durationSec === 15 ||
           rawParsed.durationSec === 20 ||
+          rawParsed.durationSec === 25 ||
           rawParsed.durationSec === 30
             ? rawParsed.durationSec
             : 30;
@@ -1176,6 +1180,37 @@ export function RequestStudio({
     if (!dirty) setDirty(true);
     if (affectsProposals && proposalsGenerated) setProposalsStale(true);
     if (validationError) setValidationError(null);
+  };
+
+  const addCampusAerialPhotos = () => {
+    if (studioBusy) return;
+    const aerialItems = CAMPUS_PHOTO_LIBRARY.filter(
+      (item) => item.official && item.sceneTag === "CAMPUS_AERIAL",
+    );
+    const existingUrls = new Set(photos.map((p) => p.imageUrl).filter(Boolean));
+    const availableSlots = Math.max(0, 6 - photos.length);
+    const toAdd = aerialItems
+      .filter((item) => !existingUrls.has(item.imageUrl))
+      .slice(0, availableSlots);
+    if (toAdd.length === 0) {
+      showToast("캠퍼스 전경 사진이 이미 모두 담겨 있거나 최대 6장에 도달했습니다.");
+      return;
+    }
+    const nextPhotos: RequestPhoto[] = [
+      ...photos,
+      ...toAdd.map((item, i) => ({
+        id: `ph-aerial-${Date.now()}-${i}`,
+        name: item.name,
+        color: item.color,
+        imageUrl: item.imageUrl,
+        role: "I2V_REF" as RequestPhoto["role"],
+        sceneTag: item.sceneTag,
+        description: item.description,
+      })),
+    ];
+    setPhotos(nextPhotos);
+    markDirty();
+    showToast(`충남도립대 캠퍼스 전경 ${toAdd.length}장을 담았습니다.`, { type: "success" });
   };
 
   const applyPresetImmediately = (idx: number) => {
@@ -2803,11 +2838,16 @@ export function RequestStudio({
           <div className="grid grid-cols-1 gap-7 lg:grid-cols-12">
             {/* Left Main Document Canvas */}
             <div className="surface-panel space-y-7 p-5 sm:p-7 lg:col-span-8">
-              {/* Quick CNSU Department & Scenario Presets (DB-driven v2.31) */}
-              <div className="space-y-2">
+              {/* Quick CNSU Department & Scenario Presets (v2.32: 스토리/학과 깔끔 분리 · 사진 자동첨부 분리) */}
+              <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-semibold text-[#4B5563]">
-                    자주 쓰는 시나리오 프리셋으로 채우기 (선택)
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#334155]">
+                      시나리오 프리셋으로 빠르게 채우기
+                    </span>
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-[#64748B]">
+                      선택 · 글/톤만 입력
+                    </span>
                   </div>
                   {currentUser?.role === "ADMIN" && (
                     <Link
@@ -2818,26 +2858,51 @@ export function RequestStudio({
                     </Link>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {activePresets.map((p, i) => {
-                    const isActive = activePresetIdx === i;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        aria-pressed={isActive}
-                        onClick={() => requestPreset(i)}
-                        className={`cursor-pointer rounded-lg border px-3 py-1.5 text-[13px] font-semibold transition ${
-                          isActive
-                            ? "border-[#0F3D75] bg-[#0F3D75]/10 text-[#0F3D75]"
-                            : "hairline-strong bg-[#F8FAFC] text-[#111827] hover:border-[#0F3D75] hover:bg-white hover:text-[#0F3D75]"
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {(() => {
+                  const indexed = activePresets.map((p, i) => ({ p, i }));
+                  const storyItems = indexed.filter((x) => x.p.category === "STORY");
+                  const deptItems = indexed.filter(
+                    (x) => x.p.category === "DEPT" || x.p.category === "ADMISSION",
+                  );
+                  const customItems = indexed.filter((x) => x.p.category === "CUSTOM");
+                  const groups = [
+                    { key: "story", title: "스토리·대화", items: storyItems },
+                    { key: "dept", title: "학과·입시", items: deptItems },
+                    { key: "custom", title: "기타", items: customItems },
+                  ].filter((g) => g.items.length > 0);
+                  return (
+                    <div className="space-y-2">
+                      {groups.map((group) => (
+                        <div key={group.key} className="flex flex-wrap items-center gap-1.5">
+                          <span className="w-16 shrink-0 text-[11px] font-semibold text-[#64748B]">
+                            {group.title}
+                          </span>
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                            {group.items.map(({ p, i }) => {
+                              const isActive = activePresetIdx === i;
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  title={`${p.title} (${p.durationSec}초) — ${p.purpose}`}
+                                  aria-pressed={isActive}
+                                  onClick={() => requestPreset(i)}
+                                  className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-[12.5px] font-semibold transition ${
+                                    isActive
+                                      ? "border-[#0F3D75] bg-[#0F3D75]/10 text-[#0F3D75]"
+                                      : "hairline-strong bg-[#F8FAFC] text-[#1E293B] hover:border-[#0F3D75] hover:bg-white hover:text-[#0F3D75]"
+                                  }`}
+                                >
+                                  {p.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Title + Dept + Purpose */}
@@ -3347,49 +3412,60 @@ export function RequestStudio({
                       );
                     })}
                     {photos.length < 6 && (
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <button
+                            id="campus-photo-lib-btn"
+                            type="button"
+                            disabled={studioBusy}
+                            onClick={() => {
+                              setPhotoLibOpenerSelector("#campus-photo-lib-btn");
+                              setPhotoLibraryOpen(true);
+                            }}
+                            className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-[#0F3D75]/[0.04] py-3 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/10 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <FolderOpen className="h-4 w-4" aria-hidden="true" />
+                            <span>충남도립대 공식 사진함</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={studioBusy}
+                            aria-busy={uploadingPhoto}
+                            onClick={() => {
+                              if (!photoConsentConfirmed) {
+                                setFileError(
+                                  "개인 사진 업로드 전 '초상권·사용 동의' 확인란에 체크해 주세요.",
+                                );
+                                return;
+                              }
+                              setFileError(null);
+                              photoInputRef.current?.click();
+                            }}
+                            aria-label="사진 파일 올리기 또는 끌어다 놓기"
+                            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed py-3.5 text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${
+                              photoDragging
+                                ? "border-[#0F3D75] bg-white text-[#0F3D75]"
+                                : "hairline-strong text-[#475569] hover:bg-[#F8FAFC]"
+                            }`}
+                          >
+                            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {uploadingPhoto
+                                ? "업로드 중…"
+                                : photoDragging
+                                  ? "여기에 놓기"
+                                  : "내 PC 사진 올리기"}
+                            </span>
+                          </button>
+                        </div>
                         <button
-                          id="campus-photo-lib-btn"
                           type="button"
                           disabled={studioBusy}
-                          onClick={() => {
-                            setPhotoLibOpenerSelector("#campus-photo-lib-btn");
-                            setPhotoLibraryOpen(true);
-                          }}
-                          className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-[#0F3D75]/[0.04] py-3 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/10 disabled:cursor-not-allowed disabled:opacity-45"
+                          onClick={addCampusAerialPhotos}
+                          className="flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs font-medium text-[#334155] transition hover:border-[#0F3D75]/40 hover:bg-white hover:text-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-0"
                         >
-                          <FolderOpen className="h-4 w-4" aria-hidden="true" />
-                          <span>충남도립대 공식 사진함</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={studioBusy}
-                          aria-busy={uploadingPhoto}
-                          onClick={() => {
-                            if (!photoConsentConfirmed) {
-                              setFileError(
-                                "개인 사진 업로드 전 '초상권·사용 동의' 확인란에 체크해 주세요.",
-                              );
-                              return;
-                            }
-                            setFileError(null);
-                            photoInputRef.current?.click();
-                          }}
-                          aria-label="사진 파일 올리기 또는 끌어다 놓기"
-                          className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed py-3.5 text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${
-                            photoDragging
-                              ? "border-[#0F3D75] bg-white text-[#0F3D75]"
-                              : "hairline-strong text-[#475569] hover:bg-[#F8FAFC]"
-                          }`}
-                        >
-                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>
-                            {uploadingPhoto
-                              ? "업로드 중…"
-                              : photoDragging
-                                ? "여기에 놓기"
-                                : "내 PC 사진 올리기"}
-                          </span>
+                          <ImageIcon className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+                          <span>캠퍼스 전경 2장만 빠르게 담기 (전 학과 공통)</span>
                         </button>
                       </div>
                     )}
@@ -3436,393 +3512,452 @@ export function RequestStudio({
               </div>
             </div>
 
-            {/* Right Sticky Preview & Properties Panel */}
-            <div className="space-y-5 lg:sticky lg:top-18 lg:col-span-4 lg:self-start">
-              {/* Live Frame Preview (Compact 9:16 + Zero Layout Jump) */}
-              <div
-                className={`relative flex flex-col justify-between overflow-hidden rounded-xl p-3.5 text-white shadow-md transition-colors ${
-                  aspectRatio === "9:16"
-                    ? "mx-auto aspect-[9/16] w-full max-w-[176px]"
-                    : "aspect-video w-full"
-                }`}
-                style={
-                  primaryPreviewPhoto
-                    ? undefined
-                    : {
-                        background: "linear-gradient(135deg, #163052 0%, #0B111A 100%)",
-                      }
-                }
-              >
-                {primaryPreviewPhoto && (
-                  <>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={primaryPreviewPhoto}
-                      alt="대표 장면 미리보기"
-                      className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-                    />
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/35"
-                    />
-                  </>
-                )}
-
-                <div className="tnum relative z-10 flex flex-wrap items-center justify-between gap-1 text-[10px] text-white/95">
-                  <span className="rounded bg-black/60 px-1.5 py-0.5 font-medium backdrop-blur-xs">
-                    {durationSec}초 · {aspectRatio} · {resolution}
-                  </span>
-                  {(policy.enforceAiWatermark || showAiWatermark) && (
-                    <span
-                      title={policy.aiWatermarkText || "AI 생성 영상"}
-                      className="max-w-full truncate rounded bg-black/60 px-1.5 py-0.5 font-medium backdrop-blur-xs"
-                    >
-                      {policy.aiWatermarkText || "AI 생성 영상"}
-                    </span>
-                  )}
-                </div>
-                <div className="relative z-10 text-center text-xs font-semibold text-white/85 drop-shadow-xs">
-                  충남도립대학교 · {dept}
-                </div>
-                <div className="relative z-10 flex justify-center">
-                  {subtitleStyle === "none" ? (
-                    <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-white/85">
-                      자막 없음 (검수실에서 무료 추가 가능)
-                    </span>
-                  ) : (
-                    <span
-                      className="line-clamp-2 max-w-[94%] overflow-hidden break-words rounded-md px-2.5 py-1 text-center text-xs leading-snug font-bold shadow-sm"
-                      style={{
-                        backgroundColor:
-                          subtitleStyle === "highlight_yellow"
-                            ? "#FACC15"
-                            : subtitleStyle === "navy_bar"
-                              ? "#0F3D75"
-                              : "rgba(0,0,0,0.78)",
-                        color: subtitleStyle === "highlight_yellow" ? "#111827" : "#FFFFFF",
-                      }}
-                    >
-                      {liveSubtitleText}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Properties Panel */}
-              <div className="surface-panel divide-y divide-hairline p-4 text-sm sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="whitespace-nowrap font-semibold text-[#475569]">영상 길이</span>
-                    <span className="tnum whitespace-nowrap rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
-                      5초×{cutCount}장면
-                    </span>
-                    <InfoTip
-                      align="right"
-                      label="영상 길이 안내"
-                      text="장면 사이가 끊기지 않고 한 흐름으로 자연스럽게 이어지며, 완성 후에는 5초 장면 단위로 자막이나 화면을 부분 수정할 수 있습니다."
-                    />
-                  </div>
+            {/* Right Sticky Preview & Properties Panel (v2.32 UX Diet + Unified Visual System) */}
+            <div className="space-y-4 lg:sticky lg:top-18 lg:col-span-4 lg:self-start">
+              {/* Live Frame Preview (본편 / 공식 엔딩카드 전환 지원) */}
+              <div className="space-y-2">
+                {previewMode === "ending" ? (
                   <div
-                    role="group"
-                    aria-label="영상 길이 선택"
-                    className="inline-flex rounded-lg bg-[#EEF2F6] p-0.5"
-                  >
-                    {([15, 20, 30] as VideoDurationSec[]).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        aria-pressed={durationSec === d}
-                        onClick={() => {
-                          setDurationSec(d);
-                          markDirty();
-                        }}
-                        className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-2 sm:py-1 text-[13px] font-semibold transition ${
-                          durationSec === d
-                            ? "bg-white text-[#111827] shadow-xs"
-                            : "text-[#4B5563] hover:text-[#111827]"
-                        }`}
-                      >
-                        {d}초
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="whitespace-nowrap font-medium text-[#475569]">화질</span>
-                    <InfoTip
-                      align="right"
-                      label="영상 화질 안내"
-                      text="표준 화질(720p)은 경제적인 비용으로 빠르게 제작되며, 고화질(1080p)은 더 선명한 화면으로 제작됩니다. 실제 결제 단가에 따라 비용이 소폭 변동될 수 있습니다."
-                    />
-                  </div>
-                  <div
-                    role="group"
-                    aria-label="영상 화질 선택"
-                    className="inline-flex flex-wrap rounded-lg bg-[#EEF2F6] p-0.5"
-                  >
-                    {VIDEO_RESOLUTIONS.map((resOpt) => (
-                      <button
-                        key={resOpt.code}
-                        type="button"
-                        aria-pressed={resolution === resOpt.code}
-                        onClick={() => {
-                          setResolution(resOpt.code);
-                          markDirty(false);
-                        }}
-                        className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-medium transition ${
-                          resolution === resOpt.code
-                            ? "bg-white font-semibold text-[#0F172A] shadow-xs"
-                            : "text-[#475569] hover:text-[#0F172A]"
-                        }`}
-                      >
-                        {resOpt.code === "720p" ? "일반 화질 (추천)" : "고화질 (1080p)"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
-                  <span className="whitespace-nowrap font-medium text-[#475569]">비율</span>
-                  <div
-                    role="group"
-                    aria-label="화면 비율 선택"
-                    className="inline-flex rounded-lg bg-[#EEF2F6] p-0.5"
-                  >
-                    {ASPECT_RATIOS.map((ar) => (
-                      <button
-                        key={ar.code}
-                        type="button"
-                        aria-pressed={aspectRatio === ar.code}
-                        onClick={() => {
-                          setAspectRatio(ar.code);
-                          markDirty();
-                        }}
-                        className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-medium transition ${
-                          aspectRatio === ar.code
-                            ? "bg-white font-semibold text-[#0F172A] shadow-xs"
-                            : "text-[#475569] hover:text-[#0F172A]"
-                        }`}
-                      >
-                        {ar.short}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <label htmlFor="studio-bgm" className="whitespace-nowrap font-medium text-[#475569]">
-                      배경음악
-                    </label>
-                    <InfoTip
-                      align="right"
-                      label="배경음악 안내"
-                      text="장면이 바뀔 때 음악이 끊기지 않도록 전체 영상 길이에 맞춰 한 곡의 배경음악을 자연스럽게 합성합니다."
-                    />
-                  </div>
-                  <Select
-                    id="studio-bgm"
-                    compact
-                    wrapperClassName="min-w-0 flex-1 sm:w-48 sm:flex-none"
-                    value={bgmPreset}
-                    onChange={(e) => {
-                      setBgmPreset(e.target.value as BgmPresetCode);
-                      markDirty(false);
+                    className={`relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-[#D4AF37]/40 p-4 text-center text-white shadow-md ${
+                      aspectRatio === "9:16"
+                        ? "mx-auto aspect-[9/16] w-full max-w-[176px]"
+                        : "aspect-video w-full"
+                    }`}
+                    style={{
+                      background: "linear-gradient(145deg, #0F2744 0%, #09182C 100%)",
                     }}
                   >
-                    {BGM_PRESETS.map((b) => (
-                      <option key={b.code} value={b.code}>
-                        {b.label}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <label htmlFor="studio-voice" className="whitespace-nowrap font-medium text-[#475569]">
-                      목소리
-                    </label>
-                    {playingVoice && (
-                      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
-                        <span
-                          aria-hidden="true"
-                          className="dot-pulse h-1.5 w-1.5 rounded-full bg-[#0F3D75]"
-                        />
-                        재생 중
-                      </span>
-                    )}
+                    <span className="mb-1.5 rounded-full border border-[#D4AF37]/50 bg-[#D4AF37]/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[#FDE68A]">
+                      공식 엔딩카드 · 2.5초 (무료)
+                    </span>
+                    <div className="text-sm font-bold tracking-tight text-white">
+                      충남도립대학교
+                    </div>
+                    <div className="mt-0.5 text-xs font-semibold text-[#FDE68A]">{dept}</div>
+                    <div className="my-2 h-0.5 w-10 rounded-full bg-[#D4AF37]" />
+                    <div className="text-[11px] font-medium text-white/90">
+                      2027 신입생 수시 · 정시 모집
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-white/65">ipsi.cnsu.ac.kr</div>
                   </div>
-                  <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
-                    <Select
-                      id="studio-voice"
-                      compact
-                      wrapperClassName="min-w-0 flex-1 sm:w-40 sm:flex-none"
-                      value={ttsVoice}
-                      onChange={(e) => {
-                        stopVoicePreview();
-                        setPlayingVoice(false);
-                        setTtsVoice(e.target.value);
-                        markDirty(false);
-                      }}
-                    >
-                      {TTS_VOICES.map((v) => (
-                        <option key={v.code} value={v.code}>
-                          {v.name}
-                        </option>
-                      ))}
-                    </Select>
+                ) : (
+                  <div
+                    className={`relative flex flex-col justify-between overflow-hidden rounded-xl p-3.5 text-white shadow-md transition-colors ${
+                      aspectRatio === "9:16"
+                        ? "mx-auto aspect-[9/16] w-full max-w-[176px]"
+                        : "aspect-video w-full"
+                    }`}
+                    style={
+                      primaryPreviewPhoto
+                        ? undefined
+                        : {
+                            background: "linear-gradient(135deg, #163052 0%, #0B111A 100%)",
+                          }
+                    }
+                  >
+                    {primaryPreviewPhoto && (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={primaryPreviewPhoto}
+                          alt="대표 장면 미리보기"
+                          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/35"
+                        />
+                      </>
+                    )}
+
+                    <div className="tnum relative z-10 flex flex-wrap items-center justify-between gap-1 text-[10px] text-white/95">
+                      <span className="rounded bg-black/60 px-1.5 py-0.5 font-medium backdrop-blur-xs">
+                        {durationSec}초 · {aspectRatio} · {resolution}
+                      </span>
+                      {(policy.enforceAiWatermark || showAiWatermark) && (
+                        <span
+                          title={policy.aiWatermarkText || "AI 생성 영상"}
+                          className="max-w-full truncate rounded bg-black/60 px-1.5 py-0.5 font-medium backdrop-blur-xs"
+                        >
+                          {policy.aiWatermarkText || "AI 생성 영상"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative z-10 text-center text-xs font-semibold text-white/85 drop-shadow-xs">
+                      충남도립대학교 · {dept}
+                    </div>
+                    <div className="relative z-10 flex justify-center">
+                      {subtitleStyle === "none" ? (
+                        <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-white/85">
+                          자막 없음 (검수실 무료 추가)
+                        </span>
+                      ) : (
+                        <span
+                          className="line-clamp-2 max-w-[94%] overflow-hidden break-words rounded-md px-2.5 py-1 text-center text-xs leading-snug font-bold shadow-sm"
+                          style={{
+                            backgroundColor:
+                              subtitleStyle === "highlight_yellow"
+                                ? "#FACC15"
+                                : subtitleStyle === "navy_bar"
+                                  ? "#0F3D75"
+                                  : "rgba(0,0,0,0.78)",
+                            color: subtitleStyle === "highlight_yellow" ? "#111827" : "#FFFFFF",
+                          }}
+                        >
+                          {liveSubtitleText}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Compact preview mode toggle */}
+                <div className="flex items-center justify-center">
+                  <div
+                    role="group"
+                    aria-label="미리보기 화면 전환"
+                    className="inline-flex rounded-lg bg-[#EEF2F6] p-0.5 text-xs"
+                  >
                     <button
                       type="button"
-                      aria-label={playingVoice ? "미리듣기 정지" : "목소리 미리듣기"}
-                      title={playingVoice ? "정지" : "미리듣기 (PC 스피커 확인)"}
-                      onClick={handleVoiceToggle}
-                      className={`flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition ${
-                        playingVoice
-                          ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                          : "hairline-strong bg-white text-[#0F3D75] hover:bg-[#EEF2F6]"
+                      aria-pressed={previewMode === "main"}
+                      onClick={() => setPreviewMode("main")}
+                      className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition ${
+                        previewMode === "main"
+                          ? "bg-white font-semibold text-[#0F172A] shadow-2xs"
+                          : "text-[#64748B] hover:text-[#0F172A]"
                       }`}
                     >
-                      {playingVoice ? (
-                        <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                      ) : (
-                        <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      본편 미리보기
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={previewMode === "ending"}
+                      onClick={() => setPreviewMode("ending")}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
+                        previewMode === "ending"
+                          ? "bg-white font-semibold text-[#0F172A] shadow-2xs"
+                          : "text-[#64748B] hover:text-[#0F172A]"
+                      }`}
+                    >
+                      <span>엔딩카드 미리보기</span>
+                      {includeEndingCard && (
+                        <span
+                          aria-label="적용 중"
+                          className="h-1.5 w-1.5 rounded-full bg-[#157347]"
+                        />
                       )}
                     </button>
                   </div>
                 </div>
+              </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
-                  <span className="whitespace-nowrap font-semibold text-[#4B5563]">자막</span>
-                  <div
-                    role="group"
-                    aria-label="자막 스타일 선택"
-                    className="inline-flex flex-wrap rounded-lg bg-[#EEF2F6] p-0.5"
-                  >
-                    {SUBTITLE_STYLES.map((st) => (
-                      <button
-                        key={st.code}
-                        type="button"
-                        aria-pressed={subtitleStyle === st.code}
-                        onClick={() => {
-                          setSubtitleStyle(st.code);
+              {/* Properties Panel (3 깔끔한 그룹 + 시각적 소음 제거) */}
+              <div className="surface-panel divide-y divide-hairline p-4 text-sm sm:p-5">
+                {/* GROUP 1: 영상 규격 (길이 슬라이더 · 화질 · 비율) */}
+                <div className="space-y-3.5 pb-4">
+                  <DurationSlider
+                    value={durationSec}
+                    disabled={studioBusy}
+                    onChange={(d) => {
+                      setDurationSec(d);
+                      markDirty();
+                    }}
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="whitespace-nowrap text-[13px] font-medium text-[#334155]">
+                      화질
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="영상 화질 선택"
+                      className="inline-flex rounded-lg bg-[#EEF2F6] p-0.5"
+                    >
+                      {VIDEO_RESOLUTIONS.map((resOpt) => (
+                        <button
+                          key={resOpt.code}
+                          type="button"
+                          aria-pressed={resolution === resOpt.code}
+                          onClick={() => {
+                            setResolution(resOpt.code);
+                            markDirty(false);
+                          }}
+                          className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-medium transition ${
+                            resolution === resOpt.code
+                              ? "bg-white font-semibold text-[#0F172A] shadow-xs"
+                              : "text-[#475569] hover:text-[#0F172A]"
+                          }`}
+                        >
+                          {resOpt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="whitespace-nowrap text-[13px] font-medium text-[#334155]">
+                      비율
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="화면 비율 선택"
+                      className="inline-flex rounded-lg bg-[#EEF2F6] p-0.5"
+                    >
+                      {ASPECT_RATIOS.map((ar) => (
+                        <button
+                          key={ar.code}
+                          type="button"
+                          aria-pressed={aspectRatio === ar.code}
+                          onClick={() => {
+                            setAspectRatio(ar.code);
+                            markDirty();
+                          }}
+                          className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-medium transition ${
+                            aspectRatio === ar.code
+                              ? "bg-white font-semibold text-[#0F172A] shadow-xs"
+                              : "text-[#475569] hover:text-[#0F172A]"
+                          }`}
+                        >
+                          {ar.short}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* GROUP 2: 소리 · 자막 (3줄 동일 폭 드롭다운 정렬) */}
+                <div className="space-y-3 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="studio-bgm"
+                      className="whitespace-nowrap text-[13px] font-medium text-[#334155]"
+                    >
+                      배경음악
+                    </label>
+                    <Select
+                      id="studio-bgm"
+                      compact
+                      wrapperClassName="min-w-0 flex-1 sm:w-48 sm:flex-none"
+                      value={bgmPreset}
+                      onChange={(e) => {
+                        setBgmPreset(e.target.value as BgmPresetCode);
+                        markDirty(false);
+                      }}
+                    >
+                      {BGM_PRESETS.map((b) => (
+                        <option key={b.code} value={b.code}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <label
+                        htmlFor="studio-voice"
+                        className="whitespace-nowrap text-[13px] font-medium text-[#334155]"
+                      >
+                        목소리
+                      </label>
+                      {playingVoice && (
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                          <span
+                            aria-hidden="true"
+                            className="dot-pulse h-1.5 w-1.5 rounded-full bg-[#0F3D75]"
+                          />
+                          재생
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:w-48 sm:flex-none">
+                      <Select
+                        id="studio-voice"
+                        compact
+                        wrapperClassName="min-w-0 flex-1"
+                        value={ttsVoice}
+                        onChange={(e) => {
+                          stopVoicePreview();
+                          setPlayingVoice(false);
+                          setTtsVoice(e.target.value);
                           markDirty(false);
                         }}
-                        className={`min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-semibold transition ${
-                          subtitleStyle === st.code
-                            ? "bg-white text-[#111827] shadow-xs"
-                            : "text-[#4B5563] hover:text-[#111827]"
+                      >
+                        {TTS_VOICES.map((v) => (
+                          <option key={v.code} value={v.code}>
+                            {v.name}
+                          </option>
+                        ))}
+                      </Select>
+                      <button
+                        type="button"
+                        aria-label={playingVoice ? "미리듣기 정지" : "목소리 미리듣기"}
+                        title={playingVoice ? "정지" : "미리듣기 (PC 스피커 확인)"}
+                        onClick={handleVoiceToggle}
+                        className={`flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition ${
+                          playingVoice
+                            ? "border-[#0F3D75] bg-[#0F3D75] text-white"
+                            : "hairline-strong bg-white text-[#0F3D75] hover:bg-[#EEF2F6]"
                         }`}
                       >
-                        {st.label}
+                        {playingVoice ? (
+                          <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
                       </button>
-                    ))}
+                    </div>
                   </div>
-                </div>
 
-                <div className="space-y-1 py-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label htmlFor="studio-publish-date" className="whitespace-nowrap font-semibold text-[#475569]">
-                      희망 배포일
+                    <label
+                      htmlFor="studio-subtitle-style"
+                      className="whitespace-nowrap text-[13px] font-medium text-[#334155]"
+                    >
+                      자막
                     </label>
-                    <input
-                      id="studio-publish-date"
-                      type="date"
-                      min={todayKst}
-                      value={desiredPublishDate}
-                      aria-invalid={Boolean(desiredPublishDate && desiredPublishDate < todayKst)}
-                      onChange={(e) => {
-                        setDesiredPublishDate(e.target.value);
+                    <SubtitleStyleSelect
+                      id="studio-subtitle-style"
+                      value={subtitleStyle}
+                      disabled={studioBusy}
+                      onChange={(st) => {
+                        setSubtitleStyle(st);
+                        setPreviewMode("main");
                         markDirty(false);
                       }}
-                      onBlur={() => {
-                        if (desiredPublishDate && desiredPublishDate < todayKst) {
-                          setValidationError(
-                            `희망 배포일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`,
-                          );
-                        }
-                      }}
-                      className={`tnum h-9 rounded-lg border px-2.5 text-[13px] focus:border-[#0F3D75] ${
-                        desiredPublishDate && desiredPublishDate < todayKst
-                          ? "border-[#C81E1E] bg-red-50/40"
-                          : "hairline-strong"
-                      }`}
+                      className="min-w-0 flex-1 sm:w-48 sm:flex-none"
                     />
                   </div>
-                  {desiredPublishDate && desiredPublishDate < todayKst && (
-                    <p role="alert" className="text-right text-xs font-medium text-[#C81E1E]">
-                      오늘({todayKst}) 이후 날짜를 선택해 주세요.
-                    </p>
-                  )}
                 </div>
 
-                <div className="flex items-center justify-between py-3.5">
-                  <div className="flex items-center gap-1.5">
-                    <label htmlFor="studio-ai-watermark" className="font-semibold text-[#4B5563]">
-                      AI 표기
-                    </label>
-                    <InfoTip
-                      align="right"
-                      label="AI 표기 정책 안내"
-                      text="AI 기본법 제31조에 따라 영상 우측 상단에 AI 생성 안내 문구를 표시합니다."
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {policy.enforceAiWatermark && (
-                      <span className="rounded bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
-                        필수 정책
+                {/* GROUP 3: 배포 · 부가 옵션 (깔끔한 1줄 요약 접이식) */}
+                <details
+                  open={Boolean(desiredPublishDate && desiredPublishDate < todayKst) || undefined}
+                  className="group py-3"
+                >
+                  <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 text-xs text-[#475569] hover:text-[#0F172A] sm:min-h-0">
+                    <div className="min-w-0 truncate">
+                      <span className="font-semibold text-[#334155]">배포 · 부가 옵션</span>
+                      <span className="tnum ml-2 text-[#64748B]">
+                        {desiredPublishDate ? desiredPublishDate.slice(5) : "미정"} · AI표기{" "}
+                        {policy.enforceAiWatermark || showAiWatermark ? "ON" : "OFF"} · 엔딩{" "}
+                        {includeEndingCard ? "ON" : "OFF"}
                       </span>
-                    )}
-                    <input
-                      id="studio-ai-watermark"
-                      type="checkbox"
-                      checked={policy.enforceAiWatermark ? true : showAiWatermark}
-                      disabled={policy.enforceAiWatermark}
-                      onChange={(e) => {
-                        setShowAiWatermark(e.target.checked);
-                        markDirty(false);
-                      }}
-                      className="h-4 w-4 accent-[#0F3D75] disabled:cursor-not-allowed"
+                    </div>
+                    <ChevronDown
+                      className="h-4 w-4 shrink-0 text-[#64748B] transition-transform group-open:rotate-180"
+                      aria-hidden="true"
                     />
-                  </div>
-                </div>
+                  </summary>
 
-                {/* v2.19 공식 그래픽 엔딩카드 2.5초 ($0 FFmpeg 합성) */}
-                <div className="flex items-center justify-between py-3.5">
-                  <div className="flex items-center gap-1.5">
-                    <label htmlFor="studio-ending-card" className="font-semibold text-[#4B5563]">
-                      공식 엔딩카드 (2.5초)
-                    </label>
-                    <InfoTip
-                      align="right"
-                      label="공식 엔딩카드 안내"
-                      text="AI 영상 끝부분에 선명한 충남도립대 네이비·골드 브랜드 엔딩카드(학과명·수시 안내·ipsi.cnsu.ac.kr)를 무료로 합성합니다. 검수실에서도 언제든 무료로 켜고 끌 수 있습니다."
-                    />
+                  <div className="mt-3 space-y-3 border-t hairline pt-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="studio-publish-date"
+                          className="whitespace-nowrap text-[13px] font-medium text-[#334155]"
+                        >
+                          희망 배포일
+                        </label>
+                        <input
+                          id="studio-publish-date"
+                          type="date"
+                          min={todayKst}
+                          value={desiredPublishDate}
+                          aria-invalid={Boolean(desiredPublishDate && desiredPublishDate < todayKst)}
+                          onChange={(e) => {
+                            setDesiredPublishDate(e.target.value);
+                            markDirty(false);
+                          }}
+                          onBlur={() => {
+                            if (desiredPublishDate && desiredPublishDate < todayKst) {
+                              setValidationError(
+                                `희망 배포일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`,
+                              );
+                            }
+                          }}
+                          className={`tnum h-9 rounded-lg border px-2.5 text-[13px] focus:border-[#0F3D75] ${
+                            desiredPublishDate && desiredPublishDate < todayKst
+                              ? "border-[#C81E1E] bg-red-50/40"
+                              : "hairline-strong"
+                          }`}
+                        />
+                      </div>
+                      {desiredPublishDate && desiredPublishDate < todayKst && (
+                        <p role="alert" className="text-right text-xs font-medium text-[#C81E1E]">
+                          오늘({todayKst}) 이후 날짜를 선택해 주세요.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <label
+                          htmlFor="studio-ai-watermark"
+                          className="text-[13px] font-medium text-[#334155]"
+                        >
+                          AI 표기
+                        </label>
+                        <InfoTip
+                          align="right"
+                          label="AI 표기 정책 안내"
+                          text="AI 기본법 제31조에 따라 영상 우측 상단에 AI 생성 안내 문구를 표시합니다."
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {policy.enforceAiWatermark && (
+                          <span className="rounded bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                            필수 정책
+                          </span>
+                        )}
+                        <input
+                          id="studio-ai-watermark"
+                          type="checkbox"
+                          checked={policy.enforceAiWatermark ? true : showAiWatermark}
+                          disabled={policy.enforceAiWatermark}
+                          onChange={(e) => {
+                            setShowAiWatermark(e.target.checked);
+                            markDirty(false);
+                          }}
+                          className="h-4 w-4 accent-[#0F3D75] disabled:cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+
+                    {/* v2.19 공식 그래픽 엔딩카드 2.5초 ($0 FFmpeg 합성) */}
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="studio-ending-card"
+                        className="cursor-pointer text-[13px] font-medium text-[#334155]"
+                      >
+                        공식 엔딩카드 (2.5초)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
+                          무료
+                        </span>
+                        <input
+                          id="studio-ending-card"
+                          type="checkbox"
+                          checked={includeEndingCard}
+                          onChange={(e) => {
+                            setIncludeEndingCard(e.target.checked);
+                            if (e.target.checked) setPreviewMode("ending");
+                            markDirty(false);
+                          }}
+                          className="h-4 w-4 cursor-pointer accent-[#0F3D75]"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
-                      무료 (0원)
-                    </span>
-                    <input
-                      id="studio-ending-card"
-                      type="checkbox"
-                      checked={includeEndingCard}
-                      onChange={(e) => {
-                        setIncludeEndingCard(e.target.checked);
-                        markDirty(false);
-                      }}
-                      className="h-4 w-4 accent-[#0F3D75]"
-                    />
-                  </div>
-                </div>
+                </details>
 
                 {/* KRW-First Cost Breakdown (무료/유료 경계 명확화) */}
                 <div className="space-y-1.5 pt-3.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-semibold text-[#475569]">
+                      <span className="text-[13px] font-semibold text-[#334155]">
                         {existingAccumulatedCost > 0 ? "누적 포함 예상 제작비" : "예상 제작비"}
                       </span>
                       <InfoTip

@@ -32,7 +32,7 @@ const EMPTY_FORM: ScenarioPresetPayload = {
   scriptText: "",
   voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
   charPreset: "대학생(여) · 캐주얼 사복/과잠",
-  autoOfficialPhotos: true,
+  autoOfficialPhotos: false,
   sortOrder: 100,
   active: true,
 };
@@ -368,8 +368,10 @@ export function ScenarioPresetsPanel({
                     }))
                   }
                 >
+                  <option value="10">10초 (2컷)</option>
                   <option value="15">15초 (3컷)</option>
                   <option value="20">20초 (4컷)</option>
+                  <option value="25">25초 (5컷)</option>
                   <option value="30">30초 (6컷)</option>
                 </Select>
               </div>
