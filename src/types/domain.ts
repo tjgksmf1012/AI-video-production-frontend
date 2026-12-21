@@ -1,6 +1,33 @@
+/**
+ * 충남도립대학교 AI 홍보영상 제작 포털 핵심 도메인 모델 및 단일 기준 상수 모듈
+ *
+ * 역할:
+ * - 프론트엔드 전역(스토어 · API 레이어 · S01~S08 화면 · 공개 `/shorts` 뷰어)이 공통으로 사용하는
+ *   핵심 도메인 타입, 상태 메타정보, 비용/발화량 계산 공식, 캠퍼스 사진 라이브러리, 기본 시나리오 프리셋을 정의합니다.
+ *
+ * 백엔드 동기화 주의사항:
+ * - `RequestStatus`, `PipelineStep`, `RejectReasonCode`, `RoleFeatureKey` 문자열 값은
+ *   Spring Boot 백엔드 Enum 및 DB 컬럼 값과 1:1 매핑되므로 임의 변경을 금지합니다.
+ * - `VIDEO_AI_RATES_USD_PER_SEC`과 `calcVideoClipsCostUsd()`는 백엔드 `BigDecimal HALF_UP` 정산 금액과
+ *   센트($0.01) 단위까지 일치하도록 정수 밀리달러 반올림 방식을 유지해야 합니다.
+ * - `SCRIPT_CHARS_PER_SEC`(초당 4.2자) 및 `SCRIPT_CHAR_LIMITS`는 S03 대본 검증과 백엔드 컷 분할 규격의 단일 기준입니다.
+ */
+
+// ==========================================================================
+// 1. 계정 · 요청 수명주기 · 파이프라인 · 영상 옵션 핵심 열거형
+// ==========================================================================
+
+/** 포털 역할(RBAC): 요청자(학과/팀 담당) · 검수자(입학홍보처 승인/배포) · 시스템 관리자 */
 export type UserRole = "REQUESTER" | "REVIEWER" | "ADMIN";
+/** 계정 상태: 정상 활성 · 관리자 비활성화 · 로그인 연속 실패 잠금 */
 export type UserStatus = "ACTIVE" | "INACTIVE" | "LOCKED";
 
+/**
+ * 영상 제작 요청 상태 머신 (DB `content_requests.status`와 1:1 일치):
+ * `DRAFT`(임시저장) → `PROPOSAL_READY`(3안 시안 대기) → `QUEUED`(파이프라인 대기) → `GENERATING`(제작 중)
+ * → `REVIEW_PENDING`(검수 대기) → (`REJECTED` 수정 요청 또는 `PUBLISH_PENDING` 배포 대기)
+ * → `PUBLISH_SCHEDULED`(예약) / `PUBLISHED`(배포 완료) | 예외: `FAILED`(생성 실패), `CANCELED`(취소)
+ */
 export type RequestStatus =
   | "DRAFT"
   | "PROPOSAL_READY"
@@ -14,15 +41,25 @@ export type RequestStatus =
   | "PUBLISHED"
   | "CANCELED";
 
+/** 5단계 AI 영상 제작 파이프라인 단계 코드 (대본 분할 → 음성 → 영상 클립 → 자막 정렬 → 최종 합성) */
 export type PipelineStep = "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE" | "COMPOSE";
+/** 각 파이프라인 단계의 실행 상태 */
 export type StepStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
+/** 대본 작성 방식: AI 자동 기획(`AI`) 또는 담당자 직접 입력(`MANUAL`) */
 export type ScriptMode = "AI" | "MANUAL";
+/** 지원하는 영상 총 길이(초, 5초 단위 2~6컷 구성) */
 export type VideoDurationSec = 10 | 15 | 20 | 25 | 30;
+/** UI 선택 버튼 렌더링용 영상 길이 목록 상수 */
 export const VIDEO_DURATIONS: readonly VideoDurationSec[] = [10, 15, 20, 25, 30] as const;
+/** 출력 영상 해상도 (Kling 720p 표준 / 1080p 고화질) */
 export type VideoResolution = "720p" | "1080p";
+/** 화면 비율 (홈페이지·유튜브 가로형 16:9 / 쇼츠·릴스 세로형 9:16) */
 export type AspectRatioCode = "16:9" | "9:16";
+/** FFmpeg 합성 시 믹싱할 내장 배경음악 프리셋 코드 */
 export type BgmPresetCode = "campus_bright" | "acoustic_calm" | "trendy_beat" | "none";
+/** FFmpeg 자막 번인 및 플레이어 오버레이 자막 스타일 코드 */
 export type SubtitleStyleCode = "clean_white" | "highlight_yellow" | "navy_bar" | "none";
+/** 참조 사진의 장면 역할 태그 (AI 시안 생성 시 어느 컷에 어떤 사진을 자동 매칭할지 판단하는 기준) */
 export type PhotoSceneTag =
   | "CAMPUS_AERIAL"
   | "CLASSROOM_LAB"
@@ -30,6 +67,7 @@ export type PhotoSceneTag =
   | "CHARACTER"
   | "EVENT";
 
+/** 참조 사진 장면 태그별 한국어 라벨 및 매칭 가이드 메타데이터 */
 export const PHOTO_SCENE_TAGS: {
   code: PhotoSceneTag;
   label: string;
@@ -68,18 +106,24 @@ export const PHOTO_SCENE_TAGS: {
   },
 ];
 
+/** 사진 장면 태그 코드를 짧은 한국어 배지 문구로 변환합니다(미지정 시 `"캠퍼스 참조"`). */
 export function getPhotoSceneTagLabel(tag?: PhotoSceneTag | string | null): string {
   if (!tag) return "캠퍼스 참조";
   const found = PHOTO_SCENE_TAGS.find((t) => t.code === tag);
   return found ? found.short : "캠퍼스 참조";
 }
 
+/** S06 검수 반려 시 선택하는 표준 사유 코드 */
 export type RejectReasonCode =
   | "SCRIPT_ERROR"
   | "VOICE_UNNATURAL"
   | "SUBTITLE_SYNC"
   | "VIDEO_QUALITY"
   | "OTHER";
+
+// ==========================================================================
+// 2. 영상 AI 단가 · 컷 수 계산 · 공통 영문 프롬프트 규격
+// ==========================================================================
 
 /**
  * 영상 AI(Kling 4.0 / 4.0 Flash 공식 글로벌 API · 네이티브 한국어 음성 통합) 기준 초당 API 단가 (USD)
@@ -94,13 +138,15 @@ export const VIDEO_AI_RATES_USD_PER_SEC = {
   "1080p": 0.235,
 } as const;
 
+/** Kling 표준 단일 클립 기본 길이(초) */
 export const VIDEO_CUT_SEC = 5;
 
 /**
  * 12/3 비교 테스트 + 12/6 노션 가이드(#02-rev) 반영 공통 영문 프롬프트 생성기
  * - 화면비율(16:9 / 9:16) 동적 치환
  * - 대학생 사복·과잠(college varsity jackets) 허용 및 고교 교복(no high school uniforms) 차단
- * - 주인공 등장 씬에만 same character as the reference image 부착 (전경 드론 컷 얼굴 환각 방지)
+ * - 주인공 등장 씬에만 `same character as the reference image` 부착 (전경 드론 컷 얼굴 환각 방지)
+ * - AI 영상 내 깨진 한글/숫자/로고 생성 방지를 위해 `no text on screen`, `no letters` 등을 강제 포함
  */
 export function buildVideoCommonPromptSuffix(
   aspectRatio: AspectRatioCode = "16:9",
@@ -120,7 +166,12 @@ export function getCutCountForDuration(durationSec: VideoDurationSec): 2 | 3 | 4
   return cuts as 2 | 3 | 4 | 5 | 6;
 }
 
-/** 확정 영상 AI(Kling 기준) 최종 클립 생성 예상 비용(USD) 계산 — 백엔드 BigDecimal HALF_UP과 일치하는 정수 밀리달러 반올림 */
+/**
+ * 확정 영상 AI(Kling 기준) 최종 클립 생성 예상 비용(USD) 계산.
+ * - 부동소수점 오차(`0.157 * 15 = 2.3549999...`) 때문에 JavaScript `toFixed`가
+ *   백엔드 Java `BigDecimal.setScale(2, RoundingMode.HALF_UP)`와 1센트 어긋나는 문제를 막기 위해
+ *   정수 밀리달러(`rate * 1000`) 연산 후 `+5 / 10` 사사오입을 수행합니다.
+ */
 export function calcVideoClipsCostUsd(
   durationSec: number,
   resolution: VideoResolution = "720p",
@@ -133,6 +184,11 @@ export function calcVideoClipsCostUsd(
   return totalCents / 100;
 }
 
+// ==========================================================================
+// 3. UI 표시용 마스터 상수 및 한국어 발화량(초당 4.2자) 검증 규격
+// ==========================================================================
+
+/** S03 화질 선택 UI 옵션 목록 */
 export const VIDEO_RESOLUTIONS: {
   code: VideoResolution;
   label: string;
@@ -143,11 +199,13 @@ export const VIDEO_RESOLUTIONS: {
   { code: "1080p", label: "고화질 (1080p)", ratePerSecUsd: 0.235, desc: "1080p · $0.235/초 (Kling 4.0)" },
 ];
 
+/** S03 화면 비율 선택 UI 옵션 목록 */
 export const ASPECT_RATIOS: { code: AspectRatioCode; label: string; short: string }[] = [
   { code: "16:9", label: "16:9 가로형 (홈페이지·유튜브)", short: "16:9 가로" },
   { code: "9:16", label: "9:16 세로형 (쇼츠·릴스)", short: "9:16 세로" },
 ];
 
+/** S03 배경음악 선택 UI 옵션 목록 */
 export const BGM_PRESETS: { code: BgmPresetCode; label: string }[] = [
   { code: "campus_bright", label: "밝은 캠퍼스 배경음악" },
   { code: "acoustic_calm", label: "차분한 어쿠스틱" },
@@ -155,6 +213,7 @@ export const BGM_PRESETS: { code: BgmPresetCode; label: string }[] = [
   { code: "none", label: "배경음악 없음" },
 ];
 
+/** 요청 상태별 한국어 배지 라벨 · 상태 점 색상 · 진행 중 펄스 애니메이션 여부 */
 export const REQUEST_STATUS_META: Record<
   RequestStatus,
   { label: string; dotColor: string; pulse?: boolean }
@@ -172,12 +231,14 @@ export const REQUEST_STATUS_META: Record<
   CANCELED: { label: "취소", dotColor: "#9CA3AF" },
 };
 
+/** 사용자 역할 코드 → 한국어 표시 라벨 맵 */
 export const ROLE_LABEL: Record<UserRole, string> = {
   REQUESTER: "요청자",
   REVIEWER: "검수자",
   ADMIN: "관리자",
 };
 
+/** S05 진행 현황 타임라인 5단계 라벨 정의 */
 export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }[] = [
   { key: "SCRIPT", label: "1. 장면별 대본 나누기", short: "기획" },
   { key: "TTS", label: "2. AI 한국어 음성 설정", short: "음성" },
@@ -188,16 +249,19 @@ export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }
 
 /** 공백 제외 한국어 발화 속도 기준 (노션 가이드·프론트·백엔드 단일 규격: 초당 4.2자, 5초 1컷 권장 16~20자) */
 export const SCRIPT_CHARS_PER_SEC = 4.2;
+/** 5초 1컷 기준 권장 최소 발화 글자수 */
 export const SCRIPT_CUT_RECOMMENDED_MIN = 16;
+/** 5초 1컷 기준 권장 최대 발화 글자수 */
 export const SCRIPT_CUT_RECOMMENDED_MAX = 20;
+/** 5초 1컷 기준 경고 상한 글자수 (초과 시 발화가 5초를 넘어 잘릴 위험 안내) */
 export const SCRIPT_CUT_WARN_MAX = 24;
 
-/** 공백(스페이스·줄바꿈)을 제외한 실제 발화 글자수(그래핌 단위) 계산 */
+/** 공백(스페이스·줄바꿈)을 제외한 실제 발화 글자수(유니코드 코드포인트 단위) 계산 */
 export function countSpeechChars(text: string): number {
   return Array.from(String(text ?? "").replace(/\s+/g, "")).length;
 }
 
-/** 공백 제외 글자수 기반 예상 한국어 발화 시간(초) 계산 */
+/** 공백 제외 글자수 기반 예상 한국어 발화 시간(초, 소수점 1자리) 계산 */
 export function estimateSpeechSec(text: string): number {
   return +(countSpeechChars(text) / SCRIPT_CHARS_PER_SEC).toFixed(1);
 }
@@ -214,12 +278,14 @@ export const SCRIPT_CHAR_LIMITS: Record<
   30: { recommendedMin: 96, recommendedMax: 120, hardMax: 144 },
 };
 
+/** 음성 톤 프리셋 목록 (`freq`는 S03 음성 미리듣기 Web Audio 톤 샘플용 기준 주파수 Hz) */
 export const TTS_VOICES = [
   { code: "ko_female_bright", name: "서연 · 밝은 톤", freq: 523.25 },
   { code: "ko_male_trust", name: "민준 · 차분한 톤", freq: 329.63 },
   { code: "ko_female_anchor", name: "지우 · 아나운서 톤", freq: 440.0 },
 ] as const;
 
+/** 자막 시각 스타일 선택지 목록 */
 export const SUBTITLE_STYLES: { code: SubtitleStyleCode; label: string }[] = [
   { code: "clean_white", label: "화이트" },
   { code: "highlight_yellow", label: "옐로" },
@@ -227,6 +293,7 @@ export const SUBTITLE_STYLES: { code: SubtitleStyleCode; label: string }[] = [
   { code: "none", label: "자막 없음" },
 ];
 
+/** S06 검수 반려 사유 선택지 목록 */
 export const REJECT_REASONS: { code: RejectReasonCode; label: string }[] = [
   { code: "SCRIPT_ERROR", label: "대본·정보 오류" },
   { code: "VOICE_UNNATURAL", label: "음성·발음 어색" },
@@ -235,6 +302,7 @@ export const REJECT_REASONS: { code: RejectReasonCode; label: string }[] = [
   { code: "OTHER", label: "기타" },
 ];
 
+/** 충남도립대학교 행정 부서 및 전체 학과 목록 (요청 생성·필터·사용자 관리 드롭다운 공용) */
 export const CNSU_DEPARTMENTS = [
   "입학홍보처",
   "홍보전략팀",
@@ -253,17 +321,26 @@ export const CNSU_DEPARTMENTS = [
   "스마트농생명학과",
 ] as const;
 
+// ==========================================================================
+// 4. 캠퍼스 공식·샘플 사진 라이브러리 (S03 원클릭 첨부용 정적 자산)
+// ==========================================================================
+
+/** 내장 캠퍼스 참조 사진 라이브러리 항목 모델 (`public/samples/campus/*` 매핑) */
 export interface CampusPhotoLibraryItem {
   id: string;
   name: string;
   category: string;
+  /** 이미지 로딩 전 표시할 대표 배경색 (Hex) */
   color: string;
   imageUrl: string;
   sceneTag: PhotoSceneTag;
+  /** AI 프롬프트 생성 시 참고할 사진 장면 설명 */
   description: string;
+  /** 대학 공식 촬영본 여부 (`true`인 항목은 프리셋의 "공식 사진 자동 첨부" 대상) */
   official: boolean;
 }
 
+/** S03 스마트 제작에서 별도 업로드 없이 바로 첨부할 수 있는 충남도립대 공식·샘플 캠퍼스 사진 카탈로그 */
 export const CAMPUS_PHOTO_LIBRARY: readonly CampusPhotoLibraryItem[] = [
   {
     id: "lib-cnsu-summer",
@@ -371,6 +448,11 @@ export const CAMPUS_PHOTO_LIBRARY: readonly CampusPhotoLibraryItem[] = [
   },
 ] as const;
 
+// ==========================================================================
+// 5. 핵심 도메인 엔티티 모델 (사용자 · 요청 · 시안 · 버전 · 검수 · 파이프라인)
+// ==========================================================================
+
+/** 포털 사용자 요약 모델 (로그인 세션 및 S08 사용자 관리 테이블 공용) */
 export interface UserSummary {
   id: number;
   name: string;
@@ -378,22 +460,28 @@ export interface UserSummary {
   email: string;
   role: UserRole;
   status: UserStatus;
+  /** 연속 로그인 실패 횟수 (정책 임계치 도달 시 `LOCKED` 전환) */
   failedLoginCount: number;
   lastLoginAt: string;
+  /** 임시 비밀번호 최초 로그인 상태 — `true`이면 비밀번호 변경 전까지 포털 기능 이용 제한 */
   mustChangePassword?: boolean;
 }
 
+/** 요청에 첨부된 참조 사진 모델 (Image-to-Video 참조용 `I2V_REF` 또는 엔딩카드용 `ENDING_CARD`) */
 export interface RequestPhoto {
   id: string;
   name: string;
   color: string;
+  /** 로컬 미리보기용 임시 Base64 Data URL(서버 업로드 전) */
   dataUrl?: string;
+  /** 서버 스토리지 또는 정적 `/samples/...` 이미지 경로 */
   imageUrl?: string;
   role: "I2V_REF" | "ENDING_CARD";
   sceneTag?: PhotoSceneTag;
   description?: string;
 }
 
+/** 요청에 첨부된 참고 문서(PDF/DOCX/HWP 등) 및 자동 추출 핵심 팩트 목록 */
 export interface RequestDocument {
   id: string;
   name: string;
@@ -401,18 +489,25 @@ export interface RequestDocument {
   facts: string[];
 }
 
+/** 3안 시안(A/B/C) 내부의 개별 5초 장면 컷 명세 */
 export interface ProposalScene {
   sceneNo: number;
   durationSec?: number;
   timeRangeLabel?: string;
+  /** 화면에 표시되는 컷 제목 (예: `"1컷 · 캠퍼스 오프닝"`) */
   label: string;
+  /** 썸네일 미존재 시 스토리보드 카드 배경색 */
   bg: string;
   imageUrl?: string;
+  /** 해당 컷의 한국어 내레이션/대사 */
   narrationKo: string;
+  /** 영상 AI(Kling)에 전달할 영문 연출 프롬프트 */
   visualPromptEn?: string;
+  /** 이 컷의 I2V 참조로 연결된 `RequestPhoto.id` (없으면 Text-to-Video) */
   photoId: string | null;
 }
 
+/** S03 Step 3에서 제안되는 3가지 톤의 영상 기획 시안 중 1개 */
 export interface ProposalVariant {
   id: string;
   code: "A" | "B" | "C";
@@ -421,15 +516,19 @@ export interface ProposalVariant {
   scenes: ProposalScene[];
 }
 
+/** 자막 타임라인 1개 구간(큐) — S06 자막 편집기와 공개 `/shorts` 플레이어에서 공용 */
 export interface SubtitleCue {
+  /** 1-based 순번 (`normalizeSubtitleCues`로 항상 1부터 정규화) */
   index: number;
   startSec: number;
   endSec: number;
   sceneLabel: string;
   text: string;
+  /** 2인 대화형 시나리오일 때 화자 구분 라벨(예: `"수험생"`, `"선배"`) */
   speaker?: string | null;
 }
 
+/** 특정 영상 버전 생성 당시 확정되어 있던 컷별 기획 스냅샷 항목(버전 비교·부분 재생성 기준) */
 export interface VideoVersionPlanSnapshotScene {
   sceneNo: number;
   durationSec?: number | null;
@@ -441,6 +540,7 @@ export interface VideoVersionPlanSnapshotScene {
   bg?: string | null;
 }
 
+/** 특정 영상 버전(`v1`, `v2`...) 생성 시점의 전체 기획 스냅샷 */
 export interface VideoVersionPlanSnapshot {
   title?: string | null;
   dept?: string | null;
@@ -455,6 +555,7 @@ export interface VideoVersionPlanSnapshot {
   scenes?: VideoVersionPlanSnapshotScene[];
 }
 
+/** 완성 또는 부분 재생성으로 누적 관리되는 영상 버전 엔티티 (`v1`, `v2`, ...) */
 export interface VideoVersion {
   version: number;
   createdAt: string;
@@ -462,10 +563,12 @@ export interface VideoVersion {
   thumbnailUrl?: string | null;
   resolution?: VideoResolution;
   cues: SubtitleCue[];
+  /** 버전 생성 사유 요약(예: `"초기 생성"`, `"2컷 부분 재생성"`, `"자막 수정 재합성"`) */
   note?: string;
   planSnapshot?: VideoVersionPlanSnapshot | null;
 }
 
+/** S06 검수실에서 남긴 승인·반려·부분 재생성 이력 1건 */
 export interface ReviewEntry {
   id: string;
   version: number;
@@ -476,6 +579,7 @@ export interface ReviewEntry {
   createdAt: string;
 }
 
+/** 파이프라인 5단계 중 개별 단계의 실행 상태 · 재시도 횟수 · 소요 비용 · 로그 */
 export interface StepState {
   step: PipelineStep;
   status: StepStatus;
@@ -488,6 +592,7 @@ export interface StepState {
   error?: string;
 }
 
+/** 포털의 최상위 핵심 집계(Aggregate) 모델 — 영상 제작 요청 1건의 전체 상태와 산출물 */
 export interface ContentRequestItem {
   id: number;
   title: string;
@@ -524,16 +629,24 @@ export interface ContentRequestItem {
   includeEndingCard?: boolean;
 }
 
+// ==========================================================================
+// 6. 입시 일정 · 자동 규칙 · 배포 · 알림 · RBAC 정책 · 감사 로그 모델
+// ==========================================================================
+
+/** S08에서 관리하는 대학 입시 기준 일정 (예: 수시 1차 원서접수 시작일) */
 export interface AdmissionSchedule {
   id: number;
   name: string;
+  /** `YYYY-MM-DD` 기준 날짜 */
   baseDate: string;
 }
 
+/** 입시 기준일로부터 `offsetDays`(예: `-14` = D-14) 시점에 영상을 자동 초안/생성하는 규칙 */
 export interface AutoTrigger {
   id: number;
   name: string;
   scheduleId: number;
+  /** 기준일 대비 오프셋 일수 (음수: D-N일 전, 0: 당일, 양수: D+N일 후) */
   offsetDays: number;
   durationSec: VideoDurationSec;
   ttsVoice: string;
@@ -541,6 +654,7 @@ export interface AutoTrigger {
   lastTriggeredAt: string | null;
 }
 
+/** S07 배포 이력 레코드 */
 export interface PublicationRecord {
   id: number;
   requestId: number;
@@ -554,9 +668,11 @@ export interface PublicationRecord {
   externalUrl: string | null;
 }
 
+/** 상단 헤더 알림 벨에 표시되는 사용자 알림 항목 */
 export interface NotificationItem {
   id: number;
   message: string;
+  /** 알림 클릭 시 이동할 포털 내부 경로 (`sanitizeInternalPath` 검증 대상) */
   targetUrl: string;
   createdAt: string;
   read: boolean;
@@ -564,6 +680,7 @@ export interface NotificationItem {
   targetUserId?: number;
 }
 
+/** S08 역할별 기능 권한 매트릭스의 개별 기능 식별 키 */
 export type RoleFeatureKey =
   | "createRequest"
   | "downloadMp4"
@@ -573,19 +690,28 @@ export type RoleFeatureKey =
   | "publishVideo"
   | "manageSettings";
 
+/** 단일 역할의 기능별 허용 여부 맵 */
 export type RoleFeatureFlags = Record<RoleFeatureKey, boolean>;
 
+/** 3개 역할(`REQUESTER`, `REVIEWER`, `ADMIN`) 전체의 기능 권한 매트릭스 */
 export type RolePermissionsMatrix = Record<UserRole, RoleFeatureFlags>;
 
+/** S08 시스템 운영 정책 모델 (단건/월간 비용 상한 · AI 생성 표시 워터마크 정책 · RBAC 매트릭스) */
 export interface SystemPolicy {
+  /** 영상 1건당 허용 최대 API 비용 한도 (USD) */
   costLimitUsd: number;
+  /** 월간 전체 AI 제작 예산 한도 (USD) */
   monthlyBudgetUsd: number;
+  /** 새 요청 생성 시 AI 워터마크 기본 체크 여부 */
   aiWatermarkEnabled: boolean;
+  /** true이면 요청자가 워터마크 옵션을 끌 수 없도록 강제 (AI 기본법 투명성 준수 모드) */
   enforceAiWatermark: boolean;
+  /** 영상 모서리에 표시될 AI 생성 고지 문구 */
   aiWatermarkText: string;
   rolePermissions?: RolePermissionsMatrix;
 }
 
+/** S08 보안 감사 로그 단건 항목 */
 export interface AuditLogItem {
   id: number;
   actor: string;
@@ -594,8 +720,14 @@ export interface AuditLogItem {
   createdAt: string;
 }
 
+// ==========================================================================
+// 7. 시나리오 프리셋 모델 및 기본 프리셋 폴백 데이터 (S03 원클릭 기획 템플릿)
+// ==========================================================================
+
+/** 시나리오 프리셋 분류 코드 */
 export type ScenarioPresetCategory = "STORY" | "DEPT" | "ADMISSION" | "CUSTOM";
 
+/** S03/S08 시나리오 프리셋 탭/배지 분류 라벨 목록 */
 export const SCENARIO_PRESET_CATEGORIES: { code: ScenarioPresetCategory; label: string }[] = [
   { code: "STORY", label: "스토리·대화형" },
   { code: "ADMISSION", label: "입시·장학 안내" },
@@ -603,6 +735,7 @@ export const SCENARIO_PRESET_CATEGORIES: { code: ScenarioPresetCategory; label: 
   { code: "CUSTOM", label: "사용자 지정" },
 ];
 
+/** DB V9 `scenario_presets` 테이블과 매핑되는 원클릭 시나리오 프리셋 엔티티 */
 export interface ScenarioPreset {
   id: number;
   code: string;
@@ -621,6 +754,10 @@ export interface ScenarioPreset {
   updatedAt?: string;
 }
 
+/**
+ * 백엔드 프리셋 API가 아직 초기화되지 않았거나 목업 모드일 때 사용하는 기본 시나리오 프리셋 7종.
+ * - 입시·장학, 대표 학과 홍보, 기승전결/반전/2인 대화형 30초 스토리 템플릿을 포함합니다.
+ */
 export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
   {
     id: 1,

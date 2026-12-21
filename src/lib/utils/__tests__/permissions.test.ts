@@ -1,3 +1,17 @@
+/**
+ * 역할 기반 동적 권한(RBAC) 매트릭스, 관리자 보안 가드레일, 요청 목록(S04) 그룹/정렬,
+ * 커맨드 팔레트 스마트 라우팅, 목업 기획안 생성기를 검증하는 테스트 스위트.
+ *
+ * - 보호 대상 모듈:
+ *   - `@/lib/utils/permissions`: `hasRolePermission`, `sanitizeRolePermissions`, `classifyRequestGroup`, `sortRequestItems`
+ *   - `@/lib/mock-store`: `canViewRequest`, `canEditRequest`, `canDeleteRequest`, `buildSmartProposals`
+ *   - `@/components/layout/command-palette`: `getSmartRequestRoute`
+ * - 핵심 보안·업무 규칙:
+ *   1) MP4 원본 다운로드는 기본 ADMIN 전용이며, 관리자가 정책 토글로 위임한 역할에만 허용한다.
+ *   2) 비관리자의 관리 전용 권한 상승 및 REQUESTER의 자체 승인(`reviewVideo`)을 원천 차단하고, ADMIN은 전 권한을 고정한다.
+ *   3) 백엔드 RBAC 규칙(QA11 P1-1~P1-3)과 프론트엔드 UI 열람/수정/삭제/라우팅 동작이 정확히 동기화되어야 한다.
+ */
+
 import { describe, expect, it } from "vitest";
 
 import { getSmartRequestRoute } from "@/components/layout/command-palette";
@@ -16,6 +30,11 @@ import {
 } from "@/lib/utils/permissions";
 import type { ContentRequestItem, SystemPolicy, UserSummary } from "@/types/domain";
 
+// ==========================================================================
+// 1. 테스트 픽스처 빌더
+// ==========================================================================
+
+/** 테스트용 기본 영상 제작 요청(`ContentRequestItem`) 객체를 생성하며 필요한 필드만 덮어쓴다. */
 function makeReq(overrides: Partial<ContentRequestItem>): ContentRequestItem {
   return {
     id: 1,
@@ -48,7 +67,16 @@ function makeReq(overrides: Partial<ContentRequestItem>): ContentRequestItem {
   };
 }
 
+// ==========================================================================
+// 2. 역할 권한 정책, 목록 분류·정렬, 스마트 라우팅 및 목업 기획안 검증
+// ==========================================================================
+
+/**
+ * 정책 기반 동적 RBAC 판정, S04 목록 유틸리티, 10슬롯·동적 컷 수 반영 목업 기획안 생성을 검증한다.
+ */
 describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
+  // 기본 정책에서는 ADMIN만 MP4 원본을 다운로드할 수 있고, 관리자가 특정 역할(REVIEWER)에
+  // downloadMp4 권한을 위임하면 해당 역할에만 동적으로 개방되는지 검증한다.
   it("locks MP4 local download to ADMIN by default and honors admin-granted role toggle", () => {
     const basePolicy: SystemPolicy = {
       costLimitUsd: 10,
@@ -75,6 +103,8 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
     expect(hasRolePermission("REQUESTER", "downloadMp4", grantedPolicy)).toBe(false);
   });
 
+  // 권한 정책 저장/로드 정제(`sanitizeRolePermissions`) 시 비관리자가 관리 전용 권한을 임의로 켜거나
+  // REQUESTER가 자체 검토(reviewVideo) 권한을 얻는 것을 차단하고, ADMIN의 전 권한 해제 시도를 무효화하는지 검증한다.
   it("enforces admin security guardrails during sanitizeRolePermissions", () => {
     const sanitized = sanitizeRolePermissions({
       REQUESTER: {
@@ -109,6 +139,7 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
     expect(sanitized.ADMIN.createRequest).toBe(true);
   });
 
+  // S04 목록 탭 구분 검증: 초안·기획안 대기·반려 상태는 "drafting", 생성 대기·생성 중·검토 대기·게시 완료는 "production"으로 분류한다.
   it("classifies drafting statuses vs production/review/published statuses cleanly", () => {
     expect(classifyRequestGroup("DRAFT")).toBe("drafting");
     expect(classifyRequestGroup("PROPOSAL_READY")).toBe("drafting");
@@ -119,6 +150,8 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
     expect(classifyRequestGroup("PUBLISHED")).toBe("production");
   });
 
+  // S04 목록 정렬 유틸리티가 제목·진행 단계·제작 비용·희망 게시일·최신 ID 기준으로
+  // 오름차순/내림차순 모두 안정적으로 정렬되는지 검증한다.
   it("sorts requests across title, status stage, cost, and publish date in both directions", () => {
     const rows = [
       makeReq({ id: 10, title: "다학과 소개", status: "PUBLISHED", totalCostUsd: 2.52, desiredPublishDate: "2026-12-25" }),
@@ -135,6 +168,8 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
     expect(sortRequestItems(rows, "latest", "desc").map((r) => r.id)).toEqual([30, 20, 10]);
   });
 
+  // QA11 P1-3 회귀 검증: 시스템 정책의 rolePermissions 변경이 열람(canView)·수정(canEdit)·삭제(canDelete)와
+  // 커맨드 팔레트 스마트 라우팅(getSmartRequestRoute)에 즉시 반영되며, REVIEWER의 검토중 삭제·타인 초안 열람 제약을 지키는지 확인한다.
   it("applies policy rolePermissions dynamically to canView/canEdit/canDelete and smart routing (QA11 P1-3)", () => {
     const reviewer: UserSummary = {
       id: 2,
@@ -191,6 +226,8 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
     );
   });
 
+  // QA11 P3-7 회귀 검증: 목업 기획안 생성기(`buildSmartProposals`)가 10슬롯의 `voiceAndDialogueStyle` 선택값을 읽어
+  // 직접 발화 선택 시 영문 프롬프트에 "says in Korean" 지시를 넣고, 대사 최소화 선택 시 이를 제외하는지 검증한다.
   it("reads 10-slot voiceAndDialogueStyle keys in mock buildSmartProposals (QA11 P3-7)", () => {
     const talking = buildSmartProposals({
       title: "컴퓨터공학과 홍보",
@@ -218,6 +255,8 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
     expect(silent[0].scenes[1].visualPromptEn).not.toContain("says in Korean");
   });
 
+  // v2.33 동적 컷 수 검증: 목업 기획안 생성 시 10초 요청은 정확히 2컷(5초×2), 25초 요청은 정확히 5컷(5초×5)으로
+  // 3종의 기획안 변형 모두 일관된 씬 개수를 생성하는지 확인한다.
   it("generates exact 2-cut (10s) and 5-cut (25s) proposals in mock buildSmartProposals (v2.33)", () => {
     const prop10 = buildSmartProposals({
       title: "수시 10초 티저",

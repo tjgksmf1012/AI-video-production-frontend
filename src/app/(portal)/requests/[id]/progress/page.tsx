@@ -1,5 +1,29 @@
 "use client";
 
+/**
+ * S05 제작 진행 현황 화면(`/requests/[id]/progress`).
+ *
+ * - 전체 시스템에서의 역할:
+ *   S03 스튜디오에서 시안을 확정해 제작 요청을 제출한 직후 진입하거나, S04 제작 현황 목록에서
+ *   진행·실패·제작 전 요청을 클릭해 진입하는 실시간 파이프라인 추적 화면이다.
+ *   5단계 AI 파이프라인(`SCRIPT` → `CLIPS` → `TTS` → `SUBTITLE` → `COMPOSE`)의 상태,
+ *   예상 남은 시간, 단계별 소요 시간·추정 비용(KRW 우선 + USD), 완료된 음성 미리듣기, 상세 로그를 보여준다.
+ * - URL 파라미터:
+ *   - 경로 파라미터 `[id]`: 양의 정수 요청 ID. 유효하지 않거나 권한(403)/미존재(404)/네트워크 오류 시 전용 안내 뷰로 분기.
+ * - 역할별 동작:
+ *   - 작성자/편집 가능 권한(`canEditRequest`): `DRAFT`/`REJECTED`에서는 '이어서 작성하기·수정/재제출'(`/edit`),
+ *     `PROPOSAL_READY`에서는 '시안 선택하기'(`/edit?step=3`) CTA 노출.
+ *   - 관리자(`retryFailed` 권한): `FAILED` 상태에서 '실패 단계 재시도' 버튼 제공(목업 모드에서는 비용 상한 초과 사전 차단).
+ *   - 검수자(`reviewVideo` 권한) vs 요청자: 완성 후 `REVIEW_PENDING` 이상 상태에서 '검수실에서 보기' 또는 '완성 영상 확인하기'(`/review`)로 연결.
+ * - 핵심 UX·안전 규칙:
+ *   1) **5초 visibility-aware 자동 폴링**: `QUEUED`/`GENERATING` 중에만 5초 간격으로 폴링하며,
+ *      `inFlight` 가드로 중복 틱을 억제한다. 탭이 `hidden`(백그라운드)으로 전환되면 진행 중인 폴링 요청을
+ *      `AbortController`로 즉시 중단하고, `visible` 복귀 시 즉시 재조회해 모바일 배터리·연결 정체를 방지한다.
+ *   2) **제작 전(Pre-Production) 뷰**: `DRAFT`/`PROPOSAL_READY`이면서 완료 단계가 0건일 때는
+ *      빈 5단계 스테퍼 대신 학과·규격·희망 배포일·시안 현황 요약 카드(`<dl>`)를 노출해 혼동을 줄인다.
+ *   3) **사용자 친화 로그 치환(`humanizeProgressText`)**: Kling, FFmpeg, SRT, BGM 등 내부 엔진 용어를
+ *      대학 교직원·담당자가 바로 이해할 수 있는 자연스러운 한글 문구로 변환한다.
+ */
 import {
   AlertCircle,
   CheckCircle2,
@@ -32,10 +56,19 @@ import {
   type StepState,
 } from "@/types/domain";
 
+// ==========================================================================
+// 1. 페이지 엔트리 및 단건 요청 동기화 게이트(RequestProgressPage)
+// ==========================================================================
+
+/**
+ * 경로 ID 검증, 실서버 단건 최신 조회, 403/404/네트워크 오류·클라이언트 권한 분기를 처리한 뒤
+ * 유효한 요청만 `RequestProgressView`에 전달하는 S05 페이지 엔트리.
+ */
 export default function RequestProgressPage() {
   const params = useParams<{ id: string }>();
   const { currentUser, isMockMode, requests, policy, refreshRequest, sessionExpired } = useAppStore();
 
+  // 양의 정수 요청 ID 검증(비정상 경로의 불필요한 API 요청 방지)
   const rawId = (params.id ?? "").trim();
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
   const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
@@ -52,11 +85,13 @@ export default function RequestProgressPage() {
     message?: string;
   }>({ id: null, seq: 0, status: "idle" });
   const isCurrentFetch = fetchState.id === numericId && fetchState.seq === reloadSeq;
+  // 스토어에 이미 캐시된 req가 있으면 즉시 화면을 띄우고 백그라운드 갱신, 없을 때만 스켈레톤 노출
   const fetching = !isMockMode && !req && isValidId && !isCurrentFetch;
   const isForbidden = isCurrentFetch && fetchState.status === "forbidden";
   const isNotFound = isCurrentFetch && fetchState.status === "not_found";
   const isNetworkError = isCurrentFetch && fetchState.status === "network";
 
+  // 요청 ID 전환, 타 탭 계정 전환, 세션 만료 복구(재로그인) 시 즉시 재조회 트리거
   if (!Object.is(prevId, numericId)) {
     setPrevId(numericId);
     setReloadSeq((prev) => prev + 1);
@@ -200,9 +235,18 @@ export default function RequestProgressPage() {
     );
   }
 
+  // key={req.id}로 다른 요청 전환 시 폴링·로그 펼침·음성 재생 상태를 완전히 초기화
   return <RequestProgressView key={req.id} req={req} />;
 }
 
+// ==========================================================================
+// 2. 내부 기술 용어 사용자 친화 문구 변환(humanizeProgressText)
+// ==========================================================================
+
+/**
+ * 백엔드 파이프라인 로그/미리보기 문구에 포함된 내부 엔진명(Kling, FFmpeg, SRT, BGM 등)을
+ * 대학 실무자가 직관적으로 이해할 수 있는 한글 표현으로 순화한다.
+ */
 function humanizeProgressText(raw?: string | null): string {
   if (!raw) return "";
   return raw
@@ -221,12 +265,21 @@ function humanizeProgressText(raw?: string | null): string {
     .replace(/\bBGM\b/g, "배경음악");
 }
 
+// ==========================================================================
+// 3. 실시간 파이프라인 뷰(RequestProgressView) 및 5초 visibility-aware 폴링
+// ==========================================================================
+
+/**
+ * 단건 영상 요청의 5단계 진행 현황을 렌더링하고, 생성 중(`QUEUED`/`GENERATING`)일 때
+ * 5초 주기의 가시성 인지(visibility-aware) 자동 폴링을 관리하는 핵심 뷰 컴포넌트.
+ */
 function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const { isMockMode, currentUser, policy, sessionExpired, advanceRequestStep, retryFailedJob } =
     useAppStore();
   const [logsOpen, setLogsOpen] = useState(false);
   const [playingVoice, setPlayingVoice] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  // 실패 재시도 버튼 연타로 중복 작업이 큐에 쌓이는 것을 방지하는 동기 가드
   const retryingRef = useRef(false);
   const [pollError, setPollError] = useState<{
     message: string;
@@ -239,7 +292,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const visiblePollError =
     pollError && (pollError.terminal || isRunning) ? pollError.message : null;
 
-  // 5초 주기 자동 폴링 (중복 틱 억제, 연속 일시 장애 안내, 탭 복귀 시 즉시 재조회 — v2.23)
+  // 5초 주기 자동 폴링 (중복 틱 억제, 2회 연속 일시 장애 시 경고 배너, 탭 복귀 시 즉시 재조회 — v2.23)
   const currentUserId = currentUser?.id ?? null;
   useEffect(() => {
     if (!reqId || !isRunning || !currentUserId || sessionExpired) return;
@@ -255,6 +308,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
       activeCtrl = ctrl;
       void advanceRequestStep(reqId, ctrl.signal)
         .then((res) => {
+          // 499는 클라이언트 AbortController 취소이므로 오류 카운트에 포함하지 않는다
           if (stopped || activeCtrl !== ctrl || res?.status === 499) return;
           if (res?.error) {
             consecutiveErrors += 1;
@@ -309,6 +363,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     };
     document.addEventListener("visibilitychange", onVisibility);
     const timer = window.setInterval(runPoll, 5000);
+    // 사용자가 '다시 확인' 버튼을 눌렀을 때(pollTrigger > 0)는 5초를 기다리지 않고 즉시 1회 폴링
     if (pollTrigger > 0) {
       runPoll();
     }
@@ -320,9 +375,14 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     };
   }, [reqId, isRunning, advanceRequestStep, currentUserId, sessionExpired, pollTrigger]);
 
+  // 화면 이탈 시 재생 중인 음성 미리듣기 오디오를 즉시 정지해 잔류 사운드 방지
   useEffect(() => {
     return () => stopVoicePreview();
   }, []);
+
+  // ==========================================================================
+  // 4. 파이프라인 진행률 · 비용 상한 재시도 가드 · 상태별 헤드라인 계산
+  // ==========================================================================
 
   const safeSteps: StepState[] = Array.isArray(req.steps) ? req.steps : [];
   const stepByKey = new Map<PipelineStep, StepState>(safeSteps.map((s) => [s.step, s]));
@@ -334,6 +394,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const progressPct = Math.round((doneCount / 5) * 100);
   const canEditThis = canEditRequest(req, currentUser, policy);
   const clipsDone = stepByKey.get("CLIPS")?.status === "DONE";
+  // 자막·최종 합성 및 클립 생성 완료 후 TTS 단계 실패는 추가 유료 영상 생성 없이 무료 재시도 가능
   const isFreeRetryStep =
     (failedStep?.step === "TTS" && clipsDone) ||
     failedStep?.step === "SUBTITLE" ||
@@ -348,6 +409,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     req.status === "PUBLISHED";
 
   const canReviewVideo = hasRolePermission(currentUser?.role, "reviewVideo", policy);
+  // 제작 요청 제출 전(DRAFT/PROPOSAL_READY)에는 파이프라인 단계가 없으므로 요약 카드(Pre-Production 뷰)로 전환
   const isPreProduction = req.status === "DRAFT" || req.status === "PROPOSAL_READY";
   const showPipelineProgress = !isPreProduction || doneCount > 0;
   const estDurationGuide =
@@ -359,6 +421,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           ? "20초 실영상은 보통 3~4분 걸립니다."
           : `${req.durationSec}초 실영상은 보통 4~6분 걸립니다.`;
 
+  // 현재 요청 상태 및 실패/실행 단계에 따라 상단 요약 카드의 제목과 안내 문구를 결정
   let statusHeadline = "영상 제작이 완료되었습니다";
   let statusSubcopy = canReviewVideo
     ? "최종 영상과 자막 합성이 끝났습니다. 검수실에서 영상을 확인해 주세요."
@@ -398,6 +461,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     statusSubcopy = "검수 의견을 반영해 내용을 수정한 뒤 재제출해 주세요.";
   }
 
+  /** 완료된 TTS 단계의 생성 음성(또는 목업 샘플 음성)을 재생·정지 토글한다. */
   const handleVoiceToggle = () => {
     if (playingVoice) {
       stopVoicePreview();
@@ -412,9 +476,13 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     });
   };
 
+  // ==========================================================================
+  // 5. 화면 렌더링 (헤더/액션 · 5단계 수평 스테퍼/프리-프로덕션 · 단계 타임라인 · 상세 로그)
+  // ==========================================================================
+
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* 상단 브레드크럼·요청 제목·추정 비용 배지 및 상태/권한별 주요 액션 버튼 */}
       <div className="flex min-h-[64px] flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[0.8125rem] text-[#475569]">
@@ -549,7 +617,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
         </div>
       )}
 
-      {/* Live Status Summary + Connected Horizontal 5-Step Stepper */}
+      {/* 실시간 상태 요약 + 5단계 수평 스테퍼 (제작 전 초안/시안 단계에서는 요청 요약 카드로 전환) */}
       <div className="surface-panel space-y-6 p-6 [overflow-anchor:none]">
         <div className="flex min-h-[82px] flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5" aria-live="polite" role="status">
@@ -580,7 +648,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
         </div>
 
         {showPipelineProgress ? (
-        /* Connected Horizontal 5-Step Stepper (첫·마지막 원 중심 10%~90% 정확 정렬 — 돌출 원천 제거) */
+        /* 5단계 연결형 수평 스테퍼 (첫·마지막 원 중심 10%~90% 정확 정렬로 연결선 돌출 원천 제거) */
         <div
           role="progressbar"
           aria-label="영상 제작 5단계 진행률"
@@ -685,7 +753,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
         )}
       </div>
 
-      {/* Vertical Pipeline Timeline */}
+      {/* 5단계 세로 타임라인: 단계별 상태·순화 로그·음성 미리듣기·소요 시간 및 원화 우선 비용 */}
       {showPipelineProgress && (
       <section className="surface-panel overflow-hidden">
         <div className="flex items-center justify-between border-b hairline px-6 py-4">
@@ -800,7 +868,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                     </div>
                   </div>
 
-                  {/* Right Metadata: Duration & KRW-first Cost */}
+                  {/* 우측 메타데이터: 원화 우선 비용(USD 병기)·소요 시간·시도 횟수 */}
                   <div className="tnum flex shrink-0 items-center gap-3 pl-8 text-xs text-[#475569] sm:flex-col sm:items-end sm:gap-1 sm:pl-0">
                     <span className="font-semibold text-[#111827]">
                       {st && (isDone || isFail) ? (
@@ -829,7 +897,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
       </section>
       )}
 
-      {/* Collapsible Raw Step Execution Log */}
+      {/* 접이식 상세 처리 로그 (사용자 친화 용어로 치환된 단계별 시도/비용 원시 내역) */}
       {showPipelineProgress && safeSteps.length > 0 && (
       <section className="surface-panel overflow-hidden">
         <h2>

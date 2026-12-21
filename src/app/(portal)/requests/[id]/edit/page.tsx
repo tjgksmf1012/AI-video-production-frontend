@@ -1,5 +1,20 @@
 "use client";
 
+/**
+ * S03 영상 요청 수정 스튜디오 진입 화면(`/requests/[id]/edit`).
+ *
+ * - 연결 흐름: S04 제작 현황(`/requests`) 또는 S05 진행 현황(`/requests/[id]/progress`)에서
+ *   임시저장(DRAFT), 시안 선택 대기(PROPOSAL_READY), 검수 반려(REJECTED) 상태의 요청을
+ *   편집할 때 진입하며, 최신 단건 데이터를 확보한 뒤 `RequestStudio`로 위임한다.
+ * - URL 쿼리 파라미터:
+ *   - `?step=1|2|3`: 초기 스튜디오 단계 지정. 단, `step=3`은 생성된 AI 시안(`proposals`)이
+ *     실제로 존재할 때만 허용해 빈 시안 화면으로의 오진입을 방지한다.
+ * - 역할 및 보안 규칙:
+ *   - 실서버 모드에서는 스토어 캐시의 구버전 데이터로 폼이 먼저 열리지 않도록 매 진입 시
+ *     최신 단건 조회 완료 후에 `RequestStudio`를 마운트한다(반려 사유·버전·권한 동기화).
+ *   - 타인 요청 접근 시 서버 403 응답을 감지해 전용 권한 안내 화면을 표시한다.
+ *   - 타 탭 계정 전환·세션 만료 후 재로그인 복구 시에도 자동으로 재조회 시퀀스를 증가시킨다.
+ */
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -9,11 +24,20 @@ import { ApiError } from "@/lib/api/client";
 import { PORTAL_META } from "@/lib/config";
 import { useAppStore } from "@/lib/mock-store";
 
+// ==========================================================================
+// 1. 단건 요청 검증 · 실서버 최신 동기화 게이트(EditRequestContent)
+// ==========================================================================
+
+/**
+ * 경로 파라미터(`[id]`) 검증, 실서버 단건 재조회, 오류 상태 분기를 담당한 뒤
+ * 검증이 끝난 요청을 `RequestStudio`에 전달하는 내부 컴포넌트.
+ */
 function EditRequestContent() {
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const { currentUser, requests, isMockMode, refreshRequest, sessionExpired } = useAppStore();
 
+  // 양의 정수 형태의 안전한 요청 ID만 허용해 잘못된 URL 경로의 불필요한 API 호출을 차단
   const rawId = (params.id ?? "").trim();
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
   const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
@@ -29,6 +53,7 @@ function EditRequestContent() {
     status: "idle" | "ok" | "forbidden" | "not_found" | "network";
     message?: string;
   }>({ id: null, seq: 0, status: "idle" });
+  // 현재 렌더의 ID·재조회 시퀀스와 일치하는 응답만 유효한 상태로 판정해 race condition 방지
   const isCurrentFetch = fetchState.id === numericId && fetchState.seq === reloadSeq;
   // 실서버 모드에서는 캐시된 구버전으로 RequestStudio가 먼저 마운트되지 않도록 최신 조회 완료 후 마운트
   const fetching = !isMockMode && isValidId && !isCurrentFetch;
@@ -90,10 +115,15 @@ function EditRequestContent() {
     };
   }, [isMockMode, isValidId, numericId, reloadSeq, refreshRequest]);
 
+  // ?step=3 직행은 AI 시안이 실제로 존재할 때만 허용하고, 그 외에는 2단계 또는 1단계로 안전 보정
   const stepParam = Number(searchParams.get("step"));
   const hasProposals = Array.isArray(req?.proposals) && req.proposals.length > 0;
   const initialStep: 1 | 2 | 3 =
     stepParam === 3 && hasProposals ? 3 : stepParam === 2 ? 2 : 1;
+
+  // ==========================================================================
+  // 2. 로딩 · 오류(403/네트워크/404) 분기 및 스튜디오 마운트
+  // ==========================================================================
 
   if (fetching) {
     return (
@@ -193,9 +223,17 @@ function EditRequestContent() {
     );
   }
 
+  // key에 요청 ID를 바인딩해 다른 요청으로 이동 시 스튜디오 내부 입력 상태를 완전히 초기화
   return <RequestStudio key={req.id} existing={req} initialStep={initialStep} />;
 }
 
+// ==========================================================================
+// 3. 페이지 엔트리(Suspense 래퍼)
+// ==========================================================================
+
+/**
+ * `useSearchParams()` 사용을 위해 `Suspense` 경계로 감싼 S03 요청 수정 페이지 엔트리.
+ */
 export default function EditRequestPage() {
   return (
     <Suspense

@@ -1,11 +1,31 @@
 "use client";
 
+/**
+ * [화면 S08 하위 컴포넌트] AI · 서버 런타임 진단 카드 (`SystemRuntimeCard`)
+ *
+ * - 관리자 설정(`/admin/settings`) 화면 상단에서 백엔드 런타임 상태를 실시간 점검하는 카드다.
+ * - 연동 API (`@/lib/api/admin`):
+ *   - `getAdminSystemStatusApi`: AI 실행 모드(LIVE/STUB), LLM·Kling 키 설정, FFmpeg/한글 폰트/자막 정렬/BGM,
+ *     업로드 스토리지·디스크 여유 공간·스케줄러 워커 큐 현황 조회
+ *   - `getKlingQuotaApi`: Kling 영상 생성 API 잔여 크레딧(유닛) 및 리소스 팩 정보 조회
+ * - 설계 포인트:
+ *   - 부모 화면이 초기 데이터를 프리페치해 전달(`initialStatus`/`initialQuota`)할 수도 있고,
+ *     전달되지 않았거나 사용자가 새로고침 버튼을 누르면 카드가 직접 병렬 조회한다.
+ *   - Kling 잔여 유닛 조회는 서버 상태 진단과 분리 실행하여, 외부 Kling API가 지연/실패해도
+ *     로컬 서버(FFmpeg·스토리지·워커 큐) 진단 정보는 정상적으로 표시되도록 격리한다.
+ */
+
 import { Activity, Cpu, HardDrive, RefreshCw, Server, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getAdminSystemStatusApi, getKlingQuotaApi } from "@/lib/api/admin";
 import type { KlingQuota, SystemRuntimeStatus } from "@/lib/api/types";
 
+// ============================================================================
+// 1. 런타임 지표 포맷터 유틸리티 (단위 테스트에서도 재사용)
+// ============================================================================
+
+/** 바이트 수를 사람이 읽기 쉬운 단위(B / KB / MB / GB / TB) 문자열로 변환한다. */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -37,6 +57,7 @@ export function formatDiskFreeSummary(usableBytes: number, totalBytes: number): 
   return `${formatBytes(clampedUsable)} (${freePct}%)`;
 }
 
+/** Kling 잔여 유닛 API 호출 실패 시 화면에 표시할 안전한 기본 폴백 객체 */
 const QUOTA_LOAD_FAILED: KlingQuota = {
   state: "ERROR",
   remainingUnits: 0,
@@ -62,6 +83,11 @@ export function formatKlingQuota(quota: KlingQuota | null): { text: string; tone
   return { text: `${remaining.toLocaleString("ko-KR")} / ${total.toLocaleString("ko-KR")} 유닛`, tone: low ? "warn" : "ok" };
 }
 
+// ============================================================================
+// 2. 내부 상태 배지 컴포넌트
+// ============================================================================
+
+/** 정상(초록) / 주의·미준비(호박) 2가지 상태를 일관된 알약 배지로 표시한다. */
 function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; failLabel: string }) {
   return (
     <span
@@ -78,6 +104,21 @@ function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; 
   );
 }
 
+// ============================================================================
+// 3. AI · 서버 런타임 진단 카드 메인 컴포넌트
+// ============================================================================
+
+/**
+ * 관리자용 AI·미디어 파이프라인·서버 자원 실시간 진단 카드
+ *
+ * @param isMockMode 로컬 목업 모드 여부 (`true`이면 백엔드 호출 없이 목업 안내 카드만 표시)
+ * @param initialStatus 부모 페이지에서 프리페치한 런타임 상태 (선택)
+ * @param initialQuota 부모 페이지에서 프리페치한 Kling 잔여 유닛 정보 (선택)
+ * @param initialLoading 부모 프리페치 진행 중 여부
+ * @param initialError 부모 프리페치 실패 메시지
+ * @param skipInitialFetch 마운트 시 카드 자체 초기 API 호출 생략 여부 (부모가 fetch를 전담할 때 사용)
+ * @param onRuntimeChange 최신 상태/할당량 갱신 시 부모에게 알리는 콜백 (예: 상단 배너 연동)
+ */
 export function SystemRuntimeCard({
   isMockMode,
   initialStatus,
@@ -100,16 +141,19 @@ export function SystemRuntimeCard({
   const [selfQuotaLoading, setQuotaLoading] = useState(!isMockMode && !initialQuota && !skipInitialFetch);
   const [fetchedError, setError] = useState<string | null>(null);
   const [fetchedQuota, setQuota] = useState<KlingQuota | null>(null);
+  // 초기 마운트 useEffect가 불필요하게 재실행되지 않도록 초기 props 스냅샷을 ref로 고정
   const initialStatusRef = useRef(initialStatus);
   const initialQuotaRef = useRef(initialQuota);
   const skipInitialFetchRef = useRef(skipInitialFetch);
 
+  // 사용자가 카드 내 새로고침으로 받은 최신 데이터를 우선하고, 없으면 부모 프리페치 데이터 사용
   const status = fetchedStatus ?? initialStatus ?? null;
   const quota = fetchedQuota ?? initialQuota ?? null;
   const error = selfLoading ? null : (fetchedError ?? (!status ? initialError : null));
   const loading = selfLoading || (!status && !error && initialLoading);
   const quotaLoading = selfQuotaLoading || (!quota && initialLoading);
 
+  // 콜백 참조 변경으로 불필요한 알림 이펙트가 재실행되지 않도록 ref에 최신 핸들러 보관
   const onRuntimeChangeRef = useRef(onRuntimeChange);
   useEffect(() => {
     onRuntimeChangeRef.current = onRuntimeChange;
@@ -119,11 +163,13 @@ export function SystemRuntimeCard({
     onRuntimeChangeRef.current?.({ status, quota });
   }, [status, quota]);
 
+  // 동시/연속 새로고침 시 이전 지연 응답이 최신 상태를 덮어쓰지 못하도록 시퀀스 번호와 AbortController 관리
   const requestSeqRef = useRef(0);
   const quotaSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const refreshingRef = useRef(false);
 
+  // 언마운트 시 진행 중인 네트워크 요청을 취소해 메모리 누수 및 상태 갱신 경고 방지
   useEffect(() => {
     return () => {
       refreshingRef.current = false;
@@ -149,6 +195,10 @@ export function SystemRuntimeCard({
     [isMockMode],
   );
 
+  /**
+   * 수동 새로고침 핸들러: 서버 런타임 상태와 Kling 잔여 유닛(캐시 우회 강제 갱신)을 병렬 요청한다.
+   * - `refreshingRef` 가드로 연타 시 중복 호출을 막고, 기존 요청은 `abort()`로 정리한다.
+   */
   const fetchStatus = useCallback(async () => {
     if (isMockMode || refreshingRef.current) return;
     refreshingRef.current = true;
@@ -181,6 +231,7 @@ export function SystemRuntimeCard({
     }
   }, [isMockMode, loadQuota]);
 
+  // 마운트 시 부모로부터 전달받지 못한 항목(status/quota)만 선택적으로 초기 조회
   useEffect(() => {
     if (isMockMode || skipInitialFetchRef.current) return;
     const needQuota = !initialQuotaRef.current;
@@ -228,6 +279,7 @@ export function SystemRuntimeCard({
     };
   }, [isMockMode]);
 
+  // 로컬 목업 모드에서는 백엔드 호출 대신 안내 카드만 표시
   if (isMockMode) {
     return (
       <div className="surface-panel space-y-2 p-5 text-sm">
@@ -253,6 +305,7 @@ export function SystemRuntimeCard({
 
   return (
     <div className="surface-panel space-y-4 p-6 text-sm">
+      {/* 상단 헤더: AI 실행 모드 배지(LIVE/LLM실연동/STUB), 과금 상태, 서버 버전, 수동 새로고침 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Server className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
@@ -312,6 +365,7 @@ export function SystemRuntimeCard({
         </div>
       </div>
 
+      {/* 본문 상태 분기: 조회 오류 알림 / 초기 로딩 스켈레톤 / 3열 런타임 진단 카드 */}
       {error ? (
         <div role="alert" className="rounded-lg bg-red-50 px-3.5 py-2.5 text-xs font-medium text-[#B91C1C]">
           {error}
@@ -325,7 +379,7 @@ export function SystemRuntimeCard({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          {/* 1. AI Providers */}
+          {/* 1. AI 엔진 · API 키 · Kling 잔여 유닛 및 생성 방식 */}
           <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
               <Sparkles className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
@@ -414,7 +468,7 @@ export function SystemRuntimeCard({
             </div>
           </div>
 
-          {/* 2. FFmpeg & Media Pipeline */}
+          {/* 2. FFmpeg 영상 합성 · 한글 폰트 · 자막 자동 정렬 · BGM 오디오 준비 상태 */}
           <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
               <Cpu className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
@@ -480,7 +534,7 @@ export function SystemRuntimeCard({
             </div>
           </div>
 
-          {/* 3. Storage & Pipeline Queue */}
+          {/* 3. 업로드 스토리지 사용량 · 디스크 여유 공간 · 스케줄러 및 비동기 워커 큐 현황 */}
           <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
               <HardDrive className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />

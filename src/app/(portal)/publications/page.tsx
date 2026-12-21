@@ -1,5 +1,26 @@
 "use client";
 
+/**
+ * S07 배포 관리 / 배포 현황 화면(`/publications`).
+ *
+ * - 전체 시스템에서의 역할:
+ *   S06 검수실(`/requests/[id]/review`)에서 최종 승인(`PUBLISH_PENDING`)된 영상을
+ *   충남도립대학교 공식 공개 페이지(`/shorts/[id]`)로 즉시 또는 예약 게시하고,
+ *   전체 배포 이력의 공개 URL 복사·MP4 다운로드·CSV 내보내기·예약 취소·게시 내리기를 관리한다.
+ * - URL 쿼리 파라미터 (북마크·새로고침·공유 동기화):
+ *   - `status`: 배포 이력 상태 필터(`PUBLISHED` | `SCHEDULED` | `CANCELED` | `FAILED`, 기본 전체)
+ *   - `q`: 콘텐츠명·학과 검색어 (250ms 디바운스 + `lastPushedQuery` 에코 방어)
+ *   - `page` / `size`: 배포 이력 페이지 번호 및 보기 개수(10 | 20 | 50)
+ * - 역할별 동작:
+ *   - ADMIN(입학홍보처 관리자): 배포 대기 목록 선택, 즉시/예약 배포 실행, 예약 취소, 게시 내리기, MP4 다운로드, CSV 내보내기 전체 권한.
+ *   - REVIEWER(검수자, `reviewVideo` 정책 활성 시): 열람 전용 '배포 현황' 모드로 동작 — 승인 후 배포 대기 요약, 배포 이력 검색/필터,
+ *     공개 페이지 확인, 링크 복사, CSV(및 정책상 `downloadMp4` 허용 시 MP4)만 이용 가능하며 게시 실행·취소·내리기는 숨김.
+ *   - REQUESTER 등 비권한자: 즉시 접근 차단 안내 카드를 표시한다.
+ * - 핵심 UX·안전 규칙:
+ *   1) 예약 배포 시각은 한국 표준시(KST) 기준으로 현재 시각 이후 ~ 최대 5년 이내(윤년 2/29 보정)만 허용한다.
+ *   2) 배포 실행(`publishingRef`) 및 요청별 MP4 다운로드(`downloadingIdsRef`)에 동기 ref 가드를 두어 중복 요청을 차단한다.
+ *   3) 즉시 공개·예약 등록·예약 취소·게시 내리기 모두 `ConfirmDialog` 2차 확인을 거쳐 대외 노출 사고를 예방한다.
+ */
 import { Check, Copy, Download, ExternalLink, Globe, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -18,6 +39,11 @@ import { downloadVideoAsset } from "@/lib/utils/download";
 import { hasRolePermission } from "@/lib/utils/permissions";
 import type { PublicationRecord } from "@/types/domain";
 
+// ==========================================================================
+// 1. 배포 상태 메타데이터 및 기본 예약 시각 헬퍼
+// ==========================================================================
+
+/** 배포 이력 상태 코드별 한글 표시 라벨 및 상태 점(dot) 색상 */
 const PUB_STATUS_META = {
   SCHEDULED: { label: "예약됨", dot: "#0F3D75" },
   PUBLISHED: { label: "배포 완료", dot: "#157347" },
@@ -25,10 +51,15 @@ const PUB_STATUS_META = {
   CANCELED: { label: "취소", dot: "#64748B" },
 } as const;
 
+/** 알 수 없는 상태 코드가 들어와도 화면이 깨지지 않도록 기본 메타를 반환한다. */
 function getPubStatusMeta(status: PublicationRecord["status"]) {
   return PUB_STATUS_META[status] ?? { label: String(status ?? "확인 중"), dot: "#64748B" };
 }
 
+/**
+ * 예약 배포 입력창의 초기 기본값(내일 오전 09:00, Asia/Seoul 기준 `YYYY-MM-DDTHH:mm`)을 생성한다.
+ * 브라우저 로컬 타임존이 KST가 아니더라도 대학 운영 기준(KST)에 맞춰 날짜가 어긋나지 않게 계산한다.
+ */
 function defaultFutureDateTimeLocal(): string {
   const now = new Date();
   const future = new Date(now.getTime() + 24 * 60 * 60 * 1000);
@@ -41,6 +72,14 @@ function defaultFutureDateTimeLocal(): string {
   return `${parts}T09:00`;
 }
 
+// ==========================================================================
+// 2. 권한 판별 · 배포 대기 상태 · 예약 일시 유효성 검증(PublicationsPageInner)
+// ==========================================================================
+
+/**
+ * S07 배포 관리/현황 본문 컴포넌트.
+ * 관리자 배포 실행 패널, 검수자 열람 전용 요약, URL 동기화 배포 이력 테이블/카드, 3종 확인 모달을 관리한다.
+ */
 function PublicationsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -59,6 +98,7 @@ function PublicationsPageInner() {
     showToast,
   } = useAppStore();
 
+  // 역할 기반 접근 권한 판별: 관리자는 전체 관리, 검수자는 reviewVideo 정책이 켜져 있을 때 열람 전용 접근 허용
   const currentUserId = currentUser?.id;
   const currentUserRole = currentUser?.role;
   const isAdmin = currentUserRole === "ADMIN";
@@ -71,6 +111,7 @@ function PublicationsPageInner() {
     void refreshServerData();
   }, [isMockMode, currentUserId, canViewPublications, refreshServerData]);
 
+  // 검수 승인되어 홈페이지 게시를 기다리는 요청 목록(PUBLISH_PENDING)
   const pendingList = useMemo(
     () => requests.filter((r) => r.status === "PUBLISH_PENDING"),
     [requests],
@@ -81,6 +122,7 @@ function PublicationsPageInner() {
   const [scheduledAt, setScheduledAt] = useState(defaultFutureDateTimeLocal);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  // 배포 실행 버튼 연타 시 중복 발행 방지용 동기 ref
   const publishingRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
   const [pendingPublish, setPendingPublish] = useState<{
@@ -90,6 +132,7 @@ function PublicationsPageInner() {
     mode: "IMMEDIATE" | "SCHEDULED";
     scheduledAt: string;
   } | null>(null);
+  // URL ?status= 파라미터 화이트리스트 검증 (허용 외 값은 ALL로 정규화)
   const rawPubStatus = searchParams.get("status");
   const pubStatusFilter: "ALL" | PublicationRecord["status"] =
     rawPubStatus === "PUBLISHED" ||
@@ -112,6 +155,7 @@ function PublicationsPageInner() {
   const [pendingCancelPub, setPendingCancelPub] = useState<PublicationRecord | null>(null);
   const [pendingUnpublishPub, setPendingUnpublishPub] = useState<PublicationRecord | null>(null);
 
+  // 예약 배포 허용 상한: 현재 KST 시각으로부터 5년 뒤 (윤년 2월 29일에 접속 시 평년 2월 28일로 보정)
   const maxScheduleDateTime = useMemo(() => {
     const nowStr = getNowKstDateTimeLocal();
     const yr = Number(nowStr.slice(0, 4));
@@ -125,6 +169,7 @@ function PublicationsPageInner() {
     return `${nextYr}${rest}`;
   }, []);
 
+  // 예약 배포 모드에서 입력 일시의 과거/5년 초과 여부를 실시간 검증
   const scheduleValidationError = useMemo(() => {
     if (mode !== "SCHEDULED") return null;
     if (!scheduledAt) return "예약 배포 일시를 선택해 주세요.";
@@ -140,6 +185,10 @@ function PublicationsPageInner() {
 
   const immediateRadioRef = useRef<HTMLButtonElement>(null);
   const scheduledRadioRef = useRef<HTMLButtonElement>(null);
+
+  // ==========================================================================
+  // 3. URL 동기화 검색(250ms 디바운스) · 배포 이력 필터링 및 페이지네이션
+  // ==========================================================================
 
   // URL-synced history state with 250ms debounced search (자신이 push한 URL 에코로 키 입력 유실 방지 — v2.27)
   const urlQuery = searchParams.get("q") || "";
@@ -207,6 +256,7 @@ function PublicationsPageInner() {
   const start = (safePage - 1) * pageSize;
   const pagePubs = filteredPubs.slice(start, start + pageSize);
 
+  // 선택한 대상이 이미 배포되어 대기 목록에서 사라졌다면 첫 번째 대기 항목으로 자동 폴백
   const activeTargetId =
     selectedReqId && pendingList.some((r) => r.id === selectedReqId)
       ? selectedReqId
@@ -217,6 +267,10 @@ function PublicationsPageInner() {
       ? buildPublicShareUrl(activeTargetId)
       : "발행 시 자동 생성"
     : "발행 시 자동 생성";
+
+  // ==========================================================================
+  // 4. 비권한 접근 가드 및 사용자 액션 핸들러(URL 복사 · MP4 · CSV · 배포 실행)
+  // ==========================================================================
 
   if (!canViewPublications) {
     return (
@@ -235,6 +289,7 @@ function PublicationsPageInner() {
     );
   }
 
+  /** 게시 완료된 홈페이지 공유 URL을 클립보드에 복사하고 1.5초간 '복사됨' 상태를 표시한다. */
   const copyUrl = async (id: number, url: string) => {
     const ok = await copyToClipboard(url);
     if (!ok) {
@@ -252,6 +307,10 @@ function PublicationsPageInner() {
     }, 1500);
   };
 
+  /**
+   * 요청 ID 기준 최신 버전 영상의 다운로드 URL(실서버에서는 서명/프록시 링크)을 조회해 MP4를 내려받는다.
+   * 동일 요청에 대한 중복 다운로드를 `downloadingIdsRef`로 막는다.
+   */
   const handleDownloadByRequestId = async (
     requestId: number,
     fallbackTitle: string,
@@ -306,6 +365,7 @@ function PublicationsPageInner() {
     }
   };
 
+  /** 현재 검색·상태 필터가 적용된 배포 이력을 CSV 파일로 내보낸다. */
   const handleCsvExport = () => {
     if (filteredPubs.length === 0) return;
     downloadCsv(
@@ -324,6 +384,7 @@ function PublicationsPageInner() {
     showToast("배포 이력 CSV를 다운로드했습니다.", { type: "success" });
   };
 
+  /** 확인 모달 승인 시 확정된 스냅샷으로 즉시 배포 또는 예약 배포 API를 실행한다. */
   const handlePublish = async (snapshot: {
     id: number;
     mode: "IMMEDIATE" | "SCHEDULED";
@@ -348,6 +409,7 @@ function PublicationsPageInner() {
     }
   };
 
+  /** 배포 이력 검색어를 지우고 URL `?q=` 파라미터를 제거한다. */
   const resetSearch = () => {
     setSearchInput("");
     setDebouncedQuery("");
@@ -355,6 +417,7 @@ function PublicationsPageInner() {
     updateParams({ q: null, page: "1" });
   };
 
+  /** WAI-ARIA radiogroup 규격에 맞춰 방향키로 즉시/예약 배포 옵션을 전환하고 포커스를 이동한다. */
   const handleModeKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -364,6 +427,10 @@ function PublicationsPageInner() {
       (next === "IMMEDIATE" ? immediateRadioRef : scheduledRadioRef).current?.focus();
     }
   };
+
+  // ==========================================================================
+  // 5. 화면 렌더링 (관리자 배포 패널 vs 검수자 요약 · 배포 이력 · 확인 모달 3종)
+  // ==========================================================================
 
   return (
     <div className="space-y-7">
@@ -392,7 +459,7 @@ function PublicationsPageInner() {
         </button>
       </div>
 
-      {/* Pending Publications + Execution Panel (Admin only; Reviewer gets read-only status summary) */}
+      {/* 배포 대기 목록 + 배포 실행 패널 (관리자 전용; 검수자에게는 열람 전용 안내·대기 요약 노출) */}
       {isAdmin ? (
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         <section className="surface-panel p-6 lg:col-span-7">
@@ -466,7 +533,7 @@ function PublicationsPageInner() {
           )}
         </section>
 
-        {/* Publish Action Box */}
+        {/* 우측 배포 설정·실행 박스 (채널 안내, 즉시/예약 라디오, KST 예약 일시 검증) */}
         <section className="surface-panel space-y-5 p-6 text-sm lg:col-span-5">
           <h2 className="text-base font-bold text-[#0F172A]">배포 설정</h2>
 
@@ -698,7 +765,7 @@ function PublicationsPageInner() {
         </div>
       )}
 
-      {/* Publication History */}
+      {/* 홈페이지 배포 이력 (URL 동기화 검색·상태 필터·페이지네이션) */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
           <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
@@ -765,7 +832,7 @@ function PublicationsPageInner() {
           </div>
         </div>
 
-        {/* Mobile Cards (< md) */}
+        {/* 모바일 카드 뷰 (< md) */}
         <div className="space-y-3 md:hidden">
           {pagePubs.length === 0 ? (
             <div className="surface-panel space-y-2 p-10 text-center text-sm text-[#475569]">
@@ -879,7 +946,7 @@ function PublicationsPageInner() {
           )}
         </div>
 
-        {/* Desktop & Tablet Table (>= md) — 768px에서도 가로 넘침/상태 절단 0건 */}
+        {/* 데스크톱·태블릿 테이블 뷰 (>= md, 768px에서도 가로 넘침·상태 절단 방지) */}
         <div className="surface-panel hidden overflow-x-auto md:block">
           <table className="w-full border-collapse text-left text-sm">
             <caption className="sr-only">홈페이지 배포 이력</caption>
@@ -1042,7 +1109,7 @@ function PublicationsPageInner() {
           </table>
         </div>
 
-        {/* Pagination */}
+        {/* 배포 이력 페이지네이션 */}
         {totalPages > 1 && (
           <nav
             aria-label="배포 이력 페이지 이동"
@@ -1146,6 +1213,13 @@ function PublicationsPageInner() {
   );
 }
 
+// ==========================================================================
+// 6. 페이지 엔트리(Suspense 래퍼)
+// ==========================================================================
+
+/**
+ * `useSearchParams()` 사용을 위해 `Suspense` 경계로 감싼 S07 배포 관리 페이지 엔트리.
+ */
 export default function PublicationsPage() {
   return (
     <Suspense

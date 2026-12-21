@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * [화면 S01] 로그인 페이지 (`LoginPage`)
+ *
+ * - 충남도립대학교 입시 홍보영상 자동 제작 포털의 인증 진입 화면이다.
+ * - 연결 스토어/유틸:
+ *   - `useAppStore`: `hydrated`, `currentUser`, `login`, `quickLoginAsRole`, `requestPasswordReset`
+ *   - `audio-preview`: 홍보영상 예시 모달의 한국어 음성(TTS) 미리듣기 재생·중지
+ *   - `sanitizeInternalPath`: `?next=` 리다이렉트 경로 검증
+ * - 주요 UX · 보안 규칙:
+ *   - 오픈 리다이렉트(외부 도메인 이동) 및 `/login` 무한 리다이렉트를 `getSafeNextPath()`로 차단한다.
+ *   - 이미 로그인된 세션이 복원되면 요청된 `next` 경로(또는 `/`)로 즉시 `router.replace` 한다.
+ *   - 비밀번호 입력란에서 CapsLock 활성 상태를 실시간 감지해 오타로 인한 5회 잠금을 예방한다.
+ *   - 비밀번호 초기화 요청은 교내 도메인(`@cnsu.ac.kr`) 형식만 허용하며, `submittingRef`로 중복 제출을 막는다.
+ *   - `IS_DEMO_MODE`가 켜진 로컬 개발 환경에서만 역할별(요청자/검수자/관리자) 빠른 로그인 패널이 노출된다.
+ */
+
 import { AlertTriangle, ExternalLink, Eye, EyeOff, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
@@ -13,6 +29,11 @@ import { useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import type { UserRole } from "@/types/domain";
 
+// ============================================================================
+// 1. 홍보영상 미리보기 예시 컷 데이터 & 안전한 리다이렉트 경로 파싱
+// ============================================================================
+
+/** 로그인 전 포털 결과물을 직관적으로 체험할 수 있도록 제공하는 5초 × 4장면 샘플 컷 구성 */
 const SAMPLE_PREVIEW_CUTS = [
   {
     cutNo: 1,
@@ -40,6 +61,11 @@ const SAMPLE_PREVIEW_CUTS = [
   },
 ] as const;
 
+/**
+ * URL 쿼리의 `next` 파라미터를 안전한 내부 경로로 정제해 반환한다.
+ * - 외부 URL(`https://...`, `//...`)은 `sanitizeInternalPath`가 `"/"`로 차단한다.
+ * - `/login` 자체로 돌아가는 순환 리다이렉트 역시 `"/"`로 보정한다.
+ */
 function getSafeNextPath(): string {
   if (typeof window === "undefined") return "/";
   const raw = new URLSearchParams(window.location.search).get("next");
@@ -47,10 +73,15 @@ function getSafeNextPath(): string {
   return safe.startsWith("/login") ? "/" : safe;
 }
 
+// ============================================================================
+// 2. 로그인 페이지 메인 컴포넌트 & 상태 관리
+// ============================================================================
+
 export default function LoginPage() {
   const router = useRouter();
   const { hydrated, currentUser, login, quickLoginAsRole, requestPasswordReset } = useAppStore();
 
+  // 기본 로그인 폼 상태 및 중복 제출·중복 리다이렉트 방지 ref
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -63,28 +94,37 @@ export default function LoginPage() {
   const redirectedRef = useRef(false);
   const nextPathRef = useRef<string>("/");
 
+  // 비밀번호 초기화 요청 모달 상태
   const [resetOpen, setResetOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSubmitting, setResetSubmitting] = useState(false);
   const resetSubmittingRef = useRef(false);
 
+  // 좌측/모바일 배너에서 여는 홍보영상 예시 미리보기 모달 상태
   const [sampleOpen, setSampleOpen] = useState(false);
   const [sampleOpenerSelector, setSampleOpenerSelector] = useState("#sample-preview-trigger");
   const [samplePlaying, setSamplePlaying] = useState(false);
   const [sampleMuted, setSampleMuted] = useState(true);
   const [sampleCutIdx, setSampleCutIdx] = useState(0);
 
+  // ============================================================================
+  // 3. 생명주기 이펙트 (문서 제목 · next 경로 안내 · 기로그인 리다이렉트 · 슬라이드 타이머)
+  // ============================================================================
+
+  // 클라이언트 마운트 시 브라우저 제목과 `?next=` 안내 배너 상태를 동기화
   useEffect(() => {
     document.title = "로그인 | 충남도립대학교 입시 홍보영상 포털";
     const resolved = getSafeNextPath();
     nextPathRef.current = resolved;
     if (resolved !== "/") {
+      // 동기 setState 경고 및 초기 하이드레이션 충돌을 피하기 위해 rAF에서 안내 배너 활성화
       const raf = window.requestAnimationFrame(() => setRedirectNext(resolved));
       return () => window.cancelAnimationFrame(raf);
     }
   }, []);
 
+  // 세션이 이미 살아 있는 상태에서 `/login`으로 진입하면 바로 목적지로 이동
   useEffect(() => {
     if (hydrated && currentUser && !redirectedRef.current) {
       redirectedRef.current = true;
@@ -92,6 +132,7 @@ export default function LoginPage() {
     }
   }, [hydrated, currentUser, router]);
 
+  // 예시 미리보기 모달이 재생 중일 때 3.5초 간격으로 4개 장면을 순환 전환
   useEffect(() => {
     if (!sampleOpen || !samplePlaying) return;
     const timer = window.setInterval(() => {
@@ -100,10 +141,16 @@ export default function LoginPage() {
     return () => window.clearInterval(timer);
   }, [sampleOpen, samplePlaying]);
 
+  // 로그인 화면 이탈 시 재생 중인 음성 미리듣기를 확실히 정지
   useEffect(() => {
     return () => stopVoicePreview();
   }, []);
 
+  // ============================================================================
+  // 4. 예시 미리보기 · 로그인 · 빠른 로그인 · 비밀번호 초기화 핸들러
+  // ============================================================================
+
+  /** 예시 미리보기 모달을 연다. OS의 '동작 줄이기(prefers-reduced-motion)' 설정 시 자동 재생을 끈다. */
   const openSampleModal = (triggerSelector = "#sample-preview-trigger") => {
     const prefersReduced =
       typeof window !== "undefined" &&
@@ -114,6 +161,7 @@ export default function LoginPage() {
     setSampleOpen(true);
   };
 
+  /** 예시 미리보기 모달을 닫고 재생 중인 음성·슬라이드 상태를 초기화한다. */
   const closeSampleModal = () => {
     stopVoicePreview();
     setSampleOpen(false);
@@ -122,6 +170,7 @@ export default function LoginPage() {
     setSampleCutIdx(0);
   };
 
+  /** 예시 모달의 한국어 안내 음성 미리듣기/음소거를 토글한다. */
   const toggleSampleAudio = () => {
     if (!sampleMuted) {
       stopVoicePreview();
@@ -134,12 +183,14 @@ export default function LoginPage() {
     });
   };
 
+  /** 비밀번호 입력란 키 입력 시 CapsLock 상태를 점검해 경고 배지를 갱신한다. */
   const checkCapsLock = (e: KeyboardEvent<HTMLInputElement>) => {
     if (typeof e.getModifierState === "function") {
       setCapsLockOn(e.getModifierState("CapsLock"));
     }
   };
 
+  /** 교내 이메일·비밀번호 1차 검증 후 로그인 API(또는 목업 인증)를 호출하고 목적지로 이동한다. */
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submittingRef.current || submitting) return;
@@ -179,6 +230,7 @@ export default function LoginPage() {
     }
   };
 
+  /** 로컬 데모 모드(`IS_DEMO_MODE`) 전용 원클릭 역할 전환 로그인 핸들러 */
   const handleQuick = (role: UserRole) => {
     const targetPath = nextPathRef.current || getSafeNextPath();
     quickLoginAsRole(role);
@@ -188,6 +240,7 @@ export default function LoginPage() {
     }
   };
 
+  /** 교내 도메인(`@cnsu.ac.kr`) 형식 검증 후 관리자에게 비밀번호 초기화 요청을 접수한다. */
   const handleReset = async (e: FormEvent) => {
     e.preventDefault();
     if (resetSubmittingRef.current || resetSubmitting) return;
@@ -224,8 +277,13 @@ export default function LoginPage() {
 
   const activeSampleCut = SAMPLE_PREVIEW_CUTS[sampleCutIdx];
 
+  // ============================================================================
+  // 5. 렌더링 (스킵 링크 · 좌측 브랜드 패널 · 우측 로그인 폼 · 예시/초기화 모달)
+  // ============================================================================
+
   return (
     <>
+      {/* 키보드 사용자용 본문 바로가기 링크 (KWCAG 2.2) */}
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:rounded-lg focus:bg-[#0F3D75] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
@@ -234,7 +292,7 @@ export default function LoginPage() {
       </a>
 
       <div className="grid min-h-screen grid-cols-1 bg-[#F6F8FA] lg:grid-cols-12">
-        {/* Left Brand Panel */}
+        {/* 좌측 브랜드 소개 패널 (데스크톱 lg 이상 노출: 캠퍼스 배경 + 포털 요약 + 영상 예시 버튼) */}
         <aside
           aria-label="포털 소개"
           data-surface="dark"
@@ -315,13 +373,13 @@ export default function LoginPage() {
           </div>
         </aside>
 
-        {/* Right Login Main */}
+        {/* 우측 로그인 메인 영역 */}
         <main
           id="main-content"
           tabIndex={-1}
           className="flex flex-col items-center justify-center px-4 py-6 sm:p-8 lg:col-span-7"
         >
-          {/* Mobile & Tablet Brand Strip */}
+          {/* 모바일·태블릿 전용 상단 브랜드 배너 (< lg) */}
           <div
             data-surface="dark"
             className="relative mb-5 w-full max-w-md overflow-hidden rounded-2xl bg-[#0F3D75] px-5 py-5 text-center text-white shadow-sm lg:hidden"
@@ -354,6 +412,7 @@ export default function LoginPage() {
             </div>
           </div>
 
+          {/* 로그인 입력 카드 */}
           <div className="surface-panel w-full max-w-md p-6 sm:p-9">
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -368,6 +427,7 @@ export default function LoginPage() {
               />
             </div>
 
+            {/* 보호 페이지에서 리다이렉트된 경우 로그인 후 자동 복귀 안내 배너 */}
             {redirectNext && (
               <div
                 role="status"
@@ -534,6 +594,7 @@ export default function LoginPage() {
               </a>
             </div>
 
+            {/* 로컬 개발/데모 환경에서만 노출되는 역할별 원클릭 로그인 패널 */}
             {IS_DEMO_MODE && (
               <div className="mt-5 border-t hairline pt-4">
                 <div className="mb-2.5 text-xs font-medium text-[#475569]">
@@ -568,7 +629,7 @@ export default function LoginPage() {
         </main>
       </div>
 
-      {/* Interactive Sample Promo Preview Modal */}
+      {/* 홍보영상 제작 구성 예시 인터랙티브 미리보기 모달 (4장면 전환 + 음성 미리듣기) */}
       <Modal
         open={sampleOpen}
         onClose={closeSampleModal}
@@ -600,12 +661,12 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {/* Dedicated Caption Bar (Never Covers Campus Image on Mobile/Landscape) */}
+            {/* 하단 전용 자막 바 (모바일/가로 화면에서도 캠퍼스 이미지를 가리지 않도록 별도 영역 분리) */}
             <div className="border-t border-white/10 bg-[#0F172A] px-4 py-2.5 text-center text-xs font-semibold leading-relaxed text-white sm:text-sm">
               {activeSampleCut.subtitle}
             </div>
 
-            {/* External Bottom Controls Bar */}
+            {/* 하단 재생/일시정지 · 음성 미리듣기 · 1~4장면 선택 컨트롤 바 */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 bg-[#0B0F17] px-3 py-2.5 text-xs sm:px-4">
               <div className="flex items-center gap-2">
                 <button
@@ -657,7 +718,7 @@ export default function LoginPage() {
         </div>
       </Modal>
 
-      {/* Password Reset Modal */}
+      {/* 비밀번호 초기화 요청 모달 (교내 이메일 접수 → 관리자 임시 비밀번호 발급) */}
       <Modal
         open={resetOpen}
         preventClose={resetSubmitting}

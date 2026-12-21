@@ -1,8 +1,13 @@
 /**
- * 공개 배포 영상 뷰어(/shorts/[id]) 순수 유틸리티 (테스트 가능)
+ * [공개 배포 영상 뷰어(`/shorts/[id]`) 전용 순수 유틸리티]
+ * - 역할: 비로그인 외부 방문자(수험생·학부모·대학 홈페이지 임베드)에게 공개되는
+ *   영상 뷰어 페이지의 URL/ID 보안 검증, 자막 싱크 선택, 키보드 단축키 가드,
+ *   그리고 홈페이지 삽입용 `<iframe>` 임베드 코드 생성을 담당합니다.
+ * - 특징: 브라우저 전역 상태에 의존하지 않는 순수 함수로 분리해 단위 테스트 가능성을 확보합니다.
+ * - 연결: `src/app/shorts/[id]/page.tsx`, 배포실(`publish/page.tsx`)의 임베드 코드 복사 모달.
  */
 
-/** 양의 안전 정수 요청 ID 파싱 (0, 음수, 소수, MAX_SAFE_INTEGER 초과 거부) */
+/** 양의 안전 정수 요청 ID 파싱 (0, 음수, 소수, 선행 0, MAX_SAFE_INTEGER 초과 거부) */
 export function parsePositiveSafeId(rawId: string): number | null {
   if (!/^[1-9]\d*$/.test(rawId)) return null;
   const n = Number(rawId);
@@ -22,7 +27,7 @@ export function sanitizeExternalHttpUrl(raw?: string | null): string | null {
   }
 }
 
-/** HTML 속성 전체 이스케이프 (&, <, >, ", ') */
+/** HTML 속성 전체 이스케이프 (&, <, >, ", ') — iframe `src`/`title` 속성 탈출 XSS 방지 */
 export function escapeHtmlAttr(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -34,7 +39,9 @@ export function escapeHtmlAttr(value: string): string {
 
 /**
  * 현재 재생 시점에 해당하는 자막 큐 선택.
- * 마지막 구간 종료 시점(currentSec >= durationSec)에 도달했을 때 1컷으로 회귀하지 않고 마지막 자막을 유지합니다.
+ * - 정상 구간: `[startSec, endSec)` 반열린 구간 일치 큐 반환
+ * - 영상 종료 시점(`currentSec >= last.startSec`): 1컷으로 되돌아가지 않고 마지막 자막 유지
+ * - 컷 사이 미세 공백 구간: 현재 시각 직전에 시작된 가장 가까운 이전 자막을 역탐색해 깜빡임 방지
  */
 export function selectActiveCue<T extends { startSec: number; endSec: number }>(
   cues: readonly T[],
@@ -64,6 +71,7 @@ export function shouldIgnoreViewerShortcut(
   const target = e.target as HTMLElement | null;
   if (!target) return false;
   if (target.isContentEditable) return true;
+  // 버튼 내부의 아이콘/span이 실제 event.target인 경우까지 포착하기 위해 closest()로 조상 컨트롤을 검사합니다.
   if (
     typeof target.closest === "function" &&
     target.closest(
@@ -82,7 +90,12 @@ export function shouldIgnoreViewerShortcut(
   );
 }
 
-/** 홈페이지 삽입용 안전 iframe 임베드 코드 생성 */
+/**
+ * 대학 홈페이지/게시판 삽입용 안전 `<iframe>` 임베드 HTML 코드를 생성합니다.
+ * - `origin`은 `sanitizeExternalHttpUrl`로 http(s) 검증 후 말미 슬래시를 제거하고,
+ *   `src`·`title` 속성값은 모두 `escapeHtmlAttr`로 이스케이프해 속성 주입(XSS)을 차단합니다.
+ * - 화면비에 따라 세로형(9:16 → 360×640) / 가로형(16:9 → 640×360) 표준 크기를 자동 지정합니다.
+ */
 export function buildPublicEmbedCode(
   origin: string,
   requestId: number,

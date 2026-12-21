@@ -1,5 +1,20 @@
 "use client";
 
+/**
+ * [화면 S02] 홈 대시보드 (`DashboardPage`)
+ *
+ * - 로그인 후 가장 먼저 진입하는 포털 메인 화면이다.
+ * - 연결 스토어/유틸:
+ *   - `useAppStore`: `currentUser`, `requests`, `schedules`, `triggers`, `policy`,
+ *     `dashboardSummary`, `domainHydrating`, `domainSyncError`, `refreshServerData`
+ *   - `getSmartRequestRoute`: 최근 영상 카드/행 클릭 시 상태·권한에 맞는 화면(스튜디오/진행/검수)으로 이동
+ *   - `canViewRequest`, `hasRolePermission`, `classifyRequestGroup`: 역할별 열람 범위 및 CTA 분기
+ * - 화면 구성:
+ *   1. 상단 2열 커맨드 밴드: 좌측(7열) 역할별 최우선 액션 + 4단계 파이프라인 KPI + 관리자 월간 AI 예산 바(비관리자는 이용 가이드),
+ *      우측(5열) 2027 입시 일정 D-Day 타임라인 및 활성 초안 예약 건수
+ *   2. 하단 최근 영상 갤러리: 최근 수정순 최대 8건을 카드 보기/목록 보기로 전환해 탐색
+ */
+
 import { ArrowRight, Calendar, LayoutGrid, List, Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -22,6 +37,10 @@ import {
   getCurrentKstMonthStr,
 } from "@/lib/utils/date";
 
+// ============================================================================
+// 1. 홈 대시보드 메인 컴포넌트 & 서버 데이터 동기화
+// ============================================================================
+
 export default function DashboardPage() {
   const {
     currentUser,
@@ -35,8 +54,11 @@ export default function DashboardPage() {
     domainSyncError,
     refreshServerData,
   } = useAppStore();
+  // 하단 '최근 영상' 영역의 카드/목록 보기 모드 상태
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
+  // 실백엔드 연동 시 홈 진입마다 최신 대시보드 요약·요청 목록을 동기화
+  // (초기 비밀번호 강제 변경 대상 계정은 비밀번호 변경 완료 전까지 불필요한 조회 생략)
   const currentUserId = currentUser?.id;
   const mustChangePw = currentUser?.mustChangePassword;
   useEffect(() => {
@@ -44,6 +66,11 @@ export default function DashboardPage() {
     void refreshServerData();
   }, [isMockMode, currentUserId, mustChangePw, refreshServerData]);
 
+  // ============================================================================
+  // 2. 열람 가능 요청 필터링 · 4단계 KPI 집계 · 입시 일정 타임라인 정렬
+  // ============================================================================
+
+  // 현재 사용자 역할·부서 정책에 따라 열람 가능한 요청만 최근 수정순(동률 시 최신 ID순)으로 정렬
   const visibleRequests = useMemo(() => {
     const base = requests.filter((r) => canViewRequest(r, currentUser, policy));
     return [...base].sort(
@@ -54,6 +81,9 @@ export default function DashboardPage() {
   const canCreateRequest = hasRolePermission(currentUser?.role, "createRequest", policy);
   const canReviewVideo = hasRolePermission(currentUser?.role, "reviewVideo", policy);
 
+  // 상단 4단계 KPI 및 월간 비용 집계:
+  // 백엔드 집계 요약(`dashboardSummary`)이 있으면 서버 권위 값을 우선 사용하고,
+  // 목업 모드이거나 요약 응답 전에는 로컬 요청 목록으로 동일 기준 폴백 계산한다.
   const counts = useMemo(() => {
     const localGenerating = visibleRequests.filter((r) => r.status === "GENERATING").length;
     const queued = visibleRequests.filter((r) => r.status === "QUEUED").length;
@@ -98,6 +128,7 @@ export default function DashboardPage() {
     };
   }, [visibleRequests, requests, dashboardSummary]);
 
+  // 입시 일정 정렬: 오늘(KST) 이후 다가오는 일정을 가까운 순으로 먼저 보여주고, 지난 일정은 최근순으로 하단 배치
   const sortedSchedules = useMemo(() => {
     const upcoming = schedules
       .filter((s) => diffDaysFromTodayKst(s.baseDate) >= 0)
@@ -108,14 +139,20 @@ export default function DashboardPage() {
     return [...upcoming, ...past];
   }, [schedules]);
 
+  // 가장 임박한 다음 입시 일정 ID (하이라이트 강조용)
   const nextScheduleId = useMemo(() => {
     const upcoming = sortedSchedules.find((s) => diffDaysFromTodayKst(s.baseDate) >= 0);
     return upcoming?.id ?? null;
   }, [sortedSchedules]);
 
+  // ============================================================================
+  // 3. 월간 예산 사용률 계산 & 역할별 최우선 액션(actionFocus) 결정
+  // ============================================================================
+
   const isInitialLoading =
     !isMockMode && domainHydrating && !dashboardSummary && requests.length === 0;
   const recentEight = visibleRequests.slice(0, 8);
+  // 0 나누기 및 NaN 방어: 월간 예산은 최소 1달러 이상으로 정규화하고, 프로그레스 바 너비는 0~100%로 클램핑
   const safeBudget =
     Number.isFinite(Number(policy.monthlyBudgetUsd)) && Number(policy.monthlyBudgetUsd) > 0
       ? Number(policy.monthlyBudgetUsd)
@@ -123,9 +160,14 @@ export default function DashboardPage() {
   const safeCost = Number.isFinite(Number(counts.monthlyCost)) ? Number(counts.monthlyCost) : 0;
   const budgetPctRaw = Math.round((safeCost / Math.max(1, safeBudget)) * 100);
   const budgetPct = Math.min(100, Math.max(0, budgetPctRaw));
+  // 80% 이상 주의(warning), 100% 이상 초과(danger) 단계 판정
   const budgetTone =
     budgetPctRaw >= 100 ? "danger" : budgetPctRaw >= 80 ? "warning" : "normal";
 
+  // 사용자 역할과 현재 작업 적체 상황에 따라 대시보드 헤드라인과 주 CTA 버튼을 동적으로 결정
+  // - 검수자: 검수 대기 건 직행
+  // - 관리자: 실패 재시도 → 검수 대기 → 배포 대기 → 첫 영상 만들기/제작 현황 순 우선순위
+  // - 요청자: 반려 수정 필요 건 → 새 영상 만들기/제작 현황
   const actionFocus = useMemo(() => {
     if (currentUser?.role === "REVIEWER" && canReviewVideo) {
       const target = visibleRequests.find((r) => r.status === "REVIEW_PENDING");
@@ -190,6 +232,10 @@ export default function DashboardPage() {
     };
   }, [currentUser, visibleRequests, counts, canReviewVideo, canCreateRequest]);
 
+  // ============================================================================
+  // 4. 초기 로딩 스켈레톤 및 메인 대시보드 렌더링
+  // ============================================================================
+
   if (isInitialLoading) {
     return (
       <div role="status" aria-busy="true" className="space-y-8">
@@ -209,6 +255,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-8">
+      {/* 실서버 최초 동기화 실패 시 수동 재시도 안내 배너 */}
       {!isMockMode && domainSyncError && !dashboardSummary && requests.length === 0 && (
         <div
           role="alert"
@@ -224,9 +271,9 @@ export default function DashboardPage() {
           </button>
         </div>
       )}
-      {/* Top 2-Column Command Band */}
+      {/* 상단 2열 커맨드 밴드 (좌 7열: 파이프라인 현황+최우선 액션 / 우 5열: 입시 일정 타임라인) */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left 7 cols: Unified Pipeline Summary + Urgent Action */}
+        {/* 좌측 7열: 통합 제작 파이프라인 요약 + 역할별 긴급 CTA + 예산/가이드 푸터 */}
         <div className="surface-panel flex flex-col justify-between p-6 lg:col-span-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
@@ -246,7 +293,7 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          {/* 4-stage metrics + ratio bar (균일한 기준선 정렬) */}
+          {/* 4단계 핵심 파이프라인 KPI 타일 (균일한 기준선 정렬, 클릭 시 해당 필터 목록 이동) */}
           <div className="mt-6 overflow-hidden rounded-xl bg-[#F8FAFC]">
             <div className="grid grid-cols-2 divide-y divide-hairline sm:grid-cols-4 sm:divide-x sm:divide-y-0">
               {[
@@ -323,7 +370,7 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {/* Admin monthly budget footer OR Non-admin guidance footer */}
+          {/* 하단 푸터: 관리자는 월간 AI 예산 사용률 바, 요청자·검수자는 역할별 이용 안내 */}
           {currentUser?.role === "ADMIN" ? (
             <div className="mt-5 space-y-2.5 border-t hairline pt-4 text-[0.8125rem] text-[#475569]">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -387,7 +434,7 @@ export default function DashboardPage() {
           )}
         </div>
 
-        {/* Right 5 cols: 2027 Admission Timeline Rail */}
+        {/* 우측 5열: 2027 입시 일정 D-Day 타임라인 레일 */}
         <div className="surface-panel flex flex-col justify-between p-6 lg:col-span-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -474,7 +521,7 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* Recent Videos Gallery */}
+      {/* 하단 최근 영상 갤러리 (최대 8건, 썸네일 카드 보기 / 컴팩트 목록 보기 전환) */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-3">

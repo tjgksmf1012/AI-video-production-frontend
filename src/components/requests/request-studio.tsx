@@ -1,5 +1,49 @@
 "use client";
 
+/**
+ * ============================================================================
+ * S03 영상 제작 스튜디오 (`RequestStudio`)
+ * ============================================================================
+ * 충남도립대학교 AI 홍보영상 제작 포털의 핵심 작성·편집 화면입니다.
+ * 신규 작성(`/requests/new`, `?duplicate={id}` 복제 포함)과 기존 초안·반려건 수정
+ * (`/requests/[id]/edit`)을 모두 하나의 3단계 위저드로 처리합니다.
+ *
+ * [3단계 스튜디오 흐름]
+ * - 1단계 (기본 입력 · 자료 · 실시간 미리보기):
+ *   시나리오 프리셋, 제목·학과·핵심 내용, 대본(AI 자동 작성 vs 직접 입력),
+ *   참고 문서(최대 3건, 핵심 팩트 자동 추출), 학교 사진(최대 6장, 공식 사진함·내 PC)을 입력하고
+ *   우측 스티키 패널에서 본편/엔딩카드 실시간 미리보기와 규격·음성·자막·배포 옵션을 조정합니다.
+ * - 2단계 (10항목 AI 기획 코치 — 멀티턴 인터뷰):
+ *   1단계 입력과 첨부 자료를 진단해 부족한 기획 항목(10개 슬롯)을 최대 5턴 동안
+ *   선택 칩·자유 입력·AI 추천 자동 완성으로 보강합니다.
+ * - 3단계 (3안 컷별 시안 비교 · 편집 · 최종 제작 요청):
+ *   5초 단위 컷으로 나뉜 A/B/C 3가지 스토리보드 시안을 비교하고, 선택한 1안의
+ *   컷별 한국어 대본·실사 사진 연결·영문 연출 지시서를 다듬은 뒤 최종 제작을 요청합니다.
+ *
+ * [핵심 정책 및 안전장치]
+ * - 무료 vs 유료 경계:
+ *   1단계 입력, 2단계 AI 기획 코치, 3단계 3안 대본 시안 생성, 2.5초 공식 엔딩카드는
+ *   모두 무료(0원)입니다. 3단계에서 최종 확인창을 거쳐 '영상 제작 요청'을 확정할 때만
+ *   선택한 1안에 대해 AI 영상 렌더링 비용이 발생합니다.
+ * - 비용 상한 선제 차단:
+ *   기존 누적 비용 + 현재 설정의 예상 제작비가 시스템 정책 건당 한도(`policy.costLimitUsd`)를
+ *   초과하면 상단 경고 배너를 띄우고 시안 생성 및 제출을 미리 차단합니다.
+ * - 3초 유휴 로컬 자동 임시저장 및 복원:
+ *   공용 PC 환경을 고려해 계정 ID + 요청 ID별 `localStorage` 키로 3초 디바운스 자동 저장하며,
+ *   재진입 시 서버 데이터와 차이가 있을 때만 복원 배너를 노출합니다.
+ * - 사진 보안 · EXIF · 순서 보존:
+ *   내 PC 사진 업로드 전 초상권 동의 체크를 강제하며, 실서버 업로드 시 위치정보(EXIF)가
+ *   자동 삭제됩니다. 서버 재서명 URL과 정규 DB photoId 병합 시 사용자 정렬 순서를 유지합니다.
+ * - 이탈 보호(Navigation Guard):
+ *   미저장 변경(`dirty`) 상태에서 탭 닫기, 링크 이동, 커맨드 팔레트 이동, 브라우저 뒤로가기를
+ *   가로채 임시저장 여부를 확인합니다.
+ *
+ * [연결 구성요소]
+ * - 스토어/API: `useAppStore()` (`createOrUpdateRequest`, `uploadDocument`, `deleteDocument`,
+ *   `uploadPhoto`, `fetchClarifyQuestions`, `generateProposalsForRequest`, `refreshRequest`)
+ * - 완료 후 이동: `/requests/[id]/progress` (실시간 제작 진행 화면)
+ */
+
 import {
   ArrowLeft,
   CheckCircle2,
@@ -89,8 +133,14 @@ import {
   type VideoResolution,
 } from "@/types/domain";
 
+// ============================================================================
+// 1. 모듈 상수 및 순수 헬퍼 유틸리티
+// ============================================================================
+
+/** 업로드 사진에 이미지 로딩 전/실패 시 배경으로 부여할 대표 톤 팔레트 */
 const PHOTO_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#4A3F35"];
 
+/** 로컬 Mock 모드에서 2단계 AI 기획 코치 초기 선택값으로 사용하는 기본 답변 셋 */
 const DEFAULT_MOCK_QA_SELECTED: Record<string, string[]> = {
   keyStrengths: ["등록금 0원 (전액장학금)"],
   lightingAndMood: ["따뜻한 골든아워 아침 햇살 (시네마틱)"],
@@ -99,27 +149,35 @@ const DEFAULT_MOCK_QA_SELECTED: Record<string, string[]> = {
   charactersAndOutfit: ["대학생(여) · 캐주얼 사복/과잠"],
 };
 
+/** 한글 문서/웹 복사 시 유입되는 비표준 유니코드 공백(NBSP, 전각 공백 등) 탐지 정규식 */
 const UNICODE_SPACE_RE = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g;
 
+/** 대본 글자수 계산·서버 전송 전 비표준 유니코드 공백을 일반 공백으로 통일 */
 function normalizeScriptText(raw: string): string {
   return raw.replace(UNICODE_SPACE_RE, " ");
 }
 
+/** 희망 배포일 YYYY-MM-DD 형식 검증용 정규식 */
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** 참고 문서 첨부 허용 확장자 (최대 3건, 15MB 이하) */
 const ALLOWED_DOC_EXTS = [".pdf", ".docx", ".hwp", ".hwpx", ".txt", ".md"];
+/** 사진 업로드 허용 MIME 타입 및 확장자 (최대 6장, 10MB 이하) */
 const ALLOWED_PHOTO_MIMES = ["image/jpeg", "image/png", "image/webp"];
 const ALLOWED_PHOTO_EXTS = [".jpg", ".jpeg", ".png", ".webp"];
 
+/** 파일명에서 소문자 확장자(`.pdf` 등)를 안전하게 추출 (숨김파일·끝 점 제외) */
 function extractFileExt(filename: string): string {
   const dotIdx = filename.lastIndexOf(".");
   if (dotIdx <= 0 || dotIdx === filename.length - 1) return "";
   return filename.slice(dotIdx).toLowerCase();
 }
 
+/** 기본 희망 배포일: KST 오늘 기준 7일 뒤 */
 function defaultPublishDate(): string {
   return addDays(getTodayKstStr(), 7);
 }
 
+/** 업로드 사진 파일명의 키워드로 초기 장면 역할 태그(캠퍼스 전경/실습실/인물/행사/시설)를 자동 추론 */
 function inferDefaultSceneTag(fileName: string): PhotoSceneTag {
   const lower = fileName.toLowerCase();
   if (/캠퍼스|전경|본관|항공|드론|교정|campus|aerial|drone/.test(lower)) return "CAMPUS_AERIAL";
@@ -130,6 +188,11 @@ function inferDefaultSceneTag(fileName: string): PhotoSceneTag {
   return "FACILITY";
 }
 
+/**
+ * 프론트 사진 목록을 백엔드 API 페이로드 규격으로 정규화합니다.
+ * - 최대 6장으로 절단하고, 브라우저 로컬 전용 `blob:` URL은 서버가 접근할 수 없으므로 제거합니다.
+ * - 사진 설명은 서버 컬럼 한도(300자)에 맞춰 안전하게 트리밍합니다.
+ */
 function toApiPhotos(list: RequestPhoto[]): RequestPhoto[] {
   return list.slice(0, 6).map((p) => ({
     id: p.id,
@@ -142,6 +205,10 @@ function toApiPhotos(list: RequestPhoto[]): RequestPhoto[] {
   }));
 }
 
+/**
+ * 시안 장면(`ProposalVariant.scenes`)에 남아 있는 무효 사진 참조(삭제된 `photoId` 또는 `blob:` URL)를 정리합니다.
+ * - 로컬 자동 임시저장, 복원, 시안 생성 직후 고아 참조로 인한 깨진 썸네일·서버 검증 오류를 방지합니다.
+ */
 function sanitizeProposalsPhotoRefs(
   list: ProposalVariant[],
   validPhotoIds: Set<string>,
@@ -166,6 +233,7 @@ function sanitizeProposalsPhotoRefs(
   }));
 }
 
+/** 서버 DRAFT 확보(`ensureServerDraftId`) 이후 동기화된 요청 ID 및 첨부·시안 묶음 */
 type EnsuredDraft = {
   id: number;
   documents: RequestDocument[];
@@ -173,6 +241,15 @@ type EnsuredDraft = {
   proposals: ProposalVariant[];
 };
 
+// ============================================================================
+// 2. RequestStudio 컴포넌트 진입 및 상태(State) · 참조(Ref) 선언
+// ============================================================================
+
+/**
+ * S03 영상 제작 스튜디오 메인 컴포넌트.
+ * - `existing` 미전달 시 신규 요청 모드, 전달 시 기존 요청(DRAFT/PROPOSAL_READY/REJECTED 등) 수정 모드로 동작합니다.
+ * - `initialStep`은 수정 진입 시 바로 열 단계(1~3)를 지정합니다.
+ */
 export function RequestStudio({
   existing,
   initialStep = 1,
@@ -203,13 +280,22 @@ export function RequestStudio({
     return scenarioPresets.filter((p) => p.active);
   }, [scenarioPresets]);
 
+  // --- 2-1. 서버 초안 ID 추적 및 단일 직렬 뮤텍스 Ref ---
   const [draftRequestId, setDraftRequestId] = useState<number | undefined>(existing?.id);
+  /** 비동기 콜백 내부에서 React 상태 반영 전에도 최신 서버 요청 ID를 즉시 읽기 위한 미러 Ref */
   const draftRequestIdRef = useRef<number | undefined>(existing?.id);
+  /**
+   * [WHY: 단일 직렬 Promise 뮤텍스]
+   * 신규 작성 상태에서 문서 업로드 · 2단계 진입 · 임시저장 · 시안 생성이 거의 동시에 트리거될 때
+   * 각각 `POST /requests`를 쏘아 서버에 중복 DRAFT 레코드가 생기는 레이스 컨디션을 막기 위해
+   * 진행 중인 초안 생성 Promise 1개를 공유해 직렬화합니다.
+   */
   const draftPromiseRef = useRef<Promise<EnsuredDraft | null> | null>(null);
 
-  // 공용 PC 계정 간 초안 분리 키
+  // 공용 PC 계정 간 초안 분리 키 (계정 ID + 요청 ID 또는 "new"로 localStorage 네임스페이스 격리)
   const autoDraftKey = `cnsu_studio_autodraft_u${currentUser?.id ?? 0}_${existing?.id ?? "new"}`;
 
+  // --- 2-2. 위저드 진행 단계 · 비동기 작업 플래그 · 로컬 자동저장 복구 상태 ---
   const [step, setStep] = useState<1 | 2 | 3>(existing ? initialStep : 1);
   const [dirty, setDirty] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -220,6 +306,7 @@ export function RequestStudio({
   const [loadingClarify, setLoadingClarify] = useState(false);
   const [generatingProposals, setGeneratingProposals] = useState(false);
   const [autoSavedAt, setAutoSavedAt] = useState<string | null>(null);
+  /** 재진입 시 `localStorage`에서 발견된 미복원 자동저장 스냅샷 (배너에 표시 후 사용자 선택으로 복원/폐기) */
   const [restorableDraft, setRestorableDraft] = useState<{
     draftRequestId?: number;
     title: string;
@@ -249,6 +336,7 @@ export function RequestStudio({
     savedAt: string;
   } | null>(null);
 
+  // --- 2-3. 모달 · 프리셋 · 미리보기 · 시안 유효성 UI 상태 ---
   const [activePresetIdx, setActivePresetIdx] = useState<number | null>(null);
   const [pendingPresetIdx, setPendingPresetIdx] = useState<number | null>(null);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
@@ -258,14 +346,15 @@ export function RequestStudio({
   const [playingVoice, setPlayingVoice] = useState(false);
   const [previewMode, setPreviewMode] = useState<"main" | "ending">("main");
   const [proposalsGenerated, setProposalsGenerated] = useState(Boolean(existing?.proposals?.length));
+  /** 1·2단계 핵심 입력이 수정되어 기존 3단계 시안과 어긋났는지 표시 (재생성 안내 배너 트리거) */
   const [proposalsStale, setProposalsStale] = useState(false);
   const [openPromptScenes, setOpenPromptScenes] = useState<Record<number, boolean>>({});
 
-  // Drag-and-drop highlight states
+  // 드래그앤드롭 하이라이트 상태
   const [docDragging, setDocDragging] = useState(false);
   const [photoDragging, setPhotoDragging] = useState(false);
 
-  // Step 1 form state (v2.16: 30초 6컷 기본화)
+  // --- 2-4. 1단계 입력 폼 상태 (v2.16: 30초 6컷 기본화) ---
   const [title, setTitle] = useState(existing?.title ?? "");
   const [dept, setDept] = useState(existing?.dept ?? currentUser?.dept ?? "입학홍보처");
   const [purpose, setPurpose] = useState(existing?.purpose ?? "");
@@ -290,10 +379,17 @@ export function RequestStudio({
   const [desiredPublishDate, setDesiredPublishDate] = useState(
     existing?.desiredPublishDate ?? defaultPublishDate(),
   );
+  /**
+   * [WHY: 제어형 `advancedOptionsOpen` 상태]
+   * 비제어 `<details>` 대신 React 상태로 접힘/펼침을 제어합니다.
+   * 기존 수정 건의 희망 배포일이 이미 과거이거나 제출 시 배포일 검증 오류가 발생했을 때
+   * `focusFieldWithError`에서 패널을 자동으로 펼쳐 `#studio-publish-date`에 포커스할 수 있어야 합니다.
+   */
   const [advancedOptionsOpen, setAdvancedOptionsOpen] = useState(
     Boolean(existing?.desiredPublishDate && existing.desiredPublishDate < getTodayKstStr()),
   );
 
+  // --- 2-5. 첨부 자료(문서 · 사진) 및 초상권 동의 상태 ---
   const [documents, setDocuments] = useState<RequestDocument[]>(existing?.documents ?? []);
   const [photos, setPhotos] = useState<RequestPhoto[]>(() =>
     (existing?.photos ?? []).map((p) => ({
@@ -301,6 +397,7 @@ export function RequestStudio({
       sceneTag: p.sceneTag ?? inferDefaultSceneTag(p.name),
     })),
   );
+  /** 기존 요청에 공식 샘플(`/samples/`) 외 사용자 업로드 사진이 이미 있으면 초상권 동의를 기체크 상태로 초기화 */
   const [photoConsentConfirmed, setPhotoConsentConfirmed] = useState(
     Boolean(
       existing?.photos?.some(
@@ -311,7 +408,7 @@ export function RequestStudio({
   const [fileError, setFileError] = useState<string | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<RequestPhoto | null>(null);
 
-  // Step 2 multi-turn 10-slot AI prompt coach state (v2.13)
+  // --- 2-6. 2단계 멀티턴 10슬롯 AI 기획 코치 상태 (v2.13) ---
   const [clarifyQuestions, setClarifyQuestions] = useState<ClarifyQuestionDto[]>([]);
   const [coachSlots, setCoachSlots] = useState<PromptSlotStatus[]>([]);
   const [coachTurn, setCoachTurn] = useState(1);
@@ -340,7 +437,7 @@ export function RequestStudio({
     return isMockMode ? { ...DEFAULT_MOCK_QA_SELECTED } : {};
   });
 
-  // Step 3 proposals state
+  // --- 2-7. 3단계 3안 스토리보드 시안 상태 ---
   const [proposals, setProposals] = useState<ProposalVariant[]>(() => {
     if (existing?.proposals?.length) return existing.proposals;
     return isMockMode
@@ -358,27 +455,33 @@ export function RequestStudio({
     existing?.selectedProposalId ?? existing?.proposals?.[0]?.id ?? "prop-a",
   );
 
+  // --- 2-8. DOM 입력 · 비동기 최신값 미러 · 동시성 락 · AbortController Ref ---
   const docInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  // 비동기 콜백/연속 업로드 루프에서 React 클로저의 stale state를 피하기 위한 최신값 미러 Ref들
   const photosRef = useRef<RequestPhoto[]>(photos);
   const documentsRef = useRef<RequestDocument[]>(documents);
   const extraExtractedFactsRef = useRef<string[]>(extraExtractedFacts);
   const interviewTurnsRef = useRef<PromptInterviewTurn[]>(interviewTurns);
   const dirtyRef = useRef(dirty);
   const requestsRef = useRef<ContentRequestItem[]>(requests);
+  // 버튼 연타·동시 이벤트로 인한 중복 네트워크 요청을 즉시 차단하는 동기식(Sync) 락 Ref들
   const clarifyInFlightRef = useRef(false);
   const uploadingPhotoRef = useRef(false);
   const uploadingDocRef = useRef(false);
   const deletingDocRef = useRef(false);
+  // 화면 이탈 또는 재요청 시 이전 진행 중 fetch를 안전하게 중단하기 위한 AbortController Ref들
   const coachAbortRef = useRef<AbortController | null>(null);
   const proposalAbortRef = useRef<AbortController | null>(null);
   const restoreAbortRef = useRef<AbortController | null>(null);
+  /** 로컬 Mock 모드에서 생성한 `blob:` ObjectURL 목록 (언마운트 시 일괄 revoke해 메모리 누수 방지) */
   const objectUrlsRef = useRef<string[]>([]);
   const duplicateAppliedRef = useRef(false);
   const [loadingDuplicate, setLoadingDuplicate] = useState(false);
   const savingDraftRef = useRef(false);
   const mountedRef = useRef(true);
   const checkedDraftKeyRef = useRef<string | null>(null);
+  /** 공식 사진함 모달을 닫을 때 포커스를 되돌릴 오프너 버튼 CSS 셀렉터(접근성) */
   const [photoLibOpenerSelector, setPhotoLibOpenerSelector] = useState("#campus-photo-lib-btn");
 
   useEffect(() => {
@@ -405,12 +508,20 @@ export function RequestStudio({
     requestsRef.current = requests;
   }, [requests]);
 
+  /** 사진 동일성 비교 키: HMAC 서명 쿼리(`?exp=...&sig=...`)를 제거한 정규 경로를 최우선 사용 */
   const photoStableKey = (p: RequestPhoto): string =>
     stripMediaSignatureQuery(p.imageUrl) || p.dataUrl || p.name;
 
   /**
-   * 서버가 발급한 정규 DB photoId · 재서명된 imageUrl을 현재 로컬 사진 상태와 안전하게 병합합니다.
-   * - HMAC 서명 쿼리(?exp=...&sig=...)를 제거한 정규 경로로 매칭해 재서명 불일치로 인한 사진 유실을 원천 차단합니다 (QA13 FE-P0-1).
+   * [WHY: `mergeCanonicalServerPhotos`]
+   * 서버에 초안을 저장하거나 재조회할 때마다 백엔드는 임시 photoId(`ph-17...`)를 정규 DB ID
+   * (`ph-{reqId}-...`)로 발급하고, 미디어 URL의 HMAC 서명 쿼리(`?exp=...&sig=...`)를 갱신합니다.
+   * 단순 덮어쓰기를 하면 (1) 서명 불일치로 사진이 유실되거나 (2) 사용자가 `movePhoto`로 정한 순서·
+   * 방금 입력한 설명이 날아가거나 (3) 업로드 중인 신규 사진이 증발할 수 있습니다.
+   * 따라서:
+   * 1. 현재 로컬 사진 순서를 기준으로 서명 쿼리를 떼어낸 `photoStableKey` 매칭으로 정규 ID·최신 URL만 병합합니다.
+   * 2. 요청 스냅샷(`sentSnapshot`)에 없던 사진(저장 중 사용자가 새로 올린 사진)은 그대로 유지합니다.
+   * 3. ID/URL이 바뀐 사진은 3단계 시안 장면(`proposals.scenes`)의 `photoId`/`imageUrl`까지 일괄 재매핑합니다.
    */
   const mergeCanonicalServerPhotos = (
     serverPhotos: RequestPhoto[],
@@ -442,6 +553,7 @@ export function RequestStudio({
         seenMergedKeys.add(key);
         mergedList.push(nextPhoto);
       } else if (!sentKeys || !sentKeys.has(key)) {
+        // 직전 저장 스냅샷에 포함되지 않았던 신규 로컬 사진은 서버 응답에 없더라도 보존
         seenMergedKeys.add(key);
         mergedList.push(local);
       }
@@ -450,6 +562,7 @@ export function RequestStudio({
     const merged = mergedList.slice(0, 6);
     photosRef.current = merged;
     setPhotos(merged);
+    // 정규 ID/재서명 URL이 바뀐 사진을 참조하던 3단계 시안 장면도 즉시 새 ID로 동기화
     if (idRemap.size > 0) {
       setProposals((prevProps) =>
         prevProps.map((pr) => ({
@@ -465,33 +578,47 @@ export function RequestStudio({
     }
     return merged;
   };
+  // 제출·시안 생성 락 및 브라우저 히스토리 이탈 보호 센티넬 제어 Ref
   const submittingRef = useRef(false);
   const generatingProposalsRef = useRef(false);
+  /** 프로그래밍 방식의 `history.back()`/`go(-2)` 호출 시 자체 `popstate` 가드가 재발동하지 않도록 우회 */
   const bypassPopstateRef = useRef(false);
+  /** `cnsuStudioGuard` 히스토리 센티넬이 현재 스택에 푸시되어 있는지 여부 */
   const guardPushedRef = useRef(false);
+  /** 정상 저장/이탈 확정으로 페이지를 떠나는 중인지 표시 (clean 복귀 시 불필요한 `history.back()` 방지) */
   const leavingPageRef = useRef(false);
   const step2AutoFetchedRef = useRef(false);
+  /** 마지막으로 2단계 AI 코치가 진단한 1단계 입력 지문(동일 입력으로 중복 진단 방지) */
   const lastStep2FingerprintRef = useRef<string | null>(null);
+  /** 비동기 `/clarify` 응답 순서 역전 방지용 단조 증가 시퀀스 번호 */
   const clarifyAutoFetchSeqRef = useRef(0);
+  /** 이미 확인된 서버 추출 팩트 집합 (사용자가 체크 해제한 팩트가 다음 코치 턴에 다시 강제 체크되는 현상 방지) */
   const seenServerFactsRef = useRef<Set<string>>(
     new Set([
       ...(existing?.documents?.flatMap((d) => d.facts) ?? []),
       ...(existing?.selectedFacts ?? []),
     ]),
   );
+  // WAI-ARIA 라디오그룹 키보드 포커스 이동 및 코치 대화 로그 스크롤용 DOM Ref
   const proposalRadioRefs = useRef<(HTMLDivElement | null)[]>([]);
   const clarifyRadioRefs = useRef<Record<string, (HTMLButtonElement | null)[]>>({});
   const coachChatLogRef = useRef<HTMLDivElement | null>(null);
   const [showCompletedSlots, setShowCompletedSlots] = useState(false);
   const [finalSubmitConfirmOpen, setFinalSubmitConfirmOpen] = useState(false);
+  /** 로컬 LLM 3안 생성 대기(40~60초) 동안 진행 문구를 0→1→2단계로 순차 전환하기 위한 틱 */
   const [proposalGenTick, setProposalGenTick] = useState(0);
 
+  /** 파일명에서 확장자와 언더스코어를 제거해 교직원 UI에 깔끔하게 표시 */
   const cleanPhotoDisplayName = (raw: string): string =>
     raw
       .replace(/\.(?:jpe?g|png|webp|gif)$/i, "")
       .replace(/_/g, " ")
       .trim() || raw;
 
+  /**
+   * LLM 코치 응답에 섞여 나올 수 있는 기술 코드(`BGM(campus_bright)`, `ph-...`, `Kling`)나
+   * 혼동되기 쉬운 교명(`충남대학교`)을 비개발자 교직원 친화적인 자연어와 정확한 교명으로 순화합니다.
+   */
   const humanizeCoachText = (raw: string): string => {
     if (!raw) return "";
     return raw
@@ -514,17 +641,24 @@ export function RequestStudio({
       .replace(/충남대학교/g, "충남도립대학교");
   };
 
+  /** 시안 제목에서 중복된 `"A안 · "` 접두어를 제거하고 전문 용어를 친숙한 표현으로 보정 */
   const formatProposalTitle = (code: string, name: string): string => {
     const stripped = name.replace(new RegExp(`^\\s*${code}안\\s*[·:\\-]?\\s*`), "").trim() || name;
     return stripped.replace(/시네마틱형/g, "영화 같은 홍보형");
   };
 
+  // ============================================================================
+  // 3. 라이프사이클 이펙트: 자동 스크롤 · 복제(?duplicate) · 자동 임시저장/복원 · 이탈 보호 · Step 2 자동 진단
+  // ============================================================================
+
+  // 2단계 AI 코치 대화 기록이 추가될 때마다 최신 메시지가 보이도록 하단 자동 스크롤
   useEffect(() => {
     if (coachChatLogRef.current) {
       coachChatLogRef.current.scrollTop = coachChatLogRef.current.scrollHeight;
     }
   }, [interviewTurns.length, coachMessage]);
 
+  // 3안 생성 대기(약 40~60초) 중 16초마다 단계별 진행 안내 문구를 갱신해 사용자 이탈 방지
   useEffect(() => {
     if (!generatingProposals) return;
     const timer = window.setInterval(() => {
@@ -533,7 +667,7 @@ export function RequestStudio({
     return () => window.clearInterval(timer);
   }, [generatingProposals]);
 
-  // 단계 전환 시 음성 미리듣기 자동 중지
+  // 단계 전환 시 재생 중인 목소리 미리듣기 자동 중지
   const changeStep = (next: 1 | 2 | 3) => {
     stopVoicePreview();
     setPlayingVoice(false);
@@ -603,6 +737,7 @@ export function RequestStudio({
         ...dupSelectedFacts,
       ]);
       setDocuments(src.documents.map((d) => ({ ...d, facts: [...d.facts] })));
+      // 일반 교직원이 타인 요청을 복제할 때는 공식 샘플 사진(`/samples/`)만 승계하고 개인 업로드 사진은 제외
       const isCrossUserNonAdmin =
         currentUser.role !== "ADMIN" && src.requesterId !== currentUser.id;
       const clonedPhotos = src.photos
@@ -810,6 +945,8 @@ export function RequestStudio({
     const timer = window.setTimeout(() => {
       try {
         const savedAt = formatKstTimeOnly();
+        // [WHY] 새로고침 후에는 브라우저 `blob:` ObjectURL이 만료되므로 저장 대상에서 제외하고
+        // 누락 개수를 `skippedLocalPhotoCount`에 기록해 복구 시 사용자에게 재첨부를 안내합니다.
         const persistablePhotos: RequestPhoto[] = [];
         let skippedLocalPhotoCount = 0;
         for (const p of photos) {
@@ -992,12 +1129,14 @@ export function RequestStudio({
     };
   }, [guardActive, dirty, pathname]);
 
+  // 접근 권한 판정: 생성 권한 보유 + (신규 작성이거나 기존 요청의 편집 가능 상태/소유자)
   const canCreateRequest = hasRolePermission(currentUser?.role, "createRequest", policy);
   const hasAccess =
     currentUser &&
     canCreateRequest &&
     (!existing || canEditRequest(existing, currentUser, policy));
 
+  /** 1단계 핵심 입력과 첨부 자료 변화를 감지하는 지문 문자열 (Step 2 재진입 시 코치 재진단 판단 기준) */
   const step2InputFingerprint = [
     title.trim(),
     dept,
@@ -1115,6 +1254,7 @@ export function RequestStudio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasAccess, isMockMode, step, clarifyRetrySeq]);
 
+  // 접근 불가(권한 없음 또는 이미 제작·검수·배포 단계) 시 안내 화면 및 상태별 구제(Rescue) 링크 렌더링
   if (!hasAccess && !submitting) {
     const canViewExisting = Boolean(
       existing && currentUser && canViewRequest(existing, currentUser, policy),
@@ -1170,6 +1310,11 @@ export function RequestStudio({
     );
   }
 
+  // ============================================================================
+  // 4. 초안 관리 · 시나리오 프리셋 · 서버 DRAFT ID 직렬 확보
+  // ============================================================================
+
+  /** 현재 계정·요청 키의 `localStorage` 자동 임시저장본 및 복구 배너 상태를 비움 */
   const clearAutoDraft = () => {
     try {
       window.localStorage.removeItem(autoDraftKey);
@@ -1179,12 +1324,20 @@ export function RequestStudio({
     setRestorableDraft(null);
   };
 
+  /**
+   * 폼 수정 표시(`dirty = true`) 및 유효성 경고 초기화.
+   * - `affectsProposals = true`(기본): 제목·대본·길이·비율·사진/문서 등 대본·장면 구성에 영향을 주는 변경 시
+   *   이미 생성된 3단계 시안을 `stale`로 표시해 재생성 배너를 노출합니다.
+   * - `affectsProposals = false`: 화질·BGM·목소리·자막·배포일·엔딩카드 등 렌더링 옵션만 바꿀 때는
+   *   기존 3안 시안을 무효화하지 않습니다.
+   */
   const markDirty = (affectsProposals = true) => {
     if (!dirty) setDirty(true);
     if (affectsProposals && proposalsGenerated) setProposalsStale(true);
     if (validationError) setValidationError(null);
   };
 
+  /** 공식 사진함에서 전 학과 공통 '캠퍼스 전경' 사진(최대 잔여 슬롯만큼)을 원클릭으로 추가 */
   const addCampusAerialPhotos = () => {
     if (studioBusy) return;
     const aerialItems = CAMPUS_PHOTO_LIBRARY.filter(
@@ -1216,6 +1369,7 @@ export function RequestStudio({
     showToast(`충남도립대 캠퍼스 전경 ${toAdd.length}장을 담았습니다.`, { type: "success" });
   };
 
+  /** 선택한 시나리오 프리셋의 제목·학과·목적·길이·대본·코치 톤을 폼에 즉시 반영 */
   const applyPresetImmediately = (idx: number) => {
     const p = activePresets[idx];
     if (!p) return;
@@ -1265,6 +1419,7 @@ export function RequestStudio({
     );
   };
 
+  /** 시나리오 프리셋 클릭 핸들러: 이미 작성 중인 내용이 있으면 덮어쓰기 확인창을 먼저 표시 */
   const requestPreset = (idx: number) => {
     const p = activePresets[idx];
     if (!p) return;
@@ -1286,7 +1441,13 @@ export function RequestStudio({
     applyPresetImmediately(idx);
   };
 
-  /** 실서버 모드에서 문서/질문/시안 API 호출 전에 서버 DRAFT ID 및 동기화된 첨부·시안 ID를 단일 직렬 Promise로 1회 확보 */
+  /**
+   * [WHY: `ensureServerDraftId` + `draftPromiseRef` 직렬화]
+   * 실서버 모드에서 문서 업로드 · 2단계 코치(`/clarify`) · 3단계 시안 생성 API는 모두 서버 DB의
+   * `requestId`를 경로 파라미터로 요구합니다.
+   * 아직 서버에 저장되지 않은 신규 작성 건이라면 최초 1회 `DRAFT`를 생성해 ID를 확보하며,
+   * 동시 호출이 들어와도 `draftPromiseRef`에 걸린 동일 Promise를 재사용해 중복 DRAFT 생성을 원천 차단합니다.
+   */
   const ensureServerDraftId = async (): Promise<EnsuredDraft | null> => {
     if (isMockMode) {
       return {
@@ -1381,6 +1542,15 @@ export function RequestStudio({
     return promise;
   };
 
+  // ============================================================================
+  // 5. 참고 문서 및 학교 사진 업로드 · 드래그앤드롭 · 순서/메타 관리
+  // ============================================================================
+
+  /**
+   * 참고 문서(PDF·DOCX·HWP·HWPX·TXT·MD, 최대 3건 · 파일당 15MB) 업로드 및 핵심 팩트 추출.
+   * - 실서버 모드에서는 업로드 전 `ensureServerDraftId()`로 요청 ID를 확보한 뒤 순차 전송합니다.
+   * - 추출된 핵심 팩트는 `selectedFacts`와 `seenServerFactsRef`에 자동 등록되어 2단계에 반영됩니다.
+   */
   const handleDocFiles = async (files: FileList | null) => {
     if (
       !files ||
@@ -1468,7 +1638,13 @@ export function RequestStudio({
     }
   };
 
-  /** 로컬 모드: URL.createObjectURL / 실서버 모드: POST /uploads/presign → PUT (EXIF 자동 제거) */
+  /**
+   * 내 PC 학교 사진 업로드 (JPG·PNG·WebP, 최대 6장 · 장당 10MB).
+   * - [보안] 초상권·사용 동의 체크(`photoConsentConfirmed`) 없이는 업로드를 차단합니다.
+   * - 로컬 Mock 모드: `URL.createObjectURL`로 미리보기 생성 (언마운트 시 `objectUrlsRef` 일괄 revoke).
+   * - 실서버 모드: `POST /uploads/presign` → 스토리지 업로드(서버 측 EXIF 위치정보 자동 삭제).
+   * - 동시 선택으로 최대 6장을 초과한 잔여 `blob:` URL은 메모리 누수를 막기 위해 즉시 해제합니다.
+   */
   const handlePhotoFiles = async (files: FileList | null) => {
     if (
       !files ||
@@ -1582,6 +1758,7 @@ export function RequestStudio({
     }
   };
 
+  /** 참고 문서 영역 드롭 이벤트 처리 */
   const handleDocDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1590,6 +1767,7 @@ export function RequestStudio({
     void handleDocFiles(e.dataTransfer.files);
   };
 
+  /** 사진 영역 드롭 이벤트 처리 */
   const handlePhotoDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1598,6 +1776,7 @@ export function RequestStudio({
     void handlePhotoFiles(e.dataTransfer.files);
   };
 
+  /** 충남도립대 공식 사진함 모달에서 선택한 사전 검증 사진을 목록에 추가 (중복·최대 6장 체크) */
   const addFromLibrary = (item: (typeof CAMPUS_PHOTO_LIBRARY)[number]) => {
     if (photos.length >= 6) {
       showToast("사진은 최대 6장까지 등록할 수 있습니다.", { type: "warning" });
@@ -1623,6 +1802,7 @@ export function RequestStudio({
     showToast(`‘${item.name}’ 사진을 추가했습니다.`, { type: "success" });
   };
 
+  /** 특정 사진의 장면 역할 태그(`sceneTag`) 또는 한 줄 설명(`description`)을 수정 */
   const updatePhotoMeta = (
     photoId: string,
     patch: Partial<Pick<RequestPhoto, "sceneTag" | "description">>,
@@ -1631,6 +1811,7 @@ export function RequestStudio({
     markDirty();
   };
 
+  /** 사진 순서를 앞(-1) 또는 뒤(+1)로 이동 (1번 사진이 우측 실시간 미리보기의 대표 배경이 됨) */
   const movePhoto = (idx: number, dir: -1 | 1) => {
     const nextIdx = idx + dir;
     if (nextIdx < 0 || nextIdx >= photos.length) return;
@@ -1643,6 +1824,7 @@ export function RequestStudio({
     markDirty();
   };
 
+  /** 사진 삭제: 로컬 `blob:` URL 해제와 함께 3단계 시안 장면의 고아 사진 참조까지 일괄 정리 */
   const removePhoto = (p: RequestPhoto) => {
     if (p.dataUrl?.startsWith("blob:")) {
       URL.revokeObjectURL(p.dataUrl);
@@ -1665,20 +1847,27 @@ export function RequestStudio({
     markDirty();
   };
 
+  // ============================================================================
+  // 6. 파생 계산(글자수 · 예상 비용 · 상한 검증 · 제출 차단 사유) 및 1단계 유효성 검증
+  // ============================================================================
+
   const todayKst = getTodayKstStr();
   const limits = SCRIPT_CHAR_LIMITS[durationSec];
   const cutCount = getCutCountForDuration(durationSec);
   const normalizedScriptText = normalizeScriptText(scriptText);
   const charLen = countSpeechChars(normalizedScriptText);
   const estSec = estimateSpeechSec(normalizedScriptText);
+  // 1·2단계 AI 코치 및 3안 대본 시안 기획 비용은 무료($0), 최종 영상 렌더링만 길이·화질 단가 적용
   const estProposalCost = 0;
   const estVideoCost = calcVideoClipsCostUsd(durationSec, resolution);
   const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
   const activeProposal = proposals.find((p) => p.id === selectedPropId) ?? proposals[0];
+  /** 영상 길이를 변경해 현재 시안의 컷 수가 목표 컷 수(`durationSec / 5`)와 어긋났는지 여부 */
   const proposalSceneCountMismatch = Boolean(
     activeProposal && activeProposal.scenes.length !== cutCount,
   );
   const liveStoreReq = draftRequestId ? requests.find((r) => r.id === draftRequestId) : undefined;
+  /** 반려 후 재제작 등 이미 지출된 누적 비용 (건당 상한 계산 시 신규 예상 비용과 합산) */
   const existingAccumulatedCost = liveStoreReq?.totalCostUsd ?? existing?.totalCostUsd ?? 0;
   // 이미 유효한 시안이 생성되어 있고 수정으로 무효화되지 않았다면 시안 기획비($0.01)를 중복 합산하지 않음
   const estPendingAddCost =
@@ -1706,8 +1895,10 @@ export function RequestStudio({
     : -1;
   const hasEmptyCut = emptyCutIndex >= 0;
   const busyUpload = uploadingDoc || uploadingPhoto || deletingDocId !== null;
+  /** 파일 전송·복제·코치·시안 생성·저장·제출 중 하나라도 실행 중이면 중복 조작을 일괄 차단 */
   const studioBusy =
     busyUpload || loadingDuplicate || loadingClarify || generatingProposals || savingDraft || submitting;
+  /** 3단계 최종 제작 요청 버튼 비활성화 조건과 툴팁·안내 문구(우선순위 순) */
   const step3SubmitBlocked =
     studioBusy ||
     activeProposalOverLimit ||
@@ -1731,6 +1922,11 @@ export function RequestStudio({
       ? scriptText.trim() || title.trim() || "입력한 대본이 여기에 미리보기로 표시됩니다"
       : title.trim() || purpose.trim() || "영상 제목 또는 핵심 내용을 입력해 보세요";
 
+  /**
+   * 검증 오류 발생 시 1단계로 복귀해 해당 입력 필드로 스크롤·포커스합니다.
+   * - 희망 배포일(`studio-publish-date`) 오류라면 접혀 있던 부가 옵션 패널(`advancedOptionsOpen`)을
+   *   자동으로 연 뒤 2프레임(레이아웃 확정 후) 대기해 포커스합니다.
+   */
   const focusFieldWithError = (fieldId: string, message: string) => {
     setValidationError(message);
     if (fieldId === "studio-publish-date") {
@@ -1748,6 +1944,7 @@ export function RequestStudio({
     });
   };
 
+  /** 1단계 필수 입력값(제목, KST 오늘 이후 희망 배포일, 직접 입력 시 대본 유무·최대 글자수) 검증 */
   const validateStep1 = (): boolean => {
     if (!title.trim()) {
       focusFieldWithError("studio-title", "영상 제목을 입력해 주세요.");
@@ -1781,6 +1978,14 @@ export function RequestStudio({
     return true;
   };
 
+  /**
+   * [WHY: `buildMergedClarifyAnswers`]
+   * 사용자가 2단계 '추가 요청 · 직접 답변 입력'란(`coachFreeText`)에 문구를 적어두고
+   * '답변 반영하고 다음 점검' 버튼을 누르지 않은 채 바로 '3가지 대본 시안 만들기', '임시저장',
+   * 또는 '최종 제작 요청'을 클릭할 수 있습니다.
+   * 이 미전송 자유 입력이 조용히 버려지지 않도록 200자 단위 청크로 분할해
+   * `qaSelected.extraRequest`에 자동 병합해 API로 전달합니다.
+   */
   const buildMergedClarifyAnswers = (): {
     merged: Record<string, string[]>;
     hadPendingFreeText: boolean;
@@ -1802,6 +2007,15 @@ export function RequestStudio({
     };
   };
 
+  // ============================================================================
+  // 7. 2단계 AI 코치 · 3단계 시안 생성 · 단계 이동 · 임시저장 · 최종 제출 · 이탈/키보드 핸들러
+  // ============================================================================
+
+  /**
+   * 3가지 스토리보드 시안(A/B/C, 무료) 생성을 요청하고 완료 시 3단계로 이동합니다.
+   * - 비용 상한 및 1단계 필수값을 먼저 검사한 뒤, 필요 시 `ensureServerDraftId()`로 DRAFT를 확보합니다.
+   * - 생성 완료 후 실서버의 정규 DB `photoId`와 시안 장면의 참조를 재동기화하고 고아 참조를 제거합니다.
+   */
   const goGenerateProposals = async () => {
     if (
       generatingProposalsRef.current ||
@@ -1893,6 +2107,15 @@ export function RequestStudio({
     }
   };
 
+  /**
+   * [WHY: `navigateStudioAway`]
+   * 작성 중 이탈 보호(`guardActive`)를 위해 브라우저 히스토리 스택에 `cnsuStudioGuard` 센티넬을
+   * `pushState`로 1칸 밀어 넣어 두었습니다.
+   * - 뒤로가기(`"__BACK__"`) 확정 시: 센티넬 1칸 + 현재 페이지 1칸을 한 번에 빠져나가야 하므로
+   *   센티넬이 있으면 `history.go(-2)`(스택 부족 시 `/requests`로 replace)를 수행합니다.
+   * - 일반 링크 이동 확정 시: 센티넬 엔트리를 덮어쓰도록 `router.replace(href)`를 사용해
+   *   다음 페이지에서 뒤로가기를 눌렀을 때 스튜디오에 갇히는 현상을 방지합니다.
+   */
   const navigateStudioAway = (href: string) => {
     leavingPageRef.current = true;
     bypassPopstateRef.current = true;
@@ -1917,6 +2140,12 @@ export function RequestStudio({
     }
   };
 
+  /**
+   * 백엔드 `/clarify` 응답을 2단계 AI 기획 코치 상태(질문·10슬롯·완성도·대화 로그·추출 팩트)에 반영합니다.
+   * - `formatAndBgm`·`safetyAndCompliance` 슬롯은 1단계 설정 및 시스템 정책이 단일 원본이므로
+   *   `qaSelected`에 중복 복사하지 않고 화면 표시용 슬롯 상태에만 유지합니다.
+   * - 새로 추출된 팩트 중 `seenServerFactsRef`에 없던 최초 항목만 `selectedFacts`에 자동 체크합니다.
+   */
   const applyCoachResponse = (data: ClarifyResponse, appendAssistantTurn: boolean) => {
     setClarifyQuestions(data.questions ?? []);
     if (data.slots && data.slots.length > 0) {
@@ -1974,6 +2203,11 @@ export function RequestStudio({
     }
   };
 
+  /**
+   * 2단계 AI 기획 코치의 1턴 대화를 서버로 전송합니다.
+   * - 선택한 질문 칩 + 자유 입력(`coachFreeText`) 또는 `autoFillRemaining: true`(남은 항목 AI 자동 완성)를 전달합니다.
+   * - 네트워크/서버 오류 시 낙관적으로 추가했던 사용자 말풍선을 `prevTurns`로 원복해 대화 정합성을 지킵니다.
+   */
   const runPromptCoachTurn = async (opts?: { autoFillRemaining?: boolean; freeText?: string }) => {
     if (
       loadingClarify ||
@@ -2103,6 +2337,7 @@ export function RequestStudio({
     }
   };
 
+  /** 상단 스텝퍼 및 단계 전환 버튼 핸들러: 작업 중 이동 차단 + 1단계 검증 + 필요 시 3안 시안 자동 생성 */
   const goToStep = async (target: 1 | 2 | 3) => {
     if (
       studioBusy ||
@@ -2140,6 +2375,11 @@ export function RequestStudio({
     changeStep(target);
   };
 
+  /**
+   * 서버 임시저장 (`DRAFT` 또는 시안이 유효하면 `PROPOSAL_READY` 상태 유지).
+   * - 진행 중인 `draftPromiseRef`가 있으면 완료를 기다려 동일 ID로 안전하게 덮어씁니다.
+   * - 저장 성공 시 로컬 자동저장본(`localStorage`)을 정리하고, `redirectTo`가 지정되면 이탈 보호를 해제한 채 이동합니다.
+   */
   const handleSaveDraft = async (redirectTo?: string) => {
     if (savingDraftRef.current || submittingRef.current) {
       return;
@@ -2268,6 +2508,11 @@ export function RequestStudio({
     }
   };
 
+  /**
+   * 3단계 최종 영상 제작 요청 제출 (`status: "GENERATING"` — 이 시점부터 유료 영상 렌더링 시작).
+   * - 1단계 입력, 건당 비용 상한, 시안 존재, 컷 수 일치, 빈 컷 없음, 전체 글자수 한도를 최종 재검증합니다.
+   * - 성공 시 로컬 자동저장본을 지우고 실시간 진행 화면(`/requests/{id}/progress`)으로 즉시 이동합니다.
+   */
   const handleFinalSubmit = async () => {
     if (
       submittingRef.current ||
@@ -2372,6 +2617,7 @@ export function RequestStudio({
     }
   };
 
+  /** 상단 '나가기' 버튼 핸들러: 미저장 변경이 있으면 확인 모달을 열고, 없으면 목록으로 바로 이동 */
   const handleLeave = () => {
     if (submitting || savingDraft) return;
     if (dirty) {
@@ -2382,6 +2628,7 @@ export function RequestStudio({
     navigateStudioAway("/requests");
   };
 
+  /** 우측 속성 패널 '목소리 미리듣기' 재생/정지 토글 */
   const handleVoiceToggle = () => {
     if (playingVoice) {
       stopVoicePreview();
@@ -2395,6 +2642,7 @@ export function RequestStudio({
     });
   };
 
+  /** 3단계 A/B/C 시안 선택 라디오그룹의 방향키·Home/End·Enter/Space 키보드 탐색 지원 (WAI-ARIA) */
   const handleProposalRadioKeyDown = (e: KeyboardEvent<HTMLDivElement>, idx: number) => {
     const len = proposals.length;
     if (len === 0) return;
@@ -2427,12 +2675,16 @@ export function RequestStudio({
     }
   };
 
+  // ============================================================================
+  // 8. JSX 렌더링: 상단 스티키 집중 모드 헤더 및 전역 상태/경고 배너
+  // ============================================================================
+
   const stepShortLabel = step === 1 ? "1/3 입력" : step === 2 ? "2/3 AI 질문" : "3/3 시안 선택";
   const pageTitleText = existing ? "영상 요청 수정" : "새 영상 만들기";
 
   return (
     <div className="min-h-screen bg-[#F6F8FA] pb-24 md:pb-16">
-      {/* Responsive Focus Mode Header */}
+      {/* 8-1. 상단 스티키 집중 모드 헤더: 나가기 · 3단계 스텝퍼 · 자동저장 시각 · 임시저장 · 단계별 주 CTA */}
       <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
         <div className="portal-container flex h-14 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-3 max-[380px]:gap-1.5 sm:gap-5">
@@ -2563,7 +2815,7 @@ export function RequestStudio({
           </div>
         )}
 
-        {/* Auto-draft Restore Banner */}
+        {/* 8-2. 로컬 자동 임시저장본 복구 배너 (서버 재서명 URL 재조회 및 시안 photoId 재매핑 포함) */}
         {restorableDraft && !dirty && (
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#0F3D75]/20 bg-[#0F3D75]/[0.05] px-5 py-3 text-sm">
             <div>
@@ -2643,6 +2895,9 @@ export function RequestStudio({
                     draftRequestIdRef.current = refreshTargetId;
                     setDraftRequestId(refreshTargetId);
                   }
+                  // [WHY] 실서버에 이미 초안이 존재한다면 백그라운드에서 최신 요청을 다시 조회해
+                  // 만료된 HMAC 서명 URL을 새 서명 URL로 갱신하고, 편집 불가 상태(이미 제출됨 등)라면
+                  // 로컬 `draftRequestId` 연결을 해제해 새 요청으로 안전하게 저장되도록 분리합니다.
                   if (!isMockMode && refreshTargetId) {
                     restoreAbortRef.current?.abort();
                     const restoreCtrl = new AbortController();
@@ -2845,12 +3100,14 @@ export function RequestStudio({
           </div>
         )}
 
-        {/* STEP 1: INPUT */}
+        {/* ========================================================================
+            9. STEP 1 JSX: 좌측 입력 캔버스(프리셋·기본정보·대본·문서·사진) + 우측 스티키 미리보기·속성
+           ======================================================================== */}
         {step === 1 && (
           <div className="grid grid-cols-1 gap-7 lg:grid-cols-12">
-            {/* Left Main Document Canvas */}
+            {/* 9-1. 좌측 메인 입력 캔버스 (8/12 칼럼) */}
             <div className="surface-panel space-y-7 p-5 sm:p-7 lg:col-span-8">
-              {/* Quick CNSU Department & Scenario Presets (v2.32: 스토리/학과 깔끔 분리 · 사진 자동첨부 분리) */}
+              {/* 9-1-1. 시나리오 프리셋 빠른 채우기 (스토리·대화 / 학과·입시 / 기타 그룹 분리) */}
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -2917,7 +3174,7 @@ export function RequestStudio({
                 })()}
               </div>
 
-              {/* Title + Dept + Purpose */}
+              {/* 9-1-2. 기본 정보 입력 (영상 제목 · 학과/부서 · 전달할 핵심 내용) */}
               <div className="space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                   <div className="flex-1">
@@ -3004,7 +3261,7 @@ export function RequestStudio({
                 </div>
               </div>
 
-              {/* Script Mode Toggle */}
+              {/* 9-1-3. 대본 작성 방식 전환 (AI 자동 작성 vs 직접 입력 · 공백 제외 4.2자/초 분량 바) */}
               <div className="space-y-3 border-t hairline pt-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
@@ -3102,9 +3359,9 @@ export function RequestStudio({
                 )}
               </div>
 
-              {/* Drag-and-Drop Reference Docs & Campus Photos */}
+              {/* 9-1-4. 참고 문서(최대 3건) 및 학교 사진(최대 6장) 드래그앤드롭 첨부 영역 */}
               <div className="grid grid-cols-1 gap-7 border-t hairline pt-6 sm:grid-cols-2">
-                {/* Reference Documents */}
+                {/* 참고 문서 영역 (모집요강·학과 안내서 업로드 및 핵심 팩트 자동 추출) */}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -3172,6 +3429,8 @@ export function RequestStudio({
                                   if (!mountedRef.current || !ok) return;
                                 }
                                 if (!mountedRef.current) return;
+                                // 삭제된 문서에서만 유래한 팩트를 `extraExtractedFacts` 및 `selectedFacts`에서도 함께 정리
+                                // (다른 남아 있는 문서에도 중복 포함된 팩트는 유지)
                                 const remainingDocs = documentsRef.current.filter((item) => item.id !== d.id);
                                 const removedFacts = new Set(d.facts);
                                 const remainingDocFacts = new Set(
@@ -3240,7 +3499,7 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                {/* School Photos */}
+                {/* 학교 사진 영역 (초상권 동의 · EXIF 삭제 안내 · 순서 이동 · 장면 역할 · 한 줄 설명) */}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -3524,9 +3783,9 @@ export function RequestStudio({
               </div>
             </div>
 
-            {/* Right Sticky Preview & Properties Panel (v2.32 UX Diet + Unified Visual System) */}
+            {/* 9-2. 우측 스티키 실시간 미리보기 및 영상 속성·비용 패널 (4/12 칼럼) */}
             <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-4 lg:self-start">
-              {/* Live Frame Preview (본편 / 공식 엔딩카드 전환 지원) */}
+              {/* 실시간 프레임 미리보기 (본편 16:9·9:16 + 대표 사진 + AI 표기 + 자막 / 공식 엔딩카드 전환) */}
               <div className="space-y-2">
                 {previewMode === "ending" ? (
                   <div
@@ -4040,7 +4299,9 @@ export function RequestStudio({
           </div>
         )}
 
-        {/* STEP 2: MULTI-TURN AI PLANNING COACH (v2.20 Plain Korean & Low Cognitive Load) */}
+        {/* ========================================================================
+            10. STEP 2 JSX: 10항목 AI 기획 코치 (멀티턴 맞춤 질문 · 문서 팩트 · 사진 보강)
+           ======================================================================== */}
         {step === 2 && (
           <div className="mx-auto max-w-4xl space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4073,7 +4334,7 @@ export function RequestStudio({
               </button>
             </div>
 
-            {/* 10-Slot Completion Summary (Completed Items Collapsed by Default to Reduce Cognitive Load) */}
+            {/* 10-1. 10개 기획 핵심 항목 점검 카드 (미완료 항목 우선 표시, 완료 항목은 기본 접힘으로 인지 부하 감소) */}
             {(() => {
               const incompleteSlots = coachSlots.filter((s) => !s.filled);
               const completedSlots = coachSlots.filter((s) => s.filled);
@@ -4186,6 +4447,7 @@ export function RequestStudio({
               );
             })()}
 
+            {/* 10-2. 첨부 문서에서 자동 추출된 핵심 팩트 선택 칩 (영상 대본 반영 여부 토글) */}
             {allDocFacts.length > 0 && (
               <div className="surface-panel space-y-3 p-5 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4229,7 +4491,7 @@ export function RequestStudio({
               </div>
             )}
 
-            {/* Step 2 Reference Photos Strip */}
+            {/* 10-3. Step 2 학교 사진 스트립 (공식 사진함/PC 추가 및 장면 역할·설명 즉시 편집) */}
             <div className="surface-panel space-y-3 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -4410,7 +4672,7 @@ export function RequestStudio({
               )}
             </div>
 
-            {/* Multi-turn Coach Conversation Log (Auto-scroll to latest message + Humanized text) */}
+            {/* 10-4. 멀티턴 AI 기획 도우미 대화 기록 (최신 메시지 자동 스크롤 + 교직원 친화 문구 순화) */}
             {(interviewTurns.length > 0 || coachMessage) && (
               <div className="surface-panel space-y-2.5 p-4">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F3D75]">
@@ -4608,7 +4870,7 @@ export function RequestStudio({
               )}
             </div>
 
-            {/* Free-text Reply & Next Turn Controls (Secondary CTA so Primary stays Single) */}
+            {/* 10-5. 자유 답변 입력(한글 IME 조합 중 Enter 전송 방지) · 다음 점검 · 남은 항목 AI 자동 완성 */}
             <div className="surface-panel space-y-3 p-4">
               <label
                 htmlFor="coach-free-text"
@@ -4627,6 +4889,8 @@ export function RequestStudio({
                     markDirty();
                   }}
                   onKeyDown={(e) => {
+                    // [WHY] 한글 IME 조합 중(`isComposing` 또는 `keyCode === 229`) Enter 키를 누를 때
+                    // 조합 확정 직후 중복 전송이 발생하는 브라우저 이슈를 차단합니다.
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Enter" && !e.shiftKey && !loadingClarify) {
                       e.preventDefault();
@@ -4726,7 +4990,9 @@ export function RequestStudio({
           </div>
         )}
 
-        {/* STEP 3: 3-PROPOSAL STORYBOARD SELECTION */}
+        {/* ========================================================================
+            11. STEP 3 JSX: 3안(A/B/C) 스토리보드 비교 · 5초 컷별 대본/사진/연출 편집 · 최종 제작 요청
+           ======================================================================== */}
         {step === 3 && !activeProposal && (
           <div className="surface-panel mx-auto max-w-xl space-y-4 p-10 text-center">
             <h2 className="text-lg font-bold text-[#111827]">생성된 AI 시안이 아직 없습니다</h2>
@@ -4795,7 +5061,7 @@ export function RequestStudio({
               </div>
             )}
 
-            {/* Keyboard-accessible Radio Group for 3 Proposal Variants (Differentiated Lead Copy) */}
+            {/* 11-1. A/B/C 3안 비교 라디오 카드 그룹 (키보드 방향키 탐색 · 대본 1줄 요약 · 썸네일 스트립) */}
             <div
               role="radiogroup"
               aria-label="3가지 시안 선택"
@@ -4899,7 +5165,7 @@ export function RequestStudio({
               })}
             </div>
 
-            {/* Selected Variant 5s Cut Customization */}
+            {/* 11-2. 선택된 시안의 5초 컷별 상세 편집 · 실사 사진 연결 · 접이식 영문 화면 지시서 */}
             <div className="surface-panel space-y-5 p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3">
@@ -5227,7 +5493,11 @@ export function RequestStudio({
         )}
       </div>
 
-      {/* Mobile Sticky Bottom Action Bar */}
+      {/* ========================================================================
+          12. 모바일 하단 고정 액션바 · 공용 숨김 파일 입력 · 모달 및 안전 확인 대화상자
+         ======================================================================== */}
+
+      {/* 12-1. 모바일 전용 하단 고정 주 CTA 바 (md 미만 뷰포트) */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t hairline bg-white/95 px-4 py-3 shadow-lg backdrop-blur-sm md:hidden">
         {step === 1 && (
           <button
@@ -5284,7 +5554,7 @@ export function RequestStudio({
         )}
       </div>
 
-      {/* Always-mounted Hidden Photo File Input (Step 1 & Step 2 shared) */}
+      {/* 12-2. Step 1·Step 2 공용 숨김 사진 업로드 입력 (단계 전환 시 언마운트되지 않도록 최상위에 상시 마운트) */}
       <input
         ref={photoInputRef}
         type="file"
@@ -5297,7 +5567,7 @@ export function RequestStudio({
         }}
       />
 
-      {/* Campus Official Photo Library Modal (Light Skeleton + Clean Names + Max 1 Badge on Thumb) */}
+      {/* 12-3. 충남도립대 공식 사진함 모달 (상단 공식 실사 4장 + 샘플 사진 · 포커스 복귀 지원) */}
       <Modal
         open={photoLibraryOpen}
         onClose={() => setPhotoLibraryOpen(false)}
@@ -5359,7 +5629,7 @@ export function RequestStudio({
         </div>
       </Modal>
 
-      {/* Final Video Production Confirmation Dialog (P0 Safety Guard for Non-Developers) */}
+      {/* 12-4. 최종 유료 영상 제작 시작 전 확인 대화상자 (시안·비용·소요시간·검수 후 공개 안내) */}
       <ConfirmDialog
         open={finalSubmitConfirmOpen}
         onClose={() => setFinalSubmitConfirmOpen(false)}
@@ -5377,7 +5647,7 @@ export function RequestStudio({
         }}
       />
 
-      {/* Photo Lightbox Modal */}
+      {/* 12-5. 첨부 사진 크게 보기 라이트박스 모달 */}
       <Modal
         open={Boolean(lightboxPhoto)}
         onClose={() => setLightboxPhoto(null)}
@@ -5425,7 +5695,7 @@ export function RequestStudio({
         )}
       </Modal>
 
-      {/* Unsaved Leave Confirm Dialog */}
+      {/* 12-6. 미저장 이탈 보호 확인 대화상자 (임시저장 후 나가기 / 저장 안 하고 나가기 / 계속 작성) */}
       <ConfirmDialog
         open={leaveConfirmOpen}
         onClose={() => setLeaveConfirmOpen(false)}
@@ -5447,7 +5717,7 @@ export function RequestStudio({
         }}
       />
 
-      {/* Preset Overwrite Confirm Dialog */}
+      {/* 12-7. 시나리오 프리셋 덮어쓰기 확인 대화상자 */}
       <ConfirmDialog
         open={pendingPresetIdx !== null}
         onClose={() => setPendingPresetIdx(null)}

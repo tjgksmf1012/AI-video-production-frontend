@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * [화면 S08 하위 컴포넌트] 입시 일정 알림 · 홍보영상 초안 예약 패널 (`AutoTriggersPanel`)
+ *
+ * - 관리자 설정(`/admin/settings?tab=schedules`)의 입시 일정 관리 테이블 하단에 배치된다.
+ * - 등록된 입시 일정 기준일 `D-n`(0~90일 전)에 맞춰 담당자에게 알림을 발송하고,
+ *   홍보영상 임시저장(`DRAFT`) 초안을 자동 생성하는 예약 규칙을 추가·수정·활성 토글·삭제한다.
+ * - 연결 상태/액션: `useAppStore` (`schedules`, `triggers`, `toggleTrigger`, `addTrigger`,
+ *   `updateTrigger`, `deleteTrigger`, `showToast`).
+ * - UX/정합성 규칙:
+ *   - 기준 일정이 1건도 없으면 규칙 추가를 차단하고 토스트로 안내한다.
+ *   - 계산된 실행 예정일이 오늘(KST) 이전인 과거 날짜로는 신규/수정 저장을 막는다.
+ *   - 항목별 토글(`togglingTriggerIdsRef`)과 폼 저장(`trigSubmittingRef`)에 ref 가드를 두어 연타 중복 요청을 방지한다.
+ */
+
 import { Pencil, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
@@ -12,6 +26,11 @@ import { useAppStore } from "@/lib/mock-store";
 import { getTodayKstStr, subtractDays } from "@/lib/utils/date";
 import { TTS_VOICES, type AutoTrigger, type VideoDurationSec } from "@/types/domain";
 
+// ============================================================================
+// 1. 포함 주제 빠른 입력 프리셋
+// ============================================================================
+
+/** 초안 예약명 입력 시 클릭 한 번으로 "일정명 · 주제"를 채워 넣기 위한 대표 홍보 주제 목록 */
 const TRIGGER_TOPIC_PRESETS = [
   "원서접수 일정 안내",
   "학과·실습실 소개",
@@ -19,6 +38,11 @@ const TRIGGER_TOPIC_PRESETS = [
   "캠퍼스·기숙사 이용방법",
 ] as const;
 
+// ============================================================================
+// 2. 일정 알림 · 초안 예약 패널 메인 컴포넌트
+// ============================================================================
+
+/** 입시 일정 연계 자동 알림·초안 예약 규칙 목록과 추가/수정/삭제 UI를 제공한다. */
 export function AutoTriggersPanel() {
   const {
     schedules,
@@ -30,9 +54,11 @@ export function AutoTriggersPanel() {
     showToast,
   } = useAppStore();
 
+  // 규칙별 활성(ON/OFF) 토글 진행 중 상태 — 행 단위 비활성화 UI(state)와 동기 중복 클릭 차단(ref)을 병행
   const [togglingTriggerIds, setTogglingTriggerIds] = useState<Set<number>>(() => new Set());
   const togglingTriggerIdsRef = useRef<Set<number>>(new Set());
 
+  // 추가/수정 모달 폼 상태
   const [triggerModalOpen, setTriggerModalOpen] = useState(false);
   const [editingTriggerId, setEditingTriggerId] = useState<number | null>(null);
   const [trigName, setTrigName] = useState("");
@@ -45,21 +71,33 @@ export function AutoTriggersPanel() {
   const trigSubmittingRef = useRef(false);
   const [pendingDeleteTrigger, setPendingDeleteTrigger] = useState<AutoTrigger | null>(null);
 
+  // ============================================================================
+  // 3. 실행 예정일 실시간 계산 & D-n 유효성 검증
+  // ============================================================================
+
+  // 소수·음수·문자 혼입을 엄격히 차단하기 위해 정규식 정수 판별 후 0~90일 범위 검증
   const trimmedOffset = trigOffsetText.trim();
   const parsedTrigOffset = /^\d+$/.test(trimmedOffset) ? Number(trimmedOffset) : Number.NaN;
   const isTrigOffsetInvalid =
     !Number.isInteger(parsedTrigOffset) || parsedTrigOffset < 0 || parsedTrigOffset > 90;
 
+  // 선택된 기준 입시 일정과 D-n 일수로 실제 초안 생성 예정일(YYYY-MM-DD)을 미리 계산
   const selectedSchedule = schedules.find((s) => s.id === trigScheduleId);
   const computedTriggerRunDate =
     selectedSchedule && !isTrigOffsetInvalid
       ? subtractDays(selectedSchedule.baseDate, parsedTrigOffset)
       : null;
+  // 오늘(KST) 이전 날짜로 계산되면 올해 실행되지 않으므로 경고 배너 표시 및 제출 버튼 비활성화
   const isComputedRunDatePast =
     Boolean(computedTriggerRunDate) &&
     computedTriggerRunDate !== "-" &&
     computedTriggerRunDate! < getTodayKstStr();
 
+  // ============================================================================
+  // 4. 규칙 활성 토글 · 모달 열기 · 저장 핸들러
+  // ============================================================================
+
+  /** 특정 예약 규칙의 ON/OFF 활성 상태를 서버에 토글 반영한다. */
   const handleToggleTrigger = async (id: number) => {
     if (togglingTriggerIdsRef.current.has(id)) return;
     togglingTriggerIdsRef.current.add(id);
@@ -80,6 +118,11 @@ export function AutoTriggersPanel() {
     }
   };
 
+  /**
+   * 신규 초안 예약 추가 모달을 연다.
+   * - 사용자가 바로 저장할 수 있도록 "D-7 실행일이 오늘 이후인 일정" → "기준일이 오늘 이후인 일정(D-0)"
+   *   → "첫 번째 일정" 순으로 합리적인 기본 기준 일정을 자동 선택한다.
+   */
   const openNewTriggerModal = () => {
     if (schedules.length === 0) {
       showToast("먼저 위에서 기준 입시 일정을 1건 이상 등록해 주세요.", {
@@ -104,6 +147,10 @@ export function AutoTriggersPanel() {
     setTriggerModalOpen(true);
   };
 
+  /**
+   * 기존 예약 규칙 수정 모달을 연다.
+   * - 연결돼 있던 입시 일정이 이미 삭제된 경우 대체 일정을 제안하고 경고 메시지를 표시한다.
+   */
   const openEditTriggerModal = (t: AutoTrigger) => {
     setEditingTriggerId(t.id);
     setTrigName(t.name);
@@ -122,6 +169,7 @@ export function AutoTriggersPanel() {
     setTriggerModalOpen(true);
   };
 
+  /** 추가/수정 폼 검증 후 백엔드에 규칙을 생성하거나 갱신한다. */
   const handleSaveTrigger = async (e: FormEvent) => {
     e.preventDefault();
     if (trigSubmittingRef.current || trigSubmitting) return;
@@ -171,8 +219,13 @@ export function AutoTriggersPanel() {
     }
   };
 
+  // ============================================================================
+  // 5. 렌더링 (헤더 · 반응형 목록 · 추가/수정 모달 · 삭제 확인 다이얼로그)
+  // ============================================================================
+
   return (
     <section aria-labelledby="auto-triggers-heading" className="space-y-4 pt-2">
+      {/* 섹션 헤더: 예약 건수, 안내 툴팁, 스튜디오 이동 링크 및 '초안 예약 추가' 버튼 */}
       <div className="surface-panel flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="space-y-0.5">
           <div className="flex items-center gap-1.5">
@@ -207,7 +260,7 @@ export function AutoTriggersPanel() {
         </div>
       </div>
 
-      {/* Mobile Cards (< md) */}
+      {/* 모바일 카드 목록 (< 768px) */}
       <div className="space-y-3 md:hidden">
         {triggers.length === 0 ? (
           <div className="surface-panel p-8 text-center text-sm text-[#475569]">
@@ -269,7 +322,7 @@ export function AutoTriggersPanel() {
         )}
       </div>
 
-      {/* Desktop Table (>= md) */}
+      {/* 데스크톱 데이터 테이블 (>= 768px) */}
       <div className="surface-panel hidden overflow-x-auto md:block">
         <table className="w-full border-collapse text-left text-sm">
           <caption className="sr-only">일정 알림 · 초안 예약 목록</caption>
@@ -361,7 +414,7 @@ export function AutoTriggersPanel() {
         </table>
       </div>
 
-      {/* Add / Edit Auto-Trigger Modal */}
+      {/* 초안 예약 추가 / 수정 모달 */}
       <Modal
         open={triggerModalOpen}
         preventClose={trigSubmitting}
@@ -587,7 +640,7 @@ export function AutoTriggersPanel() {
         </form>
       </Modal>
 
-      {/* Delete Trigger Confirm Dialog */}
+      {/* 예약 규칙 영구 삭제 확인 다이얼로그 */}
       <ConfirmDialog
         open={Boolean(pendingDeleteTrigger)}
         onClose={() => setPendingDeleteTrigger(null)}

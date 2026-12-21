@@ -1,5 +1,37 @@
 "use client";
 
+/**
+ * @file S08 시스템 설정(`/admin/settings`) — 입학홍보처 관리자 전용 4탭 운영 콘솔.
+ *
+ * ## 전체 화면 구조
+ * 1. **상단 실시간 운영 요약 배너**: 어느 탭에 머물든 앱 버전, AI 실행 모드(LIVE/STUB),
+ *    당월(KST) AI 예산 집행률, Kling 잔여 쿼터, 자막 정렬 방식, 실패 작업·잠금 계정 바로가기를 상시 노출한다.
+ * 2. **4개 탭 콘솔 (`?tab=` 쿼리 파라미터 동기화 + KWCAG 키보드 네비게이션)**:
+ *    - `사용자` (`users`): 교내 이메일(`@cnsu.ac.kr`) 계정 등록·수정, 검색/역할/상태 필터,
+ *      5회 실패 잠금 해제, 1회용 임시 비밀번호 초기화, 계정 활성/비활성 전환.
+ *    - `입시 일정 · 예약` (`schedules`): 주요 입시 기준일자 CRUD + 하단 `AutoTriggersPanel`(일정 연동 자동 초안 예약 규칙).
+ *    - `시나리오 프리셋` (`presets`): `ScenarioPresetsPanel`을 통한 DB 영속 시나리오 프리셋 CRUD.
+ *    - `비용 · 정책 · 권한` (`policy`): 당월 AI 비용 게이지 + `PolicyForm`(비용 가드레일·AI 기본법 제31조 표기)
+ *      + `RolePermissionMatrixCard`(역할별 권한 매트릭스) + `SystemRuntimeCard`(서버·AI 런타임 진단)
+ *      + 검색/분류/서버 페이지네이션/CSV 내보내기 지원 감사 로그 뷰어.
+ *
+ * ## 연결 구성요소
+ * - 전역 스토어: `useAppStore`(`@/lib/mock-store`) — 사용자·일정·프리셋·트리거·정책·감사 로그 상태 및 CRUD 액션.
+ * - 관리자 API: `getAdminSystemStatusApi`, `getKlingQuotaApi`, `listAuditLogsApi`(`@/lib/api/admin`).
+ * - 하위 패널: `AutoTriggersPanel`, `ScenarioPresetsPanel`, `SystemRuntimeCard`.
+ *
+ * ## 핵심 보안 · 정합성 불변식
+ * - **관리자 전용 접근**: `currentUser?.role !== "ADMIN"`이면 관리 화면을 렌더링하지 않고 안내 패널로 차단한다.
+ * - **역할 권한 잠금**: `RolePermissionMatrixCard`에서 관리자 전용 항목(`adminOnlyLocked`)과
+ *   요청자의 자체 승인 방지 항목(`REQUESTER.reviewVideo`, `requesterLocked`)은 수정 불가로 고정한다.
+ * - **자기 보호 & 최소 관리자 보호**: 로그인한 본인 계정의 역할 변경·비밀번호 초기화·비활성화를 막고,
+ *   포털에 남은 마지막 활성 관리자의 역할 강등 및 비활성화를 차단해 관리자 전멸을 방지한다.
+ * - **1회용 임시 비밀번호 보호**: 발급 완료 모달에 `preventClose`를 걸어 ESC/배경 클릭으로 실수 닫힘을 막는다.
+ * - **과거 입시 일정 2단계 확인**: 오늘(KST) 이전 날짜를 등록·수정할 때 확인 다이얼로그로 연도 오타를 방지한다.
+ * - **감사 로그 오프셋 드리프트 방지**: 스토어 최신 스냅샷(`topAuditKey`)이 바뀌면 추가 로드된 구 페이지(`extraAudits`)를
+ *   즉시 초기화하고 진행 중이던 조회 요청(`AbortController`)을 취소한다.
+ */
+
 import {
   AlertTriangle,
   Check,
@@ -54,6 +86,26 @@ import {
   type UserSummary,
 } from "@/types/domain";
 
+// ==========================================================================
+// 1. 역할별 권한 매트릭스 카드 (RolePermissionMatrixCard)
+// ==========================================================================
+
+/**
+ * 역할별(요청자 · 검수자 · 관리자) 시스템 기능 접근 권한 편집 카드.
+ *
+ * - DB에 영속화되는 `policy.rolePermissions`를 편집하며, 저장 시 서버와 포털 전체 화면 권한에 즉시 반영된다.
+ * - **고정 잠금 규칙**:
+ *   1. 관리자 열은 모든 기능에 대해 항상 허용(고정)된다.
+ *   2. `row.adminOnlyLocked` 항목은 보안상 요청자·검수자 모두 제한(잠금)된다.
+ *   3. `row.requesterLocked` 항목(예: `REQUESTER.reviewVideo` 영상 검수·승인)은 자체 승인 방지를 위해
+ *      요청자 열만 수정 불가로 잠긴다.
+ * - 상위에서 `key={JSON.stringify(sanitizeRolePermissions(policy.rolePermissions))}`로 리마운트되므로
+ *   서버 정책이 갱신되면 `draft`가 자동으로 최신 서버 값에 맞춰 초기화된다.
+ *
+ * @param policy 현재 시스템 정책 객체 (`rolePermissions` 포함)
+ * @param onSave 정책 저장 콜백 (`PolicyForm`과 공유하는 직렬화 저장 핸들러)
+ * @param externalSaving 같은 탭의 `PolicyForm` 등이 저장 중일 때 동시 저장을 막기 위한 외부 잠금 플래그
+ */
 function RolePermissionMatrixCard({
   policy,
   onSave,
@@ -63,12 +115,14 @@ function RolePermissionMatrixCard({
   onSave: (next: SystemPolicy) => Promise<boolean>;
   externalSaving?: boolean;
 }) {
+  // 서버 값에 누락·비정상 플래그가 있더라도 불변 보안 규칙(관리자 전용/자체 승인 금지)을 보정한 기준 스냅샷
   const initialMatrix = useMemo(
     () => sanitizeRolePermissions(policy.rolePermissions),
     [policy.rolePermissions],
   );
   const [draft, setDraft] = useState<RolePermissionsMatrix>(initialMatrix);
   const [saving, setSaving] = useState(false);
+  // PolicyForm과 동시 PUT 요청 시 한쪽 변경이 다른 쪽을 덮어쓰는 경쟁 상태(race condition)를 방지
   const busy = saving || externalSaving;
 
   const isDirty = useMemo(
@@ -76,6 +130,7 @@ function RolePermissionMatrixCard({
     [draft, initialMatrix],
   );
 
+  /** 요청자/검수자 개별 기능 체크박스 토글(실제 서버 저장은 하단 '권한 저장' 버튼 클릭 시 수행). */
   const toggleFlag = (role: "REQUESTER" | "REVIEWER", key: RoleFeatureKey) => {
     if (busy) return;
     setDraft((prev) => ({
@@ -87,6 +142,7 @@ function RolePermissionMatrixCard({
     }));
   };
 
+  /** 편집된 권한 매트릭스를 다시 한 번 불변 규칙으로 정규화한 뒤 서버 정책에 병합 저장한다. */
   const handleSavePermissions = async () => {
     if (busy || !isDirty) return;
     setSaving(true);
@@ -115,7 +171,7 @@ function RolePermissionMatrixCard({
         </span>
       </div>
 
-      {/* Mobile Card List (명시적 라벨 토글 칩으로 열 헤더 소실 방지) */}
+      {/* 모바일용 권한 카드 목록 (열 헤더 소실을 막기 위해 역할별 명시적 라벨 토글 칩으로 구성) */}
       <div className="space-y-2.5 md:hidden">
         {PERMISSION_MATRIX_ROWS.map((row) => {
           const locked = Boolean(row.adminOnlyLocked);
@@ -129,6 +185,7 @@ function RolePermissionMatrixCard({
                 {(["REQUESTER", "REVIEWER"] as const).map((role) => {
                   const checked = draft[role][row.key];
                   const roleKo = role === "REQUESTER" ? "요청자" : "검수자";
+                  // 관리자 전용 잠금(adminOnlyLocked) 또는 요청자 자체 승인 방지 잠금(REQUESTER + requesterLocked) 판정
                   const roleLocked = locked || (role === "REQUESTER" && Boolean(row.requesterLocked));
                   if (roleLocked) {
                     return (
@@ -176,7 +233,7 @@ function RolePermissionMatrixCard({
         })}
       </div>
 
-      {/* Desktop Matrix Table (고대비 잠금 배지 적용) */}
+      {/* 데스크톱용 권한 매트릭스 표 (고대비 잠금 배지로 변경 불가 항목을 명확히 구분) */}
       <div className="hidden overflow-x-auto md:block">
         <table className="w-full border-collapse text-left">
           <caption className="sr-only">역할별 시스템 기능 접근 권한 편집표</caption>
@@ -284,9 +341,17 @@ function RolePermissionMatrixCard({
   );
 }
 
+// ==========================================================================
+// 2. 공통 타입 · 감사 로그 분류 상수 · 검증 헬퍼
+// ==========================================================================
+
+/** S08 시스템 설정 상단 탭 식별자 (`?tab=` 쿼리 파라미터 값과 1:1 매핑). */
 type SettingsTab = "users" | "schedules" | "presets" | "policy";
+
+/** 감사 로그(변경 이력) 카테고리 필터 식별자. */
 type AuditCategory = "ALL" | "USER" | "SCHEDULE" | "POLICY" | "WORKFLOW";
 
+/** 감사 로그 필터 드롭다운 선택지 목록. */
 const AUDIT_CATEGORIES: { id: AuditCategory; label: string }[] = [
   { id: "ALL", label: "전체" },
   { id: "USER", label: "계정" },
@@ -295,8 +360,17 @@ const AUDIT_CATEGORIES: { id: AuditCategory; label: string }[] = [
   { id: "WORKFLOW", label: "검수·배포" },
 ];
 
+/**
+ * 충남도립대학교 교내 이메일(`@cnsu.ac.kr`) 엄격 검증 정규식.
+ * - 로컬 파트(최대 64자)는 영문 소문자/숫자로 시작·종료해야 하며, 허용 특수문자(`._%+-`)만 포함할 수 있다.
+ * - 연속 점(`..`) 여부는 `handleSaveUser`에서 추가로 차단한다.
+ */
 const STRICT_CNSU_EMAIL_REGEX = /^[a-z0-9](?:[a-z0-9._%+-]{0,62}[a-z0-9])?@cnsu\.ac\.kr$/;
 
+/**
+ * 감사 로그의 한글 `action` 문자열을 키워드 규칙으로 4개 운영 카테고리로 분류한다.
+ * 서버에서 별도 카테고리 코드를 내려주지 않는 레거시/신규 이력을 모두 일관되게 필터링하기 위함이다.
+ */
 function classifyAuditCategory(action: string): Exclude<AuditCategory, "ALL"> {
   if (/사용자|계정|비밀번호|잠금|로그인|로그아웃/.test(action)) return "USER";
   if (/일정|규칙|트리거/.test(action)) return "SCHEDULE";
@@ -304,10 +378,32 @@ function classifyAuditCategory(action: string): Exclude<AuditCategory, "ALL"> {
   return "WORKFLOW";
 }
 
+/**
+ * 금액 입력값이 소수점 둘째 자리(센트 단위) 이하인지 검증한다.
+ * IEEE 754 부동소수점 오차(예: `19.99 * 100 = 1998.9999999999998`)를 피하기 위해 `1e-6` 오차 허용치를 사용한다.
+ */
 function hasMaxTwoDecimals(n: number): boolean {
   return Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
 }
 
+// ==========================================================================
+// 3. 비용 · AI 기본법 표기 정책 편집 폼 (PolicyForm)
+// ==========================================================================
+
+/**
+ * AI 비용 가드레일(요청당 상한 · 월 전체 예산)과 공공기관 AI 기본법 제31조 표기 정책을 편집하는 폼.
+ *
+ * - **리마운트 기반 상태 동기화**: 부모가 `key={policyFormKey}`를 전달하므로 서버 정책이 갱신되면
+ *   별도 `useEffect` 없이 입력 필드들이 최신 서버 값으로 깔끔하게 초기화된다.
+ * - **비용 가드레일 검증**:
+ *   - 요청당 상한: `$2 ~ $50`, 소수점 둘째 자리 이하
+ *   - 월 전체 예산: `$20 ~ $2,000`, 소수점 둘째 자리 이하
+ *   - 교차 규칙: 요청당 상한은 월 전체 예산을 초과할 수 없음
+ * - **AI 기본법 필수 고정 종속성**:
+ *   - `wmEnforced`(요청자 임의 해제 금지)가 켜져 있으면 `effectiveWmEnabled`가 강제로 `true`가 되며
+ *     상위 기본 적용 체크박스는 잠긴다.
+ * - 저장 시 `rolePermissions`는 현재 `policy.rolePermissions`를 그대로 유지해 권한 카드 변경과 충돌을 피한다.
+ */
 function PolicyForm({
   policy,
   onSave,
@@ -317,18 +413,22 @@ function PolicyForm({
   onSave: (next: SystemPolicy) => Promise<boolean>;
   externalSaving?: boolean;
 }) {
+  // 숫자 입력 중 빈 값/소수점 타이핑이 끊기지 않도록 문자열 상태로 보관한 뒤 파싱해 검증한다.
   const [costLimitText, setCostLimitText] = useState(String(policy.costLimitUsd));
   const [monthlyBudgetText, setMonthlyBudgetText] = useState(String(policy.monthlyBudgetUsd));
   const [wmEnabled, setWmEnabled] = useState(policy.aiWatermarkEnabled);
   const [wmEnforced, setWmEnforced] = useState(policy.enforceAiWatermark);
   const [wmText, setWmText] = useState(policy.aiWatermarkText);
   const [saving, setSaving] = useState(false);
+  // RolePermissionMatrixCard가 저장 중일 때 동시 수정 요청을 막기 위한 합산 잠금 상태
   const busy = saving || externalSaving;
 
   const costLimit = Number(costLimitText);
   const monthlyBudget = Number(monthlyBudgetText);
+  // 필수 고정(wmEnforced)이 켜진 경우 기본 적용 여부와 무관하게 실효 표기 상태는 항상 활성(true)
   const effectiveWmEnabled = wmEnforced ? true : wmEnabled;
 
+  // --- 입력 필드별 및 교차 유효성 검증 ---
   const costLimitErr =
     costLimitText.trim() === "" || !Number.isFinite(costLimit) || costLimit < 2 || costLimit > 50
       ? "요청당 상한은 $2 ~ $50 사이로 입력해 주세요."
@@ -357,6 +457,7 @@ function PolicyForm({
   const hasValidationErr = Boolean(
     costLimitErr || monthlyBudgetErr || crossBudgetErr || wmTextErr,
   );
+  // 기존 서버 정책 대비 실질적인 변경이 있을 때만 저장 버튼을 활성화
   const isPolicyDirty =
     Number(costLimit.toFixed(2)) !== Number(policy.costLimitUsd.toFixed(2)) ||
     Number(monthlyBudget.toFixed(2)) !== Number(policy.monthlyBudgetUsd.toFixed(2)) ||
@@ -563,7 +664,18 @@ function PolicyForm({
   );
 }
 
+// ==========================================================================
+// 4. 시스템 설정 메인 컨테이너 (AdminSettingsInner)
+// ==========================================================================
+
+/**
+ * S08 시스템 설정 화면의 실질적 메인 컴포넌트.
+ * `useSearchParams()`를 사용하므로 파일 하단 `AdminSettingsPage`에서 `<Suspense>`로 감싸 렌더링한다.
+ */
 function AdminSettingsInner() {
+  // --------------------------------------------------------------------------
+  // 4-1. 스토어 구독 · 초기 데이터 동기화 · URL 탭 상태
+  // --------------------------------------------------------------------------
   const router = useRouter();
   const searchParams = useSearchParams();
   const {
@@ -594,6 +706,7 @@ function AdminSettingsInner() {
     showToast,
   } = useAppStore();
 
+  // 관리자 계정으로 진입 시 최신 사용자·일정·프리셋·정책·감사 로그 스냅샷을 서버와 동기화한다.
   const currentUserId = currentUser?.id;
   const currentUserRole = currentUser?.role;
   useEffect(() => {
@@ -601,12 +714,17 @@ function AdminSettingsInner() {
     void refreshServerData();
   }, [isMockMode, currentUserId, currentUserRole, refreshServerData]);
 
+  // URL 쿼리(?tab=schedules|presets|policy)에서 활성 탭을 파싱하며, 미지정·잘못된 값은 기본 'users' 탭으로 폴백
   const tabParam = searchParams.get("tab");
   const tab: SettingsTab =
     tabParam === "schedules" || tabParam === "presets" || tabParam === "policy"
       ? tabParam
       : "users";
 
+  // --------------------------------------------------------------------------
+  // 4-2. 런타임 진단 상태 조회 · 세션 만료 복구 재시도 · 동시성 제어 Refs
+  // --------------------------------------------------------------------------
+  /** WAI-ARIA 탭 키보드 탐색(ArrowLeft/Right/Home/End) 시 포커스를 이동할 탭 버튼 DOM 참조. */
   const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
     users: null,
     schedules: null,
@@ -622,6 +740,8 @@ function AdminSettingsInner() {
   const [runtimeReloadSeq, setRuntimeReloadSeq] = useState(0);
   const [savingPolicy, setSavingPolicy] = useState(false);
 
+  // 렌더 중 파생 상태 조정: 세션 만료 상태였다가 재로그인으로 복구된 직후,
+  // 이전에 실패했던 런타임 상태/Kling 쿼터 조회를 자동으로 재시도하기 위해 시퀀스를 증가시킨다.
   if (prevSessionExpired !== sessionExpired) {
     setPrevSessionExpired(sessionExpired);
     if (
@@ -634,14 +754,17 @@ function AdminSettingsInner() {
       setRuntimeLoading(true);
     }
   }
+  // 모달이 닫힌 뒤 키보드 포커스를 원래 트리거 버튼으로 돌려주기 위한 셀렉터 상태 (KWCAG 접근성)
   const [userModalReturnFocus, setUserModalReturnFocus] = useState<string | undefined>("#add-user-btn");
   const [editScheduleReturnFocus, setEditScheduleReturnFocus] = useState<string | undefined>(undefined);
 
-  // User search & filter states
+  // 사용자 탭 검색어 · 역할 · 상태 필터
   const [userQuery, setUserQuery] = useState("");
   const [userRoleFilter, setUserRoleFilter] = useState<UserRole | "ALL">("ALL");
   const [userStatusFilter, setUserStatusFilter] = useState<"ALL" | "ACTIVE" | "LOCKED" | "INACTIVE">("ALL");
 
+  // 실서버 모드에서 백엔드 런타임 진단 정보와 Kling 잔여 쿼터를 병렬 조회한다.
+  // 한쪽 요청이 실패해도 나머지 정보가 정상 표시되도록 Promise.allSettled를 사용한다.
   useEffect(() => {
     if (isMockMode || currentUserRole !== "ADMIN" || !currentUserId) return;
     const ctrl = new AbortController();
@@ -661,6 +784,7 @@ function AdminSettingsInner() {
       })
       .catch(() => {
         if (!ctrl.signal.aborted) {
+          // 실패 시 null 대신 명시적 ERROR 상태를 넣어 하위 SystemRuntimeCard가 오류 배지를 표시하도록 함
           setKlingQuota({
             state: "ERROR",
             remainingUnits: 0,
@@ -677,6 +801,7 @@ function AdminSettingsInner() {
     return () => ctrl.abort();
   }, [isMockMode, currentUserId, currentUserRole, runtimeReloadSeq]);
 
+  /** 하위 `SystemRuntimeCard`에서 수동 새로고침 시 상단 요약 배너 상태도 즉시 동기화하는 콜백. */
   const handleRuntimeChange = useCallback(
     (info: { status: SystemRuntimeStatus | null; quota: KlingQuota | null }) => {
       if (info.status) {
@@ -688,22 +813,31 @@ function AdminSettingsInner() {
     [],
   );
 
+  // 중복 제출 방지용 동기(ref) 잠금 플래그 — React 상태 업데이트 전 빠른 연타 클릭을 즉시 차단한다.
   const savingPolicyRef = useRef(false);
   const unlockingUserIdsRef = useRef<Set<number>>(new Set());
   const submittingUserRef = useRef(false);
   const submittingScheduleRef = useRef(false);
   const submittingEditScheduleRef = useRef(false);
   const loadingMoreAuditsRef = useRef(false);
+  /** 감사 로그 추가 페이지 조회 취소용 AbortController 참조. */
   const auditLoadCtrlRef = useRef<AbortController | null>(null);
+  // 모달 세대(generation) 카운터 — 비동기 요청 도중 모달을 닫고 다른 대상으로 다시 열었을 때
+  // 이전 요청의 늦은 응답이 새 모달을 닫거나 오류 메시지를 덮어쓰지 못하도록 방지한다.
   const userModalGenRef = useRef(0);
   const editScheduleGenRef = useRef(0);
 
+  // 언마운트 시 진행 중인 감사 로그 추가 조회 요청을 정리한다.
   useEffect(() => {
     return () => {
       auditLoadCtrlRef.current?.abort();
     };
   }, []);
 
+  /**
+   * 정책 폼(`PolicyForm`)과 권한 매트릭스(`RolePermissionMatrixCard`)가 공유하는 정책 저장 핸들러.
+   * 두 카드가 같은 시스템 정책 레코드를 PUT하므로 `savingPolicyRef`로 동시 실행을 직렬화한다.
+   */
   const handleUpdatePolicy = useCallback(
     async (next: SystemPolicy): Promise<boolean> => {
       if (savingPolicyRef.current) return false;
@@ -719,6 +853,7 @@ function AdminSettingsInner() {
     [updatePolicy],
   );
 
+  /** 로그인 5회 실패로 잠긴 계정의 잠금을 해제한다. 사용자 ID 단위 Set 잠금으로 중복 요청을 막는다. */
   const handleUnlockUser = async (userId: number) => {
     if (unlockingUserIdsRef.current.has(userId)) return;
     unlockingUserIdsRef.current.add(userId);
@@ -739,6 +874,10 @@ function AdminSettingsInner() {
     }
   };
 
+  /**
+   * URL 쿼리를 갱신해 활성 탭을 전환한다(`scroll: false`로 스크롤 점프 방지).
+   * 키보드 방향키로 전환한 경우(`moveFocus = true`) 다음 애니메이션 프레임에 새 탭으로 포커스를 옮긴다.
+   */
   const setTab = (next: SettingsTab, moveFocus = false) => {
     const nextUrl = next === "users" ? "/admin/settings" : `/admin/settings?tab=${next}`;
     router.push(nextUrl, { scroll: false });
@@ -749,6 +888,7 @@ function AdminSettingsInner() {
     }
   };
 
+  /** WAI-ARIA / KWCAG 탭 목록 표준 키보드 탐색(좌/우 화살표 순환, Home/End 끝점 이동). */
   const tabOrder: SettingsTab[] = ["users", "schedules", "presets", "policy"];
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, current: SettingsTab) => {
     const idx = tabOrder.indexOf(current);
@@ -767,7 +907,11 @@ function AdminSettingsInner() {
     }
   };
 
-  // User Add/Edit & Security Confirm Modals
+  // --------------------------------------------------------------------------
+  // 4-3. 사용자 · 입시 일정 · 감사 로그 로컬 상태 및 서버 페이지네이션
+  // --------------------------------------------------------------------------
+
+  // 사용자 추가/수정 모달 및 비밀번호 초기화·활성화 확인 다이얼로그 상태
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserSummary | null>(null);
   const [uName, setUName] = useState("");
@@ -779,6 +923,7 @@ function AdminSettingsInner() {
   const [submittingUser, setSubmittingUser] = useState(false);
 
   const [pendingResetUser, setPendingResetUser] = useState<UserSummary | null>(null);
+  /** 신규 계정 생성 또는 비밀번호 초기화 직후 단 한 번만 표시하는 1회용 임시 비밀번호 모달 상태. */
   const [issuedTempPassword, setIssuedTempPassword] = useState<{
     tempPassword: string;
     name: string;
@@ -787,11 +932,12 @@ function AdminSettingsInner() {
   const [tempPwCopied, setTempPwCopied] = useState(false);
   const [pendingToggleUser, setPendingToggleUser] = useState<UserSummary | null>(null);
 
-  // Schedule Add/Edit/Delete states
+  // 입시 일정 등록 · 수정 · 삭제 및 과거 날짜 확인 다이얼로그 상태
   const [scName, setScName] = useState("");
   const [scDate, setScDate] = useState("");
   const [scError, setScError] = useState<string | null>(null);
   const [submittingSchedule, setSubmittingSchedule] = useState(false);
+  /** 오늘(KST) 이전 날짜를 등록/수정하려 할 때 2차 확인 모달에 넘길 임시 보류 페이로드. */
   const [pendingPastSchedule, setPendingPastSchedule] = useState<
     | { mode: "create"; name: string; date: string }
     | { mode: "edit"; id: number; name: string; date: string }
@@ -804,11 +950,13 @@ function AdminSettingsInner() {
   const [submittingEditSchedule, setSubmittingEditSchedule] = useState(false);
   const [pendingDeleteSchedule, setPendingDeleteSchedule] = useState<AdmissionSchedule | null>(null);
 
+  // KST 기준 오늘 날짜(YYYY-MM-DD)와 당월 접두사(YYYY-MM) — 브라우저 타임존 차이를 제거하기 위해 유틸 사용
   const todayKst = getTodayKstStr();
   const currentMonthPrefix = getCurrentKstMonthStr();
   const isNewSchedulePast = Boolean(scDate && scDate < todayKst);
 
-  // Audit Log search, category filter & pagination (서버 200건 초과 시 이전 이력 추가 로드 지원)
+  // 감사 로그 검색 · 카테고리 필터 · 클라이언트/서버 이중 페이지네이션
+  // (전역 스토어 `audits`는 최신 200건 스냅샷만 유지하고, 200건 초과 이전 이력은 `extraAudits`로 온디맨드 로드)
   const [auditQuery, setAuditQuery] = useState("");
   const [auditCategory, setAuditCategory] = useState<AuditCategory>("ALL");
   const [auditPage, setAuditPage] = useState(1);
@@ -818,7 +966,9 @@ function AdminSettingsInner() {
   const [loadingMoreAudits, setLoadingMoreAudits] = useState(false);
   const auditPageSize = 10;
 
-  // 스토어의 최신 감사 로그 스냅샷이 갱신되면 이전 서버 페이지 오프셋 드리프트를 방지하기 위해 추가 페이지를 초기화 (v2.25)
+  // [오프셋 드리프트 방지] 관리자가 설정 변경 등을 수행해 스토어 최신 감사 로그 스냅샷(audits[0].id 또는 길이)이
+  // 바뀌면, 기존에 이어 붙여 둔 서버 페이지 오프셋이 밀려 중복·누락이 발생할 수 있으므로
+  // `topAuditKey` 변화를 감지해 `extraAudits`와 서버 페이지 상태를 즉시 0페이지 기준으로 리셋한다.
   const topAuditKey = audits.length > 0 ? `${audits[0].id}:${audits.length}` : "empty";
   const [prevTopAuditKey, setPrevTopAuditKey] = useState(topAuditKey);
   if (prevTopAuditKey !== topAuditKey) {
@@ -828,11 +978,12 @@ function AdminSettingsInner() {
     if (auditServerExhausted) setAuditServerExhausted(false);
   }
 
-  // topAuditKey 변경 시 진행 중인 구 페이지 추가 로드 요청도 즉시 중단해 오프셋 드리프트 차단 (v2.25)
+  // `topAuditKey`가 변경된 시점에 이미 네트워크에 떠 있던 구 페이지 조회 응답이 뒤늦게 도착해 섞이지 않도록 즉시 취소한다.
   useEffect(() => {
     auditLoadCtrlRef.current?.abort();
   }, [topAuditKey]);
 
+  // 스토어 기본 200건과 서버에서 추가 로드한 `extraAudits`를 ID 중복 없이 병합한다.
   const allAudits = useMemo(() => {
     if (extraAudits.length === 0) return audits;
     const seen = new Set(audits.map((a) => a.id));
@@ -846,9 +997,11 @@ function AdminSettingsInner() {
     return merged;
   }, [audits, extraAudits]);
 
+  // 실서버 모드에서 기본 스냅샷이 200건을 가득 채웠고 아직 끝페이지에 도달하지 않았을 때만 추가 로드 버튼 표시
   const canLoadMoreServerAudits =
     !isMockMode && !auditServerExhausted && audits.length >= 200;
 
+  /** 서버에서 다음 200건 단위의 과거 감사 로그 페이지를 추가 로드한다. */
   const handleLoadMoreAudits = async () => {
     if (loadingMoreAuditsRef.current || isMockMode) return;
     loadingMoreAuditsRef.current = true;
@@ -880,6 +1033,7 @@ function AdminSettingsInner() {
     }
   };
 
+  // 카테고리 필터와 통합 키워드 검색(작업자·작업 내용·대상)을 적용한 감사 로그 목록
   const filteredAudits = useMemo(() => {
     const q = auditQuery.trim().toLowerCase();
     return allAudits.filter((a) => {
@@ -891,6 +1045,7 @@ function AdminSettingsInner() {
     });
   }, [allAudits, auditCategory, auditQuery]);
 
+  // 필터 결과 개수가 줄어들어 기존 `auditPage`가 범위를 벗어나더라도 빈 페이지가 나오지 않도록 클램프한다.
   const auditTotalPages = Math.max(1, Math.ceil(filteredAudits.length / auditPageSize));
   const safeAuditPage = Math.min(auditPage, auditTotalPages);
   const visibleAudits = filteredAudits.slice(
@@ -898,7 +1053,7 @@ function AdminSettingsInner() {
     safeAuditPage * auditPageSize,
   );
 
-  // 이번 달(KST) 누적 AI 실발생 비용 (실서버는 dashboardSummary 기준, 모의 모드는 로컬 합산)
+  // 이번 달(KST) 누적 AI 실발생 비용 (실서버는 백엔드 집계 `dashboardSummary` 우선, 모의 모드는 로컬 요청 합산)
   const localTotalSpent = useMemo(
     () =>
       requests
@@ -911,6 +1066,7 @@ function AdminSettingsInner() {
       ? Number(dashboardSummary.monthlySpentUsd) || 0
       : localTotalSpent;
 
+  // 사용자 탭 검색어(이름·이메일·부서) + 역할 + 계정 상태 필터 적용 결과
   const filteredUsers = useMemo(() => {
     const q = userQuery.trim().toLowerCase();
     return users.filter((u) => {
@@ -921,6 +1077,11 @@ function AdminSettingsInner() {
     });
   }, [users, userQuery, userRoleFilter, userStatusFilter]);
 
+  // --------------------------------------------------------------------------
+  // 4-4. 관리자 권한 가드 & 파생 지표 계산
+  // --------------------------------------------------------------------------
+
+  // 비관리자(요청자/검수자)가 URL 직접 입력으로 진입한 경우 설정 UI를 일절 노출하지 않고 차단한다.
   if (currentUser?.role !== "ADMIN") {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
@@ -938,14 +1099,21 @@ function AdminSettingsInner() {
     );
   }
 
+  // 월 예산 집행률(%) 및 상태별 색상 단계: 100% 이상 초과(빨강) · 80% 이상 경고(주황) · 정상(네이비)
   const rawBudgetPct = Math.round((totalSpent / Math.max(1, policy.monthlyBudgetUsd)) * 100);
   const budgetBarPct = Math.min(100, rawBudgetPct);
   const isOverBudget = rawBudgetPct >= 100;
   const isWarnBudget = !isOverBudget && rawBudgetPct >= 80;
   const budgetBarColor = isOverBudget ? "#C81E1E" : isWarnBudget ? "#B45309" : "#0F3D75";
 
+  // 서버 정책이 바뀔 때 `PolicyForm`을 리마운트해 내부 입력값을 자동으로 동기화하기 위한 복합 키
   const policyFormKey = `${policy.costLimitUsd}|${policy.monthlyBudgetUsd}|${policy.aiWatermarkEnabled}|${policy.enforceAiWatermark}|${policy.aiWatermarkText}`;
 
+  // --------------------------------------------------------------------------
+  // 4-5. 사용자 · 입시 일정 · 감사 로그 · 임시 비밀번호 이벤트 핸들러
+  // --------------------------------------------------------------------------
+
+  /** 신규 사용자 등록 모달을 기본값으로 초기화해 연다. */
   const openAddUserModal = () => {
     userModalGenRef.current += 1;
     setEditingUser(null);
@@ -958,6 +1126,10 @@ function AdminSettingsInner() {
     setUserModalOpen(true);
   };
 
+  /**
+   * 기존 사용자 정보 수정 모달을 연다.
+   * `returnSelector`를 저장해 모달이 닫힐 때 해당 행의 수정 버튼으로 키보드 포커스가 돌아가게 한다.
+   */
   const openEditUserModal = (u: UserSummary, returnSelector?: string) => {
     userModalGenRef.current += 1;
     setEditingUser(u);
@@ -971,6 +1143,9 @@ function AdminSettingsInner() {
     setUserModalOpen(true);
   };
 
+  // [자기 보호 & 최소 관리자 보호 가드]
+  // 1) 본인 계정의 역할을 직접 강등/변경해 스스로 권한을 잃는 사고 방지 (`isEditingSelf`)
+  // 2) 시스템 전체에 활성 관리자가 1명뿐일 때 역할을 변경해 포털이 관리 불능에 빠지는 사고 방지 (`isEditingLastAdmin`)
   const activeAdminCount = users.filter((u) => u.role === "ADMIN" && u.status === "ACTIVE").length;
   const isEditingSelf = Boolean(editingUser && editingUser.id === currentUser.id);
   const isEditingLastAdmin = Boolean(
@@ -981,6 +1156,11 @@ function AdminSettingsInner() {
   );
   const isRoleLocked = isEditingSelf || isEditingLastAdmin;
 
+  /**
+   * 입시 일정 기준일자 유효성 검증.
+   * 형식(`YYYY-MM-DD`)과 연도 범위(2000~2100)뿐 아니라 `Date.UTC` 라운드트립 비교로
+   * `2026-02-30`처럼 달력에 실제로 존재하지 않는 날짜까지 차단한다.
+   */
   const validateScheduleDate = (raw: string): string | null => {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
     if (!m) return "기준일자는 YYYY-MM-DD 형식의 올바른 날짜로 입력해 주세요.";
@@ -996,6 +1176,12 @@ function AdminSettingsInner() {
     return null;
   };
 
+  /**
+   * 사용자 추가 / 수정 모달 제출 핸들러.
+   * - 수정 모드: 이름 검증 + 자기 보호/최소 관리자 보호 재확인 후 `updateUser` 호출.
+   * - 신규 모드: `@cnsu.ac.kr` 엄격 형식(`..` 금지 포함) 검증 후 `addUser` 호출,
+   *   서버가 발급한 1회용 임시 비밀번호가 있으면 확인 모달로 즉시 표시한다.
+   */
   const handleSaveUser = async (e: FormEvent) => {
     e.preventDefault();
     if (submittingUserRef.current) return;
@@ -1014,6 +1200,7 @@ function AdminSettingsInner() {
     }
     const modalGen = userModalGenRef.current;
     if (editingUser) {
+      // UI Select가 disabled이더라도 DOM 조작이나 상태 어긋남에 대비해 제출 시점에도 이중 검증한다.
       if (isEditingSelf && uRole !== editingUser.role) {
         setUserError("본인 계정의 역할은 변경할 수 없습니다.");
         setUserErrorField("role");
@@ -1040,6 +1227,7 @@ function AdminSettingsInner() {
       return;
     }
 
+    // 신규 사용자 교내 이메일 정규화 및 엄격 형식 검증
     const normEmail = uEmail.trim().toLowerCase();
     if (!normEmail) {
       setUserError("교내 이메일을 입력해 주세요.");
@@ -1081,6 +1269,10 @@ function AdminSettingsInner() {
     }
   };
 
+  /**
+   * 신규 입시 일정 등록 제출 핸들러.
+   * 기준일자가 오늘(KST) 이전이면 바로 저장하지 않고 `pendingPastSchedule` 확인 다이얼로그로 분기해 연도 오타를 방지한다.
+   */
   const handleCreateSchedule = async (e: FormEvent) => {
     e.preventDefault();
     if (submittingScheduleRef.current) return;
@@ -1104,6 +1296,7 @@ function AdminSettingsInner() {
       return;
     }
     if (scDate < todayKst) {
+      // 과거 날짜는 즉시 등록하지 않고 2차 확인 모달에서 관리자가 의도한 입력인지 재확인
       setPendingPastSchedule({ mode: "create", name: trimmed, date: scDate });
       return;
     }
@@ -1122,6 +1315,10 @@ function AdminSettingsInner() {
     }
   };
 
+  /**
+   * 기존 입시 일정 수정 제출 핸들러.
+   * 신규 등록과 동일하게 과거 날짜 입력 시 2차 확인 다이얼로그(`pendingPastSchedule`)를 경유한다.
+   */
   const handleSaveEditSchedule = async (e: FormEvent) => {
     e.preventDefault();
     if (submittingEditScheduleRef.current || !editingSchedule) return;
@@ -1168,6 +1365,10 @@ function AdminSettingsInner() {
     }
   };
 
+  /**
+   * 현재 화면에 필터링된 감사 로그를 CSV로 내려받는다.
+   * 서버에 아직 불러오지 않은 이전 페이지가 남아 있으면 토스트로 그 사실을 함께 안내한다.
+   */
   const handleExportAuditCsv = () => {
     downloadCsv(
       "cnsu_audit_logs.csv",
@@ -1182,6 +1383,7 @@ function AdminSettingsInner() {
     );
   };
 
+  /** 1회용 임시 비밀번호 복사 핸들러(HTTP 환경 등에서 클립보드 API 실패 시 수동 복사 안내). */
   const handleCopyTempPassword = async (tempPassword: string) => {
     const ok = await copyToClipboard(tempPassword);
     if (!ok) {
@@ -1195,13 +1397,17 @@ function AdminSettingsInner() {
     showToast("임시 비밀번호를 복사했습니다.", { type: "success" });
   };
 
+  // 입시 일정 기준일자 오름차순 정렬 및 상단 운영 요약 배너용 집계값
   const sortedSchedules = [...schedules].sort((a, b) => a.baseDate.localeCompare(b.baseDate));
   const lockedUsersCount = users.filter((u) => u.status === "LOCKED").length;
   const topQuotaDisplay = formatKlingQuota(klingQuota);
 
+  // --------------------------------------------------------------------------
+  // 4-6. 화면 렌더링 (상단 운영 배너 · 4개 탭 패널 · 모달/확인 다이얼로그)
+  // --------------------------------------------------------------------------
   return (
     <div className="space-y-6">
-      {/* Permanent Top Operational & Budget Alert Strip */}
+      {/* 상단 실시간 운영 요약 배너 (앱 버전 · AI 실행 모드 · 월 예산 집행률 · Kling 쿼터 · 자막 정렬 · 긴급 바로가기) */}
       <section
         aria-label="실시간 운영 요약"
         className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border hairline bg-white px-4 py-3 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
@@ -1317,7 +1523,7 @@ function AdminSettingsInner() {
         </div>
       </section>
 
-      {/* Header & KWCAG Tabs */}
+      {/* 페이지 헤더 & KWCAG 접근성 탭 목록 (roving tabIndex + 방향키 순환 지원) */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
         <div className="flex flex-wrap items-center gap-5 sm:gap-6">
           <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">시스템 설정</h1>
@@ -1378,7 +1584,7 @@ function AdminSettingsInner() {
         )}
       </div>
 
-      {/* TAB 1: USERS */}
+      {/* ==================== TAB 1: 사용자 계정 관리 ==================== */}
       {tab === "users" && (
         <div
           id="settings-panel-users"
@@ -1386,7 +1592,7 @@ function AdminSettingsInner() {
           aria-labelledby="settings-tab-users"
           className="space-y-4"
         >
-          {/* User Search & Filter Bar */}
+          {/* 사용자 검색 · 역할 드롭다운 · 상태 필터 칩 바 */}
           <div className="surface-panel flex flex-col gap-3 p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div className="flex flex-1 flex-wrap items-center gap-2">
               <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
@@ -1475,7 +1681,7 @@ function AdminSettingsInner() {
             </div>
           ) : (
             <>
-          {/* Mobile Cards */}
+          {/* 모바일용 사용자 카드 목록 (본인 계정·마지막 활성 관리자 보호 규칙을 버튼 노출에 동일 적용) */}
           <div className="space-y-3 md:hidden">
             {filteredUsers.map((u) => {
               const isSelf = u.id === currentUser.id;
@@ -1574,7 +1780,7 @@ function AdminSettingsInner() {
             })}
           </div>
 
-          {/* Desktop Table (반화면 768~1024px에서도 열 잘림 없이 깔끔하게 수용) */}
+          {/* 데스크톱용 사용자 테이블 (반화면 768~1024px에서도 열 잘림 없이 수용, 우측 관리 열 고정) */}
           <div className="surface-panel hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left text-sm">
               <caption className="sr-only">포털 사용자 계정 목록</caption>
@@ -1681,6 +1887,7 @@ function AdminSettingsInner() {
                               {unlockingUserIds.has(u.id) ? "해제 중…" : "잠금 해제"}
                             </button>
                           )}
+                          {/* 자기 보호: 본인 계정이나 비활성 계정에는 비밀번호 초기화 버튼을 노출하지 않음 */}
                           {!isSelf && u.status !== "INACTIVE" && (
                             <button
                               type="button"
@@ -1693,6 +1900,7 @@ function AdminSettingsInner() {
                               <span className="lg:hidden">초기화</span>
                             </button>
                           )}
+                          {/* 자기 보호 & 최소 관리자 보호: 본인 계정, 잠긴 계정, 유일한 활성 관리자는 비활성화 불가 */}
                           {!isSelf && u.status !== "LOCKED" && !isLastActiveAdmin && (
                             <button
                               type="button"
@@ -1725,7 +1933,7 @@ function AdminSettingsInner() {
         </div>
       )}
 
-      {/* TAB 2: ADMISSION SCHEDULES */}
+      {/* ==================== TAB 2: 입시 일정 · 자동 초안 예약 ==================== */}
       {tab === "schedules" && (
         <div
           id="settings-panel-schedules"
@@ -1809,7 +2017,7 @@ function AdminSettingsInner() {
             )}
           </form>
 
-          {/* Mobile Schedule Cards (Zero Horizontal Overflow on 375px) */}
+          {/* 모바일용 입시 일정 카드 목록 (375px 폭에서도 가로 스크롤 없이 표시) */}
           <div className="space-y-3 md:hidden">
             {sortedSchedules.length === 0 ? (
               <div className="surface-panel p-8 text-center text-sm text-[#4B5563]">
@@ -1865,7 +2073,7 @@ function AdminSettingsInner() {
             )}
           </div>
 
-          {/* Desktop Schedule Table */}
+          {/* 데스크톱용 입시 일정 목록 테이블 */}
           <div className="surface-panel hidden overflow-x-auto md:block">
             <table className="w-full min-w-[560px] border-collapse text-left text-sm">
               <caption className="sr-only">입시 주요 일정 목록</caption>
@@ -1948,7 +2156,7 @@ function AdminSettingsInner() {
         </div>
       )}
 
-      {/* TAB 3: SCENARIO PRESETS (v2.31 V9 DB CRUD) */}
+      {/* ==================== TAB 3: 시나리오 프리셋 (DB CRUD) ==================== */}
       {tab === "presets" && (
         <div
           id="settings-panel-presets"
@@ -1964,7 +2172,7 @@ function AdminSettingsInner() {
         </div>
       )}
 
-      {/* TAB 4: POLICY, COST GUARDRAIL, PERMISSIONS & FULL AUDIT LOGS */}
+      {/* ==================== TAB 4: 비용 · 정책 · 권한 · 런타임 진단 · 감사 로그 ==================== */}
       {tab === "policy" && (
         <div
           id="settings-panel-policy"
@@ -1972,10 +2180,10 @@ function AdminSettingsInner() {
           aria-labelledby="settings-tab-policy"
           className="space-y-6"
         >
-          {/* Top Balanced 2-Col Row (좌하단 공백 제거: 좌측 비용+정책 / 우측 역할별 권한) */}
+          {/* 상단 2열 균형 배치 (좌측 5열: 당월 비용 + 정책 폼 / 우측 7열: 역할별 권한 매트릭스) */}
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
             <div className="space-y-5 lg:col-span-5">
-              {/* Monthly Cost Bar (Current KST Month, Actual Incurred Spend) */}
+              {/* 당월(KST) AI 실발생 비용 집행률 카드 */}
               <div className="surface-panel space-y-3 p-6 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -2041,7 +2249,7 @@ function AdminSettingsInner() {
                 </div>
               </div>
 
-              {/* Keyed Policy Form */}
+              {/* 서버 정책 변경 시 key 변경으로 리마운트되어 초기값이 동기화되는 비용·AI 기본법 정책 폼 */}
               <PolicyForm
                 key={policyFormKey}
                 policy={policy}
@@ -2051,7 +2259,7 @@ function AdminSettingsInner() {
             </div>
 
             <div className="lg:col-span-7">
-              {/* Interactive Role Permission Matrix (v2.14 — DB 영속화 + 백엔드 권한 연동) */}
+              {/* 역할별 권한 매트릭스 카드 (DB 영속화 + 백엔드 권한 검증 연동) */}
               <RolePermissionMatrixCard
                 key={JSON.stringify(sanitizeRolePermissions(policy.rolePermissions))}
                 policy={policy}
@@ -2061,7 +2269,7 @@ function AdminSettingsInner() {
             </div>
           </div>
 
-          {/* Full-width AI · Server Runtime Diagnostics */}
+          {/* 풀폭 AI · 서버 런타임 진단 카드 (부모가 이미 조회한 초기 상태를 넘겨 중복 호출 방지) */}
           <SystemRuntimeCard
             isMockMode={isMockMode}
             initialStatus={runtimeStatus}
@@ -2076,7 +2284,7 @@ function AdminSettingsInner() {
             onRuntimeChange={handleRuntimeChange}
           />
 
-          {/* Full-width Audit Log Explorer */}
+          {/* 풀폭 감사 로그(변경 이력) 탐색기 — 검색 · 카테고리 필터 · 클라이언트/서버 이중 페이지네이션 · CSV 내보내기 */}
           <div className="surface-panel space-y-4 p-6 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-[#0F172A]">
@@ -2191,7 +2399,9 @@ function AdminSettingsInner() {
         </div>
       )}
 
-      {/* Add / Edit User Modal */}
+      {/* ==================== 모달 및 보안 확인 다이얼로그 영역 ==================== */}
+
+      {/* 사용자 추가 / 정보 수정 모달 (제출 중 닫힘 차단 + 기존 비표준 학과명 보존 옵션 포함) */}
       <Modal
         open={userModalOpen}
         onClose={() => {
@@ -2330,7 +2540,7 @@ function AdminSettingsInner() {
         </form>
       </Modal>
 
-      {/* Edit Schedule Modal */}
+      {/* 입시 일정 수정 모달 (제출 중 닫힘 차단 + 과거 날짜 입력 시 사전 경고 및 2차 확인 연계) */}
       <Modal
         open={Boolean(editingSchedule)}
         onClose={() => {
@@ -2417,7 +2627,7 @@ function AdminSettingsInner() {
         </form>
       </Modal>
 
-      {/* Confirm Password Reset */}
+      {/* 비밀번호 초기화 1차 확인 다이얼로그 */}
       <ConfirmDialog
         open={Boolean(pendingResetUser)}
         onClose={() => setPendingResetUser(null)}
@@ -2437,7 +2647,7 @@ function AdminSettingsInner() {
         }}
       />
 
-      {/* One-Time Temp Password Display Modal (Honest HTTP-Safe Copy · preventClose guards accidental backdrop/ESC dismiss) */}
+      {/* 1회용 임시 비밀번호 표시 모달: 보안상 창을 닫으면 재조회 불가하므로 `preventClose`로 ESC/배경 클릭 실수 닫힘 차단 */}
       <Modal
         open={Boolean(issuedTempPassword)}
         preventClose
@@ -2498,7 +2708,7 @@ function AdminSettingsInner() {
         )}
       </Modal>
 
-      {/* Confirm User Active Toggle */}
+      {/* 계정 비활성화 / 재활성화 확인 다이얼로그 */}
       <ConfirmDialog
         open={Boolean(pendingToggleUser)}
         onClose={() => setPendingToggleUser(null)}
@@ -2520,7 +2730,7 @@ function AdminSettingsInner() {
         }}
       />
 
-      {/* Confirm Past Admission Schedule (신규 등록 및 수정 공통) */}
+      {/* 과거 기준일자 입시 일정 2차 확인 다이얼로그 (신규 등록 · 기존 수정 공용 — 연도 오타 방지) */}
       <ConfirmDialog
         open={Boolean(pendingPastSchedule)}
         onClose={() => setPendingPastSchedule(null)}
@@ -2555,7 +2765,7 @@ function AdminSettingsInner() {
         }}
       />
 
-      {/* Confirm Schedule Delete */}
+      {/* 입시 일정 삭제 확인 다이얼로그 (연결된 자동 초안 예약 규칙 선행 정리 안내 포함) */}
       <ConfirmDialog
         open={Boolean(pendingDeleteSchedule)}
         onClose={() => setPendingDeleteSchedule(null)}
@@ -2572,6 +2782,15 @@ function AdminSettingsInner() {
   );
 }
 
+// ==========================================================================
+// 5. 페이지 엔트리포인트 (Suspense 래퍼)
+// ==========================================================================
+
+/**
+ * `/admin/settings` 페이지 기본 내보내기.
+ * Next.js App Router에서 `useSearchParams()`를 사용하는 클라이언트 컴포넌트를 안전하게
+ * 프리렌더/하이드레이션하기 위해 `<Suspense>` 경계로 `AdminSettingsInner`를 감싸고 로딩 스켈레톤을 제공한다.
+ */
 export default function AdminSettingsPage() {
   return (
     <Suspense

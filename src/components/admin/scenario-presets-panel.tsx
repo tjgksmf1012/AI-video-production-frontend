@@ -1,5 +1,15 @@
 "use client";
 
+/**
+ * [화면 S08 하위 컴포넌트] 시나리오 프리셋 관리 패널 (`ScenarioPresetsPanel`)
+ *
+ * - 관리자 설정(`/admin/settings`)의 '시나리오 프리셋' 탭에서 렌더링된다.
+ * - '새 영상 만들기' 스튜디오 상단에 노출되는 학과·스토리·대화형 추천 템플릿을
+ *   관리자가 추가·수정·정렬 순서 조정·스튜디오 표시/숨김 토글·영구 삭제할 수 있다.
+ * - 데이터 연동: 부모 설정 페이지가 `useAppStore`의 API 액션(`addScenarioPreset`,
+ *   `updateScenarioPreset`, `deleteScenarioPreset`)을 `onAdd`/`onUpdate`/`onDelete` 콜백으로 주입한다.
+ */
+
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 
@@ -15,6 +25,11 @@ import {
   type VideoDurationSec,
 } from "@/types/domain";
 
+// ============================================================================
+// 1. 카테고리 라벨 매핑 & 신규 프리셋 기본 폼 상태
+// ============================================================================
+
+/** 프리셋 분류 코드별 카드 배지 표시용 한글 라벨 */
 const CATEGORY_LABEL: Record<ScenarioPresetCategory, string> = {
   STORY: "스토리·대화형",
   ADMISSION: "입시·장학 안내",
@@ -22,6 +37,7 @@ const CATEGORY_LABEL: Record<ScenarioPresetCategory, string> = {
   CUSTOM: "사용자 지정",
 };
 
+/** '프리셋 추가' 모달을 열 때 사용하는 기본 입력값 */
 const EMPTY_FORM: ScenarioPresetPayload = {
   label: "",
   category: "STORY",
@@ -37,6 +53,18 @@ const EMPTY_FORM: ScenarioPresetPayload = {
   active: true,
 };
 
+// ============================================================================
+// 2. 시나리오 프리셋 관리 패널 메인 컴포넌트
+// ============================================================================
+
+/**
+ * 스튜디오용 시나리오 프리셋 목록과 CRUD 모달을 제공하는 관리자 패널
+ *
+ * @param presets 현재 등록된 전체 시나리오 프리셋 목록 (숨김 항목 포함)
+ * @param onAdd 신규 프리셋 생성 콜백 (성공 시 `true` 반환)
+ * @param onUpdate 기존 프리셋 수정 및 활성 토글 콜백 (성공 시 `true` 반환)
+ * @param onDelete 프리셋 영구 삭제 콜백
+ */
 export function ScenarioPresetsPanel({
   presets,
   onAdd,
@@ -55,9 +83,16 @@ export function ScenarioPresetsPanel({
   const [submitting, setSubmitting] = useState(false);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ScenarioPreset | null>(null);
+  // 모달을 닫을 때 원래 눌렀던 추가/수정 버튼으로 키보드 포커스를 복원하기 위한 CSS 셀렉터
   const [returnFocus, setReturnFocus] = useState<string | undefined>("#add-preset-btn");
+  // 빠른 연타 제출로 인한 중복 생성/수정 요청 차단용 동기 가드
   const submittingRef = useRef(false);
 
+  // ============================================================================
+  // 3. 모달 열기 · 저장 · 스튜디오 노출 토글 핸들러
+  // ============================================================================
+
+  /** 신규 프리셋 생성 모달을 연다. 정렬 순서는 기존 최댓값 + 10으로 자동 제안해 중간 삽입 여지를 남긴다. */
   const openCreate = () => {
     setEditing(null);
     const maxSort = presets.reduce((m, p) => Math.max(m, p.sortOrder), 0);
@@ -67,6 +102,7 @@ export function ScenarioPresetsPanel({
     setModalOpen(true);
   };
 
+  /** 기존 프리셋 값을 폼에 채워 수정 모달을 연다. */
   const openEdit = (p: ScenarioPreset, selector?: string) => {
     setEditing(p);
     setForm({
@@ -88,6 +124,7 @@ export function ScenarioPresetsPanel({
     setModalOpen(true);
   };
 
+  /** 입력값 트림·필수 항목 검증 후 프리셋 생성 또는 수정을 요청한다. */
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submittingRef.current) return;
@@ -132,6 +169,7 @@ export function ScenarioPresetsPanel({
     }
   };
 
+  /** 프리셋의 스튜디오 노출 여부(`active`)만 반전해 즉시 저장한다. */
   const handleToggleActive = async (p: ScenarioPreset) => {
     if (togglingId !== null) return;
     setTogglingId(p.id);
@@ -155,10 +193,16 @@ export function ScenarioPresetsPanel({
     }
   };
 
+  // 스튜디오 표시 순서와 동일하게 sortOrder 오름차순 → id 오름차순으로 정렬
   const sorted = [...presets].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+
+  // ============================================================================
+  // 4. 렌더링 (상단 헤더 · 프리셋 카드 그리드 · 추가/수정 모달 · 삭제 확인)
+  // ============================================================================
 
   return (
     <div className="space-y-4">
+      {/* 상단 안내 헤더 및 '프리셋 추가' 버튼 */}
       <div className="surface-panel flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="space-y-0.5">
           <h2 className="text-base font-bold text-[#0F172A]">시나리오 프리셋 관리</h2>
@@ -177,6 +221,7 @@ export function ScenarioPresetsPanel({
         </button>
       </div>
 
+      {/* 프리셋 목록 (빈 상태 안내 또는 2열 반응형 카드 그리드) */}
       {sorted.length === 0 ? (
         <div className="surface-panel p-10 text-center text-sm text-[#475569]">
           등록된 시나리오 프리셋이 없습니다. 우측 상단의 &lsquo;프리셋 추가&rsquo; 버튼으로 새 프리셋을 만들어 보세요.
@@ -273,7 +318,7 @@ export function ScenarioPresetsPanel({
         </div>
       )}
 
-      {/* Add / Edit Preset Modal */}
+      {/* 시나리오 프리셋 추가 / 수정 모달 */}
       <Modal
         open={modalOpen}
         onClose={() => {
@@ -513,6 +558,7 @@ export function ScenarioPresetsPanel({
         </form>
       </Modal>
 
+      {/* 시나리오 프리셋 영구 삭제 확인 다이얼로그 */}
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         onClose={() => setPendingDelete(null)}

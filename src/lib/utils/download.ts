@@ -1,3 +1,16 @@
+/**
+ * [완성 영상 MP4 / 목업 프리뷰 / 자막 SRT 3단계 다운로드 엔진]
+ * - 역할: 검수실·배포실·제작 현황 화면에서 사용자가 "MP4 다운로드"를 클릭할 때
+ *   실서버 MP4 파일을 안전하게 저장하고, 로컬 Mock 데모 환경에서는 실제 재생 가능한
+ *   브라우저 합성 영상(MP4/WebM) 또는 SRT 자막을 생성해 내려받습니다.
+ * - 연결: `lib/api/client.ts`(액세스 토큰·세션 만료 통지), `lib/config.ts`(`API_BASE_URL`,
+ *   `resolveMediaUrl`, `sanitizeFileName`).
+ * - 핵심 보안·안정성 규칙:
+ *   1) `isSameApiOrigin()`이 true인 우리 백엔드 오리진으로 요청할 때만 `Authorization` 헤더와
+ *      쿠키(`credentials: "include"`)를 전송해, 외부 S3/CDN Presigned URL로 JWT가 유출되지 않게 차단합니다.
+ *   2) 60초 `AbortController` 타임아웃, HTTP 401 세션 만료 연동, HTML/JSON 오류 본문 및 빈 Blob 차단.
+ *   3) 실서버 모드(`allowClientFallback=false`)에서는 MP4 확보 실패 시 가짜 캔버스 영상을 주지 않고 에러를 던집니다.
+ */
 import {
   getSessionEpoch,
   getStoredAccessToken,
@@ -6,6 +19,10 @@ import {
 import { API_BASE_URL, resolveMediaUrl, sanitizeFileName } from "@/lib/config";
 import type { AspectRatioCode, SubtitleCue } from "@/types/domain";
 
+// ==========================================================================
+// 1. 내부 브라우저 다운로드 트리거 & 오리진 보안 검사 헬퍼
+// ==========================================================================
+/** 메모리 Blob을 임시 ObjectURL로 감싸 `<a download>` 클릭 다운로드를 실행하고 4초 뒤 URL을 해제합니다. */
 function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -17,6 +34,7 @@ function triggerBlobDownload(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+/** CORS 헤더가 없는 외부 S3/CDN Presigned URL용 새 탭 직접 다운로드 트리거(`noopener noreferrer` 적용) */
 function triggerDirectUrlDownload(url: string, filename: string) {
   const a = document.createElement("a");
   a.href = url;
@@ -28,6 +46,10 @@ function triggerDirectUrlDownload(url: string, filename: string) {
   document.body.removeChild(a);
 }
 
+/**
+ * 대상 URL이 백엔드 API(`API_BASE_URL`)와 동일한 오리진인지 판별합니다.
+ * 외부 스토리지(S3/CloudFront 등)로 Bearer 토큰·인증 쿠키가 실려 나가는 보안 사고를 막기 위한 관문입니다.
+ */
 function isSameApiOrigin(targetUrl: string): boolean {
   try {
     const apiOrigin = new URL(API_BASE_URL, window.location.origin).origin;
@@ -38,6 +60,9 @@ function isSameApiOrigin(targetUrl: string): boolean {
   }
 }
 
+// ==========================================================================
+// 2. 공개 다운로드 진입점 (1단계 실서버 MP4 → 2단계 캔버스 녹화 → 3단계 SRT)
+// ==========================================================================
 /**
  * 실제 영상 파일 다운로드:
  * 1) 백엔드/스토리지 videoUrl이 존재하면 안전 스킴 검증 후 실제 MP4 파일 다운로드
@@ -67,6 +92,7 @@ export async function downloadVideoAsset(opts: {
   if (resolvedUrl && (/^https?:\/\//.test(resolvedUrl) || resolvedUrl.startsWith("/"))) {
     const filename = `${baseName}.mp4`;
     const controller = new AbortController();
+    // 대용량 영상 전송 중 무한 대기를 방지하기 위한 60초 요청 타임아웃
     const timeoutId =
       typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), 60_000) : null;
     try {
@@ -78,12 +104,14 @@ export async function downloadVideoAsset(opts: {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         signal: controller.signal,
       });
+      // 동일 API 서버에서 401이 돌아오면 세션 만료 브로드캐스트 후 사용자에게 재로그인 안내
       if (sameApi && res.status === 401) {
         notifySessionExpiredIfActive(reqEpoch, token);
         throw new Error("세션이 만료되었습니다. 다시 로그인한 뒤 내려받아 주세요.");
       }
       if (res.ok) {
         const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+        // 리버스 프록시/에러 페이지가 200 OK로 HTML·JSON을 돌려주는 경우 깨진 .mp4 저장을 차단합니다.
         if (ct.includes("text/html") || ct.includes("application/json") || ct.includes("text/plain")) {
           throw new Error("영상 파일 대신 오류 응답을 받았습니다. 잠시 후 다시 시도해 주세요.");
         }
@@ -101,6 +129,7 @@ export async function downloadVideoAsset(opts: {
       if (err instanceof Error && err.name === "AbortError") {
         throw new Error("영상 다운로드 요청 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.");
       }
+      // 위에서 명시적으로 판별한 세션 만료·오류 응답·빈 파일 예외는 폴백으로 삼키지 않고 호출부로 그대로 전달합니다.
       if (
         err instanceof Error &&
         (err.message.includes("세션이 만료") ||
@@ -119,6 +148,7 @@ export async function downloadVideoAsset(opts: {
     }
   }
 
+  // 실서버 모드에서는 가짜 캔버스 영상으로 속이지 않고 명확한 실패 예외를 발생시킵니다.
   if (!allowFallback) {
     throw new Error("서버에서 생성된 최종 MP4 파일을 내려받을 수 없습니다. 잠시 후 다시 시도해 주세요.");
   }
@@ -136,6 +166,7 @@ export async function downloadVideoAsset(opts: {
       canvas.height = height;
       const ctx = canvas.getContext("2d");
       if (ctx) {
+        // 브라우저가 지원하는 코덱 중 MP4(H.264)를 최우선, 미지원 시 WebM(VP9/기본) 순으로 선택
         const mimeCandidates = [
           { mime: "video/mp4;codecs=avc1", ext: "mp4", label: "MP4" },
           { mime: "video/mp4", ext: "mp4", label: "MP4" },
@@ -162,6 +193,7 @@ export async function downloadVideoAsset(opts: {
           // 프레임 루프 도중 MediaRecorder가 비동기 실패해도 unhandledrejection이 발생하지 않도록 즉시 핸들러 연결 (v2.28 L2)
           done.catch(() => {});
 
+          /** 캔버스에 대학 헤더·제목·대표 자막·진행 바를 그려 1초 분량 프리뷰 프레임을 렌더링합니다. */
           const drawFrame = (progress: number) => {
             const grad = ctx.createLinearGradient(0, 0, width, height);
             grad.addColorStop(0, opts.thumbColor || "#0F3D75");
@@ -213,8 +245,9 @@ export async function downloadVideoAsset(opts: {
         }
       }
     } catch {
-      // fallback below
+      // MediaRecorder 미지원/인코딩 실패 시 아래 3단계 SRT 자막 폴백으로 이어집니다.
     } finally {
+      // 캔버스 캡처 미디어 트랙을 명시 종료해 브라우저 메모리·GPU 점유 누수를 방지합니다.
       stream?.getTracks().forEach((track) => track.stop());
     }
   }

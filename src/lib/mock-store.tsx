@@ -1,5 +1,68 @@
 "use client";
 
+/**
+ * ============================================================================
+ * 충남도립대학교 AI 홍보영상 제작 포털 — 프론트엔드 중앙 상태 스토어 (AppStore)
+ * ============================================================================
+ *
+ * ■ 전체 시스템에서의 역할
+ * - 앱 전역(`AppStoreProvider` / `useAppStore`)에서 인증 세션, 3단계 스마트 스튜디오,
+ *   5단계 영상 제작 파이프라인, 검수·자막 재합성·부분 재생성, 홈페이지 배포, 알림,
+ *   관리자 운영(사용자·입시 일정·자동 생성 규칙·시나리오 프리셋·운영 정책·감사 로그)까지
+ *   모든 도메인 상태와 비동기 액션을 단일 React Context로 통합 관리합니다.
+ * - 앞단 연결: 대시보드, 요청 목록, 3단계 스튜디오, 진행률 모니터, 검수실, 배포 관리,
+ *   관리자 설정 등 포털의 모든 화면 컴포넌트가 `useAppStore()`를 통해 상태와 액션을 소비합니다.
+ * - 뒷단 연결: `@/lib/api`(Spring Boot REST API 클라이언트), `@/lib/config`(`USE_MOCK_API` 플래그),
+ *   `@/lib/utils/permissions`(RBAC 정책 매트릭스), `@/types/domain`(도메인 모델).
+ *
+ * ■ 이중 실행 모드 아키텍처 (Fail-Closed 실서버 연동 vs Mock 단독 시연)
+ * 1) 실서버 연동 모드 (`USE_MOCK_API === false`, 기본 운영 모드):
+ *    - 하드코딩된 시드 데이터를 초기 상태에 일절 주입하지 않습니다(`[]`).
+ *    - 백엔드 REST API만을 단일 진실 공급원(SSOT)으로 사용하며, 통신 오류나 세션 만료 시
+ *      임의로 Mock 데이터로 폴백하지 않고 안전하게 실패(Fail-Closed) 처리합니다.
+ * 2) 단독 시연 모드 (`USE_MOCK_API === true`, 오프라인 데모/프로토타입용):
+ *    - 백엔드 없이 브라우저만으로 전체 제작·검수·배포·관리자 시나리오를 시연합니다.
+ *    - 시드 데이터 + 로컬 스마트 시안 생성기 + 300ms 디바운스 `localStorage` 영속화
+ *      (5MB 쿼터 초과 시 감사 로그·완료 요청 시안 자동 슬림화 복구 포함)로 동작합니다.
+ *
+ * ■ 핵심 동시성·경쟁 조건(Race Condition) 방어 메커니즘
+ * - `sessionGenRef`: 로그인 계정 전환·로그아웃마다 단조 증가하는 세션 세대 토큰.
+ *   모든 비동기 API 요청 시작 시 `genAtStart`를 기록하고 응답 수신 시 대조하여,
+ *   로그아웃이나 타 계정 전환 이후 도착한 지연 응답이 새 세션 상태를 오염시키는 것을 차단합니다.
+ * - `hydrationGenRef` & `hydratingPromiseRef`: 동시 다발적인 전체 하이드레이션 호출을
+ *   단일 Promise로 병합(dedupe)하고, 최신 세대 응답만 상태에 반영합니다.
+ * - `notifMutationGenRef` & `notifInFlightRef`: 알림 낙관적 읽음 처리 중 백그라운드 목록 조회가
+ *   도착해 방금 읽은 알림을 다시 미읽음으로 덮어쓰는 현상을 방지합니다.
+ * - `lastHydratedRef`: 2.5초 신선도 캐시로 잦은 탭/페이지 이동 시 중복 조회를 억제하고,
+ *   변경 작업 직후 `invalidateServerFreshness()`로 캐시를 즉시 무효화합니다.
+ *
+ * ■ 멀티탭 동기화 & 권한 가드
+ * - `window.storage` 이벤트와 `cnsu:session-expired` 커스텀 이벤트를 구독해
+ *   타 탭 로그아웃(`LOGOUT_MARKER_KEY`), 토큰 만료(편집 중 작업 보호용 재로그인 모달),
+ *   타 탭 계정 전환(`getMeApi` 재조회)을 실시간 동기화합니다.
+ * - `canViewRequest` / `canEditRequest` / `canDeleteRequest`로 역할·정책·상태별
+ *   UI 가드를 제공하며, 실서버 모드에서는 백엔드가 최종 권한을 다시 검증합니다.
+ *
+ * ■ 파일 구성 목차
+ *  1. 토스트 타입 · 스토리지 키 · 공통 유틸리티 (프롬프트 안전 가드, 로컬 해시, 단계 빌더)
+ *  2. 스마트 시안 · 수동 대본 분할 · 자막 큐 생성기 (Mock 시연 전용)
+ *  3. Mock 모드 시드 데이터 (사용자 · 일정 · 트리거 · 요청 · 배포 · 알림 · 정책 · 감사 로그)
+ *  4. 역할 기반 접근 제어(RBAC) 권한 헬퍼 (`canViewRequest` / `canDeleteRequest` / `canEditRequest`)
+ *  5. Mock 로컬 영속 저장소(`localStorage`) 정제 및 레거시 마이그레이션
+ *  6. Store 공개 인터페이스(`RequestUpsertInput`, `AppStoreValue`) 및 Context 정의
+ *  7. `AppStoreProvider` 상태 · 경쟁 조건 방어 Ref · 토스트
+ *  8. 서버 하이드레이션 · 초기 세션 복원 · 멀티탭 동기화 · 로컬 영속화
+ *  9. 인증 및 계정 관리 (로그인 · 빠른 역할 전환 · 비밀번호 초기화/변경 · 로그아웃)
+ * 10. 요청 및 3단계 스마트 스튜디오 (CRUD · 문서/사진 · AI 코치 · 시안 · 복제/삭제/취소)
+ * 11. 파이프라인 진행 폴링 · 실패 재시도 · 무료 자막 재합성 · 검수 · 부분 재생성 · 다운로드
+ * 12. 자동 생성 트리거 관리 (관리자 전용)
+ * 13. 홈페이지 배포 관리 (즉시/예약 배포 · 예약 취소 · 공개 게시 내리기)
+ * 14. 알림 관리 (낙관적 읽음 처리 및 실패 롤백)
+ * 15. 관리자 운영 기능 (사용자 · 입시 일정 · 시나리오 프리셋 · 운영 정책)
+ * 16. 역할 기반 알림 스코핑 · Context 값 메모이제이션 · `useAppStore` 훅
+ * ============================================================================
+ */
+
 import {
   createContext,
   useCallback,
@@ -133,21 +196,30 @@ import {
   type VideoVersion,
 } from "@/types/domain";
 
+// ============================================================================
+// 1. 토스트 타입 · 스토리지 키 · 공통 유틸리티
+// ============================================================================
+
+/** 화면 하단 알림(Sonner 토스트)의 시각적 성격 */
 export type ToastTone = "default" | "success" | "error" | "warning";
 
+/** `showToast` 호출 시 전달하는 옵션 (톤 지정 또는 되돌리기 Undo 버튼 결합) */
 export interface ShowToastOptions {
   type?: ToastTone;
   label?: string;
   onUndo?: () => void;
 }
 
+/** 단독 시연(Mock) 모드에서 포털 전체 상태 및 로그인 사용자 ID를 보관하는 브라우저 스토리지 키 */
 const STORAGE_STATE_KEY = "cnsu_portal_state_v5";
 const STORAGE_AUTH_LOCAL = "cnsu_auth_user_local_v5";
 const STORAGE_AUTH_SESSION = "cnsu_auth_user_session_v5";
 
+/** 대표 사진이 없는 요청 카드에 순환 배정할 기본 브랜드 썸네일 배경색과 캠퍼스 샘플 이미지 */
 const THUMB_COLORS = ["#1B365D", "#1E4337", "#2B3A4A", "#3A2D42", "#2D3E50", "#1F4252"];
 const CAMPUS_IMAGES = CAMPUS_PHOTO_LIBRARY.map((p) => p.imageUrl);
 
+/** 파이프라인 5단계 코드별 사용자 친화적 한국어 명칭 (Mock 진행 로그용) */
 const STEP_KO_NAME: Record<PipelineStep, string> = {
   SCRIPT: "장면별 대본 나누기",
   TTS: "AI 한국어 음성 설정",
@@ -156,6 +228,11 @@ const STEP_KO_NAME: Record<PipelineStep, string> = {
   COMPOSE: "배경음악·자막 하나로 합치기",
 };
 
+/**
+ * 단조 증가 고유 ID 생성기 (Mock 모드 전용).
+ * 같은 밀리초(ms) 내에 연속 호출되거나 기존 시드 ID와 겹치는 문제를 막기 위해
+ * `Date.now()`, 이전 카운터+1, 기존 목록 최대값+1 중 가장 큰 값을 반환합니다.
+ */
 let monotonicIdCounter = 0;
 function nextUniqueId(existingIds: readonly number[] = []): number {
   const maxExisting = existingIds.length > 0 ? Math.max(...existingIds) : 0;
@@ -163,6 +240,13 @@ function nextUniqueId(existingIds: readonly number[] = []): number {
   return monotonicIdCounter;
 }
 
+/**
+ * AI 영상 생성용 영문 프롬프트 안전 가드 및 정규화 유틸리티.
+ * - 사용자가 선택한 화면비율(`16:9` / `9:16`)과 충돌하는 잔존 비율 문구를 자동 치환합니다.
+ * - 대학 홍보영상 품질 및 정책 위반을 막기 위해 3대 금지 가드
+ *   (고교 교복 금지, 화면 내 왜곡 문자/로고 금지, 워터마크 금지)가 누락된 경우 자동으로 덧붙입니다.
+ * - 백엔드/영상 엔진 입력 한도(2,000자)를 초과하지 않도록 안전하게 절단합니다.
+ */
 function enforcePromptSafety(
   prompt?: string,
   aspectRatio: AspectRatioCode = "16:9",
@@ -220,6 +304,11 @@ function hashLocalCredential(email: string, password: string): string {
   return `h3_${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+/**
+ * 파이프라인 5단계(`SCRIPT` → `TTS` → `CLIPS` → `SUBTITLE` → `COMPOSE`) 상태 배열 생성기 (Mock 전용).
+ * `activeIdx` 이전 단계는 DONE, 해당 인덱스는 RUNNING, 이후는 PENDING으로 채우며,
+ * `failedAt`이 지정되면 해당 인덱스를 FAILED 상태와 복구 안내 메시지로 구성합니다.
+ */
 function makeSteps(
   activeIdx: number,
   durationSec: VideoDurationSec = 20,
@@ -277,6 +366,16 @@ function makeSteps(
   });
 }
 
+// ============================================================================
+// 2. 스마트 시안 · 수동 대본 분할 · 자막 큐 생성기 (단독 시연 / Mock 전용)
+// ============================================================================
+
+/**
+ * 사용자가 직접 작성한 한국어 대본을 N개 컷(`count`)에 균등 배분하는 분할기.
+ * 1순위: 문장 종결부호(`.!?`) 기준으로 자연스럽게 묶어 배분
+ * 2순위: 어절(공백) 기준 분할 — 단, `학생부 60%`, `9월 8일` 등 숫자/단위 어구가 두 컷으로 쪼개지지 않도록 앞 어절과 결합
+ * 3순위: 공백 없는 장문 또는 어절 수 부족 시 유니코드 문자(grapheme) 단위로 균등 분할
+ */
 function splitManualScript(scriptText: string, count: number): string[] {
   const clean = scriptText.trim();
   if (!clean || count <= 0) return [];
@@ -352,12 +451,18 @@ function splitManualScript(scriptText: string, count: number): string[] {
   return chunks.filter(Boolean);
 }
 
+/** 0-based 컷 인덱스를 `00:00~00:05` 형태의 5초 단위 타임코드 문자열로 포맷 */
 function formatCutRange(idx: number): string {
   const start = String(idx * VIDEO_CUT_SEC).padStart(2, "0");
   const end = String((idx + 1) * VIDEO_CUT_SEC).padStart(2, "0");
   return `00:${start}~00:${end}`;
 }
 
+/**
+ * 컷 순서와 장면 내용(라벨·한글 대본·영문 프롬프트)을 분석해 업로드된 사진 중 가장 어울리는 참고 사진을 자동 매핑합니다.
+ * - 첫 컷(오프닝)·마지막 컷(엔딩)에는 캠퍼스 전경(`CAMPUS_AERIAL`)을 우선 배치
+ * - 중간 컷은 실습실(`CLASSROOM_LAB`) · 기숙사/도서관(`FACILITY`) · 행사(`EVENT`) 키워드를 우선 매칭
+ */
 function inferAutoPhotoForCut(
   sceneNo: number,
   cutCount: number,
@@ -570,6 +675,7 @@ export function buildSmartProposals(params: {
       const isManualMode = params.scriptMode === "MANUAL" && manualParts.length > 0;
       const narration = isManualMode ? (manualParts[idx] ?? "") : (manualParts[idx] || defaultKo);
       let visualEn = bp.en;
+      // 화자가 직접 말하는(Talking Video) 선택 시 영문 프롬프트에 한국어 발화 대사·목소리 톤·립싱크 지시어 주입
       if (isTalkingVideo && bp.hasCharacter && narration) {
         const personaDesc = isHighSchoolProtagonist
           ? `Korean high school senior (${isMaleProtagonist ? "male" : "female"})`
@@ -584,6 +690,7 @@ export function buildSmartProposals(params: {
         visualEn,
         params.photos,
       );
+      // 강의실/실습실 사진 참고 시 배경 현수막·모니터 글자 깨짐 및 주변 인물 얼굴 복제 방지 지시어 보강
       if (
         matchedPhoto?.sceneTag === "CLASSROOM_LAB" &&
         !visualEn.toLowerCase().includes("blur background banners")
@@ -628,6 +735,7 @@ export function buildSmartProposals(params: {
   ];
 }
 
+/** 제목·목적·영상 길이만으로 기본 3안 시안을 생성하는 간편 래퍼 (Mock 시드 및 빠른 초기화용) */
 export function buildDefaultProposals(
   title: string,
   purpose: string,
@@ -636,6 +744,11 @@ export function buildDefaultProposals(
   return buildSmartProposals({ title, purpose, durationSec });
 }
 
+/**
+ * 요청 정보와 대본을 바탕으로 5초 단위 한글 자막 큐(`SubtitleCue[]`)를 생성합니다 (Mock 전용).
+ * - 한글 종성(받침) 유무를 판별해 학과명 뒤 조사(`와/과`)를 자연스럽게 연결합니다.
+ * - `withV1Typo=true` 지정 시 검수 반려 → 자막 수정 시연용 날짜 오타(`9월 9일`)를 의도적으로 삽입합니다.
+ */
 export function buildCuesForRequest(opts: {
   title: string;
   dept: string;
@@ -703,6 +816,11 @@ export function buildCuesForRequest(opts: {
   });
 }
 
+// ============================================================================
+// 3. Mock 모드 시드 데이터 (USE_MOCK_API === true 에서만 초기 상태로 주입됨)
+// ============================================================================
+
+/** 단독 시연용 기본 계정 4종 (관리자, 요청자, 검수자, 5회 실패 잠금 체험용 계정) */
 const INITIAL_USERS: UserSummary[] = [
   {
     id: 1,
@@ -750,6 +868,7 @@ const INITIAL_USERS: UserSummary[] = [
   },
 ];
 
+/** 단독 시연용 기본 비밀번호 다이제스트 맵 (초기 시연 비밀번호는 단방향 해시 형태로만 보관) */
 const INITIAL_PASSWORD_HASHES: Record<string, string> = {
   "admin@cnsu.ac.kr": hashLocalCredential("admin@cnsu.ac.kr", "cnsu2027!"),
   "requester@cnsu.ac.kr": hashLocalCredential("requester@cnsu.ac.kr", "cnsu2027!"),
@@ -757,6 +876,7 @@ const INITIAL_PASSWORD_HASHES: Record<string, string> = {
   "daeun@cnsu.ac.kr": hashLocalCredential("daeun@cnsu.ac.kr", "cnsu2027!"),
 };
 
+/** 단독 시연용 대학 입시 주요 일정 시드 */
 const INITIAL_SCHEDULES: AdmissionSchedule[] = [
   { id: 1, name: "2027 수시 1차 원서접수", baseDate: "2026-12-10" },
   { id: 2, name: "찾아가는 입시설명회", baseDate: "2026-12-27" },
@@ -764,6 +884,7 @@ const INITIAL_SCHEDULES: AdmissionSchedule[] = [
   { id: 4, name: "2027 정시 원서접수", baseDate: "2027-02-05" },
 ];
 
+/** 단독 시연용 D-day 기준 자동 영상 생성 트리거 시드 */
 const INITIAL_TRIGGERS: AutoTrigger[] = [
   {
     id: 1,
@@ -807,6 +928,12 @@ const INITIAL_TRIGGERS: AutoTrigger[] = [
   },
 ];
 
+/**
+ * 단독 시연용 영상 제작 요청 시드 24건 생성.
+ * - 상단 6건(`featured`): 검수 대기(v1→v2 수정 이력 포함), 생성 중, 반려, 실패, 시안 완료, 배포 대기 등
+ *   모든 핵심 업무 화면을 즉시 체험할 수 있는 대표 시나리오
+ * - 하단 18건(`extras`): 페이지네이션·필터·대시보드 통계를 풍부하게 채우는 다양한 학과·상태 분포 데이터
+ */
 function createInitialRequests(): ContentRequestItem[] {
   const featured: ContentRequestItem[] = [
     {
@@ -1350,6 +1477,7 @@ function createInitialPublications(requests: ContentRequestItem[]): PublicationR
   return records;
 }
 
+/** 단독 시연용 역할별 초기 알림 시드 (검수 대기 · 실패 장애 · 반려 수정 알림) */
 const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
     id: 1,
@@ -1378,6 +1506,7 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   },
 ];
 
+/** 기본 시스템 운영 정책 (실서버 응답 수신 전 초기 폴백값이자 Mock 시드값) */
 const INITIAL_POLICY: SystemPolicy = {
   costLimitUsd: 10,
   monthlyBudgetUsd: 150,
@@ -1387,6 +1516,7 @@ const INITIAL_POLICY: SystemPolicy = {
   rolePermissions: DEFAULT_ROLE_PERMISSIONS,
 };
 
+/** 단독 시연용 관리자 감사 로그 시드 */
 const INITIAL_AUDITS: AuditLogItem[] = [
   {
     id: 1,
@@ -1439,7 +1569,18 @@ const INITIAL_AUDITS: AuditLogItem[] = [
   },
 ];
 
-/** 역할·정책·상태별 열람 가능 여부 (ADMIN 또는 검수 권한이 활성화된 REVIEWER는 전체, 그 외는 본인 요청만 열람) */
+// ============================================================================
+// 4. 역할 기반 접근 제어(RBAC) 권한 헬퍼
+// ============================================================================
+// 주의: 아래 3개 헬퍼는 프론트엔드 UI 버튼 노출·사전 가드용이며,
+// 실서버 연동 모드에서는 백엔드 API가 최종 권한 및 소유권을 독립적으로 재검증합니다.
+
+/**
+ * 요청 열람 가능 여부를 판정합니다.
+ * - `ADMIN`: 모든 부서 요청 열람 가능
+ * - `REVIEWER`: 운영 정책에서 `reviewVideo` 권한이 켜져 있을 때만 전체 요청 열람 가능
+ * - 그 외(`REQUESTER` 등): 본인이 등록한 요청(`requesterId === user.id`)만 열람 가능
+ */
 export function canViewRequest(
   req: ContentRequestItem,
   user: UserSummary | null,
@@ -1453,7 +1594,12 @@ export function canViewRequest(
   return req.requesterId === user.id;
 }
 
-/** 역할·정책·상태별 삭제 가능 여부 */
+/**
+ * 요청 삭제 가능 여부를 판정합니다.
+ * - 진행 중(`QUEUED`, `GENERATING`) 또는 배포 완료·예약(`PUBLISHED`, `PUBLISH_SCHEDULED`) 상태는 관리자도 삭제 불가
+ * - `ADMIN`: 위 불가 상태만 아니면 삭제 허용
+ * - 일반 사용자: 영상 생성 버전·검수 이력·발생 비용이 전혀 없는 본인 초안(`DRAFT`, `PROPOSAL_READY`, `CANCELED`)만 삭제 허용
+ */
 export function canDeleteRequest(
   req: ContentRequestItem,
   user: UserSummary | null,
@@ -1483,7 +1629,11 @@ export function canDeleteRequest(
   );
 }
 
-/** 역할·정책·상태별 편집 가능 여부 */
+/**
+ * 요청 내용 편집 가능 여부를 판정합니다.
+ * - `createRequest` 정책 권한이 있어야 하며, 상태가 `DRAFT` · `PROPOSAL_READY` · `REJECTED` 중 하나여야 합니다.
+ * - 관리자는 타 부서 요청도 편집 가능하며, 일반 사용자는 본인 요청만 편집할 수 있습니다.
+ */
 export function canEditRequest(
   req: ContentRequestItem,
   user: UserSummary | null,
@@ -1497,6 +1647,11 @@ export function canEditRequest(
   return req.requesterId === user.id;
 }
 
+// ============================================================================
+// 5. Mock 로컬 영속 저장소(localStorage) 정제 및 레거시 마이그레이션
+// ============================================================================
+
+/** 단독 시연(Mock) 모드에서 `STORAGE_STATE_KEY`에 직렬화해 저장하는 전체 포털 스냅샷 구조 */
 interface PersistedState {
   users: UserSummary[];
   passwordHashes: Record<string, string>;
@@ -1510,6 +1665,7 @@ interface PersistedState {
   audits: AuditLogItem[];
 }
 
+/** `localStorage` 저장 직전 요청 목록에서 대용량 임시 미리보기 URL(`blob:` / 4KB 초과 Data URL)을 제거 */
 function sanitizeRequestsForStorage(requests: ContentRequestItem[]): ContentRequestItem[] {
   return requests.map((r) => ({
     ...r,
@@ -1525,6 +1681,12 @@ function sanitizeRequestsForStorage(requests: ContentRequestItem[]): ContentRequ
   }));
 }
 
+/**
+ * 단독 시연(Mock) 모드에서 `localStorage`에 저장된 상태를 읽어 안전하게 복원·마이그레이션합니다.
+ * - 구버전 스키마의 누락 배열 보정, 자막 인덱스 재정렬, 레거시 AI 모델명 문구 치환을 수행합니다.
+ * - 관리자 계정이 모두 삭제된 비정상 스냅샷이면 기본 관리자(id=1)를 복구합니다.
+ * - JSON 파싱 실패나 SSR 환경에서는 `null`을 반환해 시드 데이터로 폴백합니다.
+ */
 function loadPersistedState(): PersistedState | null {
   if (typeof window === "undefined") return null;
   try {
@@ -1608,7 +1770,16 @@ function loadPersistedState(): PersistedState | null {
   }
 }
 
+// ============================================================================
+// 6. Store 공개 인터페이스 및 React Context 정의
+// ============================================================================
+
+/**
+ * 3단계 스마트 스튜디오에서 신규 영상 제작 요청을 생성하거나 기존 요청을 수정할 때
+ * `createOrUpdateRequest`로 전달하는 통합 입력 페이로드.
+ */
 export interface RequestUpsertInput {
+  /** 기존 요청 수정 시 대상 ID (미지정 시 신규 생성) */
   id?: number;
   title: string;
   dept: string;
@@ -1630,13 +1801,21 @@ export interface RequestUpsertInput {
   selectedProposalId: string | null;
   clarifyAnswers?: Record<string, string[]>;
   selectedFacts?: string[];
+  /** 목표 저장 상태 (`DRAFT` / `PROPOSAL_READY` / `GENERATING` 등) */
   status: RequestStatus;
 }
 
+/**
+ * `useAppStore()`를 통해 포털 전역 컴포넌트에 제공되는 상태 및 액션 계약(Contract).
+ */
 interface AppStoreValue {
+  /** 클라이언트 초기 세션 확인 및 복원 완료 여부 (`false`일 때는 로딩 가드 표시) */
   hydrated: boolean;
+  /** 단독 시연(Mock) 모드 여부 (`USE_MOCK_API` 미러) */
   isMockMode: boolean;
+  /** 현재 로그인한 사용자 정보 (비로그인 시 `null`) */
   currentUser: UserSummary | null;
+  /** 실서버 401 만료 또는 타 탭 토큰 만료 감지 여부 (편집 내용 보호용 재로그인 모달 트리거) */
   sessionExpired: boolean;
   clearSessionExpired: () => void;
   users: UserSummary[];
@@ -1648,8 +1827,11 @@ interface AppStoreValue {
   notifications: NotificationItem[];
   policy: SystemPolicy;
   audits: AuditLogItem[];
+  /** 서버 집계 대시보드 요약 KPI (실서버 모드 전용) */
   dashboardSummary: DashboardSummaryResponse | null;
+  /** 실서버 도메인 데이터 최초/강제 하이드레이션 진행 중 여부 */
   domainHydrating: boolean;
+  /** 요청 목록과 대시보드 조회가 모두 실패했을 때의 동기화 오류 플래그 */
   domainSyncError: boolean;
   dismissToast: () => void;
   showToast: (
@@ -1657,7 +1839,7 @@ interface AppStoreValue {
     opts?: ShowToastOptions | { label: string; onUndo: () => void },
   ) => void;
 
-  // Auth & Account
+  // 인증 및 계정 관리 (Auth & Account)
   login: (
     email: string,
     password: string,
@@ -1671,7 +1853,7 @@ interface AppStoreValue {
   ) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
 
-  // Requests & 3-Step Smart Studio
+  // 영상 제작 요청 · 3단계 스마트 스튜디오 · 진행/검수/자막/부분 재생성
   refreshServerData: (force?: boolean) => Promise<void>;
   refreshRequest: (
     id: number,
@@ -1748,13 +1930,13 @@ interface AppStoreValue {
     version: number,
   ) => Promise<{ ok: true; downloadUrl: string | null; filename?: string } | { ok: false; error: string }>;
 
-  // Triggers
+  // 자동 생성 트리거 관리 (관리자 전용)
   toggleTrigger: (id: number) => Promise<void>;
   addTrigger: (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => Promise<boolean>;
   updateTrigger: (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => Promise<boolean>;
   deleteTrigger: (id: number) => Promise<void>;
 
-  // Publications
+  // 홈페이지 배포 관리 (즉시/예약/취소/게시 내리기)
   publishRequest: (
     requestId: number,
     mode: "IMMEDIATE" | "SCHEDULED",
@@ -1763,12 +1945,12 @@ interface AppStoreValue {
   cancelPublication: (pubId: number) => Promise<void>;
   unpublishPublication: (pubId: number) => Promise<void>;
 
-  // Notifications
+  // 알림 관리 (조회 · 단건/일괄 읽음)
   refreshNotifications: () => Promise<void>;
   markNotificationRead: (id: number) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
 
-  // Admin
+  // 관리자 운영 기능 (사용자 · 입시 일정 · 시나리오 프리셋 · 운영 정책)
   addUser: (u: { name: string; dept: string; email: string; role: UserRole }) => Promise<{
     ok: boolean;
     error?: string;
@@ -1792,9 +1974,11 @@ interface AppStoreValue {
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
 
+/** Mock 모드 전용 초기 요청·배포 시드 (요청과 배포 이력 간 1:1 정합성 유지를 위해 모듈 로드 시 1회 생성) */
 const INITIAL_REQUESTS_SEED = createInitialRequests();
 const INITIAL_PUBLICATIONS_SEED = createInitialPublications(INITIAL_REQUESTS_SEED);
 
+/** 실서버 전송 전 브라우저 임시 객체 URL(`blob:`)을 사진 목록에서 제거 (서버에 유효하지 않은 로컬 주소 유입 방지) */
 function stripTransientPhotoUrls(photos: RequestPhoto[]): RequestPhoto[] {
   return photos.map((p) => {
     if (p.dataUrl && p.dataUrl.startsWith("blob:")) {
@@ -1806,6 +1990,14 @@ function stripTransientPhotoUrls(photos: RequestPhoto[]): RequestPhoto[] {
   });
 }
 
+// ============================================================================
+// 7. AppStoreProvider — 상태 · 경쟁 조건 방어 Ref · 토스트
+// ============================================================================
+
+/**
+ * 포털 전역 상태를 제공하는 루트 Provider 컴포넌트 (`src/app/layout.tsx` 최상단에 마운트).
+ * 실서버 모드에서는 Fail-Closed 원칙에 따라 모든 도메인 상태를 빈 배열로 초기화합니다.
+ */
 export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -1836,19 +2028,30 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummaryResponse | null>(null);
   const [domainHydrating, setDomainHydrating] = useState(!USE_MOCK_API);
   const [domainSyncError, setDomainSyncError] = useState(false);
+
+  // --- 비동기 콜백의 최신 값 참조 및 동시성·경쟁 조건(Race Condition) 제어용 Ref ---
+  /** 비동기 콜백 내부에서 최신 요청 목록을 클로저 지연 없이 참조 */
   const requestsRef = useRef<ContentRequestItem[]>(requests);
+  /** storage 이벤트·백그라운드 재조회 시 최신 로그인 사용자 참조 */
   const currentUserRef = useRef<UserSummary | null>(currentUser);
+  /** 마지막 서버 전체 하이드레이션 성공 스탬프 (2.5초 쿨다운 및 사용자 전환 감지에 사용) */
   const lastHydratedRef = useRef<{ userId: number; role: UserRole; at: number } | null>(null);
+  /** 하이드레이션 세대 카운터 — 연속 재조회 시 이전 세대의 지연 응답 폐기용 */
   const hydrationGenRef = useRef(0);
+  /** 세션 세대 카운터 — 로그아웃/계정 전환 시 진행 중이던 모든 API 응답의 상태 오염 차단용 */
   const sessionGenRef = useRef(0);
+  /** 동일 사용자/역할로 동시 호출된 `hydrateFromServer`를 단일 Promise로 병합(dedupe)하기 위한 슬롯 */
   const hydratingPromiseRef = useRef<{
     userId: number;
     role: UserRole;
     mustChangePassword: boolean;
     promise: Promise<boolean>;
   } | null>(null);
+  /** 알림 낙관적 읽음 처리 세대 — 읽음 처리 중 도착한 백그라운드 목록 조회가 읽음 상태를 덮어쓰지 못하게 차단 */
   const notifMutationGenRef = useRef(0);
+  /** 현재 서버로 전송 중인 알림 읽음 API 요청 수 */
   const notifInFlightRef = useRef(0);
+  /** Mock 모드 localStorage 5MB 쿼터 초과 경고 토스트 중복 표시 방지 플래그 */
   const quotaWarnedRef = useRef(false);
 
   useEffect(() => {
@@ -1859,6 +2062,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     currentUserRef.current = currentUser;
   }, [currentUser]);
 
+  /** Sonner 토스트 알림 표시 (톤 지정 및 선택적 '되돌리기' Undo 액션 버튼 지원) */
   const showToast: AppStoreValue["showToast"] = useCallback((message, opts) => {
     const undoAction =
       opts && "onUndo" in opts && opts.onUndo
@@ -1873,6 +2077,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     else sonnerToast(message, config);
   }, []);
 
+  /** 로그아웃·사용자 전환·비밀번호 강제 변경 격리 시 이전 세션의 사적 도메인 상태를 일괄 비움 */
   const clearDomainState = useCallback(() => {
     setDashboardSummary(null);
     setDomainSyncError(false);
@@ -1886,7 +2091,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setAudits([]);
   }, []);
 
-  /** 실백엔드 연동 시 로그인 직후/새로고침 시 필요한 도메인 데이터를 병렬 조회 (교차 사용자 상태 잔류 및 로그아웃 부활·중복 요청 원천 차단 — v2.24) */
+  // ============================================================================
+  // 8. 서버 하이드레이션 · 초기 세션 복원 · 멀티탭 동기화 · 로컬 영속화
+  // ============================================================================
+
+  /**
+   * 실백엔드 연동 시 로그인 직후/새로고침 시 필요한 도메인 데이터를 역할별로 병렬 조회합니다.
+   * - 동일 사용자/역할로 이미 진행 중인 조회가 있으면(`!options?.force`) 기존 Promise를 재사용해 중복 호출을 방지합니다.
+   * - 비밀번호 강제 변경 대상(`mustChangePassword`)은 변경 완료 전까지 도메인 데이터를 조회하지 않고 격리합니다.
+   * - `hydrationGenRef`와 `sessionGenRef`를 전/후 비교해 로그아웃·계정 전환 뒤 도착한 구 응답의 상태 부활을 원천 차단합니다.
+   */
   const hydrateFromServer = useCallback(
     async (user: UserSummary, options?: { force?: boolean }): Promise<boolean> => {
       const mustChange = Boolean(user.mustChangePassword);
@@ -1950,6 +2164,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
         }
 
+        // 역할별 추가 도메인 조회: ADMIN은 전체 관리 테이블, REVIEWER(검수권한 활성)는 배포 목록만, 그 외는 빈 배열로 격리
         const resolvedPolicy = policyRes.status === "fulfilled" ? policyRes.value : INITIAL_POLICY;
         const canReadPublications =
           user.role === "ADMIN" ||
@@ -2002,10 +2217,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [clearDomainState],
   );
 
+  /** 상태 변경 액션 직후 호출해 다음 `refreshServerData`가 2.5초 쿨다운을 건너뛰고 최신 데이터를 받도록 무효화 */
   const invalidateServerFreshness = useCallback(() => {
     lastHydratedRef.current = null;
   }, []);
 
+  /** 대시보드 요약 KPI 백그라운드 재조회 (요청 생성/검수/배포/정책 변경 직후 호출) */
   const refreshDashboardSummary = useCallback(async () => {
     if (USE_MOCK_API) return;
     const gen = sessionGenRef.current;
@@ -2019,6 +2236,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /** 관리자 감사 로그 백그라운드 재조회 (관리자 CRUD 작업 직후 호출) */
   const refreshAuditLogs = useCallback(async () => {
     if (USE_MOCK_API) return;
     const gen = sessionGenRef.current;
@@ -2032,6 +2250,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /** 알림 목록 백그라운드 재조회 (진행 중인 낙관적 읽음 처리가 없고 세대가 일치할 때만 덮어씀) */
   const refreshNotifications = useCallback(async () => {
     if (USE_MOCK_API) return;
     const gen = sessionGenRef.current;
@@ -2050,6 +2269,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /** 포털 도메인 데이터 수동/페이지 진입 재조회 (`force=false`일 때는 최근 2.5초 이내 동일 사용자 조회를 생략) */
   const refreshServerData = useCallback(
     async (force = false) => {
       const user = currentUserRef.current;
@@ -2069,12 +2289,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [hydrateFromServer],
   );
 
-  // 클라이언트 마운트 시 세션 및 데이터 복원 (모드 자동 분기)
+  // 클라이언트 최초 마운트 시 세션 및 데이터 복원 (실서버: getMeApi + 하이드레이션 / Mock: localStorage 복원)
   useEffect(() => {
     if (!USE_MOCK_API) {
       const pathname = typeof window !== "undefined" ? window.location.pathname : "";
       const isPublicOrLoginPath =
         pathname === "/login" || pathname === "/shorts" || pathname.startsWith("/shorts/");
+      // 로그인·공개 숏츠 페이지에 저장 토큰 없이 진입한 경우 불필요한 `/auth/me` 401 호출을 건너뜀
       if (!syncAccessTokenFromStorage() && isPublicOrLoginPath) {
         const raf = window.requestAnimationFrame(() => {
           setCurrentUser(null);
@@ -2092,6 +2313,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           setCurrentUser(me);
           await hydrateFromServer(me);
         } catch (err) {
+          // 401 응답 시 최초 요청에 사용했던 만료 토큰이 그대로 남아 있을 때만 제거 (그사이 타 탭/재로그인으로 교체된 새 토큰 보호)
           if (
             !cancelled &&
             sessionGenRef.current === genAtStart &&
@@ -2147,14 +2369,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     return () => window.cancelAnimationFrame(raf);
   }, [hydrateFromServer]);
 
-  // API 401 세션 만료 커스텀 이벤트 수신
+  // API 클라이언트(`@/lib/api`)가 401 만료 시 발행하는 전역 커스텀 이벤트 수신 → 재로그인 모달 오픈
   useEffect(() => {
     const onExpired = () => setSessionExpired(true);
     window.addEventListener("cnsu:session-expired", onExpired);
     return () => window.removeEventListener("cnsu:session-expired", onExpired);
   }, []);
 
-  // 멀티탭 스토리지 동기화 (타 탭 로그아웃/토큰 변경 및 Mock 상태 변경 반영)
+  // 멀티탭 스토리지 동기화: 타 탭의 명시적 로그아웃·세션 만료·계정 전환 및 Mock 상태 변경을 실시간 반영
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (!USE_MOCK_API) {
@@ -2176,6 +2398,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (e.key === TOKEN_LOCAL_KEY) {
           const nextToken = syncAccessTokenFromStorage();
           if (!nextToken) {
+            // 직전 3초 이내 명시적 로그아웃 마커가 찍혔으면 즉시 로그아웃, 아니면 401 만료로 간주해 편집 작업 보호
             let isRecentExplicitLogout = false;
             try {
               const logoutTs = Number(window.localStorage.getItem(LOGOUT_MARKER_KEY) || "0");
@@ -2190,6 +2413,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               setSessionExpired(true);
             }
           } else {
+            // 타 탭에서 새 토큰으로 로그인·갱신된 경우 `/auth/me`로 현재 사용자 일치 여부를 확인하고 재하이드레이션
             const gen = ++hydrationGenRef.current;
             hydratingPromiseRef.current = null;
             getMeApi()
@@ -2295,12 +2519,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     showToast,
   ]);
 
+  /** 화면에 표시 중인 모든 Sonner 토스트를 닫음 */
   const dismissToast = useCallback(() => {
     sonnerToast.dismiss();
   }, []);
 
+  /** 세션 만료 모달 닫기 콜백 */
   const clearSessionExpired = useCallback(() => setSessionExpired(false), []);
 
+  /** Mock 모드 전용 로컬 감사 로그 추가 (최신 200건 유지; 실서버에서는 백엔드가 자동 기록) */
   const appendAudit = useCallback(
     (action: string, target: string) => {
       if (!USE_MOCK_API) return;
@@ -2320,6 +2547,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser],
   );
 
+  /** 요청 목록 상태에 단건 요청을 치환(수정)하거나 맨 앞에 삽입(신규)하는 공통 업서트 헬퍼 */
   const upsertRequestInState = useCallback((item: ContentRequestItem) => {
     setRequests((prev) => {
       const exists = prev.some((r) => r.id === item.id);
@@ -2327,6 +2555,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  // ============================================================================
+  // 9. 인증 및 계정 관리 (로그인 · 빠른 역할 전환 · 비밀번호 초기화/변경 · 로그아웃)
+  // ============================================================================
+
+  /**
+   * 이메일·비밀번호 로그인 처리.
+   * - 실서버: 인증 성공 → 계정 전환 시 `sessionGenRef` 증가 및 이전 상태 정리 → 강제 하이드레이션 완료 후 `currentUser` 확정
+   * - Mock: 계정 열거 방지(통합 오류 메시지), 5회 연속 실패 시 자동 잠금(`LOCKED`), `remember`에 따른 스토리지 분기
+   */
   const login = useCallback(
     async (email: string, password: string, remember = true) => {
       if (!USE_MOCK_API) {
@@ -2428,6 +2665,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [users, passwordHashes, clearDomainState, hydrateFromServer],
   );
 
+  /** 단독 시연(Mock) 모드 전용 원클릭 역할 전환 (실서버 모드에서는 무효화됨) */
   const quickLoginAsRole = useCallback(
     (role: UserRole) => {
       if (!USE_MOCK_API) return;
@@ -2448,6 +2686,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [users, showToast],
   );
 
+  /** 교내 이메일(`@cnsu.ac.kr`) 형식 검증 후 입학홍보처 관리자에게 비밀번호 초기화 요청 전달 */
   const requestPasswordReset = useCallback(
     async (email: string) => {
       const cleanEmail = email.trim().toLowerCase();
@@ -2477,6 +2716,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [showToast],
   );
 
+  /**
+   * 본인 비밀번호 변경.
+   * - 8~72자, UTF-8 72바이트(서버 bcrypt 입력 상한) 이하, 공백 금지, 영문 + 숫자/특수문자 조합, 기존 비밀번호 불일치를 선검증합니다.
+   * - 최초 임시 비밀번호 강제 변경(`mustChangePassword`) 해제 직후에는 격리되어 있던 서버 도메인 데이터를 즉시 하이드레이션합니다.
+   */
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
       if (!currentUser) return { ok: false, error: "로그인 상태를 확인할 수 없습니다." };
@@ -2548,6 +2792,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, passwordHashes, hydrateFromServer, appendAudit, showToast],
   );
 
+  /**
+   * 로그아웃 처리.
+   * - 세션/하이드레이션 세대를 선증가해 진행 중인 백그라운드 응답을 무효화하고,
+   *   공용 PC 정보보호를 위해 스튜디오 자동 임시저장(`cnsu_studio_autodraft_*`)을 모두 정리합니다.
+   * - 실서버에서는 `logoutApi()` 완료 후 세대를 한 번 더 증가시켜 대기 중 유입된 하이드레이션 응답의 상태 부활을 차단합니다.
+   */
   const logout = useCallback(async () => {
     sessionGenRef.current += 1;
     hydrationGenRef.current += 1;
@@ -2592,6 +2842,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, [clearDomainState]);
 
+  // ============================================================================
+  // 10. 요청 및 3단계 스마트 스튜디오 (CRUD · 문서/사진 · AI 코치 · 시안 · 복제/삭제/취소)
+  // ============================================================================
+
+  /** 단건 요청 상세를 서버에서 최신화하고 스토어에 반영 (진행/검수 화면 진입 및 서명 URL 재동기화에 사용) */
   const refreshRequest = useCallback(
     async (
       id: number,
@@ -2617,6 +2872,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [upsertRequestInState],
   );
 
+  /**
+   * 영상 제작 요청 생성 및 수정 (임시저장 · 시안 저장 · 최종 제작 요청 통합 진입점).
+   * - 모든 시안 장면의 영문 프롬프트에 `enforcePromptSafety`를 적용해 화면비율·안전 가드를 보장합니다.
+   * - 실서버에서는 최종 제작 요청(`status="GENERATING"`)이어도 `PUT/POST` 저장은 `PROPOSAL_READY`까지만 수행하고,
+   *   오직 `selectProposalApi` 호출 시점에만 `QUEUED`로 전이시켜 중복 파이프라인 잡 생성을 차단합니다.
+   * - Mock 모드에서는 요청당 비용 상한 및 월 전체 AI 예산을 사전 검증하며, 반려(`REJECTED`) 재제출 시 버전을 증가시킵니다.
+   */
   const createOrUpdateRequest: AppStoreValue["createOrUpdateRequest"] = useCallback(
     async (input) => {
       if (!currentUser || !hasRolePermission(currentUser.role, "createRequest", policy)) {
@@ -2897,6 +3159,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  /** 스튜디오 1단계: 참고 문서(PDF/DOCX/HWP 등) 업로드 및 핵심 입시 팩트 자동 추출 */
   const uploadDocument: AppStoreValue["uploadDocument"] = useCallback(async (requestId, file) => {
     const cleanName = sanitizeFileName(file.name, "document");
     if (!USE_MOCK_API) {
@@ -2925,6 +3188,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  /** 스튜디오 1단계: 첨부 문서 삭제 (아직 DB에 미저장된 로컬 복제 문서 404는 UI 정리 허용) */
   const deleteDocument: AppStoreValue["deleteDocument"] = useCallback(
     async (requestId, docId) => {
       if (!USE_MOCK_API) {
@@ -2947,6 +3211,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [showToast],
   );
 
+  /** 스튜디오 1단계: 캠퍼스/학과 사진 업로드 (실서버는 초상권 동의 플래그 전달, Mock은 로컬 ObjectURL 생성) */
   const uploadPhoto: AppStoreValue["uploadPhoto"] = useCallback(
     async (file, portraitConsentConfirmed) => {
       if (!USE_MOCK_API) {
@@ -2965,6 +3230,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  /** 스튜디오 2단계: AI 프롬프트 코치 보충 질문 조회 (AbortSignal 취소 시 토스트 오류 없이 조용히 중단) */
   const fetchClarifyQuestions: AppStoreValue["fetchClarifyQuestions"] = useCallback(
     async (requestId, payload, signal) => {
       if (!USE_MOCK_API) {
@@ -2991,6 +3257,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  /** 스튜디오 3단계: AI 3안 시안(A/B/C) 생성 요청 및 완료 직후 상태·누적 기획 비용(+$0.01) 동기화 */
   const generateProposalsForRequest: AppStoreValue["generateProposalsForRequest"] = useCallback(
     async (requestId, payload, signal) => {
       if (!USE_MOCK_API) {
@@ -3037,6 +3304,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [invalidateServerFreshness, refreshRequest, refreshDashboardSummary],
   );
 
+  /** 스튜디오 3단계: 사용자가 편집한 시안의 컷별 한국어 대본·영문 프롬프트·사진 매핑을 서버에 저장 */
   const saveProposalEdits: AppStoreValue["saveProposalEdits"] = useCallback(
     async (requestId, proposalId, scenes) => {
       if (!USE_MOCK_API) {
@@ -3057,6 +3325,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [showToast],
   );
 
+  /** 기존 영상 요청을 초안(`DRAFT`)으로 복제 (과거 희망 게시일은 오늘+7일로 보정, 버전·비용·시안 초기화) */
   const duplicateRequest = useCallback(
     async (id: number): Promise<ContentRequestItem | null> => {
       if (!currentUser || !hasRolePermission(currentUser.role, "createRequest", policy)) {
@@ -3148,6 +3417,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  /** 선택한 요청 중 `canDeleteRequest`를 통과한 항목만 일괄 삭제 (Mock 모드에서는 '되돌리기' Undo 복원 지원) */
   const deleteRequestsBulk = useCallback(
     async (ids: number[]): Promise<boolean> => {
       const deletableItems = requests.filter(
@@ -3207,6 +3477,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  /** 대기(`QUEUED`) 상태의 제작 요청 취소 (관리자 또는 본인 소유 요청만 허용, Mock 모드 Undo 지원) */
   const cancelRequest = useCallback(
     async (id: number) => {
       if (!currentUser || !hasRolePermission(currentUser.role, "createRequest", policy)) {
@@ -3286,6 +3557,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  // ============================================================================
+  // 11. 파이프라인 진행 폴링 · 실패 재시도 · 무료 자막 재합성 · 검수 · 부분 재생성 · 다운로드
+  // ============================================================================
+
+  /**
+   * 제작 진행률 조회 및 단계 전진.
+   * - 실서버: `/progress` 폴링 응답을 반영하며, `QUEUED`/`GENERATING`을 벗어난 터미널 상태 도달 시
+   *   폴링 effect의 `signal.abort()`에 영향받지 않는 독립 `getRequestApi()`로 최종 영상 URL·자막을 원자 반영합니다.
+   * - Mock: 호출할 때마다 5단계 파이프라인을 1단계씩 시뮬레이션 전진하고, 5단계 완료 시 `REVIEW_PENDING`으로 전환합니다.
+   */
   const advanceRequestStep = useCallback(
     async (
       id: number,
@@ -3393,6 +3674,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [upsertRequestInState, refreshNotifications, invalidateServerFreshness, refreshDashboardSummary],
   );
 
+  /** 실패(`FAILED`) 상태 작업을 실패 지점부터 수동 재시도 (`retryFailed` 정책 권한 필요) */
   const retryFailedJob = useCallback(
     async (id: number) => {
       if (!hasRolePermission(currentUser?.role, "retryFailed", policy)) {
@@ -3486,6 +3768,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  /**
+   * 검수 대기(`REVIEW_PENDING`) 영상의 자막 문구·스타일·자동 싱크·엔딩카드만 경량 재합성 (추가 비용 $0).
+   * 영상 클립과 음성은 재생성하지 않고 FFmpeg 합성 단계만 다시 수행합니다.
+   */
   const updateSubtitlesLightweight = useCallback(
     async (
       id: number,
@@ -3586,6 +3872,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, policy, requests, appendAudit, showToast, upsertRequestInState],
   );
 
+  /**
+   * 검수 대기(`REVIEW_PENDING`) 영상 승인(`PUBLISH_PENDING`) 또는 수정 요청·반려(`REJECTED`).
+   * 이해충돌 방지를 위해 관리자가 아닌 일반 사용자(검수자 포함)의 본인 작성 영상 직접 승인은 차단합니다.
+   */
   const submitReview = useCallback(
     async (
       id: number,
@@ -3694,6 +3984,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  /**
+   * 검수 대기(`REVIEW_PENDING`) 영상의 특정 단계(`SCRIPT`/`TTS`/`CLIPS`/`SUBTITLE`)만 부분 재생성 요청.
+   * - `CLIPS` 대상은 선택한 컷 번호(`sceneNos`)와 컷별 수정 프롬프트(`cutPrompts`) 및 주인공 유지 옵션을 정제해 전달합니다.
+   * - Mock 모드에서는 정수 센트 단위 계산으로 부동소수 오차를 차단하며, 무료 자막 재합성(`SUBTITLE`)은 예산 상한 도달 시에도 허용합니다.
+   */
   const requestPartialRegen = useCallback(
     async (
       id: number,
@@ -3881,6 +4176,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  /** 완성 영상 버전의 다운로드용 단기 서명 URL 발급 (실서버: 백엔드 서명 URL 조회 / Mock: `null` 반환) */
   const resolveVideoDownloadUrl: AppStoreValue["resolveVideoDownloadUrl"] = useCallback(
     async (id, version) => {
       if (!USE_MOCK_API) {
@@ -3899,6 +4195,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  // ============================================================================
+  // 12. 자동 생성 트리거 관리 (관리자 전용)
+  // ============================================================================
+
+  /** 입시 일정 연동 자동 생성 규칙의 활성/비활성 토글 */
   const toggleTrigger = useCallback(
     async (id: number) => {
       if (currentUser?.role !== "ADMIN") {
@@ -3930,6 +4231,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, triggers, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 신규 D-day 자동 생성 규칙 등록 */
   const addTrigger = useCallback(
     async (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
       if (currentUser?.role !== "ADMIN") {
@@ -3965,6 +4267,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 기존 자동 생성 규칙 설정(연결 일정·D-day 오프셋·길이·음성 등) 수정 */
   const updateTrigger = useCallback(
     async (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => {
       if (currentUser?.role !== "ADMIN") {
@@ -3997,6 +4300,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 자동 생성 규칙 삭제 (Mock 모드에서는 '되돌리기' Undo 복원 지원) */
   const deleteTrigger = useCallback(
     async (id: number) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4036,6 +4340,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, triggers, refreshAuditLogs, appendAudit, showToast],
   );
 
+  // ============================================================================
+  // 13. 홈페이지 배포 관리 (즉시 배포 · 예약 배포 · 예약 취소 · 공개 게시 내리기)
+  // ============================================================================
+
+  /**
+   * 검수 승인(`PUBLISH_PENDING`) 영상을 홈페이지 공개 URL로 즉시 배포하거나 미래 KST 시각으로 예약 배포합니다 (관리자 전용).
+   * 예약 배포(`SCHEDULED`) 시 현재 KST 시각 이후인지 검증하며, Mock 모드에서는 중복 예약도 차단합니다.
+   */
   const publishRequest = useCallback(
     async (requestId: number, mode: "IMMEDIATE" | "SCHEDULED", scheduledAt: string | null) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4148,6 +4460,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  /** 예약 배포(`SCHEDULED`) 취소 및 연결 요청 상태를 `PUBLISH_PENDING`으로 복귀 (Mock 모드 Undo 지원) */
   const cancelPublication = useCallback(
     async (pubId: number) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4230,6 +4543,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  /**
+   * 이미 공개된(`PUBLISHED`) 영상의 홈페이지 게시를 내리고 `PUBLISH_PENDING`으로 되돌립니다 (관리자 전용).
+   * 실서버에서는 게시 내리기 시 백엔드가 `mediaTokenVersion`을 회전시켜 기존 서명 미디어 URL을 즉시 403 무효화하므로,
+   * 포털 내부 미리보기가 깨지지 않도록 `refreshRequest(reqId)`로 새 서명 URL을 즉시 재동기화합니다.
+   */
   const unpublishPublication = useCallback(
     async (pubId: number) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4299,6 +4617,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  // ============================================================================
+  // 14. 알림 관리 (낙관적 읽음 처리 및 실패 롤백)
+  // ============================================================================
+
+  /**
+   * 단건 알림 읽음 처리 (낙관적 UI 업데이트).
+   * `notifMutationGenRef`·`notifInFlightRef`를 올려 진행 중 도착한 백그라운드 목록 조회가
+   * 방금 읽은 알림을 다시 '안 읽음'으로 덮어쓰는 경쟁 조건을 차단하며, API 실패 시 동일 세션에 한해 원복합니다.
+   */
   const markNotificationRead = useCallback(
     async (id: number) => {
       const gen = sessionGenRef.current;
@@ -4322,6 +4649,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [notifications],
   );
 
+  /** 전체 알림 일괄 읽음 처리 (낙관적 UI 업데이트 + 실서버 실패 시 미읽음 상태였던 항목만 선택 롤백) */
   const markAllNotificationsRead = useCallback(async () => {
     const gen = sessionGenRef.current;
     notifMutationGenRef.current += 1;
@@ -4345,6 +4673,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, [notifications, showToast]);
 
+  // ============================================================================
+  // 15. 관리자 운영 기능 (사용자 · 입시 일정 · 시나리오 프리셋 · 운영 정책)
+  // ============================================================================
+
+  /** 신규 사용자 계정 등록 (임시 비밀번호는 전역 상태에 남기지 않고 1회용으로 호출 화면에만 반환) */
   const addUser = useCallback(
     async (u: { name: string; dept: string; email: string; role: UserRole }) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4414,6 +4747,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, users, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 사용자 이름·부서·역할 수정 (본인 역할 변경 및 마지막 활성 관리자의 권한 강등은 차단) */
   const updateUser = useCallback(
     async (id: number, patch: { name: string; dept: string; role: UserRole }) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4466,6 +4800,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, users, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 5회 로그인 실패로 잠긴(`LOCKED`) 사용자 계정을 활성화하고 실패 횟수를 0으로 초기화 */
   const unlockUser = useCallback(
     async (id: number) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4501,6 +4836,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, users, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 타 사용자 임시 비밀번호 재발급 (본인 계정은 상단 비밀번호 변경 사용; 잠금 계정은 동시 해제 및 변경 강제 설정) */
   const resetUserPassword = useCallback(
     async (id: number) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4572,6 +4908,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, users, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 사용자 계정 활성/비활성 전환 (본인 계정 비활성화 및 마지막 활성 관리자 비활성화 차단) */
   const toggleUserActive = useCallback(
     async (id: number) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4623,6 +4960,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, users, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 신규 입시 일정 등록 */
   const addSchedule = useCallback(
     async (name: string, baseDate: string) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4656,6 +4994,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 입시 일정 명칭·기준일 수정 */
   const updateSchedule = useCallback(
     async (id: number, name: string, baseDate: string) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4686,6 +5025,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 입시 일정 삭제 (연결된 자동 생성 규칙이 1건이라도 존재하면 참조 무결성 보호를 위해 삭제 차단) */
   const deleteSchedule = useCallback(
     async (id: number) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4729,6 +5069,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, triggers, schedules, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 스튜디오 빠른 시작용 시나리오 프리셋 등록 (`sortOrder` → `id` 순 정렬 유지) */
   const addScenarioPreset = useCallback(
     async (payload: ScenarioPresetPayload) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4771,6 +5112,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, scenarioPresets, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 시나리오 프리셋 수정 (`sortOrder` → `id` 순 재정렬) */
   const updateScenarioPreset = useCallback(
     async (id: number, payload: ScenarioPresetPayload) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4811,6 +5153,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /** 시나리오 프리셋 삭제 */
   const deleteScenarioPreset = useCallback(
     async (id: number) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4844,6 +5187,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [currentUser, scenarioPresets, refreshAuditLogs, appendAudit, showToast],
   );
 
+  /**
+   * 시스템 운영 정책 저장 (요청당 비용 상한 · 월 AI 예산 · AI 기본법 워터마크 강제 여부 · 역할별 권한 매트릭스).
+   * 금액은 소수점 둘째 자리로 반올림하고, `enforceAiWatermark=true`이면 워터마크 표시를 강제로 `true`로 정규화합니다.
+   */
   const updatePolicy = useCallback(
     async (next: SystemPolicy) => {
       if (currentUser?.role !== "ADMIN") {
@@ -4896,7 +5243,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  // 역할·소유권 기반 알림 필터링
+  // ============================================================================
+  // 16. 역할 기반 알림 스코핑 · Context 값 메모이제이션 · useAppStore 훅
+  // ============================================================================
+
+  // 역할·소유권 기반 알림 필터링 (실서버는 백엔드가 이미 사용자별 스코핑하여 반환하므로 Mock 모드에서만 로컬 필터링)
   const scopedNotifications = useMemo(() => {
     if (!currentUser) return [];
     if (!USE_MOCK_API) return notifications;
@@ -5046,6 +5397,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>;
 }
 
+/**
+ * 포털 전역 상태 및 액션에 접근하는 커스텀 훅.
+ * 반드시 `AppStoreProvider` 하위 클라이언트 컴포넌트에서만 호출해야 합니다.
+ */
 export function useAppStore() {
   const ctx = useContext(AppStoreContext);
   if (!ctx) throw new Error("useAppStore must be used inside AppStoreProvider");

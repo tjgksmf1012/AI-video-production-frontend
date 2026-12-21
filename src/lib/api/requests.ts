@@ -1,3 +1,22 @@
+/**
+ * 영상 제작 핵심 워크플로우 API 모듈
+ * (S02 대시보드 · S03 스마트 제작 · S04 요청 목록/자동 규칙 · S05 진행 현황 · S06 검수실)
+ *
+ * 역할:
+ * - 영상 제작 요청의 전체 수명주기(초안 생성 → 참고문서/사진 업로드 → AI 프롬프트 인터뷰 →
+ *   3안 시안 생성/수정/선택 → 5단계 파이프라인 폴링·재시도 → 검수실 자막 편집·부분 재생성·승인/반려·MP4 다운로드)와
+ *   입시 일정 기반 자동 생성 규칙(`/triggers`)을 Spring Boot REST API와 연결합니다.
+ *
+ * 연결 구성:
+ * - 프론트엔드 화면: `/` (S02), `/requests/new` (S03), `/requests` (S04),
+ *   `/requests/[id]` (S05), `/review/[id]` (S06), `AppStoreProvider`
+ * - 백엔드 컨트롤러: `DashboardController`, `ContentRequestController`, `UploadController`, `TriggerController`
+ *
+ * 설계 포인트:
+ * - 서버 응답의 nullable 컬렉션, Java `BigDecimal` 직렬화 숫자, 0-based 자막 인덱스를 프론트 진입 시점에
+ *   `normalizeRequestItem` / `normalizeSubtitleCues`로 일관되게 정규화해 UI 방어 코드를 단순화합니다.
+ * - 로컬 GPU LLM·FFmpeg·Kling 등 장시간 소요 작업은 작업 특성에 맞는 넉넉한 타임아웃(60~240초)을 지정합니다.
+ */
 import { apiFetch, uploadToPresignedUrl } from "@/lib/api/client";
 import { sanitizeFileName } from "@/lib/config";
 import {
@@ -28,8 +47,15 @@ import type {
   SubtitleStyleCode,
 } from "@/types/domain";
 
+// ==========================================================================
+// 1. 백엔드 응답 방어적 정규화 유틸리티
+// ==========================================================================
+
 /**
- * 백엔드 단건/목록 응답에서 nullable 컬렉션·BigDecimal 비용·0-based 자막 인덱스를 안전하게 정규화합니다.
+ * 백엔드 단건/목록 응답의 자막 큐 배열을 안전하게 정규화합니다.
+ * - `index`를 항상 1-based 순번(`1, 2, 3...`)으로 통일합니다.
+ * - `startSec`/`endSec`가 비정상(NaN·음수·역전)이면 5초 간격 또는 최소 1초 길이를 보장해
+ *   검수실 자막 편집기 및 플레이어 오버레이 오류를 방지합니다.
  */
 export function normalizeSubtitleCues(cues?: SubtitleCue[] | null): SubtitleCue[] {
   if (!Array.isArray(cues)) return [];
@@ -48,6 +74,11 @@ export function normalizeSubtitleCues(cues?: SubtitleCue[] | null): SubtitleCue[
   });
 }
 
+/**
+ * 백엔드 `ContentRequestItem` 응답의 nullable 컬렉션과 `BigDecimal` 비용 필드를 정규화합니다.
+ * - DB 마이그레이션 직후나 DRAFT 단계에서 `documents`, `photos`, `proposals`, `steps`, `versions`, `reviews`가
+ *   `null`/`undefined`로 내려와도 프론트 화면에서 안전하게 `.map()`/`.length`를 호출할 수 있게 보장합니다.
+ */
 export function normalizeRequestItem(raw: ContentRequestItem): ContentRequestItem {
   const totalCostUsd = Number(raw.totalCostUsd ?? 0);
   return {
@@ -73,14 +104,19 @@ export function normalizeRequestItem(raw: ContentRequestItem): ContentRequestIte
   };
 }
 
-/**
- * S02 대시보드 · S03 스마트 제작 · S04 요청/자동규칙 · S05 진행 · S06 검수 API
- */
+// ==========================================================================
+// 2. 대시보드 요약 & 영상 제작 요청 기본 CRUD (S02 · S04)
+// ==========================================================================
 
+/** S02 대시보드 상단 상태별 건수 및 월간 누적 API 비용 요약 조회 (`GET /api/v1/dashboard/summary`) */
 export async function getDashboardSummaryApi(): Promise<DashboardSummaryResponse> {
   return apiFetch<DashboardSummaryResponse>("/dashboard/summary", { method: "GET" });
 }
 
+/**
+ * 영상 제작 요청 목록 조회 (`GET /api/v1/requests`).
+ * - `dept`/`status`가 `"ALL"`이면 필터 쿼리를 생략해 전체 항목을 조회합니다.
+ */
 export async function listRequestsApi(
   query?: RequestListQuery,
   signal?: AbortSignal,
@@ -100,11 +136,17 @@ export async function listRequestsApi(
   return unwrapListResponse(res).map(normalizeRequestItem);
 }
 
+/** 영상 제작 요청 단건 상세 조회 (`GET /api/v1/requests/{id}`) */
 export async function getRequestApi(id: number, signal?: AbortSignal): Promise<ContentRequestItem> {
   const item = await apiFetch<ContentRequestItem>(`/requests/${id}`, { method: "GET", signal });
   return normalizeRequestItem(item);
 }
 
+/**
+ * 신규 영상 제작 요청 생성 (`POST /api/v1/requests`).
+ * - 더블클릭이나 네트워크 재전송으로 동일 요청이 중복 생성되는 것을 방지하기 위해
+ *   `Idempotency-Key` 헤더(미전달 시 UUID 자동 생성)를 항상 첨부합니다.
+ */
 export async function createRequestApi(
   payload: RequestUpsertPayload,
   idempotencyKey?: string,
@@ -122,6 +164,7 @@ export async function createRequestApi(
   return normalizeRequestItem(item);
 }
 
+/** 기존 영상 제작 요청(임시저장·기획 설정·사진·대본 등) 수정 (`PUT /api/v1/requests/{id}`) */
 export async function updateRequestApi(
   id: number,
   payload: RequestUpsertPayload,
@@ -133,6 +176,7 @@ export async function updateRequestApi(
   return normalizeRequestItem(item);
 }
 
+/** 기존 요청의 설정·대본·사진을 복제해 새 임시저장(`DRAFT`) 요청을 생성 (`POST /api/v1/requests/{id}/duplicate`) */
 export async function duplicateRequestApi(id: number): Promise<ContentRequestItem> {
   const item = await apiFetch<ContentRequestItem>(`/requests/${id}/duplicate`, {
     method: "POST",
@@ -140,6 +184,7 @@ export async function duplicateRequestApi(id: number): Promise<ContentRequestIte
   return normalizeRequestItem(item);
 }
 
+/** S04 요청 목록에서 체크 선택한 다건 요청 일괄 삭제 (`DELETE /api/v1/requests/bulk`) */
 export async function deleteRequestsBulkApi(ids: number[]): Promise<void> {
   await apiFetch<void>("/requests/bulk", {
     method: "DELETE",
@@ -147,6 +192,7 @@ export async function deleteRequestsBulkApi(ids: number[]): Promise<void> {
   });
 }
 
+/** 대기(`QUEUED`) 또는 제작 중(`GENERATING`) 요청을 취소 상태로 전환 (`POST /api/v1/requests/{id}/cancel`) */
 export async function cancelRequestApi(id: number): Promise<ContentRequestItem | void> {
   const item = await apiFetch<ContentRequestItem | void>(`/requests/${id}/cancel`, {
     method: "POST",
@@ -154,8 +200,14 @@ export async function cancelRequestApi(id: number): Promise<ContentRequestItem |
   return item ? normalizeRequestItem(item) : undefined;
 }
 
-// ---------- 참고 문서 & 사진 업로드 (S03) ----------
+// ==========================================================================
+// 3. 참고 문서 업로드 및 사진 Presigned 업로드 (S03 Step 1)
+// ==========================================================================
 
+/**
+ * 입시요강·홍보자료(PDF/DOCX/HWP/TXT 등)를 업로드하고 핵심 팩트(`facts`)를 자동 추출합니다 (`POST /api/v1/requests/{requestId}/documents`).
+ * - 서버 측 문서 텍스트 파싱 + LLM 팩트 추출 시간을 고려해 60초 타임아웃을 사용합니다.
+ */
 export async function uploadRequestDocumentApi(
   requestId: number,
   file: File,
@@ -170,12 +222,14 @@ export async function uploadRequestDocumentApi(
   return { ...doc, facts: Array.isArray(doc.facts) ? doc.facts : [] };
 }
 
+/** 요청에 첨부된 참고 문서 삭제 (`DELETE /api/v1/requests/{requestId}/documents/{docId}`) */
 export async function deleteRequestDocumentApi(requestId: number, docId: string): Promise<void> {
   await apiFetch<void>(`/requests/${requestId}/documents/${encodeURIComponent(docId)}`, {
     method: "DELETE",
   });
 }
 
+/** 사진 직접 업로드용 1회성 Presigned PUT URL 발급 요청 (`POST /api/v1/uploads/presign`) */
 export async function presignPhotoUploadApi(
   payload: PresignPhotoPayload,
 ): Promise<PresignPhotoResponse> {
@@ -185,6 +239,7 @@ export async function presignPhotoUploadApi(
   });
 }
 
+/** 브라우저가 `File.type`을 비워 보낸 경우(일부 OS/드래그앤드롭) 확장자로 이미지 MIME 타입을 추론 */
 function inferImageContentType(file: File): string {
   if (file.type && file.type.startsWith("image/")) {
     return file.type;
@@ -195,6 +250,12 @@ function inferImageContentType(file: File): string {
   return "image/jpeg";
 }
 
+/**
+ * 캠퍼스·인물 참조 사진 2단계 업로드 헬퍼:
+ * 1) 파일명 보안 정제(`sanitizeFileName`) 후 `/uploads/presign`으로 업로드 서명 URL 발급
+ * 2) `uploadToPresignedUrl`로 스토리지(로컬/S3/MinIO)에 바이너리 직접 PUT 전송
+ * 3) 요청 JSON에 저장할 `publicUrl` 및 `fileKey` 반환
+ */
 export async function uploadPhotoAssetApi(
   file: File,
   portraitConsentConfirmed?: boolean,
@@ -210,8 +271,14 @@ export async function uploadPhotoAssetApi(
   return { publicUrl: presigned.publicUrl, fileKey: presigned.fileKey };
 }
 
-// ---------- AI 기획 질문 & 3안 시안 (S03 Step 2~3) ----------
+// ==========================================================================
+// 4. AI 프롬프트 코치 인터뷰 & 3안 시안 생성/선택 (S03 Step 2~3)
+// ==========================================================================
 
+/**
+ * AI 프롬프트 코치(Clarify) 질의 및 슬롯 완성도 평가 요청 (`POST /api/v1/requests/{requestId}/clarify`).
+ * - 로컬 GPU LLM(Ollama exaone3.5) 추론 대기 시간을 고려해 110초 타임아웃을 부여합니다.
+ */
 export async function generateClarifyQuestionsApi(
   requestId: number,
   payload: ClarifyRequestPayload,
@@ -233,6 +300,10 @@ export async function generateClarifyQuestionsApi(
   };
 }
 
+/**
+ * A/B/C 3가지 톤의 컷별 시안(스토리보드·한국어 내레이션·영문 영상 프롬프트) 생성 (`POST /api/v1/requests/{requestId}/proposals`).
+ * - 3개 시안 × 다수 컷 JSON을 일괄 생성하므로 최대 180초 타임아웃을 허용합니다.
+ */
 export async function generateProposalsApi(
   requestId: number,
   payload: GenerateProposalsPayload,
@@ -252,6 +323,7 @@ export async function generateProposalsApi(
   };
 }
 
+/** S03 Step 3에서 사용자가 특정 시안의 컷별 대사·영문 프롬프트·참조 사진을 직접 수정 저장 (`PATCH /api/v1/requests/{requestId}/proposals/{proposalId}`) */
 export async function updateProposalApi(
   requestId: number,
   proposalId: string,
@@ -266,6 +338,10 @@ export async function updateProposalApi(
   );
 }
 
+/**
+ * 최종 시안 1개를 확정하고 비동기 5단계 영상 제작 파이프라인을 시작(큐 등록)합니다 (`POST /api/v1/requests/{requestId}/proposals/{proposalId}/select`).
+ * - 선택 시점의 최종 화질(`720p`/`1080p`), 화면비율, BGM 프리셋을 함께 전달할 수 있습니다.
+ */
 export async function selectProposalApi(
   requestId: number,
   proposalId: string,
@@ -281,8 +357,11 @@ export async function selectProposalApi(
   return normalizeRequestItem(item);
 }
 
-// ---------- 진행 현황 & 재시도 (S05) ----------
+// ==========================================================================
+// 5. 파이프라인 진행 폴링 및 실패 단계 재시도 (S05)
+// ==========================================================================
 
+/** S05 진행 현황 화면에서 주기적으로 폴링하는 경량 5단계 상태·누적 비용 조회 (`GET /api/v1/requests/{id}/progress`) */
 export async function getRequestProgressApi(
   id: number,
   signal?: AbortSignal,
@@ -300,6 +379,7 @@ export async function getRequestProgressApi(
   };
 }
 
+/** 생성 실패(`FAILED`)한 요청을 마지막 실패 단계부터 재시도 큐에 투입 (`POST /api/v1/requests/{id}/retry`) */
 export async function retryFailedRequestApi(id: number): Promise<ContentRequestItem | void> {
   const item = await apiFetch<ContentRequestItem | void>(`/requests/${id}/retry`, {
     method: "POST",
@@ -307,8 +387,16 @@ export async function retryFailedRequestApi(id: number): Promise<ContentRequestI
   return item ? normalizeRequestItem(item) : undefined;
 }
 
-// ---------- 검수실 (S06) ----------
+// ==========================================================================
+// 6. 검수실 — 자막 편집 · 승인/반려 · 부분 재생성 · 다운로드 (S06)
+// ==========================================================================
 
+/**
+ * S06 검수실에서 수정한 자막 큐·자막 스타일·엔딩카드 여부를 저장하고 영상을 재합성합니다
+ * (`PATCH /api/v1/requests/{id}/versions/{version}/subtitles`).
+ * - `autoAlignTiming: true` 시 서버가 Whisper 음성 인식 정렬 + FFmpeg 자막 번인을 수행하므로
+ *   210초의 긴 타임아웃을 설정합니다.
+ */
 export async function updateSubtitlesApi(
   id: number,
   version: number,
@@ -337,6 +425,7 @@ export async function updateSubtitlesApi(
   return item ? normalizeRequestItem(item) : undefined;
 }
 
+/** 검수자 최종 승인(`APPROVED` → 배포 대기) 또는 반려(`REJECTED` → 수정 요청) 제출 (`POST /api/v1/requests/{id}/review`) */
 export async function submitReviewApi(
   id: number,
   payload: SubmitReviewPayload,
@@ -348,6 +437,11 @@ export async function submitReviewApi(
   return item ? normalizeRequestItem(item) : undefined;
 }
 
+/**
+ * 검수실 부분 재생성 요청 (`POST /api/v1/requests/{id}/regenerate`).
+ * - 전체를 처음부터 다시 만들지 않고 지정한 단계(`SCRIPT` | `TTS` | `CLIPS` | `SUBTITLE`) 또는
+ *   특정 컷(`sceneNos`)만 재생성한 뒤 새 버전(`vN+1`)으로 재합성합니다(타임아웃 240초).
+ */
 export async function requestPartialRegenApi(
   id: number,
   payload: PartialRegenPayload,
@@ -360,6 +454,7 @@ export async function requestPartialRegenApi(
   return item ? normalizeRequestItem(item) : undefined;
 }
 
+/** 특정 버전 최종 MP4 파일의 서명된 다운로드 URL 발급 (`GET /api/v1/requests/{id}/versions/{version}/download`) */
 export async function getVideoDownloadUrlApi(
   id: number,
   version: number,
@@ -369,13 +464,17 @@ export async function getVideoDownloadUrlApi(
   });
 }
 
-// ---------- 자동 생성 규칙 (S04 Tab 2) ----------
+// ==========================================================================
+// 7. 입시 일정 기반 자동 생성 규칙 CRUD (S04 Tab 2 · /api/v1/triggers/*)
+// ==========================================================================
 
+/** 등록된 자동 영상 생성 규칙 목록 조회 (`GET /api/v1/triggers`) */
 export async function listTriggersApi(): Promise<AutoTrigger[]> {
   const res = await apiFetch<ListApiResponse<AutoTrigger>>("/triggers", { method: "GET" });
   return unwrapListResponse(res);
 }
 
+/** 신규 자동 생성 규칙 등록 (`POST /api/v1/triggers`) */
 export async function createTriggerApi(
   payload: Omit<AutoTrigger, "id" | "lastTriggeredAt">,
 ): Promise<AutoTrigger> {
@@ -385,6 +484,7 @@ export async function createTriggerApi(
   });
 }
 
+/** 기존 자동 생성 규칙 수정 (`PUT /api/v1/triggers/{id}`) */
 export async function updateTriggerApi(
   id: number,
   payload: Omit<AutoTrigger, "id" | "lastTriggeredAt">,
@@ -395,6 +495,7 @@ export async function updateTriggerApi(
   });
 }
 
+/** 자동 생성 규칙 활성/비활성 토글 (`PATCH /api/v1/triggers/{id}/toggle`) */
 export async function toggleTriggerApi(id: number, active: boolean): Promise<AutoTrigger> {
   return apiFetch<AutoTrigger>(`/triggers/${id}/toggle`, {
     method: "PATCH",
@@ -402,6 +503,7 @@ export async function toggleTriggerApi(id: number, active: boolean): Promise<Aut
   });
 }
 
+/** 자동 생성 규칙 삭제 (`DELETE /api/v1/triggers/{id}`) */
 export async function deleteTriggerApi(id: number): Promise<void> {
   await apiFetch<void>(`/triggers/${id}`, { method: "DELETE" });
 }

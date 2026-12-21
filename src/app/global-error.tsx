@@ -1,8 +1,13 @@
 "use client";
 
 /**
- * 루트 레이아웃(RootLayout / Providers) 예외까지 포착하는 최상위 에러 바운더리 (v2.25).
- * Next.js App Router 규약에 따라 자체 <html><body> 문서를 렌더링합니다.
+ * [최상위 전역 에러 바운더리]
+ * - 역할: 일반 `error.tsx`가 잡지 못하는 `RootLayout`(`layout.tsx`) 및 `Providers`
+ *   초기화 단계의 치명적 예외까지 포착하는 최후 방어선입니다 (v2.25).
+ * - 주의사항:
+ *   1) Next.js App Router 규약상 루트 레이아웃이 대체되므로 자체 `<html><body>`를 반드시 렌더링해야 합니다.
+ *   2) `globals.css`/Tailwind가 로드되지 않은 상태일 수 있으므로 외부 CSS 의존 없이 인라인 스타일만으로 구성합니다.
+ *   3) 운영 환경에서는 내부 에러 메시지 노출을 차단하고 `error.digest` 코드만 표시합니다.
  */
 export default function GlobalError({
   error,
@@ -11,6 +16,7 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  // 개발 환경에서만 원문 에러 메시지를 표시해 운영 환경 정보 유출을 방지합니다.
   const isDev = process.env.NODE_ENV !== "production";
   return (
     <html lang="ko">
@@ -28,6 +34,7 @@ export default function GlobalError({
           padding: "24px",
         }}
       >
+        {/* 중앙 오류 안내 카드 (외부 CSS 실패 대비 인라인 스타일 사용) */}
         <div
           style={{
             boxSizing: "border-box",
@@ -64,6 +71,7 @@ export default function GlobalError({
           <p style={{ margin: "0 0 16px", fontSize: "14px", lineHeight: 1.6, color: "#475569" }}>
             포털 화면을 불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.
           </p>
+          {/* 개발 환경 전용 에러 메시지 및 서버 로그 추적용 digest 코드 */}
           {isDev && error.message && (
             <p
               style={{
@@ -94,6 +102,7 @@ export default function GlobalError({
               오류 코드: {error.digest}
             </p>
           )}
+          {/* 복구 액션: 세그먼트 재시도 또는 전체 페이지 새로고침 홈 이동 */}
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "10px" }}>
             <button
               type="button"

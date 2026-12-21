@@ -1,19 +1,36 @@
 "use client";
 
+/**
+ * [자막 스타일 시각 미리보기 셀렉트박스]
+ * - 역할: 제작 스튜디오(S02) 및 검수실(S05)에서 영상 하단에 합성(FFmpeg burn-in)되는
+ *   4가지 자막 스타일(`clean_white`, `highlight_yellow`, `navy_bar`, `none`)을 선택합니다.
+ * - UX 설계: 텍스트 이름만 나열하면 실제 출력 색감을 직관적으로 알기 어렵기 때문에,
+ *   트리거 버튼과 드롭다운 각 항목에 실제 자막 배색을 재현한 미니 칩("가나다" / "없음")을 함께 표시합니다.
+ */
+
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/utils/cn";
 import type { SubtitleStyleCode } from "@/types/domain";
 
+// ==========================================================================
+// 1. 자막 스타일 옵션 정의 (백엔드 FFmpeg 자막 프리셋 코드와 1:1 매핑)
+// ==========================================================================
 interface SubtitleStyleOption {
+  /** 백엔드 API 및 도메인에서 사용하는 자막 스타일 코드 */
   code: SubtitleStyleCode;
+  /** 사용자에게 표시할 스타일 명칭 */
   label: string;
+  /** 드롭다운 내 1줄 특징 안내 */
   hint: string;
+  /** 미리보기 칩 안에 렌더링할 예시 글자 */
   sampleText: string;
+  /** 실제 영상 합성 색감(배경바·글자색)을 재현하는 Tailwind 칩 스타일 */
   chipClass: string;
 }
 
+/** 4종 자막 스타일 프리셋 메타데이터 (순서가 드롭다운 표시 순서) */
 const SUBTITLE_STYLE_OPTIONS: readonly SubtitleStyleOption[] = [
   {
     code: "clean_white",
@@ -46,13 +63,21 @@ const SUBTITLE_STYLE_OPTIONS: readonly SubtitleStyleOption[] = [
 ] as const;
 
 interface SubtitleStyleSelectProps {
+  /** 연결 `<label htmlFor>`용 요소 ID */
   id?: string;
+  /** 현재 선택된 자막 스타일 코드 */
   value: SubtitleStyleCode;
+  /** 스타일 변경 콜백 */
   onChange: (next: SubtitleStyleCode) => void;
+  /** 비활성화 여부 */
   disabled?: boolean;
+  /** 트리거 버튼 추가 클래스 */
   className?: string;
 }
 
+// ==========================================================================
+// 2. SubtitleStyleSelect 컴포넌트 본체
+// ==========================================================================
 /**
  * 실제 영상에 합성되는 자막 색·배경 미리보기 칩이 포함된 커스텀 셀렉트박스 (v2.32).
  * - 닫혀 있을 때도 선택된 스타일의 실제 미니 배지를 바로 보여줍니다.
@@ -65,6 +90,7 @@ export function SubtitleStyleSelect({
   disabled = false,
   className,
 }: SubtitleStyleSelectProps) {
+  // 예기치 않은 코드가 들어와도 UI가 깨지지 않도록 기본 스타일(clean_white)로 안전 폴백합니다.
   const current =
     SUBTITLE_STYLE_OPTIONS.find((opt) => opt.code === value) ?? SUBTITLE_STYLE_OPTIONS[0];
 
@@ -74,6 +100,7 @@ export function SubtitleStyleSelect({
       disabled={disabled}
       onValueChange={(v) => onChange(v as SubtitleStyleCode)}
     >
+      {/* 트리거 버튼: 닫힌 상태에서도 현재 선택된 자막 스타일의 시각 배지 + 라벨을 즉시 확인 가능 */}
       <SelectPrimitive.Trigger
         id={id}
         className={cn(
@@ -98,6 +125,7 @@ export function SubtitleStyleSelect({
         </SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
 
+      {/* 드롭다운 목록: z-[100]으로 스튜디오 툴바·모달 위에서 안정적으로 렌더링 */}
       <SelectPrimitive.Portal>
         <SelectPrimitive.Content
           position="popper"

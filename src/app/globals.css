@@ -1,5 +1,16 @@
+/* ==========================================================================
+ * [포털 전역 스타일시트]
+ * - 역할: 충남도립대학교 AI 입시 홍보영상 포털의 디자인 토큰, 유동 해상도 스케일링,
+ *   KWCAG 2.2 웹 접근성(명도 대비·키보드 초점·움직임 저감), 표면 깊이(Card/Inset),
+ *   Radix UI 진입 애니메이션을 일괄 정의합니다.
+ * - 연결: `src/app/layout.tsx`에서 단 한 번 임포트되어 모든 라우트에 전역 적용됩니다.
+ * ========================================================================== */
 @import "tailwindcss";
 
+/* ==========================================================================
+ * 1. 디자인 토큰 (@theme & CSS 변수)
+ * - Tailwind v4 테마 색상/폰트 토큰과 반투명 경계선(--hairline) 기준을 정의합니다.
+ * ========================================================================== */
 @theme {
   --font-sans: var(--font-pretendard), "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif;
   --color-canvas: #f6f8fa;
@@ -24,18 +35,25 @@
   --hairline-strong: rgba(15, 23, 42, 0.36);
 }
 
+/* ==========================================================================
+ * 2. 해상도 대응 유동 루트 스케일링 & 사용자 화면 배율(data-ui-scale)
+ * - 행정 PC(1280px~QHD)에서 텍스트/여백 밀도를 자동 조절하고,
+ *   헤더의 화면 크기 토글(작게/자동/크게) 및 layout.tsx 초기 스크립트와 연동됩니다.
+ * ========================================================================== */
 /* PC 해상도(1024px~2560px) 유동 루트 스케일링 + 사용자 수동 화면 크기(작게/자동/크게) + 브라우저 기본 글꼴 크기 존중 */
 html {
   scroll-behavior: smooth;
   font-size: clamp(90.625%, 0.32vw + 67.5%, 103.125%);
 }
 
+/* 모바일 뷰포트에서는 브라우저 기본 글꼴 크기(100%)를 유지해 가독성을 확보합니다. */
 @media (max-width: 767px) {
   html {
     font-size: 100%;
   }
 }
 
+/* 사용자가 헤더에서 '작게(compact)' 또는 '크게(large)' 배율을 선택한 경우 수동 고정 */
 html[data-ui-scale="compact"] {
   font-size: 86%;
 }
@@ -44,6 +62,10 @@ html[data-ui-scale="large"] {
   font-size: 106.25%;
 }
 
+/* ==========================================================================
+ * 3. 레이아웃 컨테이너 & 기본 타이포그래피
+ * - 한글 어절 단위 줄바꿈(word-break: keep-all)으로 행정 문구 가독성을 높입니다.
+ * ========================================================================== */
 /* 해상도 대응 유동 컨테이너 (1280px 노트북 여백 최적화 · QHD 2560px 중앙 고립 방지) */
 .portal-container {
   width: 100%;
@@ -73,6 +95,11 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* ==========================================================================
+ * 4. KWCAG 2.2 웹 접근성 (명도 대비 · 전역 키보드 초점 링)
+ * - 일반 밝은 배경은 대학 브랜드 네이비(#0F3D75), 어두운 배경([data-surface="dark"])은
+ *   고대비 스카이블루(#38BDF8) 초점 링을 강제 적용합니다.
+ * ========================================================================== */
 /* KWCAG 2.2 / WCAG 1.4.3 플레이스홀더 명도 대비 4.5:1 이상 보장 (#64748B on #FFFFFF = 4.76:1) */
 ::placeholder {
   color: #64748b;
@@ -111,10 +138,16 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
+/* ==========================================================================
+ * 5. 숫자 정렬 · 경계선(Hairline) · 표면 깊이(Surface Elevation) 유틸리티
+ * - 표/타임코드/비용 숫자 흔들림 방지(.tnum)와 카드 계층(Level 1/2)을 정의합니다.
+ * ========================================================================== */
+/* 고정폭 숫자(Tabular Numerals): 타임코드·비용·D-Day 열 정렬용 */
 .tnum {
   font-variant-numeric: tabular-nums;
 }
 
+/* 얇은 경계선 / 강조 경계선 유틸리티 */
 .hairline {
   border-color: var(--hairline);
 }
@@ -147,6 +180,7 @@ select:focus-visible,
   border-radius: 10px;
 }
 
+/* 클릭 가능한 카드용 부드러운 호버 부상 효과 */
 .surface-card-hover {
   transition:
     transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -162,6 +196,10 @@ select:focus-visible,
   transform: translateY(-2px);
 }
 
+/* ==========================================================================
+ * 6. 상태 펄스 & Radix 오버레이/모달/팝오버 진입 애니메이션
+ * ========================================================================== */
+/* 실시간 진행 상태 표시 점(.dot-pulse)의 호흡 애니메이션 */
 @keyframes softPulse {
   0%, 100% {
     opacity: 1;
@@ -175,6 +213,7 @@ select:focus-visible,
   animation: softPulse 1.8s ease-in-out infinite;
 }
 
+/* Radix Dialog 배경 딤(Overlay) 페이드인 */
 @keyframes overlayIn {
   from {
     opacity: 0;
@@ -184,6 +223,7 @@ select:focus-visible,
   }
 }
 
+/* Radix Dialog 본문 패널 미세 상승 + 스케일 인 */
 @keyframes panelIn {
   from {
     opacity: 0;
@@ -195,6 +235,7 @@ select:focus-visible,
   }
 }
 
+/* Radix Popover / Select 드롭다운 진입 모션 */
 @keyframes popoverIn {
   from {
     transform: translateY(-3px) scale(0.98);
@@ -216,6 +257,9 @@ select:focus-visible,
   animation: popoverIn 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* ==========================================================================
+ * 7. 움직임 저감(prefers-reduced-motion) 전역 접근성 가드
+ * ========================================================================== */
 /* KWCAG 2.2 / WCAG 2.3.3 움직임 저감(prefers-reduced-motion) 대응 */
 @media (prefers-reduced-motion: reduce) {
   html {

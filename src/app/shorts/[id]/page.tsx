@@ -1,5 +1,31 @@
 "use client";
 
+/**
+ * 대외 공개 쇼츠 뷰어 화면(`/shorts/[id]`).
+ *
+ * - 전체 시스템에서의 역할:
+ *   S07 배포 관리(`/publications`)에서 공개(`PUBLISHED`) 처리된 대학 입시 홍보영상을
+ *   수험생·학부모·외부 방문자가 **로그인 없이** 시청하고, 카카오톡·모바일 공유 및 입학처 상담으로
+ *   바로 이어갈 수 있도록 제공하는 대외 공식 뷰어이다.
+ * - URL 파라미터:
+ *   - 경로 파라미터 `[id]`: 양의 정수 요청 ID(`parsePositiveSafeId`로 검증).
+ *     미공개·삭제·존재하지 않는 ID는 404 안내 + 다른 공개 홍보영상 추천 카드를 표시한다.
+ * - 역할별 동작(비로그인 외부 방문자 vs 로그인 교직원 `isStaff`):
+ *   - 비로그인 수험생·학부모: 내부 태그를 제거한 공개 제목(`cleanPublicTitle`), 입학처 홈페이지/모집요강/입학상담 전화/전액장학금 CTA,
+ *     모바일 Web Share API 공유(데스크톱은 링크 복사), 장면별 자막 클릭 이동, 다른 공개 영상 이어보기 제공.
+ *   - 로그인 교직원(`isStaff`): 원본 관리 제목, 해상도·비율·버전 배지, 홈페이지 삽입용 `<iframe>` 임베드 코드 복사,
+ *     정책 허용 시(`downloadMp4`) MP4 다운로드, 대표 URL 확인, 제작 포털(`/`) 복귀 버튼 추가 노출.
+ * - 핵심 UX · 접근성 · 법령 준수 규칙:
+ *   1) **실영상 재생 + 자막 미리보기 폴백**: 목업 모드·영상 URL 없음·브라우저 디코드 실패 시 0.25초 시뮬레이션 타이머로
+ *      자막 레일과 인터랙티브 대본 탐색이 끊김 없이 동작하며, 오류 시 '영상 다시 불러오기' 재시도를 제공한다.
+ *   2) **CSP 호환 WebVTT Blob URL**: `data:` URI 차단 CSP를 준수하기 위해 `Blob` URL로 `<track>`을 연결하고,
+ *      이미 영상에 소각(burn-in)된 자막과 이중 표시되지 않도록 `track.mode = "hidden"`으로 유지한다.
+ *   3) **2026 「AI 기본법」 제31조 고지**: 정책상 AI 워터마크 고지가 켜진 영상은 플레이어 하단에 공식 고지 배너를 상시 표시한다.
+ *   4) **크로스브라우저 전체화면**: 표준 Fullscreen API(컨테이너 기준, 자막·컨트롤 포함)를 우선 시도하고,
+ *      iOS Safari 등 미지원 환경에서는 `<video>.webkitEnterFullscreen()`으로 안전 폴백한다.
+ *   5) **키보드 단축키 & 터치 접근성**: `Space`(재생/일시정지), `M`(음소거), `C`(폴백 모드 자막 토글) 지원 및
+ *      모든 주요 터치 타깃 최소 44×44px 확보.
+ */
 import {
   AlertTriangle,
   ArrowLeft,
@@ -46,6 +72,11 @@ import {
 } from "@/lib/utils/public-viewer";
 import type { SubtitleStyleCode } from "@/types/domain";
 
+// ==========================================================================
+// 1. 공개 뷰어 포맷팅 헬퍼 및 페이지 엔트리(PublicShortViewerPage)
+// ==========================================================================
+
+/** 폴백 자막 레일에 적용할 자막 스타일별 Tailwind 클래스 반환 */
 function subtitleBarTone(style: SubtitleStyleCode): string {
   switch (style) {
     case "highlight_yellow":
@@ -57,6 +88,7 @@ function subtitleBarTone(style: SubtitleStyleCode): string {
   }
 }
 
+/** ISO 날짜 문자열(`YYYY-MM-DD...`)을 외부 방문자용 한글 게시일 문구로 변환한다. */
 function formatKoreanPublishedDate(raw?: string | null): string | null {
   if (!raw) return null;
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw.trim());
@@ -64,6 +96,11 @@ function formatKoreanPublishedDate(raw?: string | null): string | null {
   return `${match[1]}년 ${Number(match[2])}월 ${Number(match[3])}일 게시`;
 }
 
+/**
+ * `/shorts/[id]` 최상위 페이지 컴포넌트.
+ * `key={String(numericId)}`를 부여해 추천 영상 클릭 등으로 다른 영상으로 전환할 때
+ * 플레이어 재생 시간·에러 상태·로딩 상태를 깔끔하게 초기화한다.
+ */
 export default function PublicShortViewerPage() {
   const params = useParams<{ id: string }>();
   const rawId = params?.id ?? "";
@@ -71,6 +108,11 @@ export default function PublicShortViewerPage() {
   return <PublicShortViewerContent key={String(numericId)} numericId={numericId} />;
 }
 
+// ==========================================================================
+// 2. 상태 관리 · 전체화면 감지 · 무인증 공개 API 조회(PublicShortViewerContent)
+// ==========================================================================
+
+/** 대외 공개 쇼츠 뷰어 본문 컴포넌트 */
 function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
   const {
     currentUser,
@@ -120,6 +162,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     };
   }, []);
 
+  // 표준 + WebKit 전체화면 전환 이벤트를 구독해 버튼 aria-pressed/툴팁 상태를 동기화
   useEffect(() => {
     if (typeof document === "undefined") return;
     const syncFullscreen = () => {
@@ -134,6 +177,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     };
   }, []);
 
+  // 목업 모드 전용: 스토어의 PUBLISHED 요청·배포 이력을 백엔드 공개 상세 응답 형식으로 조립
   const mockDetail = useMemo<PublicPublicationDetail | null>(() => {
     if (!isMockMode || numericId === null) return null;
     const req = requests.find((r) => r.id === numericId && r.status === "PUBLISHED");
@@ -168,6 +212,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     };
   }, [isMockMode, numericId, requests, publications, policy]);
 
+  // 하단 '다른 입시 홍보영상 이어보기' 및 404 추천 카드용 공개 카탈로그 1회 로드
   useEffect(() => {
     if (isMockMode || catalogLoadedRef.current) return;
     const controller = new AbortController();
@@ -185,6 +230,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     };
   }, [isMockMode, reloadSeq]);
 
+  // 실서버 모드에서 무인증 공개 단건 API 조회 (400/403/404 미공개와 일시 네트워크 오류를 구분)
   useEffect(() => {
     if (isMockMode || numericId === null) return;
     const controller = new AbortController();
@@ -231,11 +277,13 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     !isMockMode && !loading && fetched.id === numericId && fetched.errorKind === "network";
   const notFound = numericId === null || (!loading && !networkError && !data);
 
+  // 비로그인 외부 방문자에게는 내부 관리 접두어를 제거한 깔끔한 대외 공개 제목을 노출
   const displayTitle = useMemo(() => {
     if (!data) return "";
     return isStaff ? data.title : cleanPublicTitle(data.title);
   }, [data, isStaff]);
 
+  // 클라이언트 전환(추천 영상 클릭 등) 시에도 브라우저 탭 제목을 현재 영상에 맞춰 동기화
   useEffect(() => {
     if (displayTitle) {
       document.title = `${displayTitle} | ${PORTAL_META.universityName} 입시 홍보영상`;
@@ -250,11 +298,16 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
       .slice(0, 3);
   }, [publicCatalog, data]);
 
+  // ==========================================================================
+  // 3. 재생 엔진 · 폴백 타이머 · 탐색 · 크로스브라우저 전체화면 · 음소거 컨트롤
+  // ==========================================================================
+
   const resolvedVideoUrl = data?.videoUrl ? resolveMediaUrl(data.videoUrl) : null;
   const resolvedPosterUrl = data?.thumbnailUrl
     ? (resolveMediaUrl(data.thumbnailUrl) ?? undefined)
     : undefined;
   const safeExternalUrl = sanitizeExternalHttpUrl(data?.externalUrl);
+  // 실영상 URL이 없거나 브라우저 재생 오류가 난 경우 자막 시뮬레이션 폴백 모드로 전환
   const isFallbackActive = !resolvedVideoUrl || mediaErrorUrl === resolvedVideoUrl;
   const hasRealVideoLoaded = Boolean(
     !isFallbackActive &&
@@ -266,7 +319,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     ? (mediaDuration as { url: string; sec: number }).sec
     : (data?.durationSec ?? 20);
 
-  // Fallback simulation timer when Mock mode, null videoUrl, or Stub MP4 decode fails
+  // 자막 시뮬레이션 폴백 타이머: 목업 모드·videoUrl 없음·브라우저 MP4 디코드 실패 시 0.25초 단위로 재생 시각 진행
   useEffect(() => {
     if (!isFallbackActive || !playing) return;
     const timer = window.setInterval(() => {
@@ -283,6 +336,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     return () => window.clearInterval(timer);
   }, [isFallbackActive, playing, durationSec]);
 
+  /** 재생/일시정지를 토글한다. 끝까지 재생된 상태라면 0초로 되감은 뒤 다시 시작한다. */
   const togglePlay = useCallback(() => {
     if (isFallbackActive || !videoRef.current) {
       if (!playing && currentSecRef.current >= durationSec) {
@@ -319,6 +373,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     }
   }, [isFallbackActive, playing, durationSec, resolvedVideoUrl]);
 
+  /** 지정한 초 위치로 재생 헤드를 이동한다(시크바·자막 큐 클릭 공용). */
   const seekTo = useCallback(
     (sec: number) => {
       const clamped = Math.max(0, Math.min(durationSec, sec));
@@ -335,6 +390,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     [durationSec, isFallbackActive],
   );
 
+  /**
+   * 전체화면 진입/종료를 처리한다.
+   * 1순위: 스테이지 컨테이너(`stageWrapRef`)의 표준 Fullscreen API(커스텀 컨트롤 유지)
+   * 2순위: iOS Safari 등 컨테이너 전체화면 미지원 시 `<video>.webkitEnterFullscreen()` 폴백
+   */
   const handleFullscreen = useCallback(() => {
     const videoEl = videoRef.current as
       | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
@@ -379,6 +439,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     showToast("이 브라우저에서는 전체화면 전환이 제한되어 있습니다.");
   }, [hasRealVideoLoaded, showToast]);
 
+  /** 음소거 상태를 토글하고 실제 `<video>` DOM 속성에도 즉시 동기화한다. */
   const toggleMuted = useCallback(() => {
     const next = !muted;
     setMuted(next);
@@ -387,7 +448,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     }
   }, [muted]);
 
-  // CSP media-src 호환 WebVTT Blob URL 연결 (data: URI 차단, 소각 자막과 이중 표시 방지)
+  // ==========================================================================
+  // 4. CSP 호환 WebVTT 자막 트랙 연결 및 키보드 단축키(Space / M / C)
+  // ==========================================================================
+
+  // CSP media-src 호환 WebVTT Blob URL 연결 (data: URI 차단, 소각 자막과 이중 표시 방지를 위해 mode="hidden")
   useEffect(() => {
     const trackEl = trackRef.current;
     const cues = data?.cues;
@@ -423,7 +488,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     };
   }, [data, isFallbackActive]);
 
-  // Keyboard shortcuts (Space: play/pause, M: mute, C: captions)
+  // 키보드 단축키 (Space: 재생/일시정지, M: 음소거, C: 폴백 모드 자막 토글 — 입력창/IME 조합 중 무시)
   useEffect(() => {
     if (!data) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -448,6 +513,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [data, togglePlay, toggleMuted, hasRealVideoLoaded]);
 
+  // ==========================================================================
+  // 5. 공유(모바일 Web Share / 클립보드) · 임베드 코드 · 교직원 MP4 다운로드
+  // ==========================================================================
+
+  /** 현재 재생 시각에 해당하는 활성 자막 큐 계산(하단 자막 레일 및 대본 하이라이트 공용) */
   const activeCue = useMemo(
     () => selectActiveCue(data?.cues ?? [], currentSec),
     [data, currentSec],
@@ -464,6 +534,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     }, 2200);
   };
 
+  /**
+   * 공개 영상 공유 링크를 공유하거나 복사한다.
+   * 모바일(`< 640px`)에서 Web Share API를 지원하면 OS 공유 시트(카카오톡 등)를 먼저 열고,
+   * 미지원/데스크톱 환경에서는 클립보드 복사로 자동 전환한다.
+   */
   const handleShareOrCopyLink = async () => {
     const shareUrl =
       typeof window !== "undefined"
@@ -500,6 +575,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     }
   };
 
+  /** 교직원 전용: 대학 홈페이지 게시판/배너 삽입용 안전한 `<iframe>` 임베드 코드를 복사한다. */
   const handleCopyEmbedCode = async () => {
     if (!data) return;
     const origin =
@@ -516,6 +592,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     }
   };
 
+  /** 교직원(`downloadMp4` 정책 보유) 전용: 실서버 다운로드 링크를 발급받아 MP4 파일을 내려받는다. */
   const handleDownload = async () => {
     if (!data || (!data.videoUrl && !isMockMode) || downloadingRef.current) return;
     downloadingRef.current = true;
@@ -555,6 +632,10 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
   const formattedPublished = formatKoreanPublishedDate(data?.publishedAt);
 
+  // ==========================================================================
+  // 6. 화면 렌더링 (기관 헤더 · 플레이어/자막/AI고지 · 입학 CTA/대본 · 추천 영상 · 푸터)
+  // ==========================================================================
+
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F8FA] text-[#0F172A]">
       <a
@@ -564,7 +645,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         본문 바로가기
       </a>
 
-      {/* Institutional Public Header */}
+      {/* 대학 공식 대외 공개 헤더 (교직원은 제작 포털 복귀, 외부 방문자는 입학처 홈페이지 연결) */}
       <header className="sticky top-0 z-20 border-b hairline bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6 [@media(orientation:landscape)_and_(max-height:500px)]:h-11">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -719,7 +800,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         ) : (
           <div className="space-y-6">
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              {/* Video Stage */}
+              {/* 좌측 비디오 스테이지 (실영상 플레이어 또는 자막 미리보기 폴백 + 2단 터치 컨트롤) */}
               <div className="space-y-3 lg:col-span-7">
                 <div
                   ref={stageWrapRef}
@@ -804,7 +885,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                     </div>
                   </div>
 
-                  {/* Dedicated Caption Rail (Zero overlap with logo, AI notice, or preview card on 390px/844px) */}
+                  {/* 폴백 모드 전용 자막 레일 (390px/844px 모바일에서도 로고·AI 고지·미리보기 카드와 겹침 방지) */}
                   {!hasRealVideoLoaded && showCaptions && data.subtitleStyle !== "none" && activeCue?.text && (
                     <div className="border-t border-white/10 bg-[#111827] px-4 py-2.5 text-center [@media(orientation:landscape)_and_(max-height:500px)]:py-1.5">
                       <p
@@ -815,9 +896,9 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                     </div>
                   )}
 
-                  {/* Accessible 2-Tier Touch-Friendly Controls (44×44px min touch targets) */}
+                  {/* 접근성 2단 터치 친화 컨트롤 바 (주요 버튼 최소 44×44px 터치 타깃 보장) */}
                   <div className="border-t border-white/10 bg-[#0F172A] px-3 pt-1.5 pb-2.5 text-white sm:px-4">
-                    {/* Tier 1: Full-width Seek Bar */}
+                    {/* 1단: 전체 너비 재생 위치 탐색(시크) 바 */}
                     <div className="flex items-center gap-2.5">
                       <span className="tnum shrink-0 text-xs text-slate-300">
                         {formatDurationTimecode(Math.floor(currentSec))}
@@ -839,7 +920,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                       </span>
                     </div>
 
-                    {/* Tier 2: Action Buttons (320px/uiScale=large 환경에서도 전체화면 버튼 잘림 방지) */}
+                    {/* 2단: 재생·음소거·자막·전체화면 버튼 (320px/큰 글씨 환경에서도 전체화면 버튼 잘림 방지) */}
                     <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
                       <div className="flex items-center gap-1.5">
                         <button
@@ -916,7 +997,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                   </div>
                 </div>
 
-                {/* AI Basic Act Compliance Notice */}
+                {/* 2026 「AI 기본법」 제31조 AI 생성물 고지 배너 */}
                 {data.showAiWatermark && (
                   <div className="flex items-start gap-2.5 rounded-xl border border-sky-200/80 bg-sky-50/70 px-4 py-3 text-xs leading-relaxed text-[#0F3D75]">
                     <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -928,7 +1009,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                 )}
               </div>
 
-              {/* Metadata, Share, Admissions Quick CTA & Interactive Transcript */}
+              {/* 우측 영상 메타정보 · 공유/임베드 · 수험생 입학 CTA · 인터랙티브 장면별 자막 대본 */}
               <div className="space-y-4 lg:col-span-5">
                 <div className="surface-panel space-y-4 p-5">
                   <div className="space-y-2">
@@ -955,7 +1036,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                     )}
                   </div>
 
-                  {/* Share Actions (External gets native share/copy; Staff also gets Embed & MP4) */}
+                  {/* 공유 액션 (외부 방문자는 모바일 공유/링크 복사, 로그인 교직원은 임베드 코드·MP4 추가 제공) */}
                   <div className="flex flex-wrap gap-2 border-t hairline pt-4 text-xs">
                     <button
                       type="button"
@@ -1010,7 +1091,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                     )}
                   </div>
 
-                  {/* Admissions Quick CTA Card (Student / Parent Conversion) */}
+                  {/* 수험생·학부모 전환용 입학 안내 바로가기 CTA (모집요강·입학상담 전화·전액장학금) */}
                   <div className="space-y-2 border-t hairline pt-4">
                     <div className="text-xs font-bold text-[#0F172A]">입학 안내 바로가기</div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1062,7 +1143,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                   )}
                 </div>
 
-                {/* Interactive Subtitle Transcript */}
+                {/* 인터랙티브 장면별 자막 대본 (각 구간 클릭 시 해당 시각으로 즉시 탐색) */}
                 <div className="surface-panel space-y-3 p-5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-bold text-[#0F172A]">장면별 자막 안내</h2>
@@ -1107,7 +1188,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
               </div>
             </div>
 
-            {/* Other Public Videos Recommendation Strip */}
+            {/* 다른 공개 입시 홍보영상 이어보기 추천 영역 (최대 3건) */}
             {relatedVideos.length > 0 && (
               <section className="space-y-3 border-t hairline pt-6">
                 <h2 className="text-sm font-bold text-[#0F172A]">
@@ -1141,7 +1222,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         )}
       </main>
 
-      {/* Official University Footer */}
+      {/* 대학 공식 하단 푸터 (기관 정보·입학상담 전화·입학처 링크) */}
       <footer className="mt-auto border-t hairline bg-white/90">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-[#475569] sm:px-6">
           <div>

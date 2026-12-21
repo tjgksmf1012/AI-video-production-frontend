@@ -1,3 +1,12 @@
+/**
+ * [10-슬롯 AI 프롬프트 코치 API 정규화 & 로컬 시뮬레이터]
+ * - 역할: 제작 스튜디오(S02) 2단계 "AI 프롬프트 코치" 대화형 기획 기능에서
+ *   1) 백엔드 Bean Validation(`@Size`, 길이 제한)과 정확히 일치하도록 페이로드를 사전 정제하고(HTTP 400 원천 차단),
+ *   2) 4개 카테고리 배지 메타데이터(`SLOT_CATEGORY_META`)와 10개 정규 슬롯 명세(`LOCAL_SPECS`)를 제공하며,
+ *   3) 백엔드 없이 동작하는 로컬 Mock 데모 환경에서 백엔드 `PromptChecklistSupport`와 동일한 규격으로
+ *      최대 5턴 대화형 프롬프트 구체화를 시뮬레이션(`evaluateLocalPromptCoach`)합니다.
+ * - 연결: 제작 스튜디오 프롬프트 코치 패널, `lib/api/requests.ts`, 백엔드 `ClarifyRequestDto` / `PromptChecklistSupport`.
+ */
 import type {
   ClarifyQuestionDto,
   ClarifyRequestPayload,
@@ -8,7 +17,10 @@ import type {
 } from "@/lib/api/types";
 import { getCutCountForDuration, getPhotoSceneTagLabel } from "@/types/domain";
 
-/** 백엔드 10개 프롬프트 코치 정규 슬롯 키(우선 보존 순서) */
+// ==========================================================================
+// 1. 정규 10개 슬롯 키 & 백엔드 요청 페이로드 안전 정규화(Sanitizer)
+// ==========================================================================
+/** 백엔드 10개 프롬프트 코치 정규 슬롯 키(우선 보존 순서 — 슬롯 수 상한 절단 시 핵심 슬롯 우선 유지) */
 export const CANONICAL_COACH_SLOT_KEYS = [
   "targetAudience",
   "keyStrengths",
@@ -46,6 +58,7 @@ export function sanitizeClarifyAnswersForApi(
     })
     .filter(([k, vals]) => Boolean(k) && vals.length > 0);
 
+  // 정규 10개 슬롯 키를 최우선 순위로 정렬해 임의 확장 키 때문에 필수 슬롯이 잘려나가지 않도록 보장합니다.
   const canonicalRank = new Map<string, number>(
     CANONICAL_COACH_SLOT_KEYS.map((k, idx) => [k, idx]),
   );
@@ -114,6 +127,10 @@ export function sanitizeCurrentSlotsForApi(
   return out;
 }
 
+// ==========================================================================
+// 2. 프롬프트 체크리스트 4대 카테고리 UI 메타데이터 & 10개 로컬 슬롯 명세
+// ==========================================================================
+/** 체크리스트 UI의 카테고리별 라벨·축약 라벨·배지 색상 매핑 */
 export const SLOT_CATEGORY_META: Record<
   PromptSlotCategory,
   { label: string; shortLabel: string; badgeClass: string }
@@ -144,15 +161,25 @@ interface LocalSlotSpec {
   key: string;
   category: PromptSlotCategory;
   label: string;
+  /** true: 시안 생성 준비 완료(`readyForGeneration`) 판정에 필요한 필수 슬롯 */
   required: boolean;
   hint: string;
+  /** 사용자에게 제시할 구체화 질문 문구 (자동 주입 슬롯은 빈 문자열) */
   question: string;
   mode: "single" | "multi";
   maxSelect: number;
   chips: string[];
+  /** `autoFillRemaining` 클릭 시 미입력 슬롯에 채워지는 권장 기본값 */
   defaultValue: string;
 }
 
+/**
+ * 10개 프롬프트 슬롯 정의표 (필수 8개 + 선택 2개):
+ * - PLAN(3): 타깃 시청자, 핵심 소구점, 마무리 CTA
+ * - CAST_AUDIO(2): 등장인물·복장, AI 한국어 음성/대사 톤
+ * - VISUAL(3): 장면 흐름(필수), 조명·색감(선택), 카메라 워킹(선택)
+ * - SPEC_SAFETY(2): 포맷·BGM, 안전/AI 기본법 규칙 (1단계 설정값에서 자동 반영)
+ */
 const LOCAL_SPECS: LocalSlotSpec[] = [
   {
     key: "targetAudience",
@@ -314,7 +341,16 @@ const LOCAL_SPECS: LocalSlotSpec[] = [
   },
 ];
 
-/** 로컬 Mock 모드용 10개 항목 다중 턴 프롬프트 코치 시뮬레이터 (백엔드 PromptChecklistSupport와 동일 규격) */
+// ==========================================================================
+// 3. 로컬 Mock 모드 10-슬롯 대화형 프롬프트 코치 시뮬레이터
+// ==========================================================================
+/**
+ * 로컬 Mock 모드용 10개 항목 다중 턴 프롬프트 코치 시뮬레이터 (백엔드 PromptChecklistSupport와 동일 규격).
+ * 1) 제목·목적·초안·첨부사진 설명·사용자 대화 발화를 합친 코퍼스에서 미채움 슬롯을 정규식 추론
+ * 2) 1단계 영상 규격(formatAndBgm) 및 AI 기본법/금지 규칙(safetyAndCompliance) 자동 주입
+ * 3) 완성도 점수, 생성 가능 여부(필수 충족 또는 autoFill 또는 5턴 도달), 후속 질문(최대 2개),
+ *    그리고 Kling 4.0 한국어 음성 통합 프롬프트 미리보기 초안을 반환합니다.
+ */
 export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): ClarifyResponse {
   const slotsMap: Record<string, string> = { ...(payload.currentSlots ?? {}) };
   const attachedPhotos = (payload.photos ?? []).filter(Boolean);
@@ -325,6 +361,7 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
   const photoCorpus = attachedPhotos
     .map((p) => `${p.name} ${getPhotoSceneTagLabel(p.sceneTag)} ${p.description ?? ""}`)
     .join("\n");
+  // 기존에 명시적으로 채워진 슬롯은 덮어쓰지 않고, 비어 있는 슬롯만 통합 텍스트 코퍼스에서 키워드 추출합니다.
   const corpus = [payload.title, payload.purpose, payload.draftPrompt ?? "", photoCorpus, ...userMsgs]
     .join("\n")
     .toLowerCase();
@@ -400,10 +437,12 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
       slotsMap.cameraWork = "인물 아이레벨 미디엄샷 + 실습 클로즈업 중심";
   }
 
+  // 1단계 제작 설정(화면비·길이·해상도·BGM·자막)과 AI 기본법/금지 규칙은 매 턴 최신값으로 자동 동기화합니다.
   const cutCount = getCutCountForDuration(payload.durationSec);
   slotsMap.formatAndBgm = `${payload.aspectRatio ?? "16:9"} · ${payload.durationSec}초(5초×${cutCount}컷) · ${payload.resolution ?? "720p"} · BGM(${payload.bgmPreset ?? "campus_bright"})`;
   slotsMap.safetyAndCompliance = `교복·깨진문자·로고 금지 자동 주입 · 자막(${payload.subtitleStyle ?? "clean_white"}) · 2026 AI 기본법 제31조 표기`;
 
+  // "나머지 자동 완성" 요청 시 아직 비어 있는 슬롯에 대학 표준 권장 기본값을 일괄 채워 넣습니다.
   if (payload.autoFillRemaining) {
     for (const s of LOCAL_SPECS) {
       if (!slotsMap[s.key]?.trim()) slotsMap[s.key] = s.defaultValue;
@@ -423,6 +462,7 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
     };
   });
 
+  // 진행도 계산: 필수 슬롯을 모두 채웠거나, 자동 완성 또는 최대 5턴에 도달하면 시안 생성 단계 진입 허용
   const filledCount = slots.filter((s) => s.filled).length;
   const missingReq = LOCAL_SPECS.filter((s) => s.required && !slotsMap[s.key]?.trim());
   const missingOpt = LOCAL_SPECS.filter((s) => !s.required && !slotsMap[s.key]?.trim());
@@ -431,6 +471,7 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
     missingReq.length === 0 || Boolean(payload.autoFillRemaining) || turn >= 5;
   const completionScore = Math.round((filledCount / LOCAL_SPECS.length) * 100);
 
+  // 한 턴에 너무 많은 질문으로 피로감을 주지 않도록 필수 미입력 → 선택 미입력 순으로 최대 2개만 질문합니다.
   const prioritized = [...missingReq, ...missingOpt].slice(0, 2);
   const questions: ClarifyQuestionDto[] = prioritized.map((s) => ({
     id: s.key,

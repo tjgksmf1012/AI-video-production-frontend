@@ -1,5 +1,25 @@
 "use client";
 
+/**
+ * [공통 셸] 인증 포털 메인 프레임 (`PortalShell`)
+ *
+ * - `(portal)/layout.tsx`에서 호출되어 로그인 이후의 모든 업무 화면(홈 S02, 제작 현황,
+ *   스튜디오, 진행 현황, 검수실, 배포 관리, 관리자 설정 S08)을 감싸는 공통 레이아웃 셸이다.
+ * - 연결 스토어/컴포넌트:
+ *   - `useAppStore`: 인증 세션(`hydrated`, `currentUser`, `sessionExpired`), 요청·알림 목록,
+ *     비밀번호 변경(`changePassword`), 재로그인(`login`), 로그아웃(`logout`), 개발자 역할 전환
+ *   - `CommandPalette`: 전역 단축키(`Ctrl+K` / `Cmd+K`) 통합 검색
+ *   - `ScrollToTopButton`, `ToastViewport`, `Modal`
+ * - 핵심 보안 · UX 규칙:
+ *   1. 미로그인 상태에서 진입 시 현재 경로를 `?next=`로 붙여 `/login`으로 리다이렉트(수동 로그아웃은 제외).
+ *   2. 초기·임시 비밀번호 미변경 계정(`mustChangePassword`)은 하위 `<main>` 업무 DOM을 아예
+ *      렌더링하지 않고 비밀번호 변경 모달만 강제 노출한다.
+ *   3. 백엔드 401 세션 만료(`sessionExpired`) 발생 시 현재 작업 페이지를 유지한 채 재로그인 모달을 띄워
+ *      작성 중이던 대본·설정 데이터가 날아가지 않도록 보호한다.
+ *   4. 제작 권한자가 스튜디오(`/requests/new`, `/requests/[id]/edit`)에 있을 때는 집중 모드(`isFocusStudio`)로
+ *      상단 GNB·푸터를 숨기고, 권한 없는 계정이 진입한 경우에는 GNB를 유지해 화면 고립을 방지한다.
+ */
+
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import {
@@ -31,6 +51,11 @@ import { canNavigateTo } from "@/lib/utils/nav-guard";
 import { hasRolePermission } from "@/lib/utils/permissions";
 import { ROLE_LABEL, type UserRole } from "@/types/domain";
 
+// ============================================================================
+// 1. 경로·역할별 브라우저 탭 제목(document.title) 매핑
+// ============================================================================
+
+/** 현재 경로와 로그인 역할(요청자/검수자/관리자)에 맞춰 브라우저 탭 제목을 결정한다. */
 function getPageTitleForPath(pathname: string, role?: UserRole): string {
   const suffix = "충남도립대학교 입시 홍보영상 포털";
   if (pathname === "/") return `홈 | ${suffix}`;
@@ -47,6 +72,10 @@ function getPageTitleForPath(pathname: string, role?: UserRole): string {
   if (pathname.startsWith("/admin")) return `시스템 설정 | ${suffix}`;
   return suffix;
 }
+
+// ============================================================================
+// 2. 포털 공통 셸 메인 컴포넌트 & 상태 관리
+// ============================================================================
 
 export function PortalShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -70,6 +99,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     showToast,
   } = useAppStore();
 
+  // 상단 셸 팝오버/모달 열림 상태 및 해상도 맞춤 UI 배율 상태
   const [cmdOpen, setCmdOpen] = useState(false);
   const [jobsOpen, setJobsOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -91,6 +121,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     return () => window.cancelAnimationFrame(raf);
   }, []);
 
+  /** 화면 글자·여백 배율(`compact` | `auto` | `large`)을 `<html data-ui-scale>`과 localStorage에 반영한다. */
   const applyUiScale = (next: "compact" | "auto" | "large") => {
     setUiScale(next);
     const root = document.documentElement;
@@ -122,6 +153,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const [reloginSubmitting, setReloginSubmitting] = useState(false);
   const reloginSubmittingRef = useRef(false);
 
+  // 401 세션 만료 전환 시 열려 있던 보조 팝오버를 즉시 닫고, 세션 복구 시 재로그인 입력값을 정리
   if (prevSessionExpired !== sessionExpired) {
     setPrevSessionExpired(sessionExpired);
     if (sessionExpired) {
@@ -134,11 +166,16 @@ export function PortalShell({ children }: { children: ReactNode }) {
     }
   }
 
+  // 비동기 액션 중복 실행 및 수동 로그아웃 구분용 ref 가드
   const manualLogoutRef = useRef(false);
   const loggingOutRef = useRef(false);
   const [markingAllRead, setMarkingAllRead] = useState(false);
   const markingAllReadRef = useRef(false);
   const cmdOpenRef = useRef(false);
+
+  // ============================================================================
+  // 3. 집중 스튜디오 판별 · 인증 가드 · 전역 Ctrl+K 단축키
+  // ============================================================================
 
   const isStudioPath =
     pathname === "/requests/new" || /^\/requests\/[^/]+\/edit$/.test(pathname);
@@ -147,10 +184,13 @@ export function PortalShell({ children }: { children: ReactNode }) {
   // 제작 권한이 없는 계정이 스튜디오 경로 진입 시에는 권한 안내와 함께 상단 GNB를 유지해 고립 방지
   const isFocusStudio = isStudioPath && canCreateRequest;
 
+  // 경로 또는 역할 변경 시 브라우저 탭 제목 동기화
   useEffect(() => {
     document.title = getPageTitleForPath(pathname, currentUser?.role);
   }, [pathname, currentUser?.role]);
 
+  // 인증 가드: 스토어 하이드레이션 이후 로그인 사용자가 없으면 `/login`으로 이동
+  // (비의도적 미인증 접근 시에는 원래 경로를 `?next=`에 담아 로그인 후 자동 복귀 지원)
   useEffect(() => {
     if (hydrated && !currentUser) {
       if (manualLogoutRef.current) {
@@ -171,6 +211,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     }
   }, [hydrated, currentUser, pathname, router]);
 
+  // 비밀번호 강제 변경·세션 만료·비밀번호 변경 모달이 열려 있을 때는 Ctrl+K 단축키 차단
   const blockingModalOpenRef = useRef(false);
   useEffect(() => {
     blockingModalOpenRef.current =
@@ -181,10 +222,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
     cmdOpenRef.current = cmdOpen;
   }, [cmdOpen]);
 
+  // 전역 Ctrl+K / Cmd+K 단축키 리스너 (캡처 단계에서 브라우저 주소창/검색 단축키 선점)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         if (blockingModalOpenRef.current) return;
+        // 커맨드 팔레트가 닫힌 상태에서 다른 모달/확인창이 이미 떠 있으면 중복 모달 방지
         if (
           !cmdOpenRef.current &&
           document.querySelector('[role="dialog"], [role="alertdialog"]')
@@ -199,6 +242,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
+  /** 비밀번호 변경 모달 입력값과 오류 상태를 초기화한다. */
   const resetPasswordForm = () => {
     setCurPw("");
     setNewPw("");
@@ -207,6 +251,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
     setPwError(null);
   };
 
+  // ============================================================================
+  // 4. 하이드레이션 스켈레톤 · 권한별 GNB 구성 · 폼/액션 핸들러
+  // ============================================================================
+
+  // 스토어 초기화(세션 복원) 전에는 깜빡임 없이 공통 셸 스켈레톤을 표시
   if (!hydrated) {
     return (
       <div
@@ -228,8 +277,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
     );
   }
 
+  // 미로그인 상태에서는 위 리다이렉트 이펙트가 `/login`으로 보내므로 보호 UI를 그리지 않음
   if (!currentUser) return null;
 
+  // 헤더 배지·팝오버·메뉴 노출에 사용하는 파생 상태 계산
   const mustForceChangePw = Boolean(currentUser.mustChangePassword);
   const visibleRequests = requests.filter((r) => canViewRequest(r, currentUser, policy));
   const reviewPendingList = visibleRequests.filter((r) => r.status === "REVIEW_PENDING");
@@ -238,6 +289,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
   );
   const unreadCount = notifications.filter((n) => !n.read).length;
 
+  // 사용자 역할별 상단 주 메뉴 및 모바일 축약 탭 목록 구성
   const navItems: {
     href: string;
     label: string;
@@ -281,6 +333,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
       : []),
   ];
 
+  /**
+   * 비밀번호 변경 제출 핸들러 (자가 변경 + 임시 비밀번호 강제 변경 공용)
+   * - 백엔드 BCrypt 해시 상한(UTF-8 72바이트)을 초과해 뒷부분이 잘리는 보안 취약점을
+   *   `TextEncoder` 바이트 길이 검사로 사전에 차단한다.
+   */
   const handlePasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (pwSubmittingRef.current || pwSubmitting) return;
@@ -332,6 +389,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
     }
   };
 
+  /**
+   * 401 세션 만료 재로그인 핸들러
+   * - 기존 `remember` 로그인 유지 설정을 보존한 채 비밀번호만 재인증하여 작업 화면을 유지한다.
+   */
   const handleReloginSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (reloginSubmittingRef.current || reloginSubmitting) return;
@@ -359,6 +420,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     }
   };
 
+  /** 읽지 않은 알림 전체 읽음 처리 (중복 클릭 방지 가드 포함) */
   const handleMarkAllRead = async () => {
     if (markingAllReadRef.current) return;
     markingAllReadRef.current = true;
@@ -371,6 +433,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
     }
   };
 
+  /** 수동 로그아웃 처리: 팝오버·폼을 정리하고 `?next=` 없이 `/login`으로 이동한다. */
   const handleLogout = async () => {
     if (loggingOutRef.current) return;
     loggingOutRef.current = true;
@@ -386,6 +449,10 @@ export function PortalShell({ children }: { children: ReactNode }) {
     }
   };
 
+  // ============================================================================
+  // 5. 렌더링 (헤더/GNB · 모바일 서브 내비 · 메인 보안 가드 · 푸터 · 전역 모달)
+  // ============================================================================
+
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F8FA] text-[#0F172A]">
       {/* KWCAG 2.2 반복 영역 건너뛰기 링크 */}
@@ -396,10 +463,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
         본문 바로가기
       </a>
 
+      {/* 상단 고정 글로벌 헤더 (집중 스튜디오 모드에서는 숨김) */}
       {!isFocusStudio && (
         <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
           <div className="portal-container flex h-14 items-center justify-between gap-2 max-[380px]:gap-1">
-            {/* Brand + Single-Row Responsive Nav */}
+            {/* 좌측: 브랜드 로고 + 데스크톱 단일 행 주 메뉴 */}
             <div className="flex min-w-0 items-center gap-2 max-[380px]:gap-1 sm:gap-3 lg:gap-3 xl:gap-6">
               <Link
                 href="/"
@@ -452,7 +520,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               </nav>
             </div>
 
-            {/* Right Utilities */}
+            {/* 우측 유틸리티 바: 통합 검색(Ctrl+K) · 만드는 중 상태 · 알림 팝오버 · 계정 메뉴 · 새 영상 CTA */}
             <div className="flex shrink-0 items-center gap-1 max-[380px]:gap-0.5 sm:gap-1.5">
               <button
                 id="cmd-trigger"
@@ -708,6 +776,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                       </div>
                     </div>
 
+                    {/* 화면 배율(해상도 맞춤) 라디오 선택 그룹 */}
                     <DropdownMenu.Label className="flex items-center gap-1.5 px-3 pt-2.5 pb-1 text-xs font-medium text-[#475569]">
                       <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>화면 크기 (해상도 맞춤)</span>
@@ -740,6 +809,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                       ))}
                     </DropdownMenu.RadioGroup>
 
+                    {/* 로컬 데모 모드 전용 개발자 역할 즉시 전환 메뉴 */}
                     {IS_DEMO_MODE && (
                       <>
                         <DropdownMenu.Separator className="my-1 h-px bg-[var(--hairline)]" />
@@ -800,7 +870,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          {/* Mobile & Tablet (<1024px) Sub Navigation — 360px~768px에서도 5개 탭이 잘리지 않는 축약 라벨 + 언더라인 통일 */}
+          {/* 모바일·태블릿(<1024px) 보조 탭 내비게이션 — 360px~768px에서도 5개 탭이 잘리지 않는 축약 라벨 + 언더라인 통일 */}
           <div className="border-t hairline bg-white lg:hidden">
             <nav
               aria-label="모바일 주 메뉴"
@@ -855,10 +925,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
             </p>
           </div>
         ) : (
+          /* 사용자 계정/역할 전환 시 하위 페이지의 로컬 상태가 섞이지 않도록 currentUser.id로 깨끗이 리마운트 */
           <Fragment key={currentUser.id}>{children}</Fragment>
         )}
       </main>
 
+      {/* 하단 대학 기관 정보 푸터 (집중 스튜디오 모드에서는 숨김) */}
       {!isFocusStudio && (
         <footer className="border-t hairline bg-white/80">
           <div className="portal-container flex flex-wrap items-center justify-between gap-2 py-4 text-xs text-[#475569] md:pr-20">
@@ -1097,6 +1169,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
         </form>
       </Modal>
 
+      {/* 전역 통합 검색(Ctrl+K) · 상단 이동 버튼 · 토스트 뷰포트 */}
       <CommandPalette
         open={cmdOpen && !mustForceChangePw && !sessionExpired}
         onClose={() => setCmdOpen(false)}

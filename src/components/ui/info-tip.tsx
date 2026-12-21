@@ -1,12 +1,27 @@
 "use client";
 
+/**
+ * [상세 도움말 팝오버 아이콘 (i)]
+ * - 역할: 포털 곳곳의 설정 항목·지표·정책 라벨 옆에 배치되어, 클릭/키보드로
+ *   간결한 설명 말풍선을 띄우는 공용 도움말 컴포넌트입니다.
+ * - 사용처: 스튜디오 설정 옵션, 관리자 권한·예산 정책표, 대시보드 KPI 카드 등.
+ * - 접근성/UX 핵심:
+ *   1) 모달 내부에서 InfoTip을 연 상태로 ESC를 눌렀을 때 상위 모달까지 같이 닫히지 않도록
+ *      캡처 단계에서 최상위 레이어 여부를 검사해 이벤트 전파를 차단합니다.
+ *   2) 모바일에서는 `before:-inset-2.5` 가상 요소로 시각 크기는 24px로 유지하되 실제 터치 영역을 44px로 확장합니다.
+ */
+
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { useEffect, useRef, useState } from "react";
 
 interface InfoTipProps {
+  /** 팝오버 본문에 표시할 도움말 문구 */
   text: string;
+  /** 스크린리더가 항목별 도움말 버튼을 구분하기 위한 항목명 (예: "월 예산 상한") */
   label?: string;
+  /** 트리거 기준 팝오버 가로 정렬 (기본값: "left") */
   align?: "left" | "right";
+  /** 트리거 기준 팝오버 노출 방향 (기본값: "top") */
   side?: "top" | "bottom";
 }
 
@@ -19,6 +34,7 @@ export function InfoTip({ text, label, align = "left", side = "top" }: InfoTipPr
   const [open, setOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement | null>(null);
 
+  // 모달 위에 InfoTip이 중첩 열렸을 때 ESC 키가 상위 Dialog로 전파되어 모달까지 닫히는 현상을 방지합니다.
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -38,6 +54,7 @@ export function InfoTip({ text, label, align = "left", side = "top" }: InfoTipPr
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
       <PopoverPrimitive.Trigger asChild>
+        {/* 카드·행 클릭 핸들러 내부에 배치될 수 있으므로 stopPropagation으로 부모 클릭과 분리합니다. */}
         <button
           type="button"
           aria-label={label ? `${label} 상세 안내 보기` : "상세 안내 보기"}
@@ -53,6 +70,7 @@ export function InfoTip({ text, label, align = "left", side = "top" }: InfoTipPr
         </button>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
+        {/* z-[70]: 공용 모달(z-50) 및 Select(z-[60])보다 위에 표시되도록 레이어 우선순위 부여 */}
         <PopoverPrimitive.Content
           ref={contentRef}
           data-surface="dark"

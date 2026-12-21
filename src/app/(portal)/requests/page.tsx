@@ -1,5 +1,31 @@
 "use client";
 
+/**
+ * S04 제작 현황(영상 제작 요청 목록) 화면(`/requests`).
+ *
+ * - 전체 시스템에서의 역할:
+ *   요청 생성(S03 `/requests/new`, `/requests/[id]/edit`), 5단계 진행 추적(S05 `/requests/[id]/progress`),
+ *   검수실(S06 `/requests/[id]/review`), 배포 관리(S07 `/publications`)를 한눈에 이어주는
+ *   포털의 핵심 허브 목록 화면이다.
+ * - URL 쿼리 파라미터 명세 (새로고침·뒤로가기·공유 링크 완벽 동기화):
+ *   - `group`: 단계 그룹 탭(`drafting` | `generating` | `publish_wait` | `production`, 기본 `all`)
+ *   - `status`: 개별 요청 상태(`DRAFT`, `PROPOSAL_READY`, `QUEUED`, `GENERATING`, `REVIEW_PENDING`, `PUBLISH_PENDING`, `PUBLISH_SCHEDULED`, `PUBLISHED`, `REJECTED`, `FAILED`, `CANCELED`)
+ *   - `dept`: 학과/부서 필터 (현재 사용자에게 허용된 학과 옵션 화이트리스트 검증)
+ *   - `q`: 제목·학과·요청자·요청 ID 통합 검색어 (250ms 디바운스 후 URL 반영)
+ *   - `sort` / `dir`: 정렬 키(`latest` | `date` | `cost` | `title` | `status`) 및 방향(`asc` | `desc`)
+ *   - `page` / `size`: 페이지 번호(1 이상) 및 페이지당 표시 건수(10 | 20 | 50)
+ *   - `tab=triggers`: 구버전 북마크 호환용 레거시 파라미터 — 관리자는 `/admin/settings?tab=schedules`,
+ *     비관리자는 `/requests`로 자동 리다이렉트(IA 통합).
+ * - 역할별 동작:
+ *   - REQUESTER(학과 담당자): 정책(`canViewRequest`)에 따라 본인/소속 학과 요청만 열람. 열람 가능 학과가 1개 이하이면 학과 드롭다운을 자동 숨김.
+ *   - REVIEWER(검수자): 전체 요청 열람 가능, `REVIEW_PENDING` 칩 앰버 강조 및 '검수하기' 원클릭 진입.
+ *   - ADMIN(입학홍보처 관리자): 전체 요청 열람·삭제, 상단 '일정 · 초안 예약' 바로가기 및 대기열(`QUEUED`) 취소 지원.
+ * - 핵심 UX·안전 규칙:
+ *   1) 홈 KPI 카드와 1:1 매칭되는 6개 상호 배타적 빠른 단계 칩(`group`과 `status`를 상호 해제하며 전환).
+ *   2) 본인이 push한 URL 쿼리 에코(`lastCommittedUrlQuery`)를 구분해 250ms 디바운스 입력 중 글자 유실 방지.
+ *   3) 필터·정렬·페이지 변경 시 `effectiveScopeKey` 기반으로 체크박스 선택 상태를 자동 초기화해 오삭제 방지.
+ *   4) 목록 복제 시 `/requests/new?duplicate=<id>`로 지연 진입해 이탈 시 유령 DRAFT 생성 원천 차단.
+ */
 import {
   ArrowDown,
   ArrowUp,
@@ -43,8 +69,18 @@ import {
   type RequestStatus,
 } from "@/types/domain";
 
+// ==========================================================================
+// 1. 상수 및 메인 목록 컨테이너(RequestsPageInner)
+// ==========================================================================
+
+/** 상태 필터 드롭다운 및 URL 화이트리스트 검증에 사용하는 전체 요청 상태 목록 */
 const ALL_STATUSES = Object.keys(REQUEST_STATUS_META) as RequestStatus[];
 
+/**
+ * S04 제작 현황 본문 컴포넌트.
+ * URL 쿼리 파싱, 6개 상호 배타 단계 칩, 250ms 디바운스 검색, 다중 선택 삭제,
+ * 모바일 카드/데스크톱 정렬 테이블 렌더링을 통합 관리한다.
+ */
 function RequestsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -60,6 +96,7 @@ function RequestsPageInner() {
     showToast,
   } = useAppStore();
 
+  // 실서버 모드 진입 시 최신 목록 동기화 (최초 비밀번호 변경 강제 상태에서는 불필요한 호출 생략)
   const currentUserId = currentUser?.id;
   const mustChangePw = currentUser?.mustChangePassword;
   useEffect(() => {
@@ -78,6 +115,11 @@ function RequestsPageInner() {
     }
   }, [rawTab, currentUser, router]);
 
+  // ==========================================================================
+  // 2. URL 쿼리 파싱 · 역할별 학과 스코프 · 250ms 검색 디바운스 동기화
+  // ==========================================================================
+
+  // URL의 group/status 파라미터를 허용된 값으로 화이트리스트 검증(임의 문자열 방어)
   const rawGroup = searchParams.get("group");
   const groupTab: RequestGroupTab | "generating" | "publish_wait" =
     rawGroup === "drafting" ||
@@ -92,6 +134,7 @@ function RequestsPageInner() {
       ? (rawStatus as RequestStatus)
       : "ALL";
 
+  // 기본 학과 목록 + 실제 열람 가능한 요청에 등장하는 학과/부서를 합쳐 필터 옵션 구성
   const allVisibleDepts = useMemo(() => {
     const set = new Set<string>(CNSU_DEPARTMENTS);
     for (const r of requests) {
@@ -102,6 +145,7 @@ function RequestsPageInner() {
     return Array.from(set);
   }, [requests, currentUser, policy]);
 
+  // 요청자(REQUESTER)는 본인이 볼 수 있는 학과가 1개 이하일 때 학과 필터 드롭다운 자체를 숨겨 UI 단순화
   const visibleDeptOptions = useMemo(() => {
     const depts = Array.from(
       new Set(
@@ -134,7 +178,8 @@ function RequestsPageInner() {
   const parsedPage = Number(searchParams.get("page"));
   const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? Math.floor(parsedPage) : 1;
 
-  // 250ms 디바운스 로컬 검색 입력 + 외부 GNB 내비게이션(urlQuery 변경) 동기화
+  // 250ms 디바운스 로컬 검색 입력 + 외부 GNB/뒤로가기 내비게이션(urlQuery 변경) 양방향 동기화.
+  // lastCommittedUrlQuery와 비교해 방금 내가 URL에 반영한 에코로 입력창 값이 덮어씌워지는 레이스를 차단한다.
   const [prevUrlQuery, setPrevUrlQuery] = useState(urlQuery);
   const [lastCommittedUrlQuery, setLastCommittedUrlQuery] = useState(urlQuery);
   const [searchInput, setSearchInput] = useState(urlQuery);
@@ -149,7 +194,11 @@ function RequestsPageInner() {
     }
   }
 
-  // 선택 상태: 페이지·필터·정렬·페이지크기 변경 시 완전 초기화
+  // ==========================================================================
+  // 3. 다중 선택 스코프 · URL 패치 유틸 · 6단계 집계 및 정렬 필터링
+  // ==========================================================================
+
+  // 선택 상태: 페이지·필터·정렬·페이지크기 변경 시 scopeKey 불일치로 즉시 빈 선택으로 무효화(오삭제 방어)
   const selectionScopeKey = `${groupTab}|${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${sortBy}|${sortDir}|${page}|${pageSize}`;
   const [selectionState, setSelectionState] = useState<{
     scopeKey: string;
@@ -157,8 +206,10 @@ function RequestsPageInner() {
   }>({ scopeKey: selectionScopeKey, ids: [] });
   const [bulkDeleteTargets, setBulkDeleteTargets] = useState<typeof requests | null>(null);
   const [cancelingIds, setCancelingIds] = useState<Set<number>>(() => new Set());
+  // 연속 클릭으로 동일 QUEUED 요청에 취소 API가 중복 전송되는 것을 동기 ref로 차단
   const cancelingIdsRef = useRef<Set<number>>(new Set());
 
+  /** 제작 대기열(QUEUED) 상태 요청을 취소한다. 중복 호출을 `cancelingIdsRef`로 방지한다. */
   const handleCancelQueued = async (id: number) => {
     if (cancelingIdsRef.current.has(id)) return;
     cancelingIdsRef.current.add(id);
@@ -179,6 +230,11 @@ function RequestsPageInner() {
     }
   };
 
+  /**
+   * 현재 URL 쿼리에 변경분(`patch`)만 병합해 `router.replace`로 반영한다.
+   * - 기본값(`ALL`, `page=1`, `tab=list`, 빈 값)은 쿼리에서 제거해 깔끔한 공유 URL을 유지한다.
+   * - 필터/페이지 전환 시 선택 상태를 즉시 비워 보이지 않는 항목이 삭제되는 사고를 막는다.
+   */
   const updateParams = useCallback(
     (patch: Record<string, string | null>) => {
       setSelectionState({ scopeKey: "", ids: [] });
@@ -199,6 +255,7 @@ function RequestsPageInner() {
     [router, searchParams],
   );
 
+  // 검색 입력 250ms 디바운스: 타이핑이 멈춘 뒤에만 필터 및 URL `?q=`를 갱신해 불필요한 라우팅 폭주 방지
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const trimmedInput = searchInput.trim();
@@ -212,6 +269,7 @@ function RequestsPageInner() {
     return () => window.clearTimeout(timer);
   }, [searchInput, urlQuery, updateParams]);
 
+  // 1차 필터링(권한 + 학과 + 검색어): 6개 빠른 단계 칩의 카운트 기준 집합으로 재사용한다
   const baseScopedRows = useMemo(() => {
     let rows = requests.filter((r) => canViewRequest(r, currentUser, policy));
     if (deptFilter !== "ALL") {
@@ -226,6 +284,7 @@ function RequestsPageInner() {
     return rows;
   }, [requests, currentUser, policy, deptFilter, debouncedQuery]);
 
+  // 6개 빠른 단계 칩 배지 건수 집계 (학과·검색 조건이 반영된 baseScopedRows 기준)
   const stageCounts = useMemo(() => {
     let drafting = 0;
     let generating = 0;
@@ -249,6 +308,7 @@ function RequestsPageInner() {
     };
   }, [baseScopedRows]);
 
+  // 2차 필터링(단계 그룹 탭 + 세부 상태) 및 선택된 컬럼/방향 기준 정렬
   const filtered = useMemo(() => {
     let rows = baseScopedRows;
     if (groupTab === "generating") {
@@ -264,6 +324,7 @@ function RequestsPageInner() {
     return sortRequestItems(rows, sortBy, sortDir);
   }, [baseScopedRows, groupTab, statusFilter, sortBy, sortDir]);
 
+  /** 데스크톱 테이블 컬럼 헤더 클릭 시 정렬 방향을 토글하거나 해당 컬럼의 기본 정렬 방향을 적용한다. */
   const toggleColumnSort = (col: RequestSortKey) => {
     if (sortBy === col) {
       const nextDir: SortDirection = sortDir === "asc" ? "desc" : "asc";
@@ -276,6 +337,7 @@ function RequestsPageInner() {
 
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
+  /** 정렬 가능한 컬럼 헤더 우측에 현재 정렬 상태(중립/오름/내림) 아이콘을 표시한다. */
   const renderSortIcon = (col: RequestSortKey) => {
     if (sortBy !== col) {
       return <ArrowUpDown className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />;
@@ -289,11 +351,16 @@ function RequestsPageInner() {
 
   const sortSelectValue = sortBy === "latest" ? "latest" : `${sortBy}:${sortDir}`;
 
+  // ==========================================================================
+  // 4. 페이지네이션 · 안전 다중 선택 · 액션 핸들러(초기화/복제/CSV/스마트 CTA)
+  // ==========================================================================
+
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const start = (safePage - 1) * pageSize;
   const pageItems = filtered.slice(start, start + pageSize);
 
+  // 현재 페이지에 실제로 표시되면서 삭제 권한까지 충족하는 항목만 유효 선택 집합으로 유지
   const effectiveScopeKey = `${groupTab}|${statusFilter}|${deptFilter}|${debouncedQuery.trim()}|${sortBy}|${sortDir}|${safePage}|${pageSize}`;
   const selectedIds = useMemo(() => {
     if (selectionState.scopeKey !== effectiveScopeKey) return new Set<number>();
@@ -325,6 +392,7 @@ function RequestsPageInner() {
     deptFilter !== "ALL" ||
     debouncedQuery.trim() !== "";
 
+  /** 모든 단계·학과·상태·검색 필터를 초기 상태로 되돌리고 1페이지로 복귀한다. */
   const handleResetFilters = () => {
     setSearchInput("");
     setDebouncedQuery("");
@@ -337,6 +405,7 @@ function RequestsPageInner() {
     router.push(`/requests/new?duplicate=${id}`);
   };
 
+  /** 현재 필터·정렬 조건에 일치하는 전체 목록을 원화 추정 비용 포함 CSV 파일로 내려받는다. */
   const handleCsvExport = () => {
     downloadCsv(
       "cnsu_requests.csv",
@@ -370,6 +439,10 @@ function RequestsPageInner() {
     showToast(`요청 목록 ${filtered.length}건을 CSV로 저장했습니다.`, { type: "success" });
   };
 
+  /**
+   * 각 요청의 현재 상태와 로그인 사용자 권한에 맞춰 행 우측 주요 CTA 라벨을 결정한다.
+   * (`getSmartRequestRoute`의 목적지인 edit / review / progress와 의미가 1:1 일치하도록 매핑)
+   */
   const getActionLabel = (r: (typeof pageItems)[number]) => {
     if (canEditRequest(r, currentUser, policy)) {
       if (r.status === "DRAFT") return "이어서 편집";
@@ -389,6 +462,12 @@ function RequestsPageInner() {
     return "결과 보기";
   };
 
+  // ==========================================================================
+  // 5. 6-칩 상호 배타 빠른 단계 필터 정의(quickChips) 및 화면 렌더링
+  // ==========================================================================
+
+  // 홈 대시보드 KPI와 1:1 대응하는 6개 상호 배타 칩:
+  // group 기반 칩 클릭 시 status=null, status 기반 칩 클릭 시 group=null로 상호 배타적으로 URL 갱신.
   const quickChips = useMemo(() => {
     const items: {
       key: string;
@@ -454,7 +533,7 @@ function RequestsPageInner() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* 상단 페이지 헤더: 제목·필터 일치 건수·관리자 일정 예약 바로가기·CSV 내려받기 */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
         <div className="flex flex-wrap items-baseline gap-3">
           <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">제작 현황</h1>
@@ -488,7 +567,7 @@ function RequestsPageInner() {
       </div>
 
       <div className="space-y-4">
-        {/* Unified 1-Row Quick Stage Filter Chips (모든 역할·홈 KPI 1:1 매칭) */}
+        {/* 1줄 통합 빠른 단계 분류 칩 (홈 대시보드 KPI와 1:1 매칭, group/status 상호 배타 전환) */}
         <div
           role="group"
           aria-label="진행 단계별 빠른 분류"
@@ -538,7 +617,7 @@ function RequestsPageInner() {
           </span>
         </div>
 
-        {/* Toolbar (모바일에서는 검색 + 필터 버튼 1줄로 압축해 첫 카드를 바로 노출) */}
+        {/* 검색·필터·정렬 툴바 (모바일에서는 검색 + 필터 토글 1줄로 압축해 첫 카드를 바로 노출) */}
         <div className="space-y-2.5 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex w-full flex-1 flex-wrap items-center gap-2 md:w-auto">
@@ -674,7 +753,7 @@ function RequestsPageInner() {
           </div>
         </div>
 
-        {/* Active Filter Chips */}
+        {/* 현재 적용 중인 필터 요약 칩 및 전체 초기화 버튼 */}
         {hasFilters && (
           <div className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
             {groupTab !== "all" && (
@@ -753,7 +832,7 @@ function RequestsPageInner() {
           </div>
         )}
 
-        {/* Bulk Action Bar */}
+        {/* 다중 선택 일괄 작업 바 (삭제 가능 항목 선택 시 노출) */}
         {canSelectAny && selectedIds.size > 0 && (
           <div
             data-surface="dark"
@@ -780,7 +859,7 @@ function RequestsPageInner() {
           </div>
         )}
 
-        {/* Mobile Responsive Card List (< md) */}
+        {/* 모바일 반응형 카드 목록 (< md) */}
         <div className="space-y-3 md:hidden">
           {canSelectAny && deletableOnPage.length > 0 && (
             <label className="surface-inset flex min-h-[44px] cursor-pointer items-center justify-between px-4 py-2 text-xs font-semibold text-[#334155]">
@@ -918,7 +997,7 @@ function RequestsPageInner() {
           )}
         </div>
 
-        {/* Desktop Data Table (>= md) */}
+        {/* 데스크톱 정렬 가능 데이터 테이블 (>= md, 우측 작업 컬럼 sticky 고정) */}
         <div className="surface-panel hidden overflow-x-auto md:block">
           <table className="w-full border-collapse text-left text-sm">
             <caption className="sr-only">영상 제작 요청 목록</caption>
@@ -1158,7 +1237,7 @@ function RequestsPageInner() {
           </table>
         </div>
 
-        {/* Pagination */}
+        {/* 페이지네이션 (URL ?page= 동기화) */}
         {totalPages > 1 && (
           <nav
             aria-label="요청 목록 페이지 이동"
@@ -1200,7 +1279,7 @@ function RequestsPageInner() {
         )}
       </div>
 
-      {/* Bulk Delete Confirm Dialog */}
+      {/* 선택 항목 일괄 삭제 2차 확인 모달 */}
       <ConfirmDialog
         open={Boolean(bulkDeleteTargets && bulkDeleteTargets.length > 0)}
         onClose={() => setBulkDeleteTargets(null)}
@@ -1246,6 +1325,13 @@ function RequestsPageInner() {
   );
 }
 
+// ==========================================================================
+// 6. 페이지 엔트리(Suspense 래퍼)
+// ==========================================================================
+
+/**
+ * `useSearchParams()` 사용을 위해 `Suspense` 경계로 감싼 S04 제작 현황 페이지 엔트리.
+ */
 export default function RequestsAndTriggersPage() {
   return (
     <Suspense

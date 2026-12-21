@@ -1,5 +1,42 @@
 "use client";
 
+/**
+ * S06 영상 검수실 페이지 (`/requests/[id]/review`).
+ *
+ * 전체 시스템에서 AI 홍보영상 제작이 완료된 뒤 검수자·관리자·요청자가 완성본을 확인하고
+ * 자막/엔딩카드 수정, 부분·전체 재생성, 최종 승인 또는 반려 의사결정을 내리는 핵심 작업 공간이다.
+ *
+ * [연결 흐름]
+ * - 앞단: 제작 현황 목록(`/requests`), 생성 진행 현황(`/requests/[id]/progress`),
+ *         스튜디오 편집(`/requests/[id]/edit`)
+ * - 스토어/API: `useAppStore` (`refreshRequest`, `updateSubtitlesLightweight`, `submitReview`,
+ *               `requestPartialRegen`, `resolveVideoDownloadUrl`), 권한(`canViewRequest`,
+ *               `canEditRequest`, `hasRolePermission`), 운영 정책(`policy`)
+ * - 뒷단: 승인 시 배포 관리(`/publications`, 관리자) 또는 검수 대기열 다음 건(`/requests/{id}/review`),
+ *         재생성 요청 시 진행 현황(`/requests/[id]/progress`), 배포 완료 시 공개 뷰어(`/shorts/[id]`)
+ *
+ * [핵심 아키텍처 및 안전장치]
+ * 1. 진입·제작 전 구제 가드(`RequestReviewPage`): URL ID 검증, 단건 조회(`AbortController` + 세션 복구 재시도),
+ *    403/404/네트워크 오류 처리, 열람 권한 2차 검증, 완성 버전이 없는 제작 전 상태(`DRAFT`~`CANCELED`) 구제 안내.
+ * 2. 검수 대기열 연속 내비게이션(`reviewQueue`): `REVIEW_PENDING`이면서 열람 가능한 요청만 모아
+ *    드롭다운 및 이전/다음 건 버튼으로 목록 복귀 없이 연속 검수 지원.
+ * 3. 버전 전환(`v1 ↔ v2 ↔ v3+`) + V8 시나리오 스냅샷(`planSnapshot`) 비교 + 인라인/2줄 단어 Diff:
+ *    이전 버전 재생·비교는 읽기 전용으로 격리하고, 컷별 대본·연출 프롬프트와 자막 변경점을 하이라이트.
+ * 4. 무료($0) 자막 · 스타일 · 공식 엔딩카드 · 음성 싱크 자동 정렬 재인코딩:
+ *    텍스트·화자·시점·스타일(`none` 포함)·엔딩카드 편집과 실시간 유효성 검증(`subtitleValidationError`)을 거쳐
+ *    추가 비용 없이 FFmpeg 경량 재합성을 수행.
+ * 5. 영상 재생성 스튜디오 — 방안 A(5초 컷 부분 교체) vs 방안 B(전체 2차 연속 개편) + 고급 옵션:
+ *    어색한 컷만 최소 비용으로 교체하거나 전체 복장·톤을 2차 버전으로 개편하며, 건당 한도(`costLimitUsd`)를
+ *    센트 단위 정수 비교로 사전 차단.
+ * 6. 미저장 자막 이탈 보호 가드: `cuesDirty` 상태에서 브라우저 종료(`beforeunload`), 링크 클릭(캡처 단계),
+ *    프로그래밍 이동(`BEFORE_NAVIGATE_EVENT`), 뒤로가기(`popstate` 센티넬), 버전 전환, 승인·반려·재생성을
+ *    가로채어 "반영 후 진행 / 버리고 진행" 확인 모달로 데이터 유실 방지.
+ * 7. 승인·반려·유료 재생성 안전장치 & 상호 배타적 UX:
+ *    본인 요청 자가 승인 차단(`isSelfOwnRequest`, 관리자 제외), 최신 버전 전용 액션 제한,
+ *    재생성 탭(`regen`)과 반려 패널(`reject`)의 상호 배타 전환, 1클릭 오승인 방지 최종 확인 모달,
+ *    `Ref` 기반 중복 제출 잠금.
+ */
+
 import {
   ChevronDown,
   ChevronLeft,
@@ -56,9 +93,15 @@ import {
   type VideoResolution,
 } from "@/types/domain";
 
+// ==========================================================================
+// 1. 상수 및 WebVTT 자막 생성 유틸리티
+// ==========================================================================
+
+/** 플레이어 배속 순환 버튼에서 지원하는 재생 속도 목록 */
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 type PlaybackRate = (typeof PLAYBACK_RATES)[number];
 
+/** 초 단위 실수를 WebVTT 표준 타임스탬프(`HH:MM:SS.mmm`) 문자열로 변환한다. */
 function formatVttTimestamp(sec: number): string {
   const totalMs = Math.max(0, Math.round((Number.isFinite(sec) ? sec : 0) * 1000));
   const hours = Math.floor(totalMs / 3_600_000);
@@ -68,9 +111,17 @@ function formatVttTimestamp(sec: number): string {
   return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(wholeSec).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
+/**
+ * 자막 텍스트·화자·장면 라벨에 허용하지 않는 ASCII 제어 문자 패턴.
+ * 개행(\n, \r)과 탭(\t)을 제외한 제어 문자는 FFmpeg ASS/SRT/WebVTT 파싱 오류를 유발할 수 있어 차단한다.
+ */
 const DISALLOWED_SUBTITLE_CTRL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const DISALLOWED_SUBTITLE_CTRL_GLOBAL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
+/**
+ * 자막 큐 배열을 HTML5 `<track>` 요소에 연결할 WebVTT 텍스트로 직렬화한다.
+ * WebVTT 타임코드 구분자(`-->`)가 본문에 포함되면 파서가 깨지므로 화살표(`→`)로 치환하고 개행은 공백으로 정규화한다.
+ */
 function buildWebVttText(cues: SubtitleCue[]): string {
   const lines = ["WEBVTT", ""];
   cues.forEach((c, idx) => {
@@ -88,9 +139,20 @@ function buildWebVttText(cues: SubtitleCue[]): string {
   return lines.join("\n");
 }
 
+// ==========================================================================
+// 2. 페이지 진입 래퍼 — 단건 조회 · 권한 · 제작 전 구제 가드 (RequestReviewPage)
+// ==========================================================================
+
+/**
+ * S06 검수실 최상위 진입 컴포넌트.
+ *
+ * URL 파라미터 검증 → 단건 API 최신화 → 오류/권한/제작 전 상태 분기 처리를 담당하며,
+ * 실제로 검수 가능한 영상이 준비된 경우에만 본체(`ReviewWorkspace`)를 마운트한다.
+ */
 export default function RequestReviewPage() {
   const params = useParams<{ id: string }>();
   const { currentUser, isMockMode, requests, policy, refreshRequest, sessionExpired } = useAppStore();
+  // URL 경로 파라미터는 양의 안전 정수만 허용해 비정상 문자열/음수 ID 요청을 사전 차단
   const rawId = (params.id ?? "").trim();
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
   const isValidId = Number.isSafeInteger(numericId) && numericId > 0;
@@ -112,6 +174,7 @@ export default function RequestReviewPage() {
   const isNotFound = isCurrentFetch && fetchState.status === "not_found";
   const isNetworkError = isCurrentFetch && fetchState.status === "network";
 
+  // 요청 ID 변경, 로그인 사용자 전환, 세션 만료 복구 시 즉시 최신 단건 조회를 재실행하기 위해 reloadSeq 증가
   if (!Object.is(prevId, numericId)) {
     setPrevId(numericId);
     setReloadSeq((prev) => prev + 1);
@@ -129,6 +192,7 @@ export default function RequestReviewPage() {
     }
   }
 
+  // 실서버 모드에서 단건 요청 최신화 (빠른 대기열 이동 시 이전 응답이 덮어쓰지 않도록 AbortController로 취소)
   useEffect(() => {
     if (isMockMode || !isValidId) return;
     const controller = new AbortController();
@@ -164,6 +228,7 @@ export default function RequestReviewPage() {
     };
   }, [isMockMode, isValidId, numericId, reloadSeq, refreshRequest]);
 
+  // 현재 상태(오류/권한/요청 제목/사용자 역할)에 맞춰 브라우저 탭 제목을 동적으로 갱신
   useEffect(() => {
     const suffix = "충남도립대학교 입시 홍보영상 포털";
     if (isForbidden) {
@@ -178,6 +243,7 @@ export default function RequestReviewPage() {
     }
   }, [isForbidden, isNotFound, isNetworkError, fetching, req, currentUser?.role]);
 
+  // --- 가드 1: 초기 단건 조회 로딩 스켈레톤 ---
   if (fetching) {
     return (
       <div
@@ -192,6 +258,7 @@ export default function RequestReviewPage() {
     );
   }
 
+  // --- 가드 2: 서버 403 응답 (열람 권한 없음) ---
   if (isForbidden) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-10 text-center">
@@ -211,6 +278,7 @@ export default function RequestReviewPage() {
     );
   }
 
+  // --- 가드 3: 네트워크 오류 (캐시된 요청이 없을 때 재시도 UI 제공) ---
   if (isNetworkError && !req) {
     return (
       <div role="alert" className="surface-panel mx-auto max-w-md space-y-4 p-10 text-center">
@@ -237,6 +305,7 @@ export default function RequestReviewPage() {
     );
   }
 
+  // --- 가드 4: 잘못된 ID 또는 삭제된 요청(404) ---
   if (isNotFound || !req) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-10 text-center text-base">
@@ -254,6 +323,7 @@ export default function RequestReviewPage() {
     );
   }
 
+  // --- 가드 5: 클라이언트 정책 기반 열람 권한 2차 검증 (Mock 모드·캐시 접근 방어) ---
   if (!canViewRequest(req, currentUser, policy)) {
     return (
       <div className="surface-panel mx-auto max-w-md space-y-4 p-10 text-center">
@@ -271,6 +341,8 @@ export default function RequestReviewPage() {
     );
   }
 
+  // --- 가드 6: 완성된 영상 버전이 아직 없는 제작 전 상태 구제 화면 ---
+  // 직접 URL 입력·북마크로 검수실에 들어온 경우 스튜디오(작성/시안 선택) 또는 진행 현황으로 자연스럽게 안내한다.
   const isPreProductionNoVideo =
     req.versions.length === 0 &&
     (req.status === "DRAFT" ||
@@ -326,6 +398,7 @@ export default function RequestReviewPage() {
     );
   }
 
+  // 요청 ID·버전 번호·버전 개수를 key로 묶어 다른 영상 이동 또는 새 버전 생성 시 내부 편집/재생 상태를 완전히 초기화
   return (
     <ReviewWorkspace
       key={`${req.id}-v${req.currentVersion}-${req.versions.length}`}
@@ -334,6 +407,13 @@ export default function RequestReviewPage() {
   );
 }
 
+// ==========================================================================
+// 3. 메인 검수 워크스페이스 — 상태 선언 · 자막 Dirty 판정 · 실시간 유효성 검증
+// ==========================================================================
+
+/**
+ * 실제 검수 작업(영상 재생, 버전 비교, 무료 자막·엔딩카드 편집, 부분/전체 재생성, 승인·반려)을 수행하는 본체 컴포넌트.
+ */
 function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -351,6 +431,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     showToast,
   } = useAppStore();
 
+  // --- 버전 · 미디어 재생 · 자막 초안 상태 ---
   const latestVersionObj = req.versions[req.versions.length - 1];
   const latestVersionNum = latestVersionObj?.version ?? req.currentVersion;
   const latestCues = useMemo(() => latestVersionObj?.cues ?? [], [latestVersionObj]);
@@ -363,9 +444,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [muted, setMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
   const [currentSec, setCurrentSec] = useState(0);
+  // draftCues는 최신 버전 자막의 편집본, cueTimeDrafts는 소수점/빈칸 입력 중인 시점 필드의 원문 버퍼
   const [draftCues, setDraftCues] = useState<SubtitleCue[] | null>(null);
   const [cueTimeDrafts, setCueTimeDrafts] = useState<Record<string, string>>({});
 
+  // 백그라운드 새로고침 등으로 최신 버전 번호가 갱신되면 선택 버전과 미저장 초안을 최신본 기준으로 동기화
   if (trackedLatestVer !== latestVersionNum) {
     setTrackedLatestVer(latestVersionNum);
     setSelectedVersion(latestVersionNum);
@@ -427,21 +510,25 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     req.includeEndingCard,
   ]);
 
+  // --- 검수 의견 · 상호 배타 패널(반려 vs 재생성) · 방안 A/B 입력 상태 ---
   const [comment, setComment] = useState("");
   const [reasonCode, setReasonCode] = useState<RejectReasonCode | "">("");
   const [rejectError, setRejectError] = useState<string | null>(null);
+  // activePanel("reject" | "regen")과 rightTab("subtitles" | "regen")을 연동해 반려 폼과 재생성 탭이 동시에 열리지 않도록 제어
   const [activePanel, setActivePanel] = useState<"none" | "reject" | "regen">("none");
   const [rightTab, setRightTab] = useState<"subtitles" | "regen">("subtitles");
   const [regenPlan, setRegenPlan] = useState<"planA" | "planB">("planA");
   const [showAdvancedRegen, setShowAdvancedRegen] = useState(false);
   const [showVersionDiffs, setShowVersionDiffs] = useState(true);
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
+  // 방안 A(5초 장면 교체): 선택된 컷 번호 목록 및 컷별 수정 지시 프롬프트
   const [selectedCutNos, setSelectedCutNos] = useState<number[]>([]);
   const [cutPrompts, setCutPrompts] = useState<Record<number, string>>({});
+  // 방안 B(전체 2차 연속 개편): 일괄 수정 지시 및 기존 주인공 외형 유지 여부
   const [revisionPrompt, setRevisionPrompt] = useState("");
   const [keepProtagonist, setKeepProtagonist] = useState(true);
 
-  // Unsaved subtitle guard dialog & paid regen confirm dialog
+  // 미저장 자막 이탈 보호 모달 대기 액션 & 유료 재생성 최종 확인 모달 페이로드
   const [pendingAction, setPendingAction] = useState<
     | null
     | { type: "approve" }
@@ -466,6 +553,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     costUsd: number;
   }>(null);
 
+  // --- 자막 실시간 유효성 검증 (백엔드 FFmpeg/ASS 자막 소각 제약 조건과 동기화) ---
   const CUE_MAX_CHARS = 60;
   const subtitleValidationError = useMemo(() => {
     if (editedCues.length < 1 || editedCues.length > 30) {
@@ -497,6 +585,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       }
       const trimmed = c.text.trim();
       const len = trimmed.length;
+      // ASS 오버라이드 태그({..}), HTML 태그(<..>), 이스케이프(\)만 넣는 빈 자막 우회를 방지하기 위해 가시 문자 길이 확인
       const visibleText = trimmed.replace(/\{[^}]*\}|<[^>]*>/g, "").replace(/\\/g, "").trim();
       if (len === 0 || visibleText.length === 0) {
         return `${i + 1}장면 자막은 서식 태그 제외 1자 이상 입력해 주세요.`;
@@ -510,9 +599,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       if (!Number.isFinite(endVal) || endVal < 0.1 || endVal <= startVal) {
         return `${i + 1}장면 종료 시점은 시작 시점보다 크고 0.1초 이상이어야 합니다.`;
       }
+      // 0.001초 여유를 두어 부동소수점 반올림 경계에서의 오탐을 막고 장면 간 시간 겹침 차단
       if (startVal + 0.001 < prevEnd) {
         return `${i + 1}장면 시작 시점(${startVal}초)이 이전 장면 종료 시점(${prevEnd}초)과 겹칩니다.`;
       }
+      // 반올림 오차(0.6초)를 감안해 영상 전체 길이를 초과하는 종료 시점 차단
       if (endVal > req.durationSec + 0.6) {
         return `${i + 1}장면 종료 시점(${endVal}초)이 영상 길이(${req.durationSec}초)를 초과합니다.`;
       }
@@ -521,6 +612,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     return null;
   }, [editedCues, cueTimeDrafts, req.durationSec]);
 
+  // --- DOM Ref · 중복 실행 방지 동기 락 Ref · 히스토리 이탈 가드 Ref ---
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLTrackElement>(null);
@@ -529,15 +621,23 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const regenTabRef = useRef<HTMLButtonElement>(null);
   const planARadioRef = useRef<HTMLButtonElement>(null);
   const planBRadioRef = useRef<HTMLButtonElement>(null);
+  // 재생 타이머/키보드 이벤트 핸들러가 리렌더 지연 없이 최신 재생 위치를 참조하도록 동기 Ref 유지
   const currentSecRef = useRef(0);
+  // 빠른 연타·동시 클릭으로 승인/반려/재생성/자막 저장/다운로드 API가 중복 호출되는 것을 막는 동기 뮤텍스 Ref
   const downloadingRef = useRef(false);
   const savingSubtitlesRef = useRef(false);
   const submittingReviewRef = useRef(false);
   const submittingRegenRef = useRef(false);
+  // popstate 뒤로가기 가드용 센티넬 엔트리 제어 플래그 (프로그래밍 이탈 시 무한 루프 방지)
   const bypassPopstateRef = useRef(false);
   const guardPushedRef = useRef(false);
   const leavingPageRef = useRef(false);
+  // 실제 <video> 메타데이터 로드 완료 후 확정된 실측 영상 길이 (URL별로 묶어 버전 전환 시 오래된 길이 잔존 방지)
   const [mediaDuration, setMediaDuration] = useState<{ url: string; sec: number } | null>(null);
+
+  // ==========================================================================
+  // 4. 검수 대기열 · 활성 버전 · 미디어 소스 및 재생 제어
+  // ==========================================================================
 
   // 검수 대기열 (연속 처리를 위한 큐 — 열람 가능한 요청만 포함)
   const reviewQueue = useMemo(
@@ -553,6 +653,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     queueIdx >= 0 && queueIdx < reviewQueue.length - 1 ? reviewQueue[queueIdx + 1] : null;
   const fallbackNextQueueItem = reviewQueue.find((r) => r.id !== req.id) ?? null;
 
+  // 선택된 버전의 실제 미디어 URL·폴백 여부 판정 (MP4 로드 실패 시 썸네일+타이머 미리보기 모드로 전환)
   const activeVersionObj =
     req.versions.find((v) => v.version === selectedVersion) ?? latestVersionObj;
   const resolvedVideoUrl = resolveMediaUrl(activeVersionObj?.videoUrl);
@@ -566,6 +667,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       Number.isFinite(mediaDuration.sec) &&
       mediaDuration.sec > 0,
   );
+  // 실제 MP4 메타데이터가 로드되면 실측 길이(엔딩카드 포함 등)를, 아니면 요청 설정 길이를 타임라인 기준으로 사용
   const totalSec = hasRealVideoLoaded
     ? (mediaDuration as { url: string; sec: number }).sec
     : req.durationSec;
@@ -577,6 +679,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
   const isLatestVersion = Boolean(latestVersionObj) && selectedVersion === latestVersionObj?.version;
 
+  /** 플레이어 재생 위치를 [0, totalSec] 범위로 보정해 이동한다 (실영상·폴백 모드 공통). */
   const seekTo = useCallback(
     (sec: number) => {
       const clamped = Math.max(0, Math.min(totalSec, +sec.toFixed(2)));
@@ -586,14 +689,19 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         try {
           videoRef.current.currentTime = clamped;
         } catch {
-          // ignore WebKit InvalidStateError before metadata loaded
+          // 메타데이터 로드 완료 전 WebKit에서 발생하는 InvalidStateError 무시
         }
       }
     },
     [totalSec, useNativeVideo],
   );
 
-  // Pure state update (React 19 StrictMode safe — no side effects inside state updater)
+  /**
+   * 재생/일시정지 토글 (React 19 StrictMode 안전 — 상태 업데이터 내부에 부수효과를 두지 않음).
+   * - 실영상 모드: `<video>` 재생 시 코덱 미지원(`NotSupportedError`)·미디어 오류면 폴백 모드로 자동 전환,
+   *   빠른 일시정지 경합(`AbortError`)은 정상 중단으로 간주하고 무시한다.
+   * - 폴백 모드: 선택한 TTS 성우 미리듣기 오디오와 시뮬레이션 타이머를 연동한다.
+   */
   const togglePlay = useCallback(() => {
     const next = !playing;
     setPlaying(next);
@@ -623,6 +731,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   }, [playing, useNativeVideo, resolvedVideoUrl, muted, playbackRate, req.ttsVoice]);
 
+  // 버전 전환이나 자막 무료 재합성으로 영상 URL이 바뀌면 렌더 시점에 즉시 위치·재생 상태를 0초 정지로 초기화
   const [trackedVideoUrl, setTrackedVideoUrl] = useState<string | null>(resolvedVideoUrl);
   if (trackedVideoUrl !== resolvedVideoUrl) {
     setTrackedVideoUrl(resolvedVideoUrl);
@@ -730,6 +839,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [seekTo, togglePlay]);
 
+  // ==========================================================================
+  // 5. 미저장 자막 이탈 보호 가드 (beforeunload · 링크 캡처 · popstate 센티넬)
+  // ==========================================================================
+
+  /**
+   * 승인·반려·재생성 완료 또는 확인 모달 통과 후 안전하게 다른 경로로 이동한다.
+   * 히스토리 가드 센티넬이 쌓여 있으면 `router.replace`로 덮어써 뒤로가기 중복 기록이 남지 않게 한다.
+   */
   const navigateAwayCleanly = useCallback(
     (href: string) => {
       leavingPageRef.current = true;
@@ -747,7 +864,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     [router],
   );
 
-  // 미저장 자막 보호: beforeunload + 전역 링크 클릭 + 프로그래밍 이동 + 브라우저 뒤로가기(popstate)
+  // 미저장 자막 보호: beforeunload(탭 닫기/새로고침) + 전역 링크 클릭(캡처) + 프로그래밍 이동 + 브라우저 뒤로가기(popstate)
   useEffect(() => {
     if (!cuesDirty) {
       // 동일 화면에서 자막을 반영·되돌려 clean 상태로 복귀한 경우 히스토리 센티넬을 즉시 정리해 뒤로가기 1회 이탈 보장
@@ -767,6 +884,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       e.preventDefault();
       e.returnValue = "";
     };
+    // 내부 라우트 링크 클릭을 캡처 단계에서 가로채어 Next.js Link 전환 전에 확인 모달 표시
     const onDocClick = (e: MouseEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
         return;
@@ -782,6 +900,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       e.stopPropagation();
       setPendingAction({ type: "navigate", href: rawHref });
     };
+    // 사이드바·헤더 등 외부 컴포넌트에서 발행하는 프로그래밍 이동 이벤트(`BEFORE_NAVIGATE_EVENT`) 가로채기
     const onBeforeNavigate = (e: Event) => {
       const targetHref = (e as CustomEvent<{ href?: string }>).detail?.href;
       if (
@@ -795,7 +914,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       e.preventDefault();
       setPendingAction({ type: "navigate", href: targetHref });
     };
-    // popstate 가드용 센티넬 엔트리 1회 등록 (Next.js App Router history.state 보존 — v2.25)
+    // popstate 가드용 센티넬 엔트리 1회 등록 (Next.js App Router 내부 history.state를 반드시 spread로 보존 — v2.25)
     if (!guardPushedRef.current && !window.history.state?.cnsuReviewGuard) {
       window.history.pushState(
         { ...(window.history.state ?? {}), cnsuReviewGuard: true },
@@ -806,6 +925,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     guardPushedRef.current = true;
     const onPopState = () => {
       if (bypassPopstateRef.current) return;
+      // 사용자가 뒤로가기를 누르면 센티넬을 다시 밀어 넣어 현재 URL을 붙잡아 두고 확인 모달을 띄운다
       window.history.pushState(
         { ...(window.history.state ?? {}), cnsuReviewGuard: true },
         "",
@@ -827,6 +947,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     };
   }, [cuesDirty, pathname]);
 
+  // ==========================================================================
+  // 6. 역할 권한 · 활성 자막 · WebVTT 트랙 · 단어 Diff 계산
+  // ==========================================================================
+
+  // 검수 권한 및 상태 기반 액션 가능 여부 계산
+  // - canPerformReviewActions: 최신 버전에서만 자막 수정·재생성·승인·반려 허용 (과거 버전 오염 방지)
+  // - isSelfOwnRequest: 관리자가 아닌 검수자가 본인이 요청한 영상을 자가 승인하는 이해충돌 차단
   const canReview =
     hasRolePermission(currentUser?.role, "reviewVideo", policy) &&
     req.status === "REVIEW_PENDING";
@@ -894,6 +1021,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     [activeCues, prevVersionObj],
   );
 
+  // ==========================================================================
+  // 7. 검수 액션 핸들러 (버전 전환 · 미디어 제어 · 승인 · 반려 · 재생성 · 자막 · 다운로드)
+  // ==========================================================================
+
+  /** 선택된 버전으로 실제로 전환하며 재생 위치·오디오·과거 버전 편집 패널을 초기화한다. */
   const applyVersionSwitch = (version: number) => {
     if (version === selectedVersion) return;
     stopVoicePreview();
@@ -903,7 +1035,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         try {
           videoRef.current.currentTime = 0;
         } catch {
-          // ignore before metadata loaded
+          // 메타데이터 로드 전 시점 초기화 오류 무시
         }
       }
     }
@@ -912,11 +1044,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setCurrentSec(0);
     setPlaying(false);
     setCueTimeDrafts({});
+    // 과거 버전은 읽기 전용이므로 열려 있던 반려/재생성 패널을 닫는다
     if (version !== latestVersionNum) {
       setActivePanel("none");
     }
   };
 
+  /** 버전 전환 클릭 핸들러 — 미저장 자막이 있으면 이탈 보호 모달을 먼저 띄운다. */
   const handleVersionSwitch = (version: number) => {
     if (savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
       return;
@@ -929,6 +1063,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     applyVersionSwitch(version);
   };
 
+  /** 음소거 토글 — 실영상 `<video>`와 폴백 TTS 미리듣기 오디오를 함께 제어한다. */
   const toggleMute = () => {
     const nextMuted = !muted;
     setMuted(nextMuted);
@@ -941,6 +1076,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     if (useNativeVideo && videoRef.current) videoRef.current.muted = nextMuted;
   };
 
+  /** 전체 화면 전환 — 표준 Fullscreen API 실패/미지원 시 iOS Safari 전용 `webkitEnterFullscreen`으로 폴백한다. */
   const handleFullscreen = () => {
     const el = playerContainerRef.current;
     if (!el) return;
@@ -953,7 +1089,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           try {
             iosVideo.webkitEnterFullscreen();
           } catch {
-            // ignore
+            // iOS 전체 화면 진입 거부 시 조용히 무시
           }
         }
       });
@@ -963,12 +1099,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         try {
           iosVideo.webkitEnterFullscreen();
         } catch {
-          // ignore
+          // iOS 전체 화면 진입 거부 시 조용히 무시
         }
       }
     }
   };
 
+  /** 서명 URL 만료 등으로 영상 스트림 로드에 실패했을 때 단건 재조회 후 미디어 에러 상태를 초기화한다. */
   const handleReloadVideo = async () => {
     if (reloadingMedia) return;
     setReloadingMedia(true);
@@ -986,6 +1123,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
+  /** 현재 플레이어 재생 시점(`[MM:SS] `)을 검수 의견 입력창 끝에 삽입하고 포커스를 이동한다. */
   const handleInsertTimestamp = () => {
     const tag = `[${currentTimecode}] `;
     setComment((prev) => {
@@ -1001,6 +1139,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     });
   };
 
+  /**
+   * 승인·반려·재생성 요청이 실패하거나 사전 검증에서 중단되어 현재 페이지에 남게 되었을 때
+   * 이탈 예정 플래그와 잔여 히스토리 센티넬을 원복해 뒤로가기 동작이 꼬이지 않게 한다.
+   */
   const resetLeavingGuard = useCallback((popSentinelIfPresent = false) => {
     leavingPageRef.current = false;
     if (
@@ -1020,6 +1162,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     bypassPopstateRef.current = false;
   }, []);
 
+  /**
+   * 최종 검수 승인 API 실행.
+   * 승인 성공 후 역할별 워크플로우에 따라 관리자는 배포 관리(`/publications`),
+   * 검수자는 대기열 다음 건 또는 검수 대기 목록으로 자동 이동한다.
+   */
   const executeApprove = async () => {
     if (
       submittingReviewRef.current ||
@@ -1052,6 +1199,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
+  /** 승인 버튼 클릭 핸들러 — 자가 승인·구버전·미저장 자막을 순서대로 점검한 뒤 최종 확인 모달을 연다. */
   const handleApproveClick = () => {
     if (savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
       return;
@@ -1071,6 +1219,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setApproveConfirmOpen(true);
   };
 
+  /** 검수 대기열 전환 등 프로그래밍 이동 시 미저장 자막 가드를 거치는 래퍼 */
   const safeNavigate = (href: string) => {
     if (cuesDirty) {
       setPendingAction({ type: "navigate", href });
@@ -1079,6 +1228,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     router.push(href);
   };
 
+  /** 수정 요청(반려) API 실행 — 사유 선택 및 4자 이상 구체적 의견 입력을 강제한다. */
   const executeReject = async () => {
     if (
       submittingReviewRef.current ||
@@ -1125,6 +1275,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
+  /** 반려 확정 버튼 클릭 핸들러 — 입력 검증 후 미저장 자막이 있으면 확인 모달로 넘긴다. */
   const handleRejectClick = () => {
     if (savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
       return;
@@ -1147,6 +1298,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     void executeReject();
   };
 
+  /**
+   * 부분·전체 재생성 API 실행 (방안 A 컷 교체 / 방안 B 2차 연속 개편 / 고급 TTS·CLIPS·SCRIPT 공통).
+   * 접수 성공 시 진행 현황 화면(`/requests/[id]/progress`)으로 이동해 파이프라인 진행을 추적한다.
+   */
   const executeRegen = async (
     target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
     sceneNos?: number[],
@@ -1185,6 +1340,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
+  /** 재생성 실행 전 미저장 자막이 있는지 확인하는 가드 래퍼 */
   const requestRegenWithGuard = async (
     target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
     sceneNos?: number[],
@@ -1213,6 +1369,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     [req.proposals, req.selectedProposalId],
   );
 
+  /**
+   * 플레이어 하단 "현재 N장면 수정 요청하기" 바로가기 핸들러.
+   * 재생성 탭의 방안 A를 열고 현재 재생 중인 컷을 자동 선택한 뒤 해당 컷의 지시 입력창으로 포커스를 이동한다.
+   */
   const handleOpenCurrentCutRevision = () => {
     if (!canPerformReviewActions) return;
     const cutNo = activeCueIdx + 1;
@@ -1228,6 +1388,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     });
   };
 
+  /**
+   * 무료($0) 경량 자막 · 스타일 · 공식 엔딩카드 재인코딩 저장 핸들러.
+   * `autoAlignTiming = true`일 경우 실제 한국어 음성 발화를 분석해 자막 시작·종료 시점을 자동 정렬한다.
+   */
   const handleSaveSubtitles = async (autoAlignTiming = false) => {
     if (
       savingSubtitlesRef.current ||
@@ -1265,6 +1429,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
+  /**
+   * 선택된 버전의 영상 파일 다운로드 핸들러.
+   * 실서버 모드에서는 권한 검증 및 감사 로그가 기록되는 다운로드 URL을 서버에서 발급받아 사용하며,
+   * Mock 모드에서만 클라이언트 캔버스 폴백 생성을 허용한다.
+   */
   const handleDownload = async () => {
     if (downloadingRef.current) return;
     downloadingRef.current = true;
@@ -1301,12 +1470,17 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
+  // ==========================================================================
+  // 8. 비용 · 예산 한도 · 버전 변경 요약 파생 값 계산
+  // ==========================================================================
+
   const resCode: VideoResolution = activeVersionObj?.resolution ?? req.resolution ?? "720p";
   const aspectCode = req.aspectRatio ?? "16:9";
   const bgmLabel =
     BGM_PRESETS.find((b) => b.code === (req.bgmPreset ?? "campus_bright"))?.label ??
     "밝은 캠퍼스 팝";
   const anyReviewActionBusy = savingSubtitles || submittingReview || submittingRegen;
+  // 부동소수점 오차(예: 0.1 + 0.2 > 0.3)를 피하기 위해 USD 금액을 센트(×100) 정수로 변환해 건당 한도 초과 여부 판정
   const exceedsCostLimit = (addUsd: number) =>
     addUsd > 0 &&
     Math.round(req.totalCostUsd * 100) + Math.round(addUsd * 100) >
@@ -1316,6 +1490,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const selectedCutsOverBudget = exceedsCostLimit(selectedCutsCost);
   const videoRegenCost = calcVideoClipsCostUsd(req.durationSec, resCode);
   const videoRegenOverBudget = exceedsCostLimit(videoRegenCost);
+  // 고급 옵션 아코디언에 노출되는 재생성 대상별 단가 정의 (SUBTITLE은 무료 1탭에서 직접 처리해 필터 제외)
   const regenOptions = [
     { key: "SUBTITLE" as const, label: "수정된 자막만 다시 입히기 (추가 비용 없음)", cost: 0 },
     { key: "TTS" as const, label: "한국어 음성 · 자막 다시 만들기 (추가 비용 없음)", cost: 0 },
@@ -1335,6 +1510,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     ? req.reviews.find((rv) => rv.version === prevVersionObj.version)
     : undefined;
   const changedCueCount = cueDiffs.filter(Boolean).length;
+  // 직전 버전 검수 메모에서 "3장면"/"3컷"/"3번" 패턴을 추출해 변경 요약 카드의 바로가기 버튼으로 연결
   const revisionCutMatch = latestRevisionNote?.comment?.match(/(\d+)\s*(?:장면|컷|번)/);
   const highlightedCutNo = revisionCutMatch ? Number(revisionCutMatch[1]) : null;
   const highlightedCue =
@@ -1345,9 +1521,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     (p) => p.requestId === req.id && p.status === "PUBLISHED",
   );
 
+  // ==========================================================================
+  // 9. UI 렌더링 — 검수 대기열 · 헤더 · 2단 스플릿 워크스페이스 · 확인 모달
+  // ==========================================================================
+
   return (
     <div className="space-y-5">
-      {/* Review Queue Continuous Navigation Bar */}
+      {/* 9-1. 검수 대기열 연속 내비게이션 바 (목록 복귀 없이 REVIEW_PENDING 건을 연속 검수) */}
       {hasRolePermission(currentUser?.role, "reviewVideo", policy) &&
         reviewQueue.length > 0 && (
           <div className="flex flex-col gap-2.5 rounded-xl border hairline bg-white px-4 py-2.5 text-[13px] shadow-2xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
@@ -1404,7 +1584,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           </div>
         )}
 
-      {/* Compact Header — 1 Primary CTA 원칙(상단 중복 승인 버튼 제거, 메타·비용 통합) */}
+      {/* 9-2. 상단 컴팩트 헤더 — 메타 배지 · 누적 비용 · 버전 스위처(v1↔v2↔v3+) · MP4 다운로드 통합 (1 Primary CTA 원칙으로 상단 중복 승인 버튼 배제) */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-2">
           <div className="flex items-center gap-2 text-[0.8125rem] text-[#475569]">
@@ -1491,9 +1671,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         </div>
       </div>
 
-      {/* Main Split Workspace */}
+      {/* 9-3. 메인 2단 스플릿 워크스페이스 (좌 7/12: Sticky 시네마 플레이어 · 버전 비교 / 우 5/12: 자막·재생성 2탭 · 검수 결정) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Sticky Dark Cinema Player */}
+        {/* 좌측 영역: 스크롤 시 화면 상단에 고정되는 다크 시네마 플레이어 및 버전/요청 컨텍스트 카드 */}
         <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-7 lg:self-start">
           <div
             ref={playerContainerRef}
@@ -1502,7 +1682,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             aria-label="영상 미리보기 플레이어"
             className="group/player overflow-hidden rounded-2xl border border-slate-900/15 bg-[#0B0F17] text-white shadow-lg [&:fullscreen]:flex [&:fullscreen]:h-full [&:fullscreen]:w-full [&:fullscreen]:flex-col [&:fullscreen]:justify-between [&:fullscreen]:rounded-none [&:fullscreen]:border-0"
           >
-            {/* Video Stage Well */}
+            {/* 영상 스테이지 영역 — 16:9 가로형·9:16 세로형 비율 대응, 실영상 로드 실패 시 썸네일+폴백 오버레이로 자동 전환 */}
             <div className="relative flex w-full items-center justify-center bg-[#070A10] group-[:fullscreen]/player:min-h-0 group-[:fullscreen]/player:flex-1">
               <div
                 className={`relative overflow-hidden ${
@@ -1682,9 +1862,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               </div>
             )}
 
-            {/* External Bottom Control Deck */}
+            {/* 플레이어 하단 외부 컨트롤 덱 — 5초 컷 세그먼트 바 · 정밀 스크러버 · 재생/음소거/배속/전체화면 */}
             <div className="space-y-2 border-t border-white/10 bg-[#0B0F17] px-4 py-3 sm:px-5">
-              {/* Dynamic 5s Cut Progress Segments (24px+ touch target) */}
+              {/* 동적 5초 컷 구간 점프 바 (모바일 터치 접근성 44px 타깃 확보) */}
               <div
                 className="grid gap-1.5"
                 style={{
@@ -1975,7 +2155,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             </div>
           )}
 
-          {/* Collapsible Original Request Info */}
+          {/* 접이식 원본 요청 정보 요약 (학과·요청자·목적·배경음악·첨부 수량) */}
           <div className="surface-panel overflow-hidden text-sm">
             <button
               type="button"
@@ -2014,9 +2194,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           </div>
         </div>
 
-        {/* Right: Flattened 2-Tab Workspace ([자막 교정] | [영상 재생성 · 수정]) + Review Decision */}
+        {/* 9-4. 우측 작업 패널 (5/12): 2탭 도구([자막·엔딩카드(무료)] ↔ [영상 재생성·수정]) + 하단 검수 의사결정 + 검수 이력 */}
         <div className="surface-panel flex flex-col justify-between space-y-5 p-5 sm:p-6 lg:col-span-5">
-          {/* 2-Tab Segment Header (Eliminates 4-level Nested Boxes & Scroll Overload) */}
+          {/* 2탭 전환 헤더 — WAI-ARIA tablist 방향키 탐색 지원 및 반려 패널과의 상호 배타 상태 동기화 */}
           {canPerformReviewActions && (
             <div
               role="tablist"
@@ -2084,7 +2264,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             </div>
           )}
 
-          {/* Tab 1: Subtitles & Free Re-encode */}
+          {/* 탭 1: 무료($0) 자막 오타·화자·시점·스타일·엔딩카드 교정 및 음성 싱크 자동 정렬 + 버전 간 단어 Diff */}
           {(!canPerformReviewActions || rightTab === "subtitles") && (
             <div
               id="review-panel-subtitles"
@@ -2234,11 +2414,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </div>
               )}
 
+              {/* 장면별 자막 편집 카드 목록 (시점 점프 · 시작/종료 초 · 화자 · 자막 텍스트 · 권장 글자 수 경고 · 직전 버전 Diff) */}
               <div className="space-y-2">
                 {activeCues.map((c, idx) => {
                   const isActive = idx === activeCueIdx;
                   const editable = canPerformReviewActions;
                   const diffInfo = cueDiffs[idx];
+                  // 화면 비율별 2줄 가독성 안전 글자 수 기준 (세로형 9:16은 가로 폭이 좁아 더 보수적 기준 적용)
                   const recommendedLineChars = aspectCode === "9:16" ? 28 : 34;
                   const warnLimitChars = aspectCode === "9:16" ? 34 : 42;
                   const cueLen = c.text.trim().length;
@@ -2511,7 +2693,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             </div>
           )}
 
-          {/* Tab 2: Flattened Regeneration Studio (Radio Plan A vs Plan B + Collapsible Advanced) */}
+          {/* 탭 2: 영상 재생성 스튜디오 — 2-Way 라디오(방안 A 5초 부분 교체 vs 방안 B 전체 2차 개편) + 접이식 고급 옵션 */}
           {canPerformReviewActions && rightTab === "regen" && (
             <div
               id="review-panel-regen"
@@ -2526,7 +2708,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </span>
               </div>
 
-              {/* 2-Way Radio Plan Selector */}
+              {/* 재생성 방식 2-Way 라디오 선택 (WAI-ARIA radiogroup 방향키 전환 지원) */}
               <div
                 role="radiogroup"
                 aria-label="재생성 방식 선택"
@@ -2594,7 +2776,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </button>
               </div>
 
-              {/* Plan A Form */}
+              {/* 방안 A 폼: 원하는 5초 컷만 골라 컷별 수정 지시(프리셋 칩 포함)로 최소 비용 교체 */}
               {regenPlan === "planA" && (
                 <div className="space-y-3 rounded-xl border hairline bg-[#F8FAFC] p-3.5">
                   <div className="flex items-center justify-between gap-2">
@@ -2782,7 +2964,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </div>
               )}
 
-              {/* Plan B Form */}
+              {/* 방안 B 폼: 전체 복장·톤·대본을 2차 연속 버전으로 일괄 개편 (기존 주인공 얼굴·복장 유지 토글) */}
               {regenPlan === "planB" && (
                 <div className="space-y-3 rounded-xl border border-emerald-700/25 bg-emerald-50/35 p-3.5">
                   <div className="flex items-center justify-between gap-2">
@@ -2843,7 +3025,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </div>
               )}
 
-              {/* Collapsed Advanced Full-Regen Options */}
+              {/* 접이식 고급 전체 재생성 옵션 (무료 TTS 재합성 / 전체 컷 재생성 / 대본부터 처음부터 재생성) */}
               <div className="border-t hairline pt-2">
                 <button
                   type="button"
@@ -2899,7 +3081,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             </div>
           )}
 
-          {/* Review Controls */}
+          {/* 하단 검수 의사결정 영역 — 검수 가능 시 승인/반려 폼(재생성 탭과 상호 배타), 그 외 상태·역할은 읽기 전용 자산 액션 표시 */}
           {canReview ? (
             <div className="space-y-3.5 border-t hairline pt-5 text-sm">
               <div>
@@ -2946,7 +3128,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 />
               </div>
 
-              {/* Primary Bottom Approve CTA (Eliminates Scroll-back) */}
+              {/* 하단 단일 주요 승인 CTA (자가 승인·구버전·처리 중 비활성화, 클릭 시 최종 확인 모달 경유) */}
               <button
                 type="button"
                 disabled={!isLatestVersion || anyReviewActionBusy || isSelfOwnRequest}
@@ -2967,6 +3149,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       : "검수 승인 완료"}
               </button>
 
+              {/* 반려(수정 요청) 토글 버튼 — 반려 패널을 열 때 재생성 탭이 열려 있으면 자막 탭으로 돌려 상호 배타성 유지 */}
               <button
                 type="button"
                 disabled={!isLatestVersion || anyReviewActionBusy}
@@ -3049,6 +3232,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               )}
             </div>
           ) : (
+            // 비검수 권한(요청자) 또는 이미 승인·배포·반려된 상태용 읽기 전용 안내 및 후속 액션(URL 복사 · 공개 페이지 · 재제출 · 복제)
             (() => {
               const latestPub = publications.find(
                 (p) => p.requestId === req.id && p.status !== "CANCELED",
@@ -3175,7 +3359,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             })()
           )}
 
-          {/* Review & Publish History (Clickable [MM:SS] Timecode Chips) */}
+          {/* 검수 · 배포 이력 타임라인 — 코멘트 속 `[MM:SS]` 패턴을 클릭 가능한 플레이어 시점 이동 칩으로 자동 파싱 */}
           {(req.reviews.length > 0 || Boolean(publishedRecord)) && (
             <div className="space-y-2 border-t hairline pt-4 text-[13px]">
               <div className="flex items-center justify-between">
@@ -3252,7 +3436,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         </div>
       </div>
 
-      {/* Unsaved Subtitle Changes Guard Dialog */}
+      {/* 9-5. 안전장치 확인 모달 3종 (미저장 자막 이탈 보호 / 최종 승인 확인 / 유료 재생성 비용 확인) */}
+
+      {/* 모달 1: 미저장 자막 이탈 보호 다이얼로그 — "무료 반영 후 진행" 또는 "수정 버리고 진행" 2중 선택 */}
       <ConfirmDialog
         open={Boolean(pendingAction)}
         onClose={() => setPendingAction(null)}
@@ -3307,6 +3493,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           }
           if (!ok) return;
           const act = pendingAction;
+          // 페이지 이탈이 수반되는 후속 액션은 cuesDirty 해제 이펙트의 센티넬 자동 back()과 충돌하지 않도록 먼저 플래그 설정
           if (
             act &&
             (act.type === "navigate" ||
@@ -3329,6 +3516,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           else if (act?.type === "navigate") navigateAwayCleanly(act.href);
           else if (act?.type === "version") applyVersionSwitch(act.version);
           else if (act?.type === "back") {
+            // 센티넬 엔트리가 스택 맨 위에 추가되어 있으므로 go(-2)로 센티넬과 현재 페이지를 함께 건너뛰어 실제 이전 페이지로 복귀
             const hasSentinel =
               guardPushedRef.current || Boolean(window.history.state?.cnsuReviewGuard);
             guardPushedRef.current = false;
@@ -3369,6 +3557,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           else if (act?.type === "navigate") navigateAwayCleanly(act.href);
           else if (act?.type === "version") applyVersionSwitch(act.version);
           else if (act?.type === "back") {
+            // 미저장 자막을 폐기하고 뒤로갈 때도 센티넬 엔트리를 포함해 2단계 뒤로 이동
             const hasSentinel =
               guardPushedRef.current || Boolean(window.history.state?.cnsuReviewGuard);
             guardPushedRef.current = false;
@@ -3384,7 +3573,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         }}
       />
 
-      {/* Final Approval Confirmation Dialog (P0 Safety Guard — Prevents 1-Click Accidental Approval) */}
+      {/* 모달 2: 최종 승인 확인 다이얼로그 — 1클릭 실수 승인을 방지하고 최종 사양·비용·공개 범위·되돌림 불가 고지 */}
       <ConfirmDialog
         open={approveConfirmOpen}
         onClose={() => {
@@ -3407,7 +3596,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         }}
       />
 
-      {/* Paid Regeneration Confirm Dialog */}
+      {/* 모달 3: 유료 재생성 실행 확인 다이얼로그 — 추가 예상 비용·새 버전 생성·실행 후 잔여 건당 한도 고지 */}
       <ConfirmDialog
         open={Boolean(pendingRegen)}
         onClose={() => setPendingRegen(null)}

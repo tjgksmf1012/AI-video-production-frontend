@@ -1,3 +1,19 @@
+/**
+ * 10슬롯 멀티턴 AI 프롬프트 코치, 공식 캠퍼스 사진 자동 매핑, 그리고
+ * 백엔드 DTO 검증 한도에 맞춘 요청 페이로드 정제 로직을 검증하는 테스트 스위트.
+ *
+ * - 보호 대상 모듈:
+ *   - `@/lib/utils/prompt-coach`: `evaluateLocalPromptCoach`, `SLOT_CATEGORY_META`,
+ *     `sanitizeClarifyAnswersForApi`, `sanitizeConversationForApi`, `sanitizeSelectedFactsForApi`
+ *   - `@/types/domain`: `CAMPUS_PHOTO_LIBRARY` (충남도립대 공식 참조 사진 4장)
+ *   - `@/lib/mock-store`: `buildSmartProposals` (사진-씬 자동 매핑 및 6컷 구성)
+ * - 핵심 검증 계약:
+ *   1) 4개 카테고리·10개 슬롯 완성도를 평가해 부족한 필수 항목만 한 턴당 1~2개 질문으로 유도한다.
+ *   2) 사용자 대화 누적에 따라 점수가 상승하며 `autoFillRemaining=true` 시 100% 완성 + 안전/네이티브 음성 지시가 포함된다.
+ *   3) 공식 사진 4장의 메타데이터가 프롬프트 프리뷰와 30초 6컷 기획안 각 씬에 자동 매핑된다.
+ *   4) QA13 FE-P0-3 회귀 방지: 과도한 질의응답·대화 히스토리·팩트 목록이 백엔드 `@Size` 제약을 넘어 400 오류를 유발하지 않도록 사전 절단한다.
+ */
+
 import { describe, expect, it } from "vitest";
 
 import { buildSmartProposals } from "@/lib/mock-store";
@@ -10,7 +26,16 @@ import {
 } from "@/lib/utils/prompt-coach";
 import { CAMPUS_PHOTO_LIBRARY, type RequestPhoto } from "@/types/domain";
 
+// ==========================================================================
+// 1. 10슬롯 멀티턴 프롬프트 코치, 공식 사진 매핑 및 DTO 상한 정제 검증
+// ==========================================================================
+
+/**
+ * 제작 요청 화면(S02/S03)에서 사용하는 AI 프롬프트 코치의 턴 진행·자동 완성·참조 사진 연동·API 안전 절단을 검증한다.
+ */
 describe("10-Slot Multi-Turn AI Prompt Coach (v2.13)", () => {
+  // 1턴 초기 평가: 4개 카테고리·10개 슬롯 구조를 반환하고, 필수 항목이 비어 있으면 준비 미완료(readyForGeneration=false)와
+  // 최대 2개의 맞춤 질문을 생성하며 프리뷰에 학과명이 반영되는지 검증한다.
   it("evaluates 10 slots across 4 categories and asks targeted questions for missing required items", () => {
     const turn1 = evaluateLocalPromptCoach({
       title: "컴퓨터공학과 입시 홍보영상",
@@ -36,6 +61,8 @@ describe("10-Slot Multi-Turn AI Prompt Coach (v2.13)", () => {
     expect(turn1.refinedPromptPreview).toContain("컴퓨터공학과");
   });
 
+  // 멀티턴 누적 및 자동 완성 검증: 2턴에서 사용자가 핵심 슬롯을 채우면 완성도 점수가 상승하고,
+  // `autoFillRemaining=true` 호출 시 10개 슬롯 전체 충족(100점)·추가 질문 0개·안전 준수 및 Kling 4.0 네이티브 음성 지시가 포함되어야 한다.
   it("raises completion score across user turns and reaches 100% ready on autoFillRemaining", () => {
     const turn1 = evaluateLocalPromptCoach({
       title: "2027 수시 1차 안내",
@@ -93,6 +120,8 @@ describe("10-Slot Multi-Turn AI Prompt Coach (v2.13)", () => {
     expect(finalized.refinedPromptPreview).toContain("Kling 4.0 네이티브 한국어 음성");
   });
 
+  // v2.16 공식 사진 연동 검증: 충남도립대 공식 사진 4장이 라이브러리에 존재하고 코치 프리뷰에 설명이 녹아들며,
+  // 30초 기획안 생성 시 6컷 전부에 사진이 자동 매핑되고 실습실 컷에는 배경 현수막 블러 지시(`blur background banners`)가 포함되는지 확인한다.
   it("includes 4 official CNSU photos, weaves photo metadata into coach preview, and auto-maps 30s 6 cuts (v2.16)", () => {
     const officialItems = CAMPUS_PHOTO_LIBRARY.filter((p) => p.official);
     expect(officialItems).toHaveLength(4);
@@ -152,6 +181,8 @@ describe("10-Slot Multi-Turn AI Prompt Coach (v2.13)", () => {
     expect(labCut?.visualPromptEn).toContain("blur background banners");
   });
 
+  // QA13 FE-P0-3 회귀 방지: 백엔드 DTO 유효성 검증(`@Size`) 초과로 400 오류가 나지 않도록
+  // clarifyAnswers(최대 10슬롯·중복 제거·200자), conversation(최신 16턴 유지·1,000자), selectedFacts(최대 20건·200자)로 안전 절단되는지 검증한다.
   it("caps clarifyAnswers, conversation, and selectedFacts to backend DTO validation limits (QA13 FE-P0-3)", () => {
     const oversizedQa: Record<string, string[]> = {
       legacyQ1: ["값1"],

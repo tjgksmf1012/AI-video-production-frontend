@@ -1,3 +1,16 @@
+/**
+ * 프론트엔드 핵심 보안 가드, 도메인 산술·포맷 유틸리티, API 응답/에러 정규화 및
+ * 누적 회귀 버그(QA9, v2.25~v2.33) 방어선을 일괄 검증하는 테스트 스위트.
+ *
+ * - 보호 대상 모듈:
+ *   - `@/lib/config`: 내부 리다이렉트·미디어 URL·파일명 정제, HMAC 서명 쿼리 제거, 공식 공유 URL 조립
+ *   - `@/lib/utils/csv`: 엑셀/Calc CSV 수식 인젝션 방어
+ *   - `@/types/domain`, `@/lib/utils/date`: 한국어 발화 글자 수·예상 시간, 클립 비용 반올림, 날짜/금액 포맷
+ *   - `@/lib/utils/diff`: 검토실 자막 단어 단위 Diff 및 대량 입력 성능 방어
+ *   - `@/lib/api/types`, `@/lib/api/client`: Spring Page/배열 응답 언래핑, 필드 오류 정규화, Presigned 업로드 오류 전달
+ *   - `@/lib/utils/prompt-coach`: 슬롯 API 정제 상한 및 2인 대화 우선 분류 규칙
+ */
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -35,13 +48,22 @@ import {
   SCRIPT_CHAR_LIMITS,
 } from "@/types/domain";
 
+// ==========================================================================
+// 1. URL·오픈 리다이렉트·미디어 경로·파일명 보안 가드 (`config.ts`)
+// ==========================================================================
+
+/**
+ * 로그인 후 복귀 경로, 미디어 `<img/video src>`, 다운로드 파일명 등 외부 입력을 거치는 URL·문자열 가드를 검증한다.
+ */
 describe("Security & URL Guards (config.ts)", () => {
+  // 프로토콜 상대 URL(`//evil`), 역슬래시 우회(`/\evil`), 외부 오리진 오픈 리다이렉트를 차단하고
+  // BiDi 제어문자(`\u202E`) 포함 입력을 여러 번 반복 검사해도 항상 동일하게 거부되는지 검증한다.
   it("blocks open redirects and repeated BiDi/control-char strings deterministically", () => {
     expect(sanitizeInternalPath("/requests/12/review?v=2")).toBe("/requests/12/review?v=2");
     expect(sanitizeInternalPath("//evil.example/phish")).toBe("/");
     expect(sanitizeInternalPath("/\\evil.example")).toBe("/");
     expect(sanitizeInternalPath("https://evil.example")).toBe("/");
-    // QA9 P1-13 regression: stateful /g regex used to alternate true/false on repeated calls
+    // QA9 P1-13 회귀 방지: 전역 플래그(/g) 정규식은 lastIndex 상태를 유지해 반복 호출 시 true/false가 교차하는 버그가 있었다.
     const bidiPayload = "/requests/\u202E12";
     for (let i = 0; i < 6; i++) {
       expect(sanitizeInternalPath(bidiPayload)).toBe("/");
@@ -49,6 +71,8 @@ describe("Security & URL Guards (config.ts)", () => {
     }
   });
 
+  // `javascript:` 및 스크립트 실행 가능한 `data:image/svg+xml`은 거부하고,
+  // 안전한 PNG data URI·샘플 경로·백엔드 파일 API 경로·브라우저 blob URL만 허용/정규화하는지 검증한다.
   it("normalizes safe media URLs and rejects unsafe schemes", () => {
     expect(resolveMediaUrl("javascript:alert(1)")).toBeNull();
     expect(resolveMediaUrl("data:image/svg+xml;base64,PHN2Zz4=")).toBeNull();
@@ -64,6 +88,8 @@ describe("Security & URL Guards (config.ts)", () => {
     );
   });
 
+  // 다운로드 파일명의 BiDi·OS 금지 문자 치환, 공백 시 기본 파일명 폴백, 공식 공유 URL 조립,
+  // 그리고 임시 HMAC 서명 파라미터(`?exp=...&sig=...`) 제거 후 정규 경로 복원을 검증한다.
   it("sanitizes filenames, strips ephemeral media HMAC signatures, and builds canonical share URL", () => {
     expect(sanitizeFileName("학과\u202E안내/2027:최종?.mp4")).toBe("학과안내_2027_최종_.mp4");
     expect(sanitizeFileName("   ", "fallback.mp4")).toBe("fallback.mp4");
@@ -82,7 +108,16 @@ describe("Security & URL Guards (config.ts)", () => {
   });
 });
 
+// ==========================================================================
+// 2. CSV 내보내기 수식 인젝션 방어 (`csv.ts`)
+// ==========================================================================
+
+/**
+ * 관리자/통계 CSV 다운로드 시 스프레드시트(Excel·LibreOffice Calc)에서 수식이 자동 실행되는 공격을 차단하는지 검증한다.
+ */
 describe("CSV Formula Injection Defense (csv.ts)", () => {
+  // `=`, `+`, `-`, `@`, `|`, 제어문자 선행 수식 페이로드 앞에 작은따옴표(')를 붙여 무력화하고
+  // 쉼표·큰따옴표가 포함된 일반 셀은 RFC 4180 규칙에 맞게 따옴표 이스케이프되는지 검증한다.
   it("neutralizes Excel/Calc formula prefixes including control chars and pipe, and quotes embedded commas/quotes", () => {
     expect(neutralizeCsvCell("=CMD|' /C calc'!A0")).toBe("'=CMD|' /C calc'!A0");
     expect(neutralizeCsvCell("+1+1")).toBe("'+1+1");
@@ -100,7 +135,15 @@ describe("CSV Formula Injection Defense (csv.ts)", () => {
   });
 });
 
+// ==========================================================================
+// 3. 한국어 발화 규격, 클립 비용 계산 및 포맷팅 (`domain.ts` / `date.ts`)
+// ==========================================================================
+
+/**
+ * 한국어 대본 글자 수/시간 규격(초당 4.2자), Kling 클립 비용 반올림, 기본 프리셋 정책을 검증한다.
+ */
 describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
+  // 공백 제외 한국어 글자 수 계산, 초당 4.2자 기준 예상 발화 시간, 영상 길이(10~30초)별 최대 글자 수 상한을 검증한다.
   it("counts non-space Korean chars at 4.2 chars/sec standard", () => {
     expect(countSpeechChars("충남도립대 컴퓨터공학과 전액장학금")).toBe(16);
     expect(estimateSpeechSec("충남도립대 컴퓨터공학과 전액장학금")).toBe(3.8);
@@ -111,6 +154,7 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(SCRIPT_CHAR_LIMITS[30].hardMax).toBe(144);
   });
 
+  // 타임코드(MM:SS), USD 소수점 2자리, 대략적 원화(KRW) 표기 포맷의 일관성을 검증한다.
   it("formats USD, KRW approx, and timecodes consistently", () => {
     expect(formatDurationTimecode(0)).toBe("00:00");
     expect(formatDurationTimecode(65)).toBe("01:05");
@@ -118,6 +162,8 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(formatKrwApprox(10)).toContain("원");
   });
 
+  // 프론트엔드 예상 제작 비용 계산이 백엔드 Java `BigDecimal HALF_UP` 반올림 결과와 정확히 일치하고
+  // 포털 메타 버전이 v2.33으로 동기화되어 있는지 검증한다.
   it("matches backend BigDecimal HALF_UP clip cost rounding and v2.33 version", () => {
     expect(calcVideoClipsCostUsd(10, "720p")).toBe(1.57);
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
@@ -128,6 +174,7 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(PORTAL_META.version).toBe("v2.33");
   });
 
+  // v2.33 동적 5초 컷 수 계산 검증: 10초는 2컷, 25초는 5컷으로 로컬 프롬프트 코치의 formatAndBgm 슬롯에 반영되어야 한다.
   it("uses dynamic 5s cut counts (10s=2cuts, 25s=5cuts) in local prompt coach (v2.33)", () => {
     const coach10 = evaluateLocalPromptCoach({
       title: "수시 1차 마감 10초 티저",
@@ -147,11 +194,14 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(coach25.slots?.find((s) => s.key === "formatAndBgm")?.value).toContain("25초(5초×5컷)");
   });
 
+  // v2.32 정책 검증: 기본 시나리오 프리셋 7종 모두 활성 상태이며 공식 캠퍼스 사진 자동 첨부(`autoOfficialPhotos`)가
+  // 기본 꺼짐(false)으로 유지되어 의도치 않은 사진 혼입을 방지하는지 확인한다.
   it("keeps official photo auto-attach OFF on all 7 default scenario presets (v2.32)", () => {
     expect(DEFAULT_SCENARIO_PRESETS).toHaveLength(7);
     expect(DEFAULT_SCENARIO_PRESETS.every((p) => !p.autoOfficialPhotos && p.active)).toBe(true);
   });
 
+  // v2.28 방어 검증: NaN·음수 길이·미지원 해상도("4K")나 null/undefined 대본이 들어와도 예외 없이 안전하게 계산/폴백하는지 검증한다.
   it("guards calcVideoClipsCostUsd and countSpeechChars against invalid or nullish inputs (v2.28)", () => {
     expect(calcVideoClipsCostUsd(Number.NaN, "720p")).toBe(0);
     expect(calcVideoClipsCostUsd(-10, "1080p")).toBe(0);
@@ -162,7 +212,16 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
   });
 });
 
+// ==========================================================================
+// 4. 검토실 자막 단어 단위 Diff (`diff.ts`)
+// ==========================================================================
+
+/**
+ * 검토실(S07)에서 이전 버전과 현재 버전의 자막 대본 변경점을 시각화하는 단어 Diff 알고리즘을 검증한다.
+ */
 describe("Review Room Subtitle Word Diff (diff.ts)", () => {
+  // 단어 한두 개만 바뀐 소규모 수정은 인라인 Diff를 유지하고, 문장 전체가 바뀐 대규모 수정은 가독성을 위해
+  // 2줄 비교 모드(`shouldUseTwoLineDiff=true`)로 전환되는지 검증한다.
   it("computes minimal word diff and switches to two-line mode on heavy edits", () => {
     const smallDiff = diffWords(
       "충남도립대학교 2027 수시 모집 안내입니다.",
@@ -177,7 +236,15 @@ describe("Review Room Subtitle Word Diff (diff.ts)", () => {
   });
 });
 
+// ==========================================================================
+// 5. API 목록 응답 형태 통합 언래핑 (`api/types.ts`)
+// ==========================================================================
+
+/**
+ * 백엔드 엔드포인트마다 다를 수 있는 목록 응답 래퍼(순수 배열, Spring Page, `{ items }`, null)를 안전하게 배열로 추출하는지 검증한다.
+ */
 describe("API Response Unwrapping (api/types.ts)", () => {
+  // 순수 배열, `{ content }` Spring Page, `{ items }` 객체, null 응답 모두 예외 없이 일관된 배열로 변환되어야 한다.
   it("unwraps array, Spring Page, and { items } shapes safely", () => {
     expect(unwrapListResponse([1, 2])).toEqual([1, 2]);
     expect(unwrapListResponse({ content: ["a", "b"], totalElements: 2 })).toEqual(["a", "b"]);
@@ -186,7 +253,17 @@ describe("API Response Unwrapping (api/types.ts)", () => {
   });
 });
 
+// ==========================================================================
+// 6. v2.25~v2.33 복원력·경계값·에러 파싱 회귀 방어
+// ==========================================================================
+
+/**
+ * 운영 및 QA 과정에서 발견된 날짜 롤오버, 대용량 Diff, 경로 순회, 슬롯 초과, Spring 오류 형태,
+ * Presigned 스토리지 에러 파싱 등의 회귀 버그를 방지하는 통합 회귀 스위트.
+ */
 describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
+  // `2026-02-31`, `2026-13-01` 같은 존재하지 않는 달력 날짜가 JS Date 자동 롤오버(3월 3일 등)로 오인되지 않고
+  // "-"로 거부되는지, 정상 날짜 감산(`2026-03-05 - 5일 = 2026-02-28`)은 정확히 동작하는지 검증한다.
   it("rejects calendar overflow dates and empty strings in formatDDay/subtractDays", () => {
     expect(formatDDay("")).toBe("-");
     expect(formatDDay("invalid")).toBe("-");
@@ -196,6 +273,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(subtractDays("2026-03-05", 5)).toBe("2026-02-28");
   });
 
+  // null/undefined 입력과 400단어×400단어 대용량 텍스트 비교에서도 O(N*M) 지연 폭발 없이
+  // 안전하게 Diff 결과를 반환하고 2줄 비교 모드로 폴백하는지 검증한다.
   it("handles nullish and very large inputs in diffWords without quadratic blowup", () => {
     expect(diffWords(null, undefined)).toEqual([]);
     expect(diffWords("동일 문장", "동일 문장")).toEqual([{ type: "same", text: "동일 문장" }]);
@@ -207,6 +286,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(shouldUseTwoLineDiff(segs)).toBe(true);
   });
 
+  // `/samples/` 정적 프리픽스 하위의 실제 캠퍼스 샘플 이미지는 허용하되,
+  // `../` 상위 경로 탐색(Path Traversal)으로 앱 내부 라우트에 접근하려는 시도는 차단하는지 검증한다.
   it("blocks /samples/../ path traversal in resolveMediaUrl while allowing genuine samples", () => {
     expect(resolveMediaUrl("/samples/campus/cnsu-campus-summer.jpg")).toBe(
       "/samples/campus/cnsu-campus-summer.jpg",
@@ -215,6 +296,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(resolveMediaUrl("/samples/campus/../../admin/settings")).toBeNull();
   });
 
+  // 프롬프트 코치 API 전송 전 슬롯 개수(최대 20개)·키(40자)·값(400자) 상한 절단 및 공백 값 제거를 확인하고,
+  // "수험생+선배 2인 대화" 맥락이 1인 선배 브이로그보다 우선 분류되는지 검증한다.
   it("caps currentSlots keys/values and classifies 2-person dialogue before solo senior vlog", () => {
     const raw: Record<string, string> = {};
     for (let i = 0; i < 25; i++) {
@@ -244,6 +327,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(charSlot?.value).toBe("수험생+선배 2인 대화 · 캐주얼 사복/과잠");
   });
 
+  // v2.27 에러 파싱 복원력 검증: Spring Validation 배열/객체/문자열 배열 등 다양한 `fieldErrors` 형식을
+  // 일관된 키-메시지 맵으로 정규화하고, 비문자열 값이 섞여 있어도 `extractErrorMessage`가 깨지지 않는지 확인한다.
   it("normalizes Spring array/object error shapes and handles non-string fieldErrors safely (v2.27)", () => {
     expect(
       normalizeFieldErrors([
@@ -270,6 +355,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(extractErrorMessage(onlyWeirdErr)).toBe("입력값 검증 실패");
   });
 
+  // v2.27 날짜 연산 경계값 검증: 극단적 일수 오프셋이나 4자리 미만/9999년 초과 연도 오버플로 발생 시
+  // 깨진 날짜 문자열 대신 안전한 폴백("-" 또는 KST 오늘 날짜)을 반환하는지 확인한다.
   it("guards subtractDays and addDays against extreme offsets and sub-4-digit years (v2.27)", () => {
     expect(subtractDays("2026-01-01", 10_000_000_000)).toBe("-");
     expect(subtractDays("1000-01-01", 5)).toBe("-");
@@ -279,12 +366,14 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(addDays("2026-02-28", 1)).toBe("2026-03-01");
   });
 
+  // `uploadToPresignedUrl` 업로드 실패 시 로컬 스토리지 백엔드의 구조화된 JSON 에러는 원문 코드·메시지를
+  // 그대로 노출하고, S3/MinIO의 XML 에러는 사용자 친화적 기본 메시지로 폴백하는지 검증한다.
   it("exposes v2.33 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
     expect(PORTAL_META.version).toBe("v2.33");
 
     const file = new File([new Uint8Array([1, 2, 3])], "fake.png", { type: "image/png" });
 
-    // Case 1: Local storage PUT returns structured JSON error
+    // 케이스 1: 로컬 스토리지 직접 PUT 실패 시 백엔드 JSON(code/message)을 그대로 ApiError로 전달
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValueOnce(
@@ -309,7 +398,7 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
       vi.unstubAllGlobals();
     }
 
-    // Case 2: S3/MinIO returns non-JSON XML error -> clean fallback preserved
+    // 케이스 2: S3/MinIO가 비-JSON XML 오류를 반환하면 공통 안내 메시지로 깔끔하게 폴백
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValueOnce(

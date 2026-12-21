@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * [공통 셸] 통합 검색 커맨드 팔레트 (`CommandPalette`) 및 지능형 요청 라우터
+ *
+ * - 상단 헤더의 검색 버튼 또는 전역 단축키(`Ctrl+K` / `Cmd+K`)로 열리는 빠른 이동·검색 모달이다.
+ * - 연결 상태/권한: `useAppStore` (`requests`, `currentUser`, `policy`), `canViewRequest`,
+ *   `hasRolePermission`으로 현재 로그인 계정이 열람 가능한 메뉴와 영상 요청만 노출한다.
+ * - 주요 연동 지점:
+ *   - `getSmartRequestRoute`: 홈 대시보드(S02), 알림 클릭(`PortalShell`), 검색 결과 클릭 시
+ *     요청의 현재 상태와 사용자 권한에 맞는 최적 화면(스튜디오/진행현황/검수실)으로 안내한다.
+ *   - `canNavigateTo`: 스튜디오 편집 중 미저장 변경사항이 있을 때 이탈 확인 가드를 존중한다.
+ * - 접근성: WAI-ARIA `combobox` + `listbox` 패턴, `aria-activedescendant`, 한글 IME 조합 가드 준수.
+ */
+
 import { Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
@@ -11,6 +24,19 @@ import { canNavigateTo } from "@/lib/utils/nav-guard";
 import { hasRolePermission } from "@/lib/utils/permissions";
 import type { ContentRequestItem, SystemPolicy, UserRole } from "@/types/domain";
 
+// ============================================================================
+// 1. 요청 상태·권한 기반 지능형 경로 계산
+// ============================================================================
+
+/**
+ * 영상 요청 카드·알림·검색 결과를 클릭했을 때 이동할 가장 알맞은 내부 경로를 결정한다.
+ *
+ * - `DRAFT`(임시저장): 편집 권한 보유 작성자/관리자는 스튜디오(`/edit`), 그 외는 진행 화면(`/progress`)
+ * - `REJECTED`(반려): 편집 권한자는 반려 사유 반영용 스튜디오(`/edit`), 그 외는 검수 결과 화면(`/review`)
+ * - `PROPOSAL_READY`(3안 시안 대기): 편집 권한자는 바로 3단계 시안 비교(`/edit?step=3`)로 직행
+ * - `QUEUED` / `GENERATING` / `FAILED` / `CANCELED`: 실시간 파이프라인 진행/재시도 화면(`/progress`)
+ * - 그 외(`REVIEW_PENDING`, `PUBLISH_PENDING`, `PUBLISH_SCHEDULED`, `PUBLISHED`): 검수·영상 확인실(`/review`)
+ */
 export function getSmartRequestRoute(
   req: ContentRequestItem,
   role?: UserRole,
@@ -18,6 +44,7 @@ export function getSmartRequestRoute(
   userId?: number,
 ): string {
   const canCreate = hasRolePermission(role, "createRequest", policy);
+  // 관리자는 모든 요청을 수정할 수 있고, 일반 요청자는 본인 작성 건만 스튜디오 편집 화면 진입 허용
   const canOpenEditor =
     canCreate && (role === "ADMIN" || userId === undefined || req.requesterId === userId);
   if (req.status === "DRAFT") {
@@ -40,15 +67,27 @@ export function getSmartRequestRoute(
   return `/requests/${req.id}/review`;
 }
 
+// ============================================================================
+// 2. 커맨드 팔레트 외부 래퍼 & 항목 타입
+// ============================================================================
+
+/** 팔레트 목록(빠른 이동 메뉴 + 영상 요청 결과)을 하나의 키보드 인덱스로 통합 관리하기 위한 항목 타입 */
 interface PaletteEntry {
   key: string;
   label: string;
   sublabel?: string;
   href: string;
+  /** 주 액션("+ 새 영상 만들기") 강조 표시 여부 */
   accent?: boolean;
+  /** 영상 요청 항목일 때 상태 배지·번호 렌더링을 위해 원본 객체 보관 */
   request?: ContentRequestItem;
 }
 
+/**
+ * 통합 검색 모달 외부 래퍼 컴포넌트
+ *
+ * - `PortalShell` 하단에 상시 마운트되며, `Ctrl+K` 또는 `#cmd-trigger` 클릭으로 열린다.
+ */
 export function CommandPalette({
   open,
   onClose,
@@ -72,23 +111,34 @@ export function CommandPalette({
   );
 }
 
+// ============================================================================
+// 3. 내부 검색 다이얼로그 (열렸을 때만 마운트)
+// ============================================================================
+
+/**
+ * 실제 검색 입력·권한별 필터링·키보드 탐색을 담당하는 내부 다이얼로그
+ * - 모달이 열려 있는 동안에만 마운트되므로 닫힌 상태에서 `requests` 변경으로 인한 재연산이 없다.
+ */
 function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const { requests, currentUser, policy } = useAppStore();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
 
+  /** 검색어와 하이라이트 인덱스를 초기화하고 모달을 닫는다. */
   const handleClose = useCallback(() => {
     setQuery("");
     setActiveIdx(0);
     onClose();
   }, [onClose]);
 
+  // 현재 사용자의 역할 및 시스템 열람 정책(부서 범위 등)에 따라 볼 수 있는 요청만 사전 필터링
   const scopedRequests = useMemo(
     () => requests.filter((r) => canViewRequest(r, currentUser, policy)),
     [requests, currentUser, policy],
   );
 
+  // 역할·권한별 빠른 이동 메뉴 구성 (검색어가 있으면 라벨/보조라벨 기준으로 함께 필터링)
   const quickActions = useMemo<PaletteEntry[]>(() => {
     const items: PaletteEntry[] = [];
     if (hasRolePermission(currentUser?.role, "createRequest", policy)) {
@@ -155,6 +205,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     );
   }, [currentUser, policy, query, scopedRequests]);
 
+  // 요청번호(#포함/미포함), 제목, 학과, 요청자명 기준 부분 일치 검색 (미입력 시 최근 5건, 검색 시 최대 6건)
   const matchedRequests = useMemo<PaletteEntry[]>(() => {
     const q = query.trim().toLowerCase();
     const list = q
@@ -174,16 +225,22 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     }));
   }, [query, scopedRequests, currentUser, policy]);
 
+  // 빠른 이동 + 영상 요청을 단일 배열로 합쳐 ↑/↓ 순환 키보드 내비게이션 인덱스를 통일
   const allEntries = useMemo(
     () => [...quickActions, ...matchedRequests],
     [quickActions, matchedRequests],
   );
 
+  // 검색 결과 개수가 줄어들어도 인덱스가 배열 범위를 벗어나지 않도록 안전하게 보정
   const safeActiveIdx = Math.min(activeIdx, Math.max(0, allEntries.length - 1));
   const activeOptionId = allEntries[safeActiveIdx]
     ? `cmd-opt-${allEntries[safeActiveIdx].key}`
     : undefined;
 
+  /**
+   * 항목 선택 시 모달을 닫고 대상 경로로 이동한다.
+   * - 스튜디오 등에 미저장 변경사항이 있어 사용자가 이동을 취소하면(`canNavigateTo === false`) 이동하지 않는다.
+   */
   const navigate = useCallback(
     (href: string) => {
       handleClose();
@@ -195,6 +252,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
   return (
       <div>
+        {/* 상단 검색 입력 바 (ARIA combobox 패턴) */}
         <div className="flex items-center gap-3 border-b hairline px-4 py-3.5">
           <Search className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
           <label htmlFor="command-palette-input" className="sr-only">
@@ -214,6 +272,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               setActiveIdx(0);
             }}
             onKeyDown={(e) => {
+              // 한글 등 IME 조합 중에 Enter/방향키가 입력 확정과 동시에 라우팅을 유발하는 문제 방지
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
@@ -247,8 +306,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
+        {/* 검색 결과 스크롤 영역 (빠른 이동 그룹 + 영상 요청 그룹) */}
         <div className="max-h-96 overflow-y-auto p-2.5 text-sm">
           <div id="cmd-listbox" role="listbox" aria-label="검색 결과">
+            {/* 그룹 1: 역할 기반 빠른 이동 메뉴 */}
             {quickActions.length > 0 && (
               <div role="group" aria-labelledby="cmd-group-quick">
                 <span
@@ -280,6 +341,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               </div>
             )}
 
+            {/* 그룹 2: 열람 가능한 영상 요청 검색 결과 */}
             {matchedRequests.length > 0 && (
               <div
                 role="group"
@@ -324,6 +386,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             )}
           </div>
 
+          {/* 일치하는 영상 요청이 없을 때 안내 문구 */}
           {matchedRequests.length === 0 && (
             <div
               role="status"
@@ -334,6 +397,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           )}
         </div>
 
+        {/* 하단 키보드 단축키 안내 및 총 결과 건수 */}
         <div className="flex items-center justify-between border-t hairline bg-[#F8FAFC] px-4 py-2 text-xs text-[#475569]">
           <span>↑/↓ 이동 · Enter 열기 · ESC 닫기</span>
           <span className="tnum">{allEntries.length}건</span>

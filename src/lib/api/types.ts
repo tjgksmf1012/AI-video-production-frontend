@@ -1,3 +1,12 @@
+/**
+ * REST API 전송 계층 DTO(요청 페이로드 · 쿼리 · 응답) 타입 정의 모듈
+ *
+ * 역할:
+ * - Spring Boot 백엔드 컨트롤러와 프론트엔드 API 호출 모듈(`auth.ts`, `requests.ts`,
+ *   `publications.ts`, `admin.ts`) 사이의 HTTP JSON 계약을 타입 안전하게 명세합니다.
+ * - `src/types/domain.ts`가 포털 내부 핵심 도메인 모델과 비즈니스 상수를 담당한다면,
+ *   이 파일은 각 엔드포인트 입출력 전용 스키마와 페이징 목록 래퍼 정규화를 담당합니다.
+ */
 import type {
   AspectRatioCode,
   BgmPresetCode,
@@ -17,8 +26,13 @@ import type {
   VideoResolution,
 } from "@/types/domain";
 
+// ==========================================================================
+// 1. 목록 응답 공통 래퍼 및 배열 정규화 유틸
+// ==========================================================================
+
 /**
- * Spring Data Page<T>, 커스텀 { items: T[] }, 순수 배열 T[] 응답을 모두 호환하는 목록 타입
+ * Spring Data `Page<T>` 기본 페이징 응답 포맷
+ * (커스텀 `{ items: T[] }`, 순수 배열 `T[]`와 함께 `ListApiResponse<T>`로 호환 처리)
  */
 export interface SpringPageResponse<T> {
   content: T[];
@@ -28,13 +42,16 @@ export interface SpringPageResponse<T> {
   size?: number;
 }
 
+/** 커스텀 `{ items, total }` 목록 응답 포맷 */
 export interface ItemsResponse<T> {
   items: T[];
   total?: number;
 }
 
+/** 백엔드 버전·컨트롤러마다 다를 수 있는 3가지 목록 응답 형태를 포괄하는 유니온 타입 */
 export type ListApiResponse<T> = T[] | SpringPageResponse<T> | ItemsResponse<T>;
 
+/** 어떤 형태의 목록 응답(`T[]`, `Page<T>`, `{ items }`, `null/undefined`)이든 안전하게 배열 `T[]`로 추출합니다. */
 export function unwrapListResponse<T>(res: ListApiResponse<T> | null | undefined): T[] {
   if (!res) return [];
   if (Array.isArray(res)) return res;
@@ -43,36 +60,58 @@ export function unwrapListResponse<T>(res: ListApiResponse<T> | null | undefined
   return [];
 }
 
-// ---------- Auth ----------
+// ==========================================================================
+// 2. S01 인증 API DTO (`/api/v1/auth/*`)
+// ==========================================================================
+
+/** 로그인 요청 본문 (`POST /auth/login`) */
 export interface LoginPayload {
   email: string;
   password: string;
+  /** true이면 localStorage에 토큰을 유지, false이면 현재 탭 sessionStorage만 사용 */
   remember?: boolean;
 }
 
+/** 로그인 성공 응답 (`accessToken`은 HttpOnly 쿠키 전용 구성 시 생략 가능) */
 export interface LoginResponse {
   user: UserSummary;
   accessToken?: string;
 }
 
+/** 비밀번호 변경 요청 본문 (`POST /auth/change-password`) */
 export interface ChangePasswordPayload {
   currentPassword: string;
   newPassword: string;
 }
 
-// ---------- Dashboard ----------
+// ==========================================================================
+// 3. S02 대시보드 요약 DTO (`/api/v1/dashboard/summary`)
+// ==========================================================================
+
+/** 대시보드 KPI 카드(상태별 건수 · 월간 비용/예산) 및 최근 요청 요약 응답 */
 export interface DashboardSummaryResponse {
+  /** 제작 진행 중(`QUEUED` + `GENERATING`) 건수 */
   generating: number;
+  /** 검수 대기(`REVIEW_PENDING`) 건수 */
   reviewPending: number;
+  /** 배포 대기(`PUBLISH_PENDING`) 건수 */
   publishPending: number;
+  /** 배포 완료(`PUBLISHED`) 건수 */
   published: number;
+  /** 생성 실패(`FAILED`) 건수 */
   failed: number;
+  /** 이번 달 누적 AI 생성 비용 (USD) */
   monthlySpentUsd: number;
+  /** 시스템 정책에 설정된 월간 예산 한도 (USD) */
   monthlyBudgetUsd: number;
   recentRequests?: ContentRequestItem[];
 }
 
-// ---------- Requests & 3-Step Smart Studio ----------
+// ==========================================================================
+// 4. S03~S06 영상 제작 요청 · 업로드 · AI 인터뷰 · 3안 시안 · 진행 · 검수 DTO
+// ==========================================================================
+
+/** S04 요청 목록 검색/필터/정렬 쿼리 파라미터 */
 export interface RequestListQuery {
   q?: string;
   dept?: string;
@@ -82,6 +121,7 @@ export interface RequestListQuery {
   size?: number;
 }
 
+/** 영상 제작 요청 생성(`POST /requests`) 및 수정(`PUT /requests/{id}`) 본문 */
 export interface RequestUpsertPayload {
   title: string;
   dept: string;
@@ -95,6 +135,7 @@ export interface RequestUpsertPayload {
   ttsVoice: string;
   subtitleStyle: SubtitleStyleCode;
   showAiWatermark: boolean;
+  /** 희망 배포일 (`YYYY-MM-DD`) */
   desiredPublishDate: string;
   documents: RequestDocument[];
   photos: RequestPhoto[];
@@ -103,25 +144,35 @@ export interface RequestUpsertPayload {
   clarifyAnswers?: Record<string, string[]>;
   selectedFacts?: string[];
   status: RequestStatus;
+  /** 영상 마지막에 충남도립대 로고·연락처 엔딩카드(약 2.5초) 합성 여부 */
   includeEndingCard?: boolean;
 }
 
+/** 사진 Presigned PUT URL 발급 요청 (`POST /uploads/presign`) */
 export interface PresignPhotoPayload {
   fileName: string;
   contentType: string;
   sizeBytes: number;
+  /** 인물 사진 업로드 시 초상권·활용 동의 확인 체크 여부(감사 기록용) */
   portraitConsentConfirmed?: boolean;
 }
 
+/** 사진 Presigned PUT URL 발급 응답 */
 export interface PresignPhotoResponse {
+  /** 브라우저가 바이너리 `PUT`을 직접 보낼 서명 URL */
   uploadUrl: string;
+  /** 업로드 완료 후 요청 데이터에 저장·미리보기할 접근 URL */
   publicUrl: string;
+  /** 스토리지 내부 오브젝트 키 */
   fileKey?: string;
+  /** PUT 요청 시 서명 일치를 위해 반드시 포함해야 하는 추가 헤더 */
   headers?: Record<string, string>;
 }
 
+/** S03 Step 2 AI 프롬프트 인터뷰의 슬롯 분류 영역(기획 · 화자/음성 · 비주얼 · 스펙/안전) */
 export type PromptSlotCategory = "PLAN" | "CAST_AUDIO" | "VISUAL" | "SPEC_SAFETY";
 
+/** AI 프롬프트 코치가 추적하는 개별 기획 슬롯의 채움 상태 */
 export interface PromptSlotStatus {
   key: string;
   category: PromptSlotCategory;
@@ -132,20 +183,24 @@ export interface PromptSlotStatus {
   hint: string;
 }
 
+/** AI 프롬프트 코치 멀티턴 대화 기록 1턴 */
 export interface PromptInterviewTurn {
   role: "assistant" | "user";
   content: string;
 }
 
+/** AI 프롬프트 코치가 사용자에게 제시하는 객관식/다중선택 질문 카드 DTO */
 export interface ClarifyQuestionDto {
   id: string;
   question: string;
   mode: "single" | "multi";
   maxSelect: number;
   hint: string;
+  /** 클릭만으로 답변을 채울 수 있는 추천 선택지 칩 목록 */
   chips: string[];
 }
 
+/** S03 Step 2 AI 프롬프트 인터뷰 질의 요청 본문 (`POST /requests/{id}/clarify`) */
 export interface ClarifyRequestPayload {
   title: string;
   dept: string;
@@ -158,25 +213,30 @@ export interface ClarifyRequestPayload {
   bgmPreset?: BgmPresetCode;
   subtitleStyle?: SubtitleStyleCode;
   photoCount?: number;
+  /** true이면 사용자가 답변하지 않은 나머지 슬롯을 AI가 추천값으로 자동 채움 */
   autoFillRemaining?: boolean;
   currentSlots?: Record<string, string>;
   conversation?: PromptInterviewTurn[];
   photos?: RequestPhoto[];
 }
 
+/** AI 프롬프트 인터뷰 응답 (추출된 핵심 팩트 · 후속 질문 · 슬롯 완성도 점수 · 정제 프롬프트 미리보기) */
 export interface ClarifyResponse {
   extractedSummary?: string;
   extractedFacts?: string[];
   questions: ClarifyQuestionDto[];
   turn?: number;
   maxTurns?: number;
+  /** 전체 기획 슬롯 완성도 백분율 (0~100) */
   completionScore?: number;
+  /** 시안 3안 생성을 시작할 만큼 필수 정보가 충족되었는지 여부 */
   readyForGeneration?: boolean;
   assistantMessage?: string;
   slots?: PromptSlotStatus[];
   refinedPromptPreview?: string;
 }
 
+/** S03 Step 3 3안 시안(A/B/C) 생성 요청 본문 (`POST /requests/{id}/proposals`) */
 export interface GenerateProposalsPayload {
   title: string;
   dept: string;
@@ -192,22 +252,26 @@ export interface GenerateProposalsPayload {
   photos?: RequestPhoto[];
 }
 
+/** 3안 시안 생성 응답 */
 export interface GenerateProposalsResponse {
   status: RequestStatus;
   proposals: ProposalVariant[];
   generationCostUsd?: number;
 }
 
+/** 특정 시안의 컷별 내레이션·영문 프롬프트·매칭 사진 부분 수정 요청 본문 */
 export interface UpdateProposalPayload {
   scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "visualPromptEn" | "photoId">[];
 }
 
+/** 최종 시안 확정 및 제작 시작 시 덮어쓸 최종 출력 스펙 옵션 */
 export interface SelectProposalPayload {
   resolution?: VideoResolution;
   aspectRatio?: AspectRatioCode;
   bgmPreset?: BgmPresetCode;
 }
 
+/** S05 진행 현황 폴링 응답 (`GET /requests/{id}/progress`) */
 export interface RequestProgressResponse {
   id: number;
   status: RequestStatus;
@@ -217,6 +281,7 @@ export interface RequestProgressResponse {
   steps: StepState[];
 }
 
+/** S06 검수 승인/반려 제출 요청 본문 (`POST /requests/{id}/review`) */
 export interface SubmitReviewPayload {
   decision: "APPROVED" | "REJECTED";
   reasonCode?: RejectReasonCode;
@@ -224,38 +289,50 @@ export interface SubmitReviewPayload {
 }
 
 /**
- * 부분 재생성 요청:
- * - target === "CLIPS" 이고 sceneNos(예: [2, 5])가 주어지면 해당 컷들만 Kling(울트라+)으로 단독 재생성 후 FFmpeg 재합성
- * - sceneNos가 비어 있으면 전체 컷 재생성
+ * S06 검수실 부분 재생성 요청 본문 (`POST /requests/{id}/regenerate`):
+ * - `target === "CLIPS"`이고 `sceneNos`(예: `[2, 5]`)가 주어지면 해당 컷들만 Kling으로 단독 재생성 후 FFmpeg 재합성
+ * - `sceneNos`가 비어 있으면 전체 컷 재생성
  */
 export interface PartialRegenPayload {
   target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE";
+  /** 재제작할 1-based 컷 번호 목록 (`CLIPS` 타깃 전용) */
   sceneNos?: number[];
   resolution?: VideoResolution;
   comment?: string;
+  /** 컷 번호별 수정된 영문/한글 연출 프롬프트 맵 */
   cutPrompts?: Record<number, string>;
+  /** 전체 톤/수정 지시사항 프롬프트 */
   revisionPrompt?: string;
+  /** 부분 재생성 시 기존 주인공 외형 일관성 유지(참조 이미지 고정) 여부 */
   keepProtagonist?: boolean;
 }
 
+/** 최종 MP4 파일 서명 다운로드 URL 응답 */
 export interface DownloadUrlResponse {
   downloadUrl: string;
   filename?: string;
 }
 
-// ---------- Publications ----------
+// ==========================================================================
+// 5. S07 배포 관리 및 공개 쇼츠 DTO (`/api/v1/publications/*`, `/public/*`)
+// ==========================================================================
+
+/** S07 배포 목록 조회 쿼리 */
 export interface PublicationListQuery {
   q?: string;
   page?: number;
   size?: number;
 }
 
+/** 즉시/예약 배포 등록 요청 본문 (`POST /publications`) */
 export interface CreatePublicationPayload {
   requestId: number;
   mode: "IMMEDIATE" | "SCHEDULED";
+  /** 예약 배포 시 ISO-8601 KST/UTC 일시 문자열(즉시 배포는 `null`) */
   scheduledAt: string | null;
 }
 
+/** 비인증 공개 쇼츠 페이지(`/shorts`, `/shorts/[id]`)에 내려주는 공개 영상 상세 DTO */
 export interface PublicPublicationDetail {
   publicationId: number;
   requestId: number;
@@ -283,8 +360,11 @@ export interface PublicPublicationDetail {
   aiWatermarkText: string;
 }
 
-// ---------- Admin ----------
-/** GET /admin/system-status/kling-quota — Kling 리소스 패키지 남은 유닛 (최대 12시간 늦게 반영) */
+// ==========================================================================
+// 6. S08 관리자 설정 · 시스템 진단 · Kling 쿼터 DTO (`/api/v1/admin/*`)
+// ==========================================================================
+
+/** GET /admin/system-status/kling-quota — 개별 Kling 리소스 패키지 잔여 유닛 정보 (최대 12시간 늦게 반영) */
 export interface KlingQuotaPack {
   name: string;
   tier: string;
@@ -295,6 +375,7 @@ export interface KlingQuotaPack {
   expiresAtKst: string;
 }
 
+/** Kling 계정 전체 잔여 유닛 집계 응답 */
 export interface KlingQuota {
   state: "OK" | "NOT_CONFIGURED" | "ERROR";
   remainingUnits: number;
@@ -304,10 +385,12 @@ export interface KlingQuota {
   message: string;
 }
 
+/** S08 시스템 상태 진단 탭에서 표시하는 백엔드 런타임·AI·FFmpeg·스토리지·스케줄러 상태 스냅샷 */
 export interface SystemRuntimeStatus {
   appVersion: string;
   serverTimeKst: string;
   javaVersion: string;
+  /** 백엔드 영상 AI 동작 모드 (예: `real`, `mock`) */
   aiMode: string;
   lipsyncMode: string;
   providers: {
@@ -319,7 +402,9 @@ export interface SystemRuntimeStatus {
     klingAuthMode: "jwt" | "bearer" | "none" | string;
     klingModel: string;
     nativeAudioMode: string;
+    /** Kling 멀티샷/연속 클립 생성 모드 활성화 여부 */
     klingContinuousMode?: boolean;
+    /** 단일 Kling API 호출 최대 클립 초수 */
     klingMaxSingleClipSec?: number;
   };
   ffmpeg: {
@@ -327,6 +412,7 @@ export interface SystemRuntimeStatus {
     binary: string;
     version: string | null;
     fontPath: string;
+    /** 한글 자막 번인용 폰트 파일 존재 여부 */
     fontExists: boolean;
     subtitleAlignMode?: string;
     whisperModelReady?: boolean;
@@ -337,6 +423,7 @@ export interface SystemRuntimeStatus {
     totalBytes: number;
     usableBytes: number;
     uploadsBytes: number;
+    /** 사용 가능한 내장 BGM 프리셋 파일 수 */
     bgmReadyCount: number;
   };
   scheduler: {
@@ -347,6 +434,8 @@ export interface SystemRuntimeStatus {
     doneJobs: number;
   };
 }
+
+/** 관리자 신규 사용자 등록 요청 본문 (`POST /admin/users`) */
 export interface CreateUserPayload {
   name: string;
   dept: string;
@@ -354,12 +443,14 @@ export interface CreateUserPayload {
   role: UserRole;
 }
 
+/** 관리자 사용자 기본 정보/권한 수정 요청 본문 (`PATCH /admin/users/{id}`) */
 export interface UpdateUserPayload {
   name: string;
   dept: string;
   role: UserRole;
 }
 
+/** 비밀번호 초기화 시 1회 발급되는 임시 비밀번호 응답 (`POST /admin/users/{id}/reset-password`) */
 export interface TempPasswordResponse {
   tempPassword: string;
   name: string;
@@ -374,6 +465,7 @@ export type CreatedUserResponse = import("@/types/domain").UserSummary & {
   tempPassword?: string;
 };
 
+/** S08 감사 로그 검색·페이징 쿼리 */
 export interface AuditListQuery {
   q?: string;
   page?: number;
