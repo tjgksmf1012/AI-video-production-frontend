@@ -55,11 +55,25 @@ export function DurationSlider({ value, onChange, disabled = false }: DurationSl
       </div>
 
       {/* Horizontal snap slider track + accessible native range input */}
-      <div className="relative flex h-7 items-center px-1">
+      <div className={`relative flex h-7 items-center px-1 ${disabled ? "opacity-55" : ""}`}>
+        <input
+          id="studio-duration-slider"
+          type="range"
+          min={MIN_SEC}
+          max={MAX_SEC}
+          step={STEP_SEC}
+          value={value}
+          disabled={disabled}
+          aria-label="영상 길이 선택 (10초~30초, 5초 간격)"
+          aria-valuetext={`${value}초 (5초×${cutCount}장면)`}
+          onChange={(e) => handleRangeChange(Number(e.target.value))}
+          className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+        />
+
         {/* Background rail */}
         <div
           aria-hidden="true"
-          className="pointer-events-none relative h-1.5 w-full rounded-full bg-[#E2E8F0]"
+          className="pointer-events-none relative h-1.5 w-full rounded-full bg-[#E2E8F0] peer-focus-visible:ring-2 peer-focus-visible:ring-[#0F3D75]/25 peer-focus-visible:ring-offset-2"
         >
           {/* Active filled track */}
           <div
@@ -82,24 +96,10 @@ export function DurationSlider({ value, onChange, disabled = false }: DurationSl
           })}
           {/* Crisp custom circular thumb */}
           <span
-            className="absolute top-1/2 h-4.5 w-4.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0F3D75] bg-white shadow-sm transition-[left] duration-150"
+            className="absolute top-1/2 h-4.5 w-4.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0F3D75] bg-white shadow-sm transition-[left,box-shadow] duration-150"
             style={{ left: `${pct}%` }}
           />
         </div>
-
-        <input
-          id="studio-duration-slider"
-          type="range"
-          min={MIN_SEC}
-          max={MAX_SEC}
-          step={STEP_SEC}
-          value={value}
-          disabled={disabled}
-          aria-label="영상 길이 선택 (10초~30초, 5초 간격)"
-          aria-valuetext={`${value}초 (5초×${cutCount}장면)`}
-          onChange={(e) => handleRangeChange(Number(e.target.value))}
-          className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
-        />
       </div>
 
       {/* Clickable 5-step tick labels underneath */}

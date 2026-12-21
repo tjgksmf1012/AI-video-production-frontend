@@ -80,6 +80,7 @@ export async function getPublicPublicationApi(
       startSec: c.startSec,
       endSec: c.endSec,
       sceneLabel: c.sceneLabel,
+      speaker: c.speaker ?? null,
       text: c.text,
     })),
   );
@@ -91,6 +92,7 @@ export async function getPublicPublicationApi(
       startSec: c.startSec,
       endSec: c.endSec,
       sceneLabel: c.sceneLabel,
+      speaker: c.speaker ?? null,
       text: c.text,
     })),
   };

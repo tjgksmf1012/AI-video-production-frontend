@@ -6,7 +6,7 @@ import type {
   PromptSlotCategory,
   PromptSlotStatus,
 } from "@/lib/api/types";
-import { getPhotoSceneTagLabel } from "@/types/domain";
+import { getCutCountForDuration, getPhotoSceneTagLabel } from "@/types/domain";
 
 /** 백엔드 10개 프롬프트 코치 정규 슬롯 키(우선 보존 순서) */
 export const CANONICAL_COACH_SLOT_KEYS = [
@@ -400,7 +400,7 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
       slotsMap.cameraWork = "인물 아이레벨 미디엄샷 + 실습 클로즈업 중심";
   }
 
-  const cutCount = payload.durationSec === 15 ? 3 : payload.durationSec === 20 ? 4 : 6;
+  const cutCount = getCutCountForDuration(payload.durationSec);
   slotsMap.formatAndBgm = `${payload.aspectRatio ?? "16:9"} · ${payload.durationSec}초(5초×${cutCount}컷) · ${payload.resolution ?? "720p"} · BGM(${payload.bgmPreset ?? "campus_bright"})`;
   slotsMap.safetyAndCompliance = `교복·깨진문자·로고 금지 자동 주입 · 자막(${payload.subtitleStyle ?? "clean_white"}) · 2026 AI 기본법 제31조 표기`;
 

@@ -118,14 +118,33 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(formatKrwApprox(10)).toContain("원");
   });
 
-  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.32 version", () => {
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.33 version", () => {
     expect(calcVideoClipsCostUsd(10, "720p")).toBe(1.57);
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
     expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
     expect(calcVideoClipsCostUsd(25, "720p")).toBe(3.93);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v2.32");
+    expect(PORTAL_META.version).toBe("v2.33");
+  });
+
+  it("uses dynamic 5s cut counts (10s=2cuts, 25s=5cuts) in local prompt coach (v2.33)", () => {
+    const coach10 = evaluateLocalPromptCoach({
+      title: "수시 1차 마감 10초 티저",
+      dept: "입학홍보처",
+      purpose: "등록금 0원 핵심 안내",
+      durationSec: 10,
+      documentIds: [],
+    });
+    const coach25 = evaluateLocalPromptCoach({
+      title: "캠퍼스 25초 안내",
+      dept: "컴퓨터공학과",
+      purpose: "실습실과 장학금 소개",
+      durationSec: 25,
+      documentIds: [],
+    });
+    expect(coach10.slots?.find((s) => s.key === "formatAndBgm")?.value).toContain("10초(5초×2컷)");
+    expect(coach25.slots?.find((s) => s.key === "formatAndBgm")?.value).toContain("25초(5초×5컷)");
   });
 
   it("keeps official photo auto-attach OFF on all 7 default scenario presets (v2.32)", () => {
@@ -260,8 +279,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(addDays("2026-02-28", 1)).toBe("2026-03-01");
   });
 
-  it("exposes v2.32 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
-    expect(PORTAL_META.version).toBe("v2.32");
+  it("exposes v2.33 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
+    expect(PORTAL_META.version).toBe("v2.33");
 
     const file = new File([new Uint8Array([1, 2, 3])], "fake.png", { type: "image/png" });
 

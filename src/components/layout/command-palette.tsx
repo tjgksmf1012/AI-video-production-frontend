@@ -102,7 +102,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     }
     items.push({
       key: "act-list",
-      label: currentUser?.role === "ADMIN" ? "제작 현황 · 일정 알림 예약" : "제작 현황",
+      label: "제작 현황",
       sublabel: "목록",
       href: "/requests",
     });
@@ -110,9 +110,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       const pending = scopedRequests.filter((r) => r.status === "REVIEW_PENDING");
       items.push({
         key: "act-review",
-        label: pending.length > 0 ? `검수실 (${pending.length}건 대기)` : "검수실",
+        label: pending.length > 0 ? `검수 대기 목록 (${pending.length}건)` : "검수 대기 목록",
         sublabel: "검수",
-        href: pending[0] ? `/requests/${pending[0].id}/review` : "/requests?status=REVIEW_PENDING",
+        href: "/requests?status=REVIEW_PENDING",
       });
     }
     if (
@@ -133,6 +133,12 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           label: "배포 관리",
           sublabel: "배포",
           href: "/publications",
+        },
+        {
+          key: "act-schedules",
+          label: "입시 일정 · 초안 예약 관리",
+          sublabel: "일정",
+          href: "/admin/settings?tab=schedules",
         },
         {
           key: "act-admin",

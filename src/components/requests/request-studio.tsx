@@ -199,8 +199,8 @@ export function RequestStudio({
   } = useAppStore();
 
   const activePresets = useMemo(() => {
-    const list = scenarioPresets.filter((p) => p.active);
-    return list.length > 0 ? list : DEFAULT_SCENARIO_PRESETS;
+    if (scenarioPresets.length === 0) return DEFAULT_SCENARIO_PRESETS;
+    return scenarioPresets.filter((p) => p.active);
   }, [scenarioPresets]);
 
   const [draftRequestId, setDraftRequestId] = useState<number | undefined>(existing?.id);
@@ -289,6 +289,9 @@ export function RequestStudio({
   );
   const [desiredPublishDate, setDesiredPublishDate] = useState(
     existing?.desiredPublishDate ?? defaultPublishDate(),
+  );
+  const [advancedOptionsOpen, setAdvancedOptionsOpen] = useState(
+    Boolean(existing?.desiredPublishDate && existing.desiredPublishDate < getTodayKstStr()),
   );
 
   const [documents, setDocuments] = useState<RequestDocument[]>(existing?.documents ?? []);
@@ -1220,7 +1223,7 @@ export function RequestStudio({
     setDept(p.dept);
     setPurpose(p.purpose);
     setDurationSec(p.durationSec);
-    if (scriptMode === "MANUAL") {
+    if (scriptMode === "MANUAL" || !scriptText.trim()) {
       setScriptText(p.scriptText ?? "");
     }
     const addedOfficialPhotos = Boolean(p.autoOfficialPhotos && photos.length === 0);
@@ -1730,13 +1733,18 @@ export function RequestStudio({
 
   const focusFieldWithError = (fieldId: string, message: string) => {
     setValidationError(message);
+    if (fieldId === "studio-publish-date") {
+      setAdvancedOptionsOpen(true);
+    }
     changeStep(1);
     window.requestAnimationFrame(() => {
-      const el = document.getElementById(fieldId);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-        (el as HTMLElement).focus({ preventScroll: true });
-      }
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(fieldId);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          (el as HTMLElement).focus({ preventScroll: true });
+        }
+      });
     });
   };
 
@@ -2180,7 +2188,11 @@ export function RequestStudio({
         if (!mountedRef.current) return;
       }
       const hasIncompatibleProposals = proposals.some((p) => p.scenes.length !== cutCount);
-      const saveAsProposalReady = step === 3 && !hasIncompatibleProposals && proposals.length > 0;
+      const saveAsProposalReady =
+        !hasIncompatibleProposals &&
+        proposals.length > 0 &&
+        !proposalsStale &&
+        (step === 3 || existing?.status === "PROPOSAL_READY");
       const sentPhotosSnapshot = photosRef.current;
       const { merged: mergedClarify, hadPendingFreeText } = buildMergedClarifyAnswers();
       const res = await createOrUpdateRequest({
@@ -3513,7 +3525,7 @@ export function RequestStudio({
             </div>
 
             {/* Right Sticky Preview & Properties Panel (v2.32 UX Diet + Unified Visual System) */}
-            <div className="space-y-4 lg:sticky lg:top-18 lg:col-span-4 lg:self-start">
+            <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-4 lg:self-start">
               {/* Live Frame Preview (본편 / 공식 엔딩카드 전환 지원) */}
               <div className="space-y-2">
                 {previewMode === "ending" ? (
@@ -3650,6 +3662,23 @@ export function RequestStudio({
                     </button>
                   </div>
                 </div>
+                {previewMode === "ending" && (
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs">
+                    <span className="font-medium text-[#334155]">
+                      영상 끝에 공식 엔딩카드 포함{" "}
+                      <span className="font-semibold text-[#157347]">(2.5초 · 무료)</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={includeEndingCard}
+                      onChange={(e) => {
+                        setIncludeEndingCard(e.target.checked);
+                        markDirty(false);
+                      }}
+                      className="h-4 w-4 cursor-pointer accent-[#0F3D75]"
+                    />
+                  </label>
+                )}
               </div>
 
               {/* Properties Panel (3 깔끔한 그룹 + 시각적 소음 제거) */}
@@ -3831,12 +3860,15 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                {/* GROUP 3: 배포 · 부가 옵션 (깔끔한 1줄 요약 접이식) */}
-                <details
-                  open={Boolean(desiredPublishDate && desiredPublishDate < todayKst) || undefined}
-                  className="group py-3"
-                >
-                  <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 text-xs text-[#475569] hover:text-[#0F172A] sm:min-h-0">
+                {/* GROUP 3: 배포 · 부가 옵션 (제어형 접이식 — 검증 오류 시 자동 펼침) */}
+                <div className="py-3">
+                  <button
+                    type="button"
+                    aria-expanded={advancedOptionsOpen}
+                    aria-controls="studio-advanced-options-panel"
+                    onClick={() => setAdvancedOptionsOpen((v) => !v)}
+                    className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs text-[#475569] hover:text-[#0F172A] sm:min-h-0"
+                  >
                     <div className="min-w-0 truncate">
                       <span className="font-semibold text-[#334155]">배포 · 부가 옵션</span>
                       <span className="tnum ml-2 text-[#64748B]">
@@ -3846,12 +3878,18 @@ export function RequestStudio({
                       </span>
                     </div>
                     <ChevronDown
-                      className="h-4 w-4 shrink-0 text-[#64748B] transition-transform group-open:rotate-180"
+                      className={`h-4 w-4 shrink-0 text-[#64748B] transition-transform ${
+                        advancedOptionsOpen ? "rotate-180" : ""
+                      }`}
                       aria-hidden="true"
                     />
-                  </summary>
+                  </button>
 
-                  <div className="mt-3 space-y-3 border-t hairline pt-3">
+                  {advancedOptionsOpen && (
+                  <div
+                    id="studio-advanced-options-panel"
+                    className="mt-3 space-y-3 border-t hairline pt-3"
+                  >
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label
@@ -3951,7 +3989,8 @@ export function RequestStudio({
                       </div>
                     </div>
                   </div>
-                </details>
+                  )}
+                </div>
 
                 {/* KRW-First Cost Breakdown (무료/유료 경계 명확화) */}
                 <div className="space-y-1.5 pt-3.5">
@@ -4887,13 +4926,15 @@ export function RequestStudio({
 
               <div
                 className={`grid grid-cols-1 items-start gap-4 ${
-                  activeProposal.scenes.length === 3
-                    ? "sm:grid-cols-2 lg:grid-cols-3"
-                    : aspectRatio === "9:16"
-                      ? "lg:grid-cols-2"
-                      : activeProposal.scenes.length === 4
-                        ? "sm:grid-cols-2"
-                        : "sm:grid-cols-2 lg:grid-cols-3"
+                  activeProposal.scenes.length <= 2
+                    ? "sm:grid-cols-2"
+                    : activeProposal.scenes.length === 3
+                      ? "sm:grid-cols-2 lg:grid-cols-3"
+                      : aspectRatio === "9:16"
+                        ? "lg:grid-cols-2"
+                        : activeProposal.scenes.length === 4
+                          ? "sm:grid-cols-2"
+                          : "sm:grid-cols-2 lg:grid-cols-3"
                 }`}
               >
                 {activeProposal.scenes.map((sc, sIdx) => {
@@ -5326,7 +5367,7 @@ export function RequestStudio({
         message={[
           `• 선택 시안: ${activeProposal?.code ?? "A"}안 · ${durationSec}초 (${resolution} · ${aspectRatio === "9:16" ? "세로형" : "가로형"})`,
           `• 예상 제작비: ${formatKrwApprox(estVideoCost)} (공식 엔딩카드 ${includeEndingCard ? "포함 · 무료" : "미포함"})`,
-          "• 소요 시간: 약 4~6분 걸리며, 진행 화면을 닫아도 서버에서 안전하게 제작됩니다.",
+          `• 소요 시간: ${durationSec <= 15 ? "약 2~3분" : durationSec <= 20 ? "약 3~4분" : "약 4~6분"} 걸리며, 진행 화면을 닫아도 서버에서 안전하게 제작됩니다.`,
           "• 대외 공개 안내: 완성되더라도 학교 홈페이지에 바로 올라가지 않으며, 검수 승인 과정을 거칩니다.",
         ].join("\n")}
         confirmLabel="영상 제작 시작"

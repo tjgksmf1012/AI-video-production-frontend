@@ -76,9 +76,8 @@ export function SubtitleStyleSelect({
     >
       <SelectPrimitive.Trigger
         id={id}
-        aria-label="자막 스타일 선택"
         className={cn(
-          "inline-flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border hairline-strong bg-white px-2.5 text-[13px] font-medium text-[#0F172A] transition hover:border-[#94A3B8] focus:border-[#0F3D75] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:min-h-0",
+          "inline-flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border hairline-strong bg-white px-2.5 text-[13px] font-medium text-[#0F172A] transition hover:border-[#94A3B8] focus:border-[#0F3D75] focus-visible:ring-2 focus-visible:ring-[#0F3D75]/35 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:min-h-0",
           className,
         )}
       >

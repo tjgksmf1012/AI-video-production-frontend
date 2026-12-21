@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
+import { AutoTriggersPanel } from "@/components/admin/auto-triggers-panel";
 import { ScenarioPresetsPanel } from "@/components/admin/scenario-presets-panel";
 import { formatKlingQuota, SystemRuntimeCard } from "@/components/admin/system-runtime-card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -110,7 +111,7 @@ function RolePermissionMatrixCard({
           />
         </div>
         <span className="rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
-          실시간 서버 반영
+          저장 시 서버 반영
         </span>
       </div>
 
@@ -128,10 +129,16 @@ function RolePermissionMatrixCard({
                 {(["REQUESTER", "REVIEWER"] as const).map((role) => {
                   const checked = draft[role][row.key];
                   const roleKo = role === "REQUESTER" ? "요청자" : "검수자";
-                  if (locked) {
+                  const roleLocked = locked || (role === "REQUESTER" && Boolean(row.requesterLocked));
+                  if (roleLocked) {
                     return (
                       <span
                         key={role}
+                        title={
+                          locked
+                            ? "보안상 관리자 전용으로 고정된 권한입니다."
+                            : "자체 승인 방지를 위해 요청자에게는 검수 권한을 부여할 수 없습니다."
+                        }
                         className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 px-2.5 text-xs font-medium text-[#475569]"
                       >
                         <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -201,12 +208,17 @@ function RolePermissionMatrixCard({
                   {(["REQUESTER", "REVIEWER"] as const).map((role) => {
                     const checked = draft[role][row.key];
                     const roleKo = role === "REQUESTER" ? "요청자" : "검수자";
+                    const roleLocked = locked || (role === "REQUESTER" && Boolean(row.requesterLocked));
                     return (
                       <td key={role} className="px-2.5 py-2.5 text-center">
-                        {locked ? (
+                        {roleLocked ? (
                           <span
-                            title="보안상 관리자 전용으로 고정된 권한입니다."
-                            aria-label={`${roleKo} ${row.label} 권한 제한 (관리자 전용 고정)`}
+                            title={
+                              locked
+                                ? "보안상 관리자 전용으로 고정된 권한입니다."
+                                : "자체 승인 방지를 위해 요청자에게는 검수 권한을 부여할 수 없습니다."
+                            }
+                            aria-label={`${roleKo} ${row.label} 권한 제한 (${locked ? "관리자 전용 고정" : "자체 승인 방지 고정"})`}
                             className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569]"
                           >
                             <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -1317,7 +1329,7 @@ function AdminSettingsInner() {
             {(
               [
                 { id: "users", label: `사용자 (${users.length})` },
-                { id: "schedules", label: `입시 일정 (${schedules.length})` },
+                { id: "schedules", label: `입시 일정 · 예약 (${schedules.length})` },
                 { id: "presets", label: `시나리오 프리셋 (${scenarioPresets.length})` },
                 { id: "policy", label: "비용 · 정책 · 권한" },
               ] as const
@@ -1931,6 +1943,8 @@ function AdminSettingsInner() {
               </tbody>
             </table>
           </div>
+
+          <AutoTriggersPanel />
         </div>
       )}
 
@@ -2546,7 +2560,7 @@ function AdminSettingsInner() {
         open={Boolean(pendingDeleteSchedule)}
         onClose={() => setPendingDeleteSchedule(null)}
         title="입시 일정을 삭제할까요?"
-        message={`‘${pendingDeleteSchedule?.name ?? ""}’ (${pendingDeleteSchedule?.baseDate ?? ""}) 일정을 삭제합니다. 연결된 자동 생성 규칙이 있으면 삭제가 차단됩니다.`}
+        message={`‘${pendingDeleteSchedule?.name ?? ""}’ (${pendingDeleteSchedule?.baseDate ?? ""}) 일정을 삭제합니다. 연결된 초안 예약 규칙이 있으면 아래 '일정 알림 · 초안 예약' 목록에서 먼저 삭제하거나 기준 일정을 변경해 주세요.`}
         confirmLabel="일정 삭제"
         danger
         onConfirm={async () => {

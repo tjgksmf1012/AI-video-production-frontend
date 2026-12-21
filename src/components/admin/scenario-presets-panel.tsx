@@ -158,17 +158,12 @@ export function ScenarioPresetsPanel({
   const sorted = [...presets].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
 
   return (
-    <div
-      id="settings-panel-presets"
-      role="tabpanel"
-      aria-labelledby="settings-tab-presets"
-      className="space-y-4"
-    >
+    <div className="space-y-4">
       <div className="surface-panel flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="space-y-0.5">
           <h2 className="text-base font-bold text-[#0F172A]">시나리오 프리셋 관리</h2>
           <p className="text-xs text-[#475569]">
-            새 영상 만들기 화면(S03)에 표시되는 학과·스토리·대화형 시나리오 템플릿을 추가·수정하거나 숨길 수 있습니다.
+            새 영상 만들기 화면에 표시되는 학과·스토리·대화형 시나리오 템플릿을 추가·수정하거나 숨길 수 있습니다.
           </p>
         </div>
         <button
@@ -345,6 +340,9 @@ export function ScenarioPresetsPanel({
                 value={form.dept}
                 onChange={(e) => setForm((prev) => ({ ...prev, dept: e.target.value }))}
               >
+                {form.dept && !(CNSU_DEPARTMENTS as readonly string[]).includes(form.dept) && (
+                  <option value={form.dept}>{form.dept}</option>
+                )}
                 {CNSU_DEPARTMENTS.map((d) => (
                   <option key={d} value={d}>
                     {d}

@@ -90,7 +90,14 @@ function PublicationsPageInner() {
     mode: "IMMEDIATE" | "SCHEDULED";
     scheduledAt: string;
   } | null>(null);
-  const [pubStatusFilter, setPubStatusFilter] = useState<"ALL" | PublicationRecord["status"]>("ALL");
+  const rawPubStatus = searchParams.get("status");
+  const pubStatusFilter: "ALL" | PublicationRecord["status"] =
+    rawPubStatus === "PUBLISHED" ||
+    rawPubStatus === "SCHEDULED" ||
+    rawPubStatus === "CANCELED" ||
+    rawPubStatus === "FAILED"
+      ? rawPubStatus
+      : "ALL";
 
   useEffect(() => {
     return () => {
@@ -653,8 +660,41 @@ function PublicationsPageInner() {
         </section>
       </div>
       ) : (
-        <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs leading-relaxed text-[#0F3D75]">
-          검수자 권한으로 <strong>배포 현황을 열람</strong> 중입니다. 공개 완료된 영상의 링크 복사·공개 페이지 확인을 바로 이용할 수 있으며, 최종 홈페이지 게시 및 내리기는 입학홍보처 관리자가 처리합니다.
+        <div className="space-y-4">
+          <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs leading-relaxed text-[#0F3D75]">
+            검수자 권한으로 <strong>배포 현황을 열람</strong> 중입니다. 승인 완료 후 배포 대기 중인 영상과 공개 완료된 영상의 링크 복사·공개 페이지 확인을 이용할 수 있으며, 최종 홈페이지 게시 및 내리기는 입학홍보처 관리자가 처리합니다.
+          </div>
+          {pendingList.length > 0 && (
+            <section className="surface-panel p-5">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="tnum text-base font-bold text-[#111827]">
+                  승인 완료 · 관리자 배포 대기 ({pendingList.length})
+                </h2>
+                <span className="text-xs text-[#475569]">입학홍보처 게시 대기 중</span>
+              </div>
+              <div className="divide-y divide-hairline text-sm">
+                {pendingList.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-[#111827]">{r.title}</div>
+                      <div className="tnum text-xs text-[#475569]">
+                        {r.dept} · {formatDurationTimecode(r.durationSec)} · v{r.currentVersion}
+                      </div>
+                    </div>
+                    <Link
+                      href={`/requests/${r.id}/review`}
+                      className="inline-flex min-h-11 items-center rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F3D75] hover:bg-[#EEF2F6] sm:h-8 sm:min-h-0"
+                    >
+                      영상 보기
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -695,8 +735,8 @@ function PublicationsPageInner() {
               aria-label="배포 상태 필터"
               value={pubStatusFilter}
               onChange={(e) => {
-                setPubStatusFilter(e.target.value as "ALL" | PublicationRecord["status"]);
-                updateParams({ page: "1" });
+                const next = e.target.value;
+                updateParams({ status: next === "ALL" ? null : next, page: "1" });
               }}
               wrapperClassName="w-full sm:w-36"
             >
@@ -738,8 +778,10 @@ function PublicationsPageInner() {
                 <button
                   type="button"
                   onClick={() => {
-                    resetSearch();
-                    setPubStatusFilter("ALL");
+                    setSearchInput("");
+                    setDebouncedQuery("");
+                    setLastPushedQuery("");
+                    updateParams({ q: null, status: null, page: "1" });
                   }}
                   className="inline-flex min-h-11 cursor-pointer items-center px-3 font-semibold text-[#0F3D75] hover:underline"
                 >
@@ -873,8 +915,10 @@ function PublicationsPageInner() {
                       <button
                         type="button"
                         onClick={() => {
-                          resetSearch();
-                          setPubStatusFilter("ALL");
+                          setSearchInput("");
+                          setDebouncedQuery("");
+                          setLastPushedQuery("");
+                          updateParams({ q: null, status: null, page: "1" });
                         }}
                         className="mt-2 cursor-pointer font-semibold text-[#0F3D75] hover:underline"
                       >

@@ -82,7 +82,7 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
         downloadMp4: true,
         manageTriggers: true,
         retryFailed: false,
-        reviewVideo: false,
+        reviewVideo: true,
         publishVideo: true,
         manageSettings: true,
       },
@@ -97,10 +97,11 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
       },
     });
 
-    // 비관리자는 관리 전용 권한 상승 차단
+    // 비관리자는 관리 전용 권한 상승 차단 + REQUESTER는 자체 승인 구조상 reviewVideo 항상 false (v2.33)
     expect(sanitized.REQUESTER.manageSettings).toBe(false);
     expect(sanitized.REQUESTER.publishVideo).toBe(false);
     expect(sanitized.REQUESTER.manageTriggers).toBe(false);
+    expect(sanitized.REQUESTER.reviewVideo).toBe(false);
     expect(sanitized.REQUESTER.downloadMp4).toBe(true);
     // 관리자는 전 권한 고정
     expect(sanitized.ADMIN.manageSettings).toBe(true);
@@ -215,5 +216,24 @@ describe("Role Permissions & S04 Group/Sort Utilities (v2.14)", () => {
       },
     });
     expect(silent[0].scenes[1].visualPromptEn).not.toContain("says in Korean");
+  });
+
+  it("generates exact 2-cut (10s) and 5-cut (25s) proposals in mock buildSmartProposals (v2.33)", () => {
+    const prop10 = buildSmartProposals({
+      title: "수시 10초 티저",
+      dept: "입학홍보처",
+      purpose: "전액장학금 안내",
+      durationSec: 10,
+    });
+    const prop25 = buildSmartProposals({
+      title: "학과 25초 안내",
+      dept: "컴퓨터공학과",
+      purpose: "실습실과 장학금 소개",
+      durationSec: 25,
+    });
+    expect(prop10).toHaveLength(3);
+    expect(prop10.every((p) => p.scenes.length === 2)).toBe(true);
+    expect(prop25).toHaveLength(3);
+    expect(prop25.every((p) => p.scenes.length === 5)).toBe(true);
   });
 });

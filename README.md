@@ -1,6 +1,6 @@
 # Admission Shorts Studio — 충남도립대학교 입시 홍보영상 자동 제작 포털 (Frontend)
 
-충남도립대학교 입학홍보처 및 학과 담당자가 입시 홍보영상(기본 **30초 연속 멀티샷 · 5초 단위 2~6구간 편집**, `10·15·20·25·30초` 5단계 가로 슬라이더 · `16:9` 가로형 / `9:16` 쇼츠형 · `표준 720p` / `고화질 1080p`)을 **DB 시나리오 프리셋·공식 캠퍼스 사진함 → 로컬 GPU AI 프롬프트 코치(`Ollama exaone3.5:7.8b`, `무료 0원`) → 3안 시안(반전 스토리·캠퍼스 체험 · 1인 독백/2인 대화) 비교·구간별 실사 자동 매핑 → `Kling 4.0 / 4.0 Flash` 연속 멀티샷 영상·네이티브 한국어 음성 생성 → 검수(`v1↔v2` 시나리오 스냅샷 비교 · 화자별 자막 편집 · `무료 0원` 자막 없음/스타일 전환·음성 싱크 자동 맞춤·2.5초 공식 엔딩카드 · 주인공 고정 방안 A/B 수정) → 대학 홈페이지 배포**까지 한 곳에서 처리하는 **Next.js 16** 포털입니다. *(현재 버전: **`v2.32`**)*
+충남도립대학교 입학홍보처 및 학과 담당자가 입시 홍보영상(기본 **30초 연속 멀티샷 · 5초 단위 2~6구간 편집**, `10·15·20·25·30초` 5단계 가로 슬라이더 · `16:9` 가로형 / `9:16` 쇼츠형 · `표준 720p` / `고화질 1080p`)을 **DB 시나리오 프리셋·공식 캠퍼스 사진함 → 로컬 GPU AI 프롬프트 코치(`Ollama exaone3.5:7.8b`, `무료 0원`) → 3안 시안(반전 스토리·캠퍼스 체험 · 1인 독백/2인 대화) 비교·구간별 실사 자동 매핑 → `Kling 4.0 / 4.0 Flash` 연속 멀티샷 영상·네이티브 한국어 음성 생성 → 검수(`v1↔v2` 시나리오 스냅샷 비교 · 화자별 자막 편집 · `무료 0원` 자막 없음/스타일 전환·음성 싱크 자동 맞춤·2.5초 공식 엔딩카드 · 주인공 고정 방안 A/B 수정) → 대학 홈페이지 배포**까지 한 곳에서 처리하는 **Next.js 16** 포털입니다. *(현재 버전: **`v2.33`**)*
 
 - **라이브 미리보기 (Vercel 자동 배포)**: https://admission-shorts-studio.vercel.app
 
@@ -10,8 +10,8 @@
 
 | 영역 | 저장소 | 기술 스택 |
 | --- | --- | --- |
-| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`42/42` 통과) |
-| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V10`), Spring Security (JWT), 로컬 GPU LLM(`Ollama` `exaone3.5:7.8b`), `Kling 4.0 / 4.0 Flash`(연속 멀티샷 10~30초 · 네이티브 음성), FFmpeg (`169/169` 통과) |
+| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`44/44` 통과) |
+| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V10`), Spring Security (JWT), 로컬 GPU LLM(`Ollama` `exaone3.5:7.8b`), `Kling 4.0 / 4.0 Flash`(연속 멀티샷 10~30초 · 네이티브 음성), FFmpeg (`170/170` 통과) |
 
 ---
 
@@ -72,7 +72,7 @@ NEXT_PUBLIC_DEMO_MODE=false
 브라우저에서 **`http://localhost:3000`**에 접속해 백엔드 최초 시드 계정(`admin@cnsu.ac.kr` 등 — 비밀번호는 백엔드 `.env`의 `APP_SEED_PASSWORD` 또는 백엔드 최초 시작 로그에 1회 출력된 랜덤 비밀번호)으로 로그인합니다.
 
 - **권장 첫 테스트 동선**:
-  1. **S08 시스템 설정 (`/admin/settings` → `비용 · 정책 · 권한` 탭 / `시나리오 프리셋` 탭)**: `AI · 서버 런타임 진단` 카드에서 **`v2.32`** · `대본 코치 (로컬 GPU): 연결됨` · `연속 멀티샷` · `자막 자동 정렬` (`GPU 정렬 활성` 또는 `음성 구간 정렬`) · `Kling 남은 유닛` · `FFmpeg` 상태 및 DB 시나리오 프리셋 7종 확인
+  1. **S08 시스템 설정 (`/admin/settings` → `비용 · 정책 · 권한` 탭 / `시나리오 프리셋` 탭)**: `AI · 서버 런타임 진단` 카드에서 **`v2.33`** · `대본 코치 (로컬 GPU): 연결됨` · `연속 멀티샷` · `자막 자동 정렬` (`GPU 정렬 활성` 또는 `음성 구간 정렬`) · `Kling 남은 유닛` · `FFmpeg` 상태 및 DB 시나리오 프리셋 7종 확인
   2. **S03 새 영상 만들기 (`/requests/new`)**: 기본 `30초(5초×6컷)` 및 **7종 프리셋**(`반전 스토리 (1인 독백 · 30초)`, `캠퍼스 체험 (2인 대화 · 30초)` 등) · `공식 엔딩카드 (2.5초 · 무료)` 확인 → **`공식 사진함`** 공식 실사 4장 자동 첨부 → 2단계 **AI 프롬프트 코치** → 3단계 **3안 시안 · 6컷 실사 자동 매핑 · 최종 제작 확인 모달** 확인
   3. **S06 검수실 (`/requests/[id]/review`)**: 2탭 작업 공간(**`자막 · 엔딩카드 (무료)`** | **`영상 재생성 · 수정`**)에서 `자막 없음` 전환 · `음성 싱크 자동 맞춤 (무료)` · `변경사항 무료 적용 (0원)` · `끝부분 공식 충남도립대 엔딩카드(2.5초) 합성` 및 **`방안 A · 5초 장면 교체` / `방안 B · 전체 2차 개편`** · 최종 승인 확인 모달 확인
 
@@ -113,11 +113,11 @@ npm run dev
   - **충남도립대 공식 사진함** (실제 여름·봄 캠퍼스 항공샷 · 게임 3D 실습실 · 예지관 2211호 IoT 실습실 공식 실사 4장 내장), 사진별 역할 태그(5종)·한 줄 설명 편집 · 수동 순서 보존
   - **2단계 10항목 다중 턴 로컬 GPU AI 프롬프트 코치** (상단 사진 스트립 실시간 연동 · 오류 시 재시도 카드 · 자유 입력 자동 보존 · `남은 항목 AI 추천으로 자동 완성`)
   - **3단계 3안 시안 비교 · 컷별 실사 사진 자동 매핑 · 영문 연출 편집 · 최종 제작 확인 모달** 및 3초 자동 임시저장, `?duplicate=` 복제 진입
-- **S04 제작 현황 · 일정 알림 (`/requests`)**: 작업 성격별 빠른 칩(`REVIEWER` 전용 원클릭 `검수 대기` 칩 및 `?group=` 다중 상태 필터 포함), 14개 학과/11개 상태 필터, 컬럼 헤더 `↑↓` 정렬, 250ms 디바운스 검색, 요청 복제, 목록 CSV, 일괄 삭제, 입시일정 D-n 자동 생성 규칙
+- **S04 제작 현황 (`/requests`)**: 전 역할·홈 KPI와 1:1 일치하는 6단계 빠른 칩(`전체 · 작성·수정 중 · 만드는 중 · 검수 대기 · 배포 대기 · 배포 완료`, 검수 대기 배지 연동), 14개 학과/11개 상태 상호배타 필터, 컬럼 헤더 `↑↓` 정렬, 250ms 디바운스 검색, 요청 복제, 목록 CSV, 일괄 삭제
 - **S05 진행 현황 (`/requests/[id]/progress`)**: 5단계 연결 수평 스텝퍼 + 수직 타임라인, 5초 자동 폴링, 4~6분 백그라운드 안심 안내, 3병렬 컷 생성 진행·재시도(작업 ID 이어받기로 이중 과금 방지)·취소
 - **S06 검수실 (`/requests/[id]/review`)**: 고정 `16:9`·`9:16` 다크 플레이어, 키보드 단축키(`Space`, `←`/`→`), `v1↔v2` 단어 단위 인라인 Diff, 평탄화 **2탭 작업 공간(`자막 · 엔딩카드 (무료)` | `영상 재생성 · 수정`)**, `방안 A · 5초 장면 교체` / `방안 B · 전체 2차 개편`, **최종 승인·유료 재생성 안전 확인 모달**(자가 승인 방지)
 - **S07 배포 관리 · 공개 뷰어 (`/publications`, `/shorts/[id]`)**: 즉시/예약 배포, 게시 내리기(`unpublish`), 검수자(`REVIEWER`) 읽기 전용 배포 현황 열람, 대학 홈페이지 공유 URL 발행, 비인증 공개 영상 뷰어(`/shorts/[id]` · 동적 SSR OG 메타데이터 · `"다른 입시 홍보영상 이어보기"` 공개 카탈로그 · 임베드 `<iframe>` 코드 · 자막 토글 · 2026 AI 기본법 표기), MP4 다운로드(기본 `ADMIN` 전용), 이력 CSV
-- **S08 시스템 설정 (`/admin/settings`)**: 상단 운영·예산·잠금 계정 상시 알림 배너, 사용자 계정(`@cnsu.ac.kr` 전용 · 검색/역할/상태 필터 · 계정별 1회용 임시 비밀번호 모달 · 본인/마지막 관리자 보호 · 잠금 해제), 입시 일정 마스터, 비용 가드레일·AI 기본법 필수 표기·**체크박스 역할별 권한 매트릭스**, **AI·Kling 남은 유닛(`/kling-quota`)·`whisper-gpu` 자막 정렬·FFmpeg·스토리지·워커 실시간 런타임 진단**, 감사 로그
+- **S08 시스템 설정 (`/admin/settings`)**: 상단 운영·예산·잠금 계정 상시 알림 배너, 사용자 계정(`@cnsu.ac.kr` 전용 · 검색/역할/상태 필터 · 계정별 1회용 임시 비밀번호 모달 · 본인/마지막 관리자 보호 · 잠금 해제), **입시 일정 · 초안 예약 통합 관리**, **DB 시나리오 프리셋 CRUD**, 비용 가드레일·AI 기본법 필수 표기·**체크박스 역할별 권한 매트릭스**(요청자 자체검수 잠금), **AI·Kling 남은 유닛(`/kling-quota`)·`whisper-gpu` 자막 정렬·FFmpeg·스토리지·워커 실시간 런타임 진단**, 감사 로그
 
 ---
 
@@ -136,7 +136,9 @@ npm run build
 
 | 날짜 | 버전 / 범위 | 내용 |
 | --- | --- | --- |
-| 2026-12-16 | **`v2.26` ~ `v2.30`** | **연속 Round 9~18 심층 QA·2차 회귀 감사 전수 해소** — 세션/하이드레이션 세대 분리(`sessionGenRef`) 및 멀티탭 계정 전환 격리 · 운영 빌드 동일 오리진 `/api/v1` 기본 폴백 · 토스트 상단 고정 헤더 회피(`offset.top=76`) · `1024px` `ADMIN` 크게 보기 헤더 1줄 정리 · `320px`~`390px` 전 화면 `0px` 넘침 및 `44px` 터치 영역 전수 충족 · 스튜디오 사진 수동 순서 보존·Step 2 `/clarify` 재시도·자유 입력 전 경로 병합 · 검수실 작업 중 잠금·방안 A 선택 라벨 고대비·새 탭 뒤로가기 폴백 · `REQUESTER` 외부 `?dept=` 폴백 · Vitest **41/41 통과** |
+| 2026-12-21 | **`v2.33`** | **전 화면 IA·논리 일관화 및 `highlight_yellow` 4계층 통일** — 상단 `검수실` 제거 후 `제작 현황` 배지+6단계 칩 통합 · `일정 알림·초안 예약` S08 이관 · `highlight_yellow` 노란 박스 통일 · 스튜디오 제어형 옵션/엔딩 토글/10초 2열 · 검수실 사전단계 가드/브레드크럼/중복 버튼 제거 · 진행현황/배포현황/공개뷰어 화자 정합화 · Vitest **44/44 통과** |
+| 2026-12-21 | `v2.31` ~ `v2.32` | **`V8` 스냅샷·화자 + `V9` 시나리오 프리셋 CRUD + `V10` 5초 간격 슬라이더(`10~30초`) & 자막 색상 미리보기 드롭다운** — `DurationSlider`, `SubtitleStyleSelect`, `표준 (720p)` 표기, 스튜디오 우측 패널 3그룹 다이어트 및 프리셋/사진 역할 분리 |
+| 2026-12-16 | `v2.26` ~ `v2.30` | **연속 Round 9~18 심층 QA·2차 회귀 감사 전수 해소** — 세션/하이드레이션 세대 분리(`sessionGenRef`) 및 멀티탭 계정 전환 격리 · 운영 빌드 동일 오리진 `/api/v1` 기본 폴백 · 토스트 상단 고정 헤더 회피(`offset.top=76`) · `1024px` `ADMIN` 크게 보기 헤더 1줄 정리 · `320px`~`390px` 전 화면 `0px` 넘침 및 `44px` 터치 영역 전수 충족 · 스튜디오 사진 수동 순서 보존·Step 2 `/clarify` 재시도·자유 입력 전 경로 병합 · 검수실 작업 중 잠금·방안 A 선택 라벨 고대비·새 탭 뒤로가기 폴백 · `REQUESTER` 외부 `?dept=` 폴백 · Vitest **41/41 통과** |
 | 2026-12-15 | `v2.20` ~ `v2.25` | **5-페르소나 UX 대수술 및 Round 1~8 풀스택 QA 하드닝** — 원화 우선 한글 UI 카피(`무료 (0원)`) · S06 평탄화 2탭(`자막 · 엔딩카드 (무료)` / `영상 재생성 · 수정`) · S03 최종 제작 확인 모달 & S06 최종 승인 확인 모달(1클릭 오클릭 방지) · `/shorts/[id]` 동적 SSR OG 메타데이터 & `"다른 입시 홍보영상 이어보기"` 카탈로그 · `REVIEWER` 읽기 전용 `/publications` 열람 · S08 상단 운영 알림 배너 & 사용자 필터 · KWCAG 2.2 키보드/ARIA 접근성 · `global-error.tsx` & 프로덕션 CSP 강화 |
 | 2026-12-14 | `v2.19` | **2.5초 충남도립대 공식 그래픽 엔딩카드(`$0` S03 기본 ON · S06 무료 토글)** · **교직원 친화 UX 보강**(S05 4~6분 백그라운드 생성/알림 안심 안내 · S06 방안 A vs 방안 B 선택 가이드 · `1080p` 반복수정 `$15` 상한 권장 안내) · 백엔드 30초 6컷 2,400자 무잘림 · 7B 대본 가드 4종 · `FFmpeg 9.1` `whisper.cpp` GPU 정밀 싱크/발음 자동 검수 연동 |
 | 2026-12-14 | `v2.18` ~ `v2.18.1` | **4종 시나리오 실측 고도화**(`반전 스토리 (1인 독백 · 30초)` · `캠퍼스 체험 (2인 대화 · 30초)` 프리셋 + 공식 실사 4장 자동 첨부 + 1인/2인 대화 코치 칩) · **S06 검수실 `$0` 자막 제어**(`자막 없음(none)` 전환 · `음성 싱크 자동 맞춤 ($0)` · `0.1초` 타임코드) · **주인공 외형 자동 유지 방안 A(복장 변경 인식) + 방안 B(`1차→2차` 30초 연속 수정)** · 학교 리눅스 SSH/SQL 가이드 & 대표님 30분 시연 대본 동기화 |
@@ -153,12 +155,12 @@ npm run build
 
 ---
 
-## 문서 목록 (총 29종 · 양쪽 저장소 동기화)
+## 문서 목록 (총 31종 · 양쪽 저장소 동기화)
 
 ### 문서 변경 이력 (패치노트)
-- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.30`)](./docs/00_문서_변경이력_패치노트.md)
+- [00. 문서 변경 이력 · 패치노트 (`v1.0` ~ `v2.33`)](./docs/00_문서_변경이력_패치노트.md)
 
-### 공식 프로젝트 산출물 (9종 · `v2.13` 기준 마일스톤 산출물 — 최신 `v2.30` 반영 내역은 `docs/00`~`09` 참조)
+### 공식 프로젝트 산출물 (9종 · `v2.13` 기준 마일스톤 산출물 — 최신 `v2.33` 반영 내역은 `docs/00`~`09` 참조)
 - **[인쇄용 기능명세 및 추진 현황 보고서 — A4 5장 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_기능명세_및_추진보고서_v2.13.docx)** · **[바로 인쇄용 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_기능명세_및_추진보고서_v2.13.pdf)**
 - **[기능명세서 Excel — 48개 기능 · 중요도 · 10항목 코치 · 보안 매트릭스 (XLSX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_기능명세서_v2.13.xlsx)**
 - [3주 개발계획서 (DOCX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_시스템_3주_개발계획서.docx) · [3주 개발계획서 (PDF)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템__3주_개발계획서.pdf)
@@ -167,7 +169,7 @@ npm run build
 - [화면설계서 화면목록 · 항목정의 (XLSX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_화면설계서_화면목록_항목정의_20261202.xlsx)
 - [화면설계서 와이어프레임 (PPTX)](./docs/AI기반%20입시홍보영상_자동%20생성%20시스템_화면설계서_와이어프레임_20261202.pptx)
 
-### 개발 · 연동 · 운영 기술 문서 (19종)
+### 개발 · 연동 · 운영 기술 문서 (21종)
 - [01. Spring Boot 4.2.0 백엔드 연동 요청서](./docs/01_SpringBoot_백엔드_연동_요청서.md)
 - [02. PostgreSQL Flyway DDL 및 Spring Boot DTO 가이드](./docs/02_PostgreSQL_Flyway_DDL_및_SpringBoot_DTO_가이드.md)
 - [03. AI 영상생성 모델 비교 및 파이프라인 가이드 (`Kling 4.0` · `Ollama exaone3.5:7.8b`)](./docs/03_AI_영상생성_모델비교_및_파이프라인_가이드.md)
@@ -177,6 +179,6 @@ npm run build
 - [07. 자막 STT · 로컬 VLM 검수 · BM 과금 및 확장 아이디어 조사보고서](./docs/07_자막STT_VLM검수_및_BM확장_조사보고서.md)
 - [08. v2.18 4종 시나리오 실측 · 1차→2차 반복 수정 · 무료 음성 싱크 심층 연구 보고서](./docs/08_v218_시나리오_반복수정_자막싱크_심층연구보고서.md)
 - [09. 대표님 30분 화상 중간 시연 대본 및 체크리스트](./docs/09_대표님_중간시연_30분_발표대본_및_체크리스트.md)
-- **PostgreSQL Flyway DDL (`V1`~`V8`, `V1` 17테이블 무변경) 및 학교 SSH DB 설치·접속 가이드**:
+- **PostgreSQL Flyway DDL (`V1`~`V10`, `V1` 17테이블 무변경) 및 학교 SSH DB 설치·접속 가이드**:
   - **[`docs/sql/README.md` (학교 리눅스 SSH · PostgreSQL 16 설치 및 SQL 적용 가이드)](./docs/sql/README.md)** · **[`docs/sql/DB_SSH_QUICKSTART.md` (공용 DB SSH 터널 · DBeaver 퀵스타트)](./docs/sql/DB_SSH_QUICKSTART.md)**
-  - [`V1__init.sql`](./docs/sql/V1__init.sql) · [`V2__system_policy_role_permissions.sql`](./docs/sql/V2__system_policy_role_permissions.sql) · [`V3__users_locked_until.sql`](./docs/sql/V3__users_locked_until.sql) · [`V4__users_token_cutoff.sql`](./docs/sql/V4__users_token_cutoff.sql) · [`V5__request_assets_scene_meta.sql`](./docs/sql/V5__request_assets_scene_meta.sql) · [`V6__security_and_cost_hardening.sql`](./docs/sql/V6__security_and_cost_hardening.sql) · [`V7__continuous_video_source_columns.sql`](./docs/sql/V7__continuous_video_source_columns.sql) · [`V8__video_version_plan_and_dialogue.sql`](./docs/sql/V8__video_version_plan_and_dialogue.sql)
+  - [`V1__init.sql`](./docs/sql/V1__init.sql) · [`V2__system_policy_role_permissions.sql`](./docs/sql/V2__system_policy_role_permissions.sql) · [`V3__users_locked_until.sql`](./docs/sql/V3__users_locked_until.sql) · [`V4__users_token_cutoff.sql`](./docs/sql/V4__users_token_cutoff.sql) · [`V5__request_assets_scene_meta.sql`](./docs/sql/V5__request_assets_scene_meta.sql) · [`V6__security_and_cost_hardening.sql`](./docs/sql/V6__security_and_cost_hardening.sql) · [`V7__continuous_video_source_columns.sql`](./docs/sql/V7__continuous_video_source_columns.sql) · [`V8__video_version_plan_and_dialogue.sql`](./docs/sql/V8__video_version_plan_and_dialogue.sql) · [`V9__scenario_presets.sql`](./docs/sql/V9__scenario_presets.sql) · [`V10__duration_5sec_steps_and_preset_defaults.sql`](./docs/sql/V10__duration_5sec_steps_and_preset_defaults.sql)

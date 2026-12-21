@@ -49,9 +49,9 @@ import type { SubtitleStyleCode } from "@/types/domain";
 function subtitleBarTone(style: SubtitleStyleCode): string {
   switch (style) {
     case "highlight_yellow":
-      return "text-[#FFE600]";
+      return "inline-block rounded-md bg-[#FACC15] px-2.5 py-0.5 font-bold text-[#111827]";
     case "navy_bar":
-      return "text-sky-100";
+      return "inline-block rounded-md bg-[#0F3D75] px-2.5 py-0.5 text-white";
     default:
       return "text-white";
   }
@@ -160,6 +160,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         startSec: c.startSec,
         endSec: c.endSec,
         sceneLabel: c.sceneLabel,
+        speaker: c.speaker ?? null,
         text: c.text,
       })),
       showAiWatermark: policy.enforceAiWatermark || req.showAiWatermark,

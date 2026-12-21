@@ -237,9 +237,6 @@ export function PortalShell({ children }: { children: ReactNode }) {
     (r) => r.status === "GENERATING" || r.status === "QUEUED",
   );
   const unreadCount = notifications.filter((n) => !n.read).length;
-  const firstReviewHref = reviewPendingList[0]
-    ? `/requests/${reviewPendingList[0].id}/review`
-    : "/requests?status=REVIEW_PENDING";
 
   const navItems: {
     href: string;
@@ -253,21 +250,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
       href: "/requests",
       label: "제작 현황",
       mobileLabel: "제작",
-      match: (p) =>
-        p === "/requests" ||
-        (p.startsWith("/requests/") && (!canReviewVideo || !p.endsWith("/review"))),
+      badge: canReviewVideo ? reviewPendingList.length : undefined,
+      match: (p) => p === "/requests" || p.startsWith("/requests/"),
     },
-    ...(canReviewVideo
-      ? [
-          {
-            href: firstReviewHref,
-            label: "검수실",
-            mobileLabel: "검수",
-            badge: reviewPendingList.length,
-            match: (p: string) => p.endsWith("/review"),
-          },
-        ]
-      : []),
     ...(currentUser.role === "REVIEWER" && canReviewVideo
       ? [
           {
@@ -450,7 +435,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     >
                       <span>{item.label}</span>
                       {typeof item.badge === "number" && item.badge > 0 && (
-                        <span className="tnum shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-amber-900">
+                        <span
+                          title={`검수 대기 ${item.badge}건`}
+                          aria-label={`검수 대기 ${item.badge}건`}
+                          className="tnum shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-amber-900"
+                        >
                           {item.badge}
                         </span>
                       )}

@@ -550,9 +550,17 @@ export function buildSmartProposals(params: {
     },
   ];
 
-  // cutCount(3, 4, 6)에 맞춰 오프닝·중간 핵심 컷·엔딩 컷이 항상 자연스럽게 포함되도록 선택
+  // cutCount(2, 3, 4, 5, 6)에 맞춰 오프닝·중간 핵심 컷·엔딩 컷이 항상 자연스럽게 포함되도록 선택 (v2.33)
   const selectedIndices =
-    cutCount === 3 ? [0, 2, 5] : cutCount === 4 ? [0, 1, 2, 5] : [0, 1, 2, 3, 4, 5];
+    cutCount === 2
+      ? [0, 5]
+      : cutCount === 3
+        ? [0, 2, 5]
+        : cutCount === 4
+          ? [0, 1, 2, 5]
+          : cutCount === 5
+            ? [0, 1, 2, 3, 5]
+            : [0, 1, 2, 3, 4, 5];
 
   const buildScenes = (variant: "A" | "B" | "C"): ProposalScene[] =>
     selectedIndices.map((bpIdx, idx) => {

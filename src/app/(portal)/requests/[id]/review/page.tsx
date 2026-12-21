@@ -271,6 +271,61 @@ export default function RequestReviewPage() {
     );
   }
 
+  const isPreProductionNoVideo =
+    req.versions.length === 0 &&
+    (req.status === "DRAFT" ||
+      req.status === "PROPOSAL_READY" ||
+      req.status === "QUEUED" ||
+      req.status === "GENERATING" ||
+      req.status === "FAILED" ||
+      req.status === "CANCELED");
+
+  if (isPreProductionNoVideo) {
+    const canEditThisReq = canEditRequest(req, currentUser, policy);
+    const editHref =
+      req.status === "PROPOSAL_READY" ? `/requests/${req.id}/edit?step=3` : `/requests/${req.id}/edit`;
+    return (
+      <div className="surface-panel mx-auto max-w-lg space-y-4 p-10 text-center">
+        <div className="flex justify-center">
+          <StatusBadge status={req.status} />
+        </div>
+        <h1 className="text-lg font-bold text-[#0F172A]">아직 완성된 영상이 없습니다</h1>
+        <p className="text-sm leading-relaxed text-[#475569]">
+          {req.status === "DRAFT" || req.status === "PROPOSAL_READY"
+            ? "이 요청은 현재 작성 또는 대본 시안 선택 단계입니다. 영상 제작이 완료되면 검수실에서 확인할 수 있습니다."
+            : req.status === "QUEUED" || req.status === "GENERATING"
+              ? "현재 AI 홍보영상을 생성하고 있습니다. 진행 현황 화면에서 단계별 상태를 확인해 주세요."
+              : req.status === "FAILED"
+                ? "영상 생성 도중 오류가 발생했습니다. 진행 현황 화면에서 실패 원인을 확인하고 재시도할 수 있습니다."
+                : "취소된 요청으로 생성된 영상이 없습니다."}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {(req.status === "DRAFT" || req.status === "PROPOSAL_READY") && canEditThisReq ? (
+            <Link
+              href={editHref}
+              className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+            >
+              {req.status === "PROPOSAL_READY" ? "시안 선택하러 가기 →" : "스튜디오에서 이어서 작성 →"}
+            </Link>
+          ) : (
+            <Link
+              href={`/requests/${req.id}/progress`}
+              className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+            >
+              진행 현황 보기 →
+            </Link>
+          )}
+          <Link
+            href="/requests"
+            className="inline-flex h-10 items-center rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+          >
+            제작 현황으로 돌아가기
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <ReviewWorkspace
       key={`${req.id}-v${req.currentVersion}-${req.versions.length}`}
@@ -1276,8 +1331,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     },
   ];
   const showWatermarkOverlay = policy.enforceAiWatermark || req.showAiWatermark;
-  const latestRevisionNote =
-    req.reviews.find((rv) => rv.version === selectedVersion - 1) ?? req.reviews[0];
+  const latestRevisionNote = prevVersionObj
+    ? req.reviews.find((rv) => rv.version === prevVersionObj.version)
+    : undefined;
   const changedCueCount = cueDiffs.filter(Boolean).length;
   const revisionCutMatch = latestRevisionNote?.comment?.match(/(\d+)\s*(?:장면|컷|번)/);
   const highlightedCutNo = revisionCutMatch ? Number(revisionCutMatch[1]) : null;
@@ -1351,10 +1407,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       {/* Compact Header — 1 Primary CTA 원칙(상단 중복 승인 버튼 제거, 메타·비용 통합) */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-2">
+          <div className="flex items-center gap-2 text-[0.8125rem] text-[#475569]">
+            <Link href="/requests" className="hover:text-[#0F172A] hover:underline">
+              ← 제작 현황
+            </Link>
+            <span aria-hidden="true">/</span>
+            <span className="tnum">#{req.id}</span>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="tnum rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-[#475569]">
-              #{req.id}
-            </span>
             <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
               {req.title}
             </h1>
@@ -1427,14 +1487,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               <Download className="h-4 w-4" aria-hidden="true" />
               {downloading ? "준비 중…" : "영상 저장"}
             </button>
-          )}
-          {req.status === "REJECTED" && canEditThis && (
-            <Link
-              href={`/requests/${req.id}/edit`}
-              className="inline-flex h-10 items-center rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C]"
-            >
-              수정 · 재제출
-            </Link>
           )}
         </div>
       </div>
@@ -1549,7 +1601,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </div>
                     )}
                     {/* 실합성 MP4는 FFmpeg가 AI 기본법 워터마크를 이미 소각하므로 스텁/폴백 모드에서만 HTML 오버레이 표시 */}
-                    {showWatermarkOverlay && !hasRealVideoLoaded && (
+                    {showWatermarkOverlay && !useNativeVideo && (
                       <span
                         className={
                           aspectCode === "9:16"
@@ -1568,7 +1620,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       <span
                         className={`inline-block max-w-[94%] rounded-md px-3.5 py-1.5 font-semibold leading-snug shadow-sm ${
                           effectiveSubtitleStyle === "highlight_yellow"
-                            ? "bg-black/82 text-[#FFE600] ring-1 ring-[#FFE600]/40"
+                            ? "bg-[#FACC15] font-bold text-[#111827]"
                             : effectiveSubtitleStyle === "navy_bar"
                               ? "bg-[#0F3D75]/92 text-white ring-1 ring-white/25"
                               : "bg-black/82 text-white"
@@ -1613,7 +1665,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       <span
                         className={`font-semibold ${
                           effectiveSubtitleStyle === "highlight_yellow"
-                            ? "text-[#FFE600]"
+                            ? "rounded bg-[#FACC15] px-2 py-0.5 font-bold text-[#111827]"
                             : effectiveSubtitleStyle === "navy_bar"
                               ? "rounded bg-[#0F3D75] px-2 py-0.5 text-white"
                               : "text-white"
@@ -1748,16 +1800,18 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           </div>
 
           {/* v2.20 버전 변경 요약 카드 (v1 → v2 전환 시 무엇이 바뀌었는지 1초 파악) */}
-          {req.versions.length >= 2 && selectedVersion > 1 && (
+          {req.versions.length >= 2 && prevVersionObj && (
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-[#065F46]">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="font-bold">
-                  {selectedVersion - 1}차본(v{selectedVersion - 1}) → {selectedVersion}차본(v
+                  {prevVersionObj.version}차본(v{prevVersionObj.version}) → {selectedVersion}차본(v
                   {selectedVersion}) 변경 요약
                   {changedCueCount > 0 ? ` · 자막 ${changedCueCount}개 장면 변경` : " · 영상 장면 수정 반영"}
                 </div>
                 {latestRevisionNote?.comment && (
-                  <p className="line-clamp-2 text-[#065F46]/90">{latestRevisionNote.comment}</p>
+                  <p className="whitespace-pre-line break-words text-[#065F46]/90">
+                    {latestRevisionNote.comment}
+                  </p>
                 )}
               </div>
               {highlightedCue && (
@@ -2913,46 +2967,26 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       : "검수 승인 완료"}
               </button>
 
-              <div className="grid grid-cols-1 gap-2.5 font-semibold sm:grid-cols-2">
-                <button
-                  type="button"
-                  disabled={!isLatestVersion || anyReviewActionBusy}
-                  aria-expanded={activePanel === "reject"}
-                  onClick={() => {
-                    setRejectError(null);
-                    setActivePanel((p) => (p === "reject" ? "none" : "reject"));
-                  }}
-                  className={`min-h-11 sm:min-h-10 cursor-pointer rounded-lg border px-3 py-2 transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                    activePanel === "reject"
-                      ? "border-[#C81E1E] bg-red-50 text-[#C81E1E]"
-                      : "hairline-strong bg-white text-[#0F172A] hover:border-[#C81E1E]/50 hover:text-[#C81E1E]"
-                  }`}
-                >
-                  수정 요청 (반려)
-                </button>
-                <button
-                  type="button"
-                  disabled={!isLatestVersion || anyReviewActionBusy}
-                  aria-pressed={rightTab === "regen"}
-                  onClick={() => {
-                    setRejectError(null);
-                    if (rightTab === "regen") {
-                      setRightTab("subtitles");
-                      setActivePanel("none");
-                    } else {
-                      setRightTab("regen");
-                      setActivePanel("regen");
-                    }
-                  }}
-                  className={`min-h-11 sm:min-h-10 cursor-pointer rounded-lg border px-3 py-2 transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                    rightTab === "regen"
-                      ? "border-[#0F3D75] bg-[#0F3D75] !text-white"
-                      : "hairline-strong bg-[#F8FAFC] text-[#0F172A] hover:bg-[#EEF2F6]"
-                  }`}
-                >
-                  {rightTab === "regen" ? "자막 보기로 돌아가기" : "영상 재생성 · 수정 →"}
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={!isLatestVersion || anyReviewActionBusy}
+                aria-expanded={activePanel === "reject"}
+                onClick={() => {
+                  setRejectError(null);
+                  const nextOpen = activePanel !== "reject";
+                  if (nextOpen && rightTab === "regen") {
+                    setRightTab("subtitles");
+                  }
+                  setActivePanel(nextOpen ? "reject" : "none");
+                }}
+                className={`min-h-11 w-full cursor-pointer rounded-lg border px-3 py-2 font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-10 ${
+                  activePanel === "reject"
+                    ? "border-[#C81E1E] bg-red-50 text-[#C81E1E]"
+                    : "hairline-strong bg-white text-[#0F172A] hover:border-[#C81E1E]/50 hover:text-[#C81E1E]"
+                }`}
+              >
+                수정 요청 (반려)
+              </button>
 
               {activePanel === "reject" && isLatestVersion && (
                 <div className="space-y-2.5 rounded-lg border border-red-200 bg-red-50/70 p-3.5">
@@ -3054,7 +3088,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         ? "최종 검수가 완료되어 입학홍보처 관리자의 홈페이지 게시를 기다리고 있습니다. 배포 현황에서 상태를 확인할 수 있습니다."
                         : `검수가 완료되어 입학홍보처의 홈페이지 게시를 기다리고 있습니다. 영상 파일이 필요하시면 입학홍보처(${PORTAL_META.phone})로 요청해 주세요.`
                     : req.status === "REJECTED"
-                      ? "반려 의견을 확인한 뒤 스튜디오에서 내용을 수정해 다시 생성해 주세요."
+                      ? canEditThis
+                        ? "반려 의견을 확인한 뒤 스튜디오에서 내용을 수정해 다시 제출해 주세요."
+                        : "요청자에게 수정 요청이 전달되었습니다. 요청자가 수정·재제출하면 다시 검수 대기열에 등록됩니다."
                       : "검수 승인·반려는 검수자 또는 관리자 계정에서 진행할 수 있습니다.";
 
               return (
@@ -3102,16 +3138,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </Link>
                     )}
 
-                    {canDownloadMp4 && (
-                      <button
-                        type="button"
-                        disabled={downloading}
-                        onClick={handleDownload}
-                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:opacity-50"
+                    {req.status === "REJECTED" && canEditThis && (
+                      <Link
+                        href={`/requests/${req.id}/edit`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
                       >
-                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                        {downloading ? "준비 중…" : "MP4 저장"}
-                      </button>
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        스튜디오에서 수정 · 재제출
+                      </Link>
                     )}
 
                     {canCreateRequest && (

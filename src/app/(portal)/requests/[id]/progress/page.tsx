@@ -206,15 +206,18 @@ export default function RequestProgressPage() {
 function humanizeProgressText(raw?: string | null): string {
   if (!raw) return "";
   return raw
-    .replace(/Kling\s*네이티브\s*한국어\s*음성/gi, "AI 한국어 음성")
-    .replace(/Kling\s*네이티브/gi, "AI 한국어 음성")
+    .replace(/Kling\s*네이티브\s*한국어\s*음성/gi, "자연어 통합 한국어 음성")
+    .replace(/Kling\s*네이티브\s*음성/gi, "자연어 통합 음성")
+    .replace(/Kling\s*네이티브/gi, "자연어 통합 한국어 음성")
     .replace(/Kling\s*4\.0(?:\s*Omni)?/gi, "AI 영상 엔진")
     .replace(/\bKling\b/gi, "AI 영상")
     .replace(/외부\s*TTS\s*미사용/gi, "자연어 통합 음성 적용")
     .replace(/FFmpeg\s*실합성\s*완료/gi, "최종 영상·자막 합성 완료")
     .replace(/FFmpeg\s*합성/gi, "최종 영상 합성")
     .replace(/\bFFmpeg\b/gi, "영상 합성 엔진")
+    .replace(/자막\s+SRT\b/g, "자막 파일")
     .replace(/\bSRT\b/g, "자막 파일")
+    .replace(/자막\s+자막/g, "자막")
     .replace(/\bBGM\b/g, "배경음악");
 }
 
@@ -345,12 +348,16 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     req.status === "PUBLISHED";
 
   const canReviewVideo = hasRolePermission(currentUser?.role, "reviewVideo", policy);
+  const isPreProduction = req.status === "DRAFT" || req.status === "PROPOSAL_READY";
+  const showPipelineProgress = !isPreProduction || doneCount > 0;
   const estDurationGuide =
-    req.durationSec <= 15
-      ? "15초 실영상은 보통 2~3분 걸립니다."
-      : req.durationSec <= 20
-        ? "20초 실영상은 보통 3~4분 걸립니다."
-        : `${req.durationSec}초 실영상은 보통 4~6분 걸립니다.`;
+    req.durationSec <= 10
+      ? "10초 실영상은 보통 1~2분 걸립니다."
+      : req.durationSec <= 15
+        ? "15초 실영상은 보통 2~3분 걸립니다."
+        : req.durationSec <= 20
+          ? "20초 실영상은 보통 3~4분 걸립니다."
+          : `${req.durationSec}초 실영상은 보통 4~6분 걸립니다.`;
 
   let statusHeadline = "영상 제작이 완료되었습니다";
   let statusSubcopy = canReviewVideo
@@ -373,10 +380,16 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     statusSubcopy = `${estDurationGuide} 창을 닫거나 다른 메뉴로 이동해도 백그라운드에서 계속 생성되며 완료 시 알림이 도착합니다.`;
   } else if (req.status === "DRAFT") {
     statusHeadline = "작성 중인 초안입니다";
-    statusSubcopy = "제작 요청을 완료하면 5단계 자동 영상 제작이 시작됩니다.";
+    statusSubcopy = canEditThis
+      ? "제작 요청을 완료하면 5단계 자동 영상 제작이 시작됩니다."
+      : `${req.requesterName} 담당자가 스튜디오에서 초안을 작성 중입니다. 제작 요청이 접수되면 5단계 자동 생성이 시작됩니다.`;
   } else if (req.status === "PROPOSAL_READY") {
-    statusHeadline = "AI 시안 3안이 준비되어 선택을 기다리고 있습니다";
-    statusSubcopy = "마음에 드는 시안을 선택하면 최종 영상 제작이 시작됩니다.";
+    statusHeadline = canEditThis
+      ? "AI 시안 3안이 준비되어 선택을 기다리고 있습니다"
+      : "요청자가 AI 대본 시안을 검토 중입니다";
+    statusSubcopy = canEditThis
+      ? "마음에 드는 시안을 선택하면 최종 영상 제작이 시작됩니다."
+      : `${req.requesterName} 담당자가 3가지 대본 시안 중 하나를 확정하면 자동 영상 제작이 시작됩니다.`;
   } else if (req.status === "CANCELED") {
     statusHeadline = "취소된 요청입니다";
     statusSubcopy = "요청이 취소되어 더 이상 제작이 진행되지 않습니다.";
@@ -415,12 +428,18 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 text-[0.8125rem]">
-          <span className="tnum rounded-lg bg-[#EEF2F6] px-3.5 py-2 font-semibold text-[#0F172A]">
-            추정 비용 {formatKrwApprox(req.totalCostUsd)}{" "}
-            <span className="font-normal text-[#475569]">
-              ({formatUsd(req.totalCostUsd)} / 상한 {formatUsd(policy.costLimitUsd)})
+          {isPreProduction && req.totalCostUsd <= 0 ? (
+            <span className="rounded-lg bg-[#EEF2F6] px-3.5 py-2 font-medium text-[#475569]">
+              제작 요청 전 (비용 미발생)
             </span>
-          </span>
+          ) : (
+            <span className="tnum rounded-lg bg-[#EEF2F6] px-3.5 py-2 font-semibold text-[#0F172A]">
+              추정 비용 {formatKrwApprox(req.totalCostUsd)}{" "}
+              <span className="font-normal text-[#475569]">
+                ({formatUsd(req.totalCostUsd)} / 상한 {formatUsd(policy.costLimitUsd)})
+              </span>
+            </span>
+          )}
           {IS_DEMO_MODE && isRunning && (
             <button
               type="button"
@@ -486,6 +505,14 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
               </span>
             </Link>
           )}
+          {isPreProduction && !canEditThis && (
+            <Link
+              href="/requests"
+              className="inline-flex h-10 items-center rounded-lg border hairline-strong bg-white px-4 font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+            >
+              제작 현황으로 돌아가기
+            </Link>
+          )}
           {isCompletedVideo && (
             <Link
               href={`/requests/${req.id}/review`}
@@ -527,7 +554,10 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
         <div className="flex min-h-[82px] flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5" aria-live="polite" role="status">
             <div className="flex flex-wrap items-center gap-2.5">
-              <StatusBadge status={req.status} extra={`${doneCount}/5`} />
+              <StatusBadge
+                status={req.status}
+                extra={showPipelineProgress ? `${doneCount}/5` : undefined}
+              />
               {isRunning && (
                 <span className="tnum text-[0.8125rem] text-[#475569]">
                   · 약 {estRemainingSec}초 남음
@@ -549,7 +579,8 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           )}
         </div>
 
-        {/* Connected Horizontal 5-Step Stepper (첫·마지막 원 중심 10%~90% 정확 정렬 — 돌출 원천 제거) */}
+        {showPipelineProgress ? (
+        /* Connected Horizontal 5-Step Stepper (첫·마지막 원 중심 10%~90% 정확 정렬 — 돌출 원천 제거) */
         <div
           role="progressbar"
           aria-label="영상 제작 5단계 진행률"
@@ -626,9 +657,36 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
             })}
           </ol>
         </div>
+        ) : (
+          <dl className="grid grid-cols-2 gap-3 rounded-xl border hairline bg-[#F8FAFC] p-4 text-xs sm:grid-cols-4">
+            <div>
+              <dt className="text-[#64748B]">학과 · 요청자</dt>
+              <dd className="mt-1 font-semibold text-[#0F172A]">
+                {req.dept} · {req.requesterName}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B]">영상 규격</dt>
+              <dd className="tnum mt-1 font-semibold text-[#0F172A]">
+                {req.durationSec}초 · {req.resolution ?? "720p"} · {req.aspectRatio ?? "16:9"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B]">희망 배포일</dt>
+              <dd className="tnum mt-1 font-semibold text-[#0F172A]">{req.desiredPublishDate}</dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B]">AI 시안 현황</dt>
+              <dd className="tnum mt-1 font-semibold text-[#0F172A]">
+                {req.proposals.length > 0 ? `${req.proposals.length}개 시안 생성됨` : "작성 중"}
+              </dd>
+            </div>
+          </dl>
+        )}
       </div>
 
       {/* Vertical Pipeline Timeline */}
+      {showPipelineProgress && (
       <section className="surface-panel overflow-hidden">
         <div className="flex items-center justify-between border-b hairline px-6 py-4">
           <div className="flex items-center gap-2">
@@ -681,7 +739,9 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                         <span className="tnum text-xs font-bold text-[#475569]">
                           STEP {idx + 1}
                         </span>
-                        <span className="text-[0.9375rem] font-bold text-[#111827]">{meta.label}</span>
+                        <span className="text-[0.9375rem] font-bold text-[#111827]">
+                          {meta.label.replace(/^\d+\.\s*/, "")}
+                        </span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-xs font-bold ${
                             isFail
@@ -711,7 +771,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                       {isDone && st?.previewText && (
                         <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] leading-relaxed text-[#475569]">
                           <span>{humanizeProgressText(st.previewText)}</span>
-                          {meta.key === "TTS" && (
+                          {meta.key === "TTS" && (Boolean(ttsStep?.audioPreviewUrl) || isMockMode) && (
                             <button
                               type="button"
                               aria-pressed={playingVoice}
@@ -767,8 +827,10 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           })}
         </ol>
       </section>
+      )}
 
       {/* Collapsible Raw Step Execution Log */}
+      {showPipelineProgress && safeSteps.length > 0 && (
       <section className="surface-panel overflow-hidden">
         <h2>
           <button
@@ -805,7 +867,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                 <div key={s.step} className="flex flex-wrap justify-between gap-2 py-2.5">
                   <span>
                     <strong className="text-[#111827]">{meta?.label ?? s.step}</strong> · {stLabel}{" "}
-                    (시도 {s.attempts}회) — {s.error ?? s.log}
+                    (시도 {s.attempts}회) — {humanizeProgressText(s.error ?? s.log)}
                   </span>
                   <span className="tnum text-[#475569]">
                     {s.costUsd > 0 ? formatKrwWithUsd(s.costUsd) : "무료"}
@@ -816,6 +878,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

@@ -43,6 +43,7 @@ export interface PermissionMatrixRowSpec {
   label: string;
   hint: string;
   adminOnlyLocked?: boolean;
+  requesterLocked?: boolean;
 }
 
 export const PERMISSION_MATRIX_ROWS: PermissionMatrixRowSpec[] = [
@@ -59,7 +60,8 @@ export const PERMISSION_MATRIX_ROWS: PermissionMatrixRowSpec[] = [
   {
     key: "reviewVideo",
     label: "검수 승인 · 수정요청 · 부분재생성",
-    hint: "검수실 자막 오타 교정, 5초 장면 수정 재생성, 승인/반려",
+    hint: "검수실 자막 오타 교정, 5초 장면 수정 재생성, 승인/반려 (자체 승인 방지를 위해 요청자 제한)",
+    requesterLocked: true,
   },
   {
     key: "retryFailed",
@@ -89,13 +91,18 @@ export const PERMISSION_MATRIX_ROWS: PermissionMatrixRowSpec[] = [
 function sanitizeNonAdminFlags(
   raw: Partial<RoleFeatureFlags> | undefined,
   fallback: RoleFeatureFlags,
+  lockReviewVideo: boolean,
 ): RoleFeatureFlags {
   return {
     createRequest: typeof raw?.createRequest === "boolean" ? raw.createRequest : fallback.createRequest,
     downloadMp4: typeof raw?.downloadMp4 === "boolean" ? raw.downloadMp4 : fallback.downloadMp4,
     manageTriggers: false,
     retryFailed: typeof raw?.retryFailed === "boolean" ? raw.retryFailed : fallback.retryFailed,
-    reviewVideo: typeof raw?.reviewVideo === "boolean" ? raw.reviewVideo : fallback.reviewVideo,
+    reviewVideo: lockReviewVideo
+      ? false
+      : typeof raw?.reviewVideo === "boolean"
+        ? raw.reviewVideo
+        : fallback.reviewVideo,
     publishVideo: false,
     manageSettings: false,
   };
@@ -105,13 +112,14 @@ function sanitizeNonAdminFlags(
  * 역할별 권한 매트릭스 정규화:
  * - ADMIN은 항상 전 권한 true
  * - 관리 전용 권한(manageTriggers, publishVideo, manageSettings)은 비관리자에게 항상 false
+ * - REQUESTER는 본인 요청만 열람 가능하고 자체 승인도 불가하므로 reviewVideo를 항상 false로 고정 (v2.33)
  */
 export function sanitizeRolePermissions(
   raw?: Partial<Record<UserRole, Partial<RoleFeatureFlags>>> | null,
 ): RolePermissionsMatrix {
   return {
-    REQUESTER: sanitizeNonAdminFlags(raw?.REQUESTER, DEFAULT_ROLE_PERMISSIONS.REQUESTER),
-    REVIEWER: sanitizeNonAdminFlags(raw?.REVIEWER, DEFAULT_ROLE_PERMISSIONS.REVIEWER),
+    REQUESTER: sanitizeNonAdminFlags(raw?.REQUESTER, DEFAULT_ROLE_PERMISSIONS.REQUESTER, true),
+    REVIEWER: sanitizeNonAdminFlags(raw?.REVIEWER, DEFAULT_ROLE_PERMISSIONS.REVIEWER, false),
     ADMIN: { ...DEFAULT_ROLE_PERMISSIONS.ADMIN },
   };
 }

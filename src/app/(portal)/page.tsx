@@ -131,8 +131,8 @@ export default function DashboardPage() {
       const target = visibleRequests.find((r) => r.status === "REVIEW_PENDING");
       return {
         headline: `검수 대기 ${counts.review}건`,
-        cta: target ? "바로 검수하기" : "목록 보기",
-        href: target ? `/requests/${target.id}/review` : "/requests?status=REVIEW_PENDING",
+        cta: target ? "바로 검수하기" : "전체 현황 보기",
+        href: target ? `/requests/${target.id}/review` : "/requests",
       };
     }
     if (currentUser?.role === "ADMIN") {
@@ -148,7 +148,7 @@ export default function DashboardPage() {
       if (firstReview) {
         return {
           headline: `검수 대기 ${counts.review}건 · 배포 대기 ${counts.publishPending}건`,
-          cta: "검수실 바로가기",
+          cta: "바로 검수하기",
           href: `/requests/${firstReview.id}/review`,
         };
       }
@@ -157,6 +157,13 @@ export default function DashboardPage() {
           headline: `배포 대기 ${counts.publishPending}건 · 배포 완료 ${counts.published}건`,
           cta: "배포 관리",
           href: "/publications",
+        };
+      }
+      if (visibleRequests.length === 0) {
+        return {
+          headline: "등록된 홍보영상이 아직 없습니다",
+          cta: "첫 영상 만들기",
+          href: "/requests/new",
         };
       }
       return {
@@ -392,17 +399,17 @@ export default function DashboardPage() {
                 side="bottom"
                 text={
                   currentUser?.role === "ADMIN"
-                    ? "등록된 입시 일정 기준일 전에 맞춰 홍보영상 제작 요청을 자동으로 생성할 수 있습니다."
+                    ? "등록된 입시 일정 기준일 D-n 전에 맞춰 담당자 알림과 홍보영상 초안 생성을 예약할 수 있습니다."
                     : "입학홍보처에 등록된 주요 입시 일정입니다. 마감일에 맞춰 미리 홍보영상을 준비해 보세요."
                 }
               />
             </div>
             {currentUser?.role === "ADMIN" && (
               <Link
-                href="/requests?tab=triggers"
+                href="/admin/settings?tab=schedules"
                 className="whitespace-nowrap text-[0.8125rem] font-medium text-[#0F3D75] hover:underline"
               >
-                규칙 관리 <span aria-hidden="true">→</span>
+                일정 · 초안 예약 관리 <span aria-hidden="true">→</span>
               </Link>
             )}
           </div>
@@ -451,7 +458,7 @@ export default function DashboardPage() {
                         </div>
                         {linked > 0 && (
                           <div className="tnum text-xs text-[#334155]">
-                            자동 생성 규칙 {linked}건 활성
+                            초안 예약 {linked}건 활성
                           </div>
                         )}
                       </div>
