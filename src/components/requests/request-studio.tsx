@@ -3845,8 +3845,8 @@ export function RequestStudio({
                   <div
                     className={`relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-[#D4AF37]/40 p-4 text-center text-white shadow-md ${
                       aspectRatio === "9:16"
-                        ? "mx-auto aspect-[9/16] w-full max-w-[176px]"
-                        : "aspect-video w-full"
+                        ? "mx-auto aspect-[9/16] w-full max-w-[160px]"
+                        : "mx-auto aspect-video w-full lg:max-w-[300px]"
                     }`}
                     style={{
                       background: "linear-gradient(145deg, #0F2744 0%, #09182C 100%)",
@@ -3869,8 +3869,8 @@ export function RequestStudio({
                   <div
                     className={`relative flex flex-col justify-between overflow-hidden rounded-xl p-3.5 text-white shadow-md transition-colors ${
                       aspectRatio === "9:16"
-                        ? "mx-auto aspect-[9/16] w-full max-w-[176px]"
-                        : "aspect-video w-full"
+                        ? "mx-auto aspect-[9/16] w-full max-w-[160px]"
+                        : "mx-auto aspect-video w-full lg:max-w-[300px]"
                     }`}
                     style={
                       primaryPreviewPhoto

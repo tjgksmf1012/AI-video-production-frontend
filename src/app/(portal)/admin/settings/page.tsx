@@ -1527,128 +1527,128 @@ function AdminSettingsInner() {
       {/* 상단 실시간 운영 요약 배너 (앱 버전 · AI 실행 모드 · 월 예산 집행률 · Kling 쿼터 · 자막 정렬 · 긴급 바로가기) */}
       <section
         aria-label="실시간 운영 요약"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-white px-3.5 py-2.5 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:gap-2.5 sm:px-4 sm:py-3"
+        className="flex flex-wrap items-center gap-1.5 rounded-xl border hairline bg-white px-3 py-2 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:gap-2 sm:px-4 sm:py-3"
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <span
+          title={
+            runtimeStatus?.appVersion
+              ? `포털 ${PORTAL_META.version} · 백엔드 API ${runtimeStatus.appVersion}`
+              : `포털 ${PORTAL_META.version}`
+          }
+          className="inline-flex items-center gap-1.5 font-bold text-[#0F172A]"
+        >
+          <Server className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+          {PORTAL_META.version}
+        </span>
+        <span className="hidden text-slate-300 sm:inline" aria-hidden="true">|</span>
+        {runtimeStatus ? (
           <span
-            title={
-              runtimeStatus?.appVersion
-                ? `포털 ${PORTAL_META.version} · 백엔드 API ${runtimeStatus.appVersion}`
-                : `포털 ${PORTAL_META.version}`
-            }
-            className="inline-flex items-center gap-1.5 font-bold text-[#0F172A]"
-          >
-            <Server className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
-            {PORTAL_META.version}
-          </span>
-          <span className="hidden text-slate-300 sm:inline" aria-hidden="true">|</span>
-          {runtimeStatus ? (
-            <span
-              className={`rounded-full px-2 py-0.5 font-semibold ${
-                runtimeStatus.aiMode === "live"
-                  ? "bg-emerald-50 text-[#157347]"
-                  : "bg-teal-50 text-teal-800"
-              }`}
-            >
-              {runtimeStatus.aiMode === "live"
-                ? "영상 LIVE (실과금)"
-                : runtimeStatus.providers.llmMode === "live"
-                  ? "LLM 실연동 · 영상 STUB (과금 없음)"
-                  : "STUB 테스트 (과금 없음)"}
-            </span>
-          ) : runtimeLoadFailed ? (
-            <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-[#92400E]">
-              서버 상태 조회 실패
-            </span>
-          ) : (
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-[#475569]">
-              {isMockMode ? "로컬 목업 모드" : "서버 상태 확인 중…"}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => setTab("policy")}
-            className={`tnum inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full px-3 py-1 font-semibold transition sm:min-h-0 sm:px-2.5 sm:py-0.5 ${
-              isOverBudget
-                ? "bg-red-50 text-[#B91C1C] hover:bg-red-100"
-                : isWarnBudget
-                  ? "bg-amber-50 text-[#92400E] hover:bg-amber-100"
-                  : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+            className={`rounded-full px-2 py-0.5 font-semibold ${
+              runtimeStatus.aiMode === "live"
+                ? "bg-emerald-50 text-[#157347]"
+                : "bg-teal-50 text-teal-800"
             }`}
           >
-            <span>월 예산 {rawBudgetPct}%</span>
-            <span className="hidden sm:inline">
-              ({formatKrwApprox(totalSpent)} / {formatKrwApprox(policy.monthlyBudgetUsd)})
-            </span>
+            {runtimeStatus.aiMode === "live"
+              ? "영상 LIVE (실과금)"
+              : runtimeStatus.providers.llmMode === "live"
+                ? "LLM 실연동 · 영상 STUB (과금 없음)"
+                : "STUB 테스트 (과금 없음)"}
+          </span>
+        ) : runtimeLoadFailed ? (
+          <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-[#92400E]">
+            서버 상태 조회 실패
+          </span>
+        ) : (
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-[#475569]">
+            {isMockMode ? "로컬 목업 모드" : "서버 상태 확인 중…"}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => setTab("policy")}
+          className={`tnum inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition sm:min-h-0 sm:py-0.5 ${
+            isOverBudget
+              ? "bg-red-50 text-[#B91C1C] hover:bg-red-100"
+              : isWarnBudget
+                ? "bg-amber-50 text-[#92400E] hover:bg-amber-100"
+                : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+          }`}
+        >
+          <span>월 예산 {rawBudgetPct}%</span>
+          <span className="hidden sm:inline">
+            ({formatKrwApprox(totalSpent)} / {formatKrwApprox(policy.monthlyBudgetUsd)})
+          </span>
+        </button>
+        {!isMockMode && klingQuota && klingQuota.state === "OK" && (
+          <button
+            type="button"
+            onClick={() => setTab("diagnostics")}
+            className={`tnum inline-flex min-h-11 cursor-pointer items-center rounded-full px-2.5 py-1 font-semibold sm:min-h-0 sm:py-0.5 ${
+              topQuotaDisplay.tone === "warn"
+                ? "bg-amber-50 text-[#92400E]"
+                : "bg-emerald-50 text-[#157347]"
+            }`}
+          >
+            <span>Kling {topQuotaDisplay.text.replace(/\s*유닛$/, "")}</span>
+            <span className="hidden sm:inline">&nbsp;유닛</span>
           </button>
-          {!isMockMode && klingQuota && klingQuota.state === "OK" && (
-            <button
-              type="button"
-              onClick={() => setTab("diagnostics")}
-              className={`tnum inline-flex min-h-11 cursor-pointer items-center rounded-full px-3 py-1 font-semibold sm:min-h-0 sm:px-2.5 sm:py-0.5 ${
-                topQuotaDisplay.tone === "warn"
-                  ? "bg-amber-50 text-[#92400E]"
-                  : "bg-emerald-50 text-[#157347]"
+        )}
+        {runtimeStatus && (() => {
+          const alignMode = runtimeStatus.ffmpeg.subtitleAlignMode;
+          const alignLabel =
+            alignMode === "whisper-gpu"
+              ? "GPU 자동 정렬"
+              : alignMode === "whisper-cpu"
+                ? "CPU 자동 정렬"
+                : alignMode === "ffmpeg-silencedetect"
+                  ? "음성 구간 정렬"
+                  : "균등 분배";
+          const isSmartAlign =
+            alignMode === "whisper-gpu" ||
+            alignMode === "whisper-cpu" ||
+            alignMode === "ffmpeg-silencedetect";
+          return (
+            <span
+              className={`hidden items-center rounded-full px-2 py-0.5 font-medium sm:inline-flex ${
+                isSmartAlign
+                  ? "bg-emerald-50 text-[#157347]"
+                  : "bg-slate-100 text-[#475569]"
               }`}
             >
-              Kling {topQuotaDisplay.text}
-            </button>
-          )}
-          {runtimeStatus && (() => {
-            const alignMode = runtimeStatus.ffmpeg.subtitleAlignMode;
-            const alignLabel =
-              alignMode === "whisper-gpu"
-                ? "GPU 자동 정렬"
-                : alignMode === "whisper-cpu"
-                  ? "CPU 자동 정렬"
-                  : alignMode === "ffmpeg-silencedetect"
-                    ? "음성 구간 정렬"
-                    : "균등 분배";
-            const isSmartAlign =
-              alignMode === "whisper-gpu" ||
-              alignMode === "whisper-cpu" ||
-              alignMode === "ffmpeg-silencedetect";
-            return (
-              <span
-                className={`hidden items-center rounded-full px-2 py-0.5 font-medium sm:inline-flex ${
-                  isSmartAlign
-                    ? "bg-emerald-50 text-[#157347]"
-                    : "bg-slate-100 text-[#475569]"
-                }`}
-              >
-                자막 정렬: {alignLabel}
-              </span>
-            );
-          })()}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {runtimeStatus && runtimeStatus.scheduler.failedJobs > 0 && (
-            <Link
-              href="/requests?status=FAILED"
-              className="tnum inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full bg-red-50 px-3 py-1 font-semibold text-[#B91C1C] hover:bg-red-100 sm:min-h-0 sm:px-2.5 sm:py-0.5"
-            >
-              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-              실패 작업 {runtimeStatus.scheduler.failedJobs}건 →
-            </Link>
-          )}
-          {lockedUsersCount > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setTab("users", false, () => {
-                  setUserQuery("");
-                  setUserRoleFilter("ALL");
-                  setUserStatusFilter("LOCKED");
-                });
-              }}
-              className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 font-semibold text-[#92400E] hover:bg-amber-100 sm:min-h-0 sm:px-2.5 sm:py-0.5"
-            >
-              <LockOpen className="h-3 w-3" aria-hidden="true" />
-              잠금 계정 {lockedUsersCount}건 확인 →
-            </button>
-          )}
-        </div>
+              자막 정렬: {alignLabel}
+            </span>
+          );
+        })()}
+        {runtimeStatus && runtimeStatus.scheduler.failedJobs > 0 && (
+          <Link
+            href="/requests?status=FAILED"
+            className="tnum inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 font-semibold text-[#B91C1C] hover:bg-red-100 sm:ml-auto sm:min-h-0 sm:py-0.5"
+          >
+            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+            실패 작업 {runtimeStatus.scheduler.failedJobs}건 →
+          </Link>
+        )}
+        {lockedUsersCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setTab("users", false, () => {
+                setUserQuery("");
+                setUserRoleFilter("ALL");
+                setUserStatusFilter("LOCKED");
+              });
+            }}
+            className={`inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-[#92400E] hover:bg-amber-100 sm:min-h-0 sm:py-0.5 ${
+              !(runtimeStatus && runtimeStatus.scheduler.failedJobs > 0) ? "sm:ml-auto" : ""
+            }`}
+          >
+            <LockOpen className="h-3 w-3" aria-hidden="true" />
+            <span>잠금 {lockedUsersCount}건</span>
+            <span className="hidden sm:inline">확인</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        )}
       </section>
 
       {/* 페이지 헤더 & KWCAG 접근성 탭 목록 (roving tabIndex + 방향키 순환 지원) */}

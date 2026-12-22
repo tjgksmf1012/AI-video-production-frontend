@@ -2329,11 +2329,24 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       onClick={() => {
                         const el = document.getElementById("review-decision-box");
                         if (!el) return;
-                        const rect = el.getBoundingClientRect();
-                        const targetY = Math.max(0, window.scrollY + rect.top - 96);
-                        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-                        window.scrollTo({ top: targetY, behavior: reduced ? "auto" : "smooth" });
+                        // 포커스 변경이 smooth scroll을 중단시키지 않도록 먼저 초점을 맞춘 뒤 스크롤한다
                         commentTextareaRef.current?.focus({ preventScroll: true });
+                        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                        window.requestAnimationFrame(() => {
+                          const startY = window.scrollY;
+                          const targetY = Math.max(0, startY + el.getBoundingClientRect().top - 96);
+                          window.scrollTo({ top: targetY, behavior: reduced ? "instant" : "smooth" });
+                          // 일부 WebView/환경에서 smooth scroll 애니메이션이 생략되는 경우 즉시 스크롤로 보정
+                          window.setTimeout(() => {
+                            if (Math.abs(window.scrollY - startY) < 4) {
+                              el.scrollIntoView({ behavior: "instant", block: "center" });
+                              if (Math.abs(window.scrollY - startY) < 4) {
+                                document.documentElement.scrollTop = targetY;
+                                document.body.scrollTop = targetY;
+                              }
+                            }
+                          }, 120);
+                        });
                       }}
                       className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border hairline-strong bg-white px-2.5 py-2 sm:py-1.5 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/5"
                     >
