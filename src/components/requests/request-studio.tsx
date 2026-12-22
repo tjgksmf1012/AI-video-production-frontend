@@ -3314,7 +3314,7 @@ export function RequestStudio({
                                 >
                                   <span>{p.label}</span>
                                   {(p.photos?.length ?? 0) > 0 && (
-                                    <span className="tnum ml-1.5 rounded bg-white/80 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75] ring-1 ring-[#0F3D75]/15">
+                                    <span className="tnum ml-1.5 shrink-0 whitespace-nowrap rounded bg-white/80 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75] ring-1 ring-[#0F3D75]/15">
                                       {`사진 ${p.photos!.length}`}
                                     </span>
                                   )}
@@ -4197,7 +4197,7 @@ export function RequestStudio({
                     </div>
                     {bgmPreset !== "none" && (
                       <p className="text-[0.6875rem] text-[#64748B]">
-                        선택한 분위기 안에서 프롬프트·시나리오에 어울리는 새 연주곡을 AI가 매번 작곡합니다 (무료).
+                        분위기에 맞춰 매 영상 새 AI 연주곡을 작곡합니다 (무료).
                       </p>
                     )}
                   </div>

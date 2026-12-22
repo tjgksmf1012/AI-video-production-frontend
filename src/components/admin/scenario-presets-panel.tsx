@@ -867,7 +867,7 @@ export function ScenarioPresetsPanel({
                             value={ph.description ?? ""}
                             onChange={(e) => updatePhotoAt(idx, { description: e.target.value })}
                             placeholder="AI에게 알려줄 사진 한 줄 설명 (선택)"
-                            className="h-9 rounded-lg border hairline-strong bg-white px-2.5 text-xs focus:border-[#0F3D75] sm:col-span-7"
+                            className="h-11 rounded-lg border hairline-strong bg-white px-2.5 text-xs focus:border-[#0F3D75] sm:col-span-7 sm:h-9"
                           />
                         </div>
                       </div>
@@ -878,7 +878,7 @@ export function ScenarioPresetsPanel({
                           disabled={idx === 0}
                           aria-label={`${ph.name} 위로 이동`}
                           onClick={() => movePhoto(idx, -1)}
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border hairline text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-35"
+                          className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md border hairline text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-35 sm:h-9 sm:w-9"
                         >
                           <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -887,7 +887,7 @@ export function ScenarioPresetsPanel({
                           disabled={idx === formPhotos.length - 1}
                           aria-label={`${ph.name} 아래로 이동`}
                           onClick={() => movePhoto(idx, 1)}
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border hairline text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-35"
+                          className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md border hairline text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-35 sm:h-9 sm:w-9"
                         >
                           <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -895,7 +895,7 @@ export function ScenarioPresetsPanel({
                           type="button"
                           aria-label={`${ph.name} 삭제`}
                           onClick={() => removePhotoAt(idx)}
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-red-200 text-[#B91C1C] hover:bg-red-50"
+                          className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md border border-red-200 text-[#B91C1C] hover:bg-red-50 sm:h-9 sm:w-9"
                         >
                           <X className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
