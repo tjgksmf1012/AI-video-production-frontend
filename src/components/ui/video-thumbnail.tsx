@@ -82,7 +82,7 @@ export function VideoThumbnail({
 
   return (
     <div
-      className={`relative ${aspectClass} w-full overflow-hidden bg-[#0B0F17] select-none`}
+      className={`relative ${aspectClass} w-full overflow-hidden bg-gradient-to-br from-[#0F3D75] via-[#173660] to-[#1E293B] select-none`}
       style={
         effectiveImageUrl
           ? undefined
@@ -130,7 +130,7 @@ export function VideoThumbnail({
                   ? "세로형 영상 썸네일"
                   : "영상 썸네일"
             }
-            loading="lazy"
+            loading={compact ? "eager" : "lazy"}
             decoding="async"
             onError={() => setFailedUrl(effectiveImageUrl)}
             className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"

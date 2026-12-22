@@ -30,7 +30,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import { buildPublicShareUrl, resolveMediaUrl } from "@/lib/config";
+import { buildPublicShareUrl, resolveMediaUrl, resolveRequestThumbnailUrl } from "@/lib/config";
 import {
   useAdminDomain,
   useAppActions,
@@ -270,10 +270,12 @@ function PublicationsPageInner() {
       ? selectedReqId
       : (pendingList[0]?.id ?? null);
   const activeTarget = pendingList.find((r) => r.id === activeTargetId) ?? null;
-  const plannedExternalUrl = isMockMode
-    ? activeTargetId
+  const plannedExternalUrl = activeTargetId
+    ? isMockMode
       ? buildPublicShareUrl(activeTargetId)
-      : "발행 시 자동 생성"
+      : typeof window !== "undefined"
+        ? `${window.location.origin}/shorts/${activeTargetId}`
+        : `/shorts/${activeTargetId}`
     : "발행 시 자동 생성";
 
   // ==========================================================================
@@ -605,7 +607,7 @@ function PublicationsPageInner() {
                   <VideoThumbnail
                     seed={activeTarget.id}
                     baseColor={activeTarget.thumbColor}
-                    imageUrl={activeTarget.thumbImageUrl}
+                    imageUrl={resolveRequestThumbnailUrl(activeTarget)}
                     durationSec={activeTarget.durationSec}
                     aspectRatio={activeTarget.aspectRatio}
                     compact

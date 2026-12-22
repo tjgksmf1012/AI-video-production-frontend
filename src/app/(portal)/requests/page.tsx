@@ -47,6 +47,7 @@ import { StatusBadge } from "@/components/requests/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
+import { resolveRequestThumbnailUrl } from "@/lib/config";
 import {
   canDeleteRequest,
   canEditRequest,
@@ -997,7 +998,7 @@ function RequestsPageInner() {
                       <VideoThumbnail
                         seed={r.id}
                         baseColor={r.thumbColor}
-                        imageUrl={r.thumbImageUrl}
+                        imageUrl={resolveRequestThumbnailUrl(r)}
                         durationSec={r.durationSec}
                         aspectRatio={r.aspectRatio}
                         compact
@@ -1216,7 +1217,7 @@ function RequestsPageInner() {
                             <VideoThumbnail
                               seed={r.id}
                               baseColor={r.thumbColor}
-                              imageUrl={r.thumbImageUrl}
+                              imageUrl={resolveRequestThumbnailUrl(r)}
                               durationSec={r.durationSec}
                               aspectRatio={r.aspectRatio}
                               compact

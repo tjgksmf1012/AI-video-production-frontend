@@ -47,7 +47,7 @@ export const PORTAL_META = {
   address: "충청남도 청양군 청양읍 학사길 55",
   phone: "041-635-6600",
   admissionUrl: "https://ipsi.cnsu.ac.kr",
-  version: "v2.38",
+  version: "v2.39",
 } as const;
 
 /**
@@ -157,6 +157,23 @@ export function resolveMediaUrl(url?: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * 요청 카드·목록·배포 미리보기용 대표 썸네일 URL을 결정합니다.
+ * - 실제 생성된 영상 버전의 대표 프레임(`thumbnailUrl`)이 있으면 정적 입력 사진(`thumbImageUrl`)보다 우선 반환해
+ *   대시보드·제작 현황·배포실이 실제 생성 결과를 일관되게 보여 주도록 합니다.
+ */
+export function resolveRequestThumbnailUrl(req: {
+  currentVersion?: number;
+  thumbImageUrl?: string | null;
+  versions?: ReadonlyArray<{ version: number; thumbnailUrl?: string | null }>;
+}): string | null {
+  const versions = req.versions ?? [];
+  const activeVer =
+    versions.find((v) => v.version === req.currentVersion && v.thumbnailUrl) ??
+    [...versions].reverse().find((v) => Boolean(v.thumbnailUrl));
+  return activeVer?.thumbnailUrl || req.thumbImageUrl || null;
 }
 
 // ==========================================================================

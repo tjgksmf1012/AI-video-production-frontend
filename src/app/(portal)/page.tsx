@@ -23,6 +23,7 @@ import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
+import { resolveRequestThumbnailUrl } from "@/lib/config";
 import {
   canViewRequest,
   useAdminDomain,
@@ -605,7 +606,7 @@ export default function DashboardPage() {
                 <VideoThumbnail
                   seed={r.id}
                   baseColor={r.thumbColor}
-                  imageUrl={r.thumbImageUrl}
+                  imageUrl={resolveRequestThumbnailUrl(r)}
                   durationSec={r.durationSec}
                   version={r.currentVersion}
                   dept={r.dept}
@@ -646,7 +647,7 @@ export default function DashboardPage() {
                     <VideoThumbnail
                       seed={r.id}
                       baseColor={r.thumbColor}
-                      imageUrl={r.thumbImageUrl}
+                      imageUrl={resolveRequestThumbnailUrl(r)}
                       durationSec={r.durationSec}
                       aspectRatio={r.aspectRatio}
                       compact
