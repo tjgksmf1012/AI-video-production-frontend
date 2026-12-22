@@ -2195,7 +2195,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         </div>
 
         {/* 9-4. 우측 작업 패널 (5/12): 2탭 도구([자막·엔딩카드(무료)] ↔ [영상 재생성·수정]) + 하단 검수 의사결정 + 검수 이력 */}
-        <div className="surface-panel flex flex-col justify-between space-y-5 p-5 sm:p-6 lg:col-span-5">
+        <div className="surface-panel flex flex-col space-y-5 p-5 sm:p-6 lg:col-span-5 lg:self-start">
           {/* 2탭 전환 헤더 — WAI-ARIA tablist 방향키 탐색 지원 및 반려 패널과의 상호 배타 상태 동기화 */}
           {canPerformReviewActions && (
             <div
