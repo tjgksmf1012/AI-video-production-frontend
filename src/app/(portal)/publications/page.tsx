@@ -812,7 +812,7 @@ function PublicationsPageInner() {
                         onClick={() => updateParams({ asset: "review", apage: "1" })}
                         className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-[#0F3D75]/25 bg-[#0F3D75]/[0.05] px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/10 sm:h-9 sm:min-h-0"
                       >
-                        검수 대기 {reviewPendingCount}편 보기
+                        {`검수 대기 ${reviewPendingCount}편 보기`}
                       </button>
                       <Link
                         href="/requests?status=REVIEW_PENDING"
@@ -898,52 +898,52 @@ function PublicationsPageInner() {
                         </div>
                       </div>
 
-                      {/* 업로드용 핵심 액션 3종 + 검수실 이동 */}
-                      <div className="flex flex-wrap items-center gap-2 md:shrink-0 md:justify-end">
+                      {/* 업로드용 핵심 액션 3종 + 검수실 이동 (모바일 360px 2열 정돈 그리드 / 데스크톱 1행) */}
+                      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center md:shrink-0 md:justify-end">
                         {canDownloadMp4 && (
                           <button
                             type="button"
                             disabled={isDownloading}
                             aria-label={`${r.title} MP4 다운로드`}
                             onClick={() => void handleDownloadByRequestId(r.id, r.title, r.dept)}
-                            className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:min-h-0 sm:flex-none"
+                            className="col-span-2 inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-1 sm:h-9 sm:min-h-0"
                           >
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>{isDownloading ? "준비 중…" : "MP4 다운로드"}</span>
                           </button>
                         )}
                         <button
                           type="button"
                           disabled={isSrtBusy || (isMockMode && cueCount === 0)}
-                          aria-label={`${r.title} 자막 SRT 파일 다운로드`}
+                          aria-label={`${r.title} 자막 (.srt) 다운로드`}
                           onClick={() => void handleDownloadSrt(r)}
-                          className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:min-h-0 sm:flex-none"
+                          className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:min-h-0"
                         >
-                          <FileText className="h-3.5 w-3.5 text-[#475569]" aria-hidden="true" />
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-[#475569]" aria-hidden="true" />
                           <span>{isSrtBusy ? "생성 중…" : "자막 (.srt)"}</span>
                         </button>
                         <button
                           type="button"
-                          aria-label={`${r.title} 유튜브·SNS 업로드 문구 복사`}
+                          aria-label={`${r.title} 업로드 문구 복사`}
                           onClick={() => void handleCopyUploadCaption(r)}
-                          className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0 sm:flex-none"
+                          className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0"
                         >
                           {captionCopied ? (
                             <>
-                              <Check className="h-3.5 w-3.5 text-[#157347]" aria-hidden="true" />
+                              <Check className="h-3.5 w-3.5 shrink-0 text-[#157347]" aria-hidden="true" />
                               <span className="text-[#157347]">문구 복사됨</span>
                             </>
                           ) : (
                             <>
-                              <ClipboardCopy className="h-3.5 w-3.5 text-[#475569]" aria-hidden="true" />
+                              <ClipboardCopy className="h-3.5 w-3.5 shrink-0 text-[#475569]" aria-hidden="true" />
                               <span>업로드 문구 복사</span>
                             </>
                           )}
                         </button>
                         <Link
                           href={`/requests/${r.id}/review`}
-                          aria-label={`${r.title} 검수실로 이동`}
-                          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-transparent px-2.5 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F3D75] sm:h-9 sm:min-h-0"
+                          aria-label={`${r.title} ${isReviewPending ? "검수하기" : "상세 보기"}`}
+                          className="col-span-2 inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-lg border border-hairline bg-[#F8FAFC] px-3 text-xs font-semibold text-[#334155] hover:bg-[#EEF2F6] hover:text-[#0F3D75] sm:col-span-1 sm:h-9 sm:min-h-0 sm:border-transparent sm:bg-transparent sm:px-2.5 sm:text-[#475569]"
                         >
                           {isReviewPending ? "검수하기 →" : "상세 보기"}
                         </Link>
@@ -1005,27 +1005,27 @@ function PublicationsPageInner() {
               aria-expanded={embedPanelOpen}
               aria-controls="homepage-embed-panel"
               onClick={() => setEmbedPanelOverride(!embedPanelOpen)}
-              className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-3 px-5 py-4 text-left transition hover:bg-[#F8FAFC] sm:px-6"
+              className="flex w-full cursor-pointer flex-col items-stretch gap-3 px-5 py-4 text-left transition hover:bg-[#F8FAFC] sm:flex-row sm:items-center sm:justify-between sm:px-6"
             >
-              <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Globe className="h-4 w-4 shrink-0 text-[#0F3D75]" aria-hidden="true" />
                   <h2 className="text-base font-bold text-[#0F172A]">
                     학교 홈페이지 직접 삽입 (선택 · 링크 / iframe)
                   </h2>
-                  <span className="rounded-full bg-[#EEF2F6] px-2 py-0.5 text-[0.6875rem] font-semibold text-[#475569]">
+                  <span className="shrink-0 rounded-full bg-[#EEF2F6] px-2 py-0.5 text-[0.6875rem] font-semibold text-[#475569]">
                     선택 기능
                   </span>
                 </div>
-                <p className="text-xs text-[#475569]">
+                <p className="text-xs leading-relaxed text-[#475569]">
                   MP4를 직접 올리는 대신 충남도립대 홈페이지 게시판·배너에 링크나 iframe 코드로 바로 꽂고 싶을 때만 사용하세요.
                 </p>
               </div>
-              <div className="flex shrink-0 items-center gap-2 text-xs">
-                <span className="tnum rounded-full bg-[#F1F5F9] px-2.5 py-1 font-semibold text-[#334155]">
+              <div className="flex shrink-0 items-center justify-between gap-2 text-xs sm:justify-end">
+                <span className="tnum whitespace-nowrap rounded-full bg-[#F1F5F9] px-2.5 py-1 font-semibold text-[#334155]">
                   발행 대기 {pendingList.length} · 활성 {activePublishedCount}
                 </span>
-                <span className="inline-flex min-h-11 items-center gap-1 rounded-lg border hairline-strong bg-white px-3 font-semibold text-[#0F3D75] sm:h-8 sm:min-h-0">
+                <span className="inline-flex min-h-11 items-center gap-1 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3 font-semibold text-[#0F3D75] sm:h-8 sm:min-h-0">
                   <span>{embedPanelOpen ? "접기" : "열기"}</span>
                   {embedPanelOpen ? (
                     <ChevronUp className="h-4 w-4" aria-hidden="true" />
