@@ -40,6 +40,12 @@ import {
   subtractDays,
 } from "@/lib/utils/date";
 import { diffWords, shouldUseTwoLineDiff } from "@/lib/utils/diff";
+import {
+  buildIframeEmbedHtml,
+  buildSrtContent,
+  buildUploadCaptionText,
+  formatSrtTimestamp,
+} from "@/lib/utils/download";
 import { evaluateLocalPromptCoach, sanitizeCurrentSlotsForApi } from "@/lib/utils/prompt-coach";
 import {
   calcVideoClipsCostUsd,
@@ -164,15 +170,15 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
   });
 
   // 프론트엔드 예상 제작 비용 계산이 백엔드 Java `BigDecimal HALF_UP` 반올림 결과와 정확히 일치하고
-  // 포털 메타 버전이 v2.40으로 동기화되어 있는지 검증한다.
-  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.40 version", () => {
+  // 포털 메타 버전이 v2.41으로 동기화되어 있는지 검증한다.
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.41 version", () => {
     expect(calcVideoClipsCostUsd(10, "720p")).toBe(1.57);
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
     expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
     expect(calcVideoClipsCostUsd(25, "720p")).toBe(3.93);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v2.40");
+    expect(PORTAL_META.version).toBe("v2.41");
   });
 
   // v2.33 동적 5초 컷 수 계산 검증: 10초는 2컷, 25초는 5컷으로 로컬 프롬프트 코치의 formatAndBgm 슬롯에 반영되어야 한다.
@@ -369,8 +375,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
 
   // `uploadToPresignedUrl` 업로드 실패 시 로컬 스토리지 백엔드의 구조화된 JSON 에러는 원문 코드·메시지를
   // 그대로 노출하고, S3/MinIO의 XML 에러는 사용자 친화적 기본 메시지로 폴백하는지 검증한다.
-  it("exposes v2.40 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
-    expect(PORTAL_META.version).toBe("v2.40");
+  it("exposes v2.41 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
+    expect(PORTAL_META.version).toBe("v2.41");
 
     const file = new File([new Uint8Array([1, 2, 3])], "fake.png", { type: "image/png" });
 
@@ -453,5 +459,52 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
         versions: [],
       }),
     ).toBe("/samples/campus/cnsu-campus-summer.jpg");
+  });
+
+  // v2.41 실무 업로드 유틸 검증: SRT 타임스탬프·겹침 클램핑·ASS/HTML 태그 정제
+  it("builds sanitized non-overlapping SRT subtitle output (v2.41)", () => {
+    expect(formatSrtTimestamp(0)).toBe("00:00:00,000");
+    expect(formatSrtTimestamp(65.432)).toBe("00:01:05,432");
+    const srt = buildSrtContent([
+      { index: 1, startSec: 0, endSec: 6.5, sceneLabel: "1컷", text: "{\\fs99}<<>font>충남도립대 컴퓨터공학과" },
+      { index: 2, startSec: 5.0, endSec: 10.0, sceneLabel: "2컷", text: "전액 장학금으로 시작하세요!" },
+      { index: 3, startSec: 10.0, endSec: 12.0, sceneLabel: "3컷", text: "   " },
+    ]);
+    expect(srt).toContain("00:00:00,000 --> 00:00:05,000");
+    expect(srt).toContain("00:00:05,000 --> 00:00:10,000");
+    expect(srt).not.toContain("<font");
+    expect(srt).not.toContain("\\fs99");
+    expect(srt).toContain("충남도립대 컴퓨터공학과");
+    expect(srt).not.toContain("\n3\n");
+  });
+
+  // v2.41 유튜브·SNS·홈페이지 업로드 문구 생성 및 안전한 iframe 임베드 코드 검증
+  it("builds YouTube/SNS upload captions with AI notice and safe iframe embed snippets (v2.41)", () => {
+    const caption916 = buildUploadCaptionText({
+      title: "나의 미래를 코딩하다",
+      dept: "컴퓨터공학과",
+      durationSec: 30,
+      aspectRatio: "9:16",
+      summary: "",
+      cues: [{ index: 1, startSec: 0, endSec: 5, sceneLabel: "1컷", text: "실습 중심 교육으로 취업까지!" }],
+    });
+    expect(caption916).toContain("[충남도립대학교 컴퓨터공학과] 나의 미래를 코딩하다");
+    expect(caption916).toContain("실습 중심 교육으로 취업까지!");
+    expect(caption916).toContain("AI 기본법");
+    expect(caption916).toContain("#유튜브쇼츠");
+    expect(caption916).toContain("#컴퓨터공학과");
+
+    const embed169 = buildIframeEmbedHtml(
+      "https://portal.example.edu/shorts/12",
+      '충남도립대 "홍보" <script>',
+      "16:9",
+    );
+    expect(embed169).toContain('src="https://portal.example.edu/shorts/12?embed=1"');
+    expect(embed169).toContain("&quot;홍보&quot; &lt;script&gt;");
+    expect(embed169).toContain('width="100%"');
+
+    const unsafeEmbed = buildIframeEmbedHtml("javascript:alert(1)", "테스트", "9:16");
+    expect(unsafeEmbed).toContain('src="/shorts?embed=1"');
+    expect(unsafeEmbed).toContain('width="360" height="640"');
   });
 });

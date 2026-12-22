@@ -525,18 +525,18 @@ function RequestsPageInner() {
       },
       {
         key: "PUBLISH_WAIT",
-        label: "배포 대기",
+        label: "승인 완료",
         count: stageCounts.publishWait,
         active: groupTab === "publish_wait" && statusFilter === "ALL",
-        desc: "승인 완료 · 홈페이지 배포/예약 대기",
+        desc: "최종 승인 완료 · MP4 다운로드 및 선택적 링크 발행 대기",
         onClick: () => updateParams({ group: "publish_wait", status: null, page: "1" }),
       },
       {
         key: "PUBLISHED",
-        label: "배포 완료",
+        label: "링크 공개",
         count: stageCounts.published,
         active: statusFilter === "PUBLISHED" && groupTab === "all",
-        desc: "홈페이지 공개 배포 완료 항목",
+        desc: "홈페이지 직접 삽입 링크 공개 항목",
         onClick: () => updateParams({ group: null, status: "PUBLISHED", page: "1" }),
       },
     ];
@@ -654,7 +654,7 @@ function RequestsPageInner() {
                 : groupTab === "generating"
                   ? "순서 대기 및 영상 생성이 진행 중인 항목입니다."
                   : groupTab === "publish_wait"
-                    ? "승인 완료 후 홈페이지 배포 또는 예약을 기다리는 항목입니다."
+                    ? "최종 승인이 끝나 유튜브·홈페이지 업로드용 MP4 다운로드나 삽입 링크 발행이 가능한 항목입니다."
                     : "표 제목·상태·비용·희망 배포일 헤더를 눌러 바로 정렬할 수 있습니다."}
           </span>
         </div>
@@ -809,7 +809,7 @@ function RequestsPageInner() {
                     : groupTab === "generating"
                       ? "만드는 중"
                       : groupTab === "publish_wait"
-                        ? "배포 대기"
+                        ? "승인 완료"
                         : "제작 · 검수 · 배포"}
                 </span>
                 <button
@@ -1194,7 +1194,7 @@ function RequestsPageInner() {
                               title={
                                 deletable
                                   ? "선택"
-                                  : "제작 중·배포 완료·권한 없는 요청은 삭제할 수 없습니다."
+                                  : "제작 중·링크 공개·권한 없는 요청은 삭제할 수 없습니다."
                               }
                               checked={selectedIds.has(r.id)}
                               onChange={(e) => {

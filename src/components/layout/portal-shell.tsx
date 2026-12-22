@@ -70,7 +70,7 @@ function getPageTitleForPath(pathname: string, role?: UserRole): string {
   }
   if (pathname.startsWith("/requests")) return `제작 현황 | ${suffix}`;
   if (pathname.startsWith("/publications")) {
-    return `${role === "REVIEWER" ? "배포 현황" : "배포 관리"} | ${suffix}`;
+    return `${role === "REVIEWER" ? "완성 영상 보관함" : "영상 보관 · 배포"} | ${suffix}`;
   }
   if (pathname.startsWith("/admin")) return `시스템 설정 | ${suffix}`;
   return suffix;
@@ -328,8 +328,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
       ? [
           {
             href: "/publications",
-            label: "배포 현황",
-            mobileLabel: "배포",
+            label: "완성 영상",
+            mobileLabel: "보관",
             match: (p: string) => p.startsWith("/publications"),
           },
         ]
@@ -338,8 +338,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
       ? [
           {
             href: "/publications",
-            label: "배포 관리",
-            mobileLabel: "배포",
+            label: "영상 · 배포",
+            mobileLabel: "보관",
             match: (p: string) => p.startsWith("/publications"),
           },
           {

@@ -76,7 +76,7 @@ export const PERMISSION_MATRIX_ROWS: PermissionMatrixRowSpec[] = [
   {
     key: "downloadMp4",
     label: "완성 영상 MP4 로컬 다운로드",
-    hint: "보안 통제 기본값: 관리자 전용 (필요 시 검수자·요청자에게 선별 인가)",
+    hint: "유튜브·SNS·공식 홈페이지 업로드용 MP4 내려받기 (기본: 관리자 전용 · 필요 시 검수자·담당자에게 체크 허용)",
   },
   {
     key: "reviewVideo",
@@ -97,8 +97,8 @@ export const PERMISSION_MATRIX_ROWS: PermissionMatrixRowSpec[] = [
   },
   {
     key: "publishVideo",
-    label: "홈페이지 배포 실행 · 예약 · 취소",
-    hint: "공개 URL 발행 및 예약 배포 일정 관리 (관리자 전용)",
+    label: "홈페이지 직접 삽입 링크 발행 · 예약 · 취소 (선택)",
+    hint: "MP4 업로드 대신 대학 홈페이지에 URL/iframe으로 직접 삽입할 때 사용 (관리자 전용)",
     adminOnlyLocked: true,
   },
   {

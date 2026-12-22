@@ -42,10 +42,12 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCopy,
   Clock,
   Copy,
   Download,
   ExternalLink,
+  FileText,
   Link2,
   Maximize2,
   Pause,
@@ -85,7 +87,11 @@ import {
   formatUsd,
 } from "@/lib/utils/date";
 import { diffWords, shouldUseTwoLineDiff } from "@/lib/utils/diff";
-import { downloadVideoAsset } from "@/lib/utils/download";
+import {
+  buildUploadCaptionText,
+  downloadSubtitleSrt,
+  downloadVideoAsset,
+} from "@/lib/utils/download";
 import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
 import { hasRolePermission } from "@/lib/utils/permissions";
 import {
@@ -1706,7 +1712,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3.5 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:opacity-50"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
-              {downloading ? "준비 중…" : "영상 저장"}
+              {downloading ? "준비 중…" : "MP4 다운로드"}
             </button>
           )}
         </div>
@@ -3077,7 +3083,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   : isSelfOwnRequest
                     ? "본인 요청은 직접 승인 불가 (타 검수자 승인 필요)"
                     : currentUser?.role === "ADMIN"
-                      ? "승인하고 배포로 넘기기"
+                      ? "최종 승인하기"
                       : "검수 승인 완료"}
               </button>
 
@@ -3135,7 +3141,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     ))}
                   </Select>
                   <p className="text-xs leading-relaxed text-[#7F1D1D]">
-                    반려 자체는 추가 비용이 발생하지 않으며(무료), 홈페이지 게시가 보류되고 요청자에게 수정 알림이 전송됩니다.
+                    반려 자체는 추가 비용이 발생하지 않으며(무료), 최종 승인이 보류되고 요청자에게 수정 알림이 전송됩니다.
                   </p>
                   {rejectError && (
                     <p
@@ -3190,31 +3196,34 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
               const readonlyHeadline =
                 req.status === "PUBLISHED"
-                  ? "홈페이지 배포 완료 자산"
+                  ? "최종 승인 완료 · 홈페이지 삽입 링크 활성"
                   : req.status === "PUBLISH_PENDING"
-                    ? "검수 승인 완료 · 배포 대기"
+                    ? "검수 승인 완료 · 업로드 준비됨"
                     : req.status === "PUBLISH_SCHEDULED"
-                      ? "배포 예약 완료"
+                      ? "승인 완료 · 삽입 링크 예약됨"
                       : req.status === "REJECTED"
                         ? "반려됨 · 요청자 수정 대기"
                         : "읽기 전용 열람 모드";
 
               const readonlyDesc =
                 req.status === "PUBLISHED"
-                  ? canViewPublications
-                    ? "대학 홈페이지 공개가 완료된 영상입니다. 아래 버튼으로 공개 페이지를 확인하거나 링크를 복사할 수 있습니다."
-                    : "대학 홈페이지 공개가 완료된 영상입니다. 공개 페이지를 확인하거나 동일 설정으로 새 학과 영상을 복제할 수 있습니다."
+                  ? "최종 승인과 홈페이지 삽입 링크 발행이 완료된 영상입니다. 유튜브·SNS 업로드용 MP4·자막(.srt)·설명 문구를 내려받거나 삽입 링크를 복사할 수 있습니다."
                   : req.status === "PUBLISH_PENDING" || req.status === "PUBLISH_SCHEDULED"
-                    ? isAdmin
-                      ? "최종 검수가 끝난 영상입니다. 다운로드하거나 배포 관리에서 홈페이지 게시를 진행할 수 있습니다."
+                    ? canDownloadMp4
+                      ? "최종 검수가 끝난 영상입니다. 아래에서 유튜브·SNS·충남도립대 공식 홈페이지 업로드용 MP4·자막(.srt)·설명 문구를 바로 받거나, 필요 시 삽입 링크를 발행할 수 있습니다."
                       : canViewPublications
-                        ? "최종 검수가 완료되어 입학홍보처 관리자의 홈페이지 게시를 기다리고 있습니다. 배포 현황에서 상태를 확인할 수 있습니다."
-                        : `검수가 완료되어 입학홍보처의 홈페이지 게시를 기다리고 있습니다. 영상 파일이 필요하시면 입학홍보처(${PORTAL_META.phone})로 요청해 주세요.`
+                        ? "최종 검수가 완료되었습니다. 자막(.srt)과 업로드 문구는 바로 복사할 수 있으며, MP4 다운로드가 필요하면 입학홍보처 관리자에게 권한 허용을 요청해 주세요."
+                        : `최종 검수가 완료되었습니다. 유튜브·홈페이지 업로드용 MP4 파일이 필요하면 입학홍보처(${PORTAL_META.phone})로 요청해 주세요.`
                     : req.status === "REJECTED"
                       ? canEditThis
                         ? "반려 의견을 확인한 뒤 스튜디오에서 내용을 수정해 다시 제출해 주세요."
                         : "요청자에게 수정 요청이 전달되었습니다. 요청자가 수정·재제출하면 다시 검수 대기 목록에 등록됩니다."
                       : "검수 승인·반려는 검수자 또는 관리자 계정에서 진행할 수 있습니다.";
+
+              const isUploadReady =
+                req.status === "PUBLISH_PENDING" ||
+                req.status === "PUBLISH_SCHEDULED" ||
+                req.status === "PUBLISHED";
 
               return (
                 <div className="surface-inset space-y-3.5 border-t hairline p-4 text-[0.8125rem]">
@@ -3223,29 +3232,99 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     <p className="text-xs leading-relaxed text-[#475569]">{readonlyDesc}</p>
                     {latestPub?.publishedAt && (
                       <p className="tnum text-xs font-medium text-[#065F46]">
-                        홈페이지 게시 일시: {latestPub.publishedAt}
+                        삽입 링크 발행 일시: {latestPub.publishedAt}
                       </p>
                     )}
                   </div>
 
                   <div className="flex flex-wrap gap-2">
+                    {isUploadReady && canDownloadMp4 && (
+                      <button
+                        type="button"
+                        disabled={downloading}
+                        onClick={handleDownload}
+                        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50 sm:h-9 sm:min-h-0"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        {downloading ? "준비 중…" : "MP4 다운로드"}
+                      </button>
+                    )}
+
+                    {isUploadReady && activeCues.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            const res = downloadSubtitleSrt({
+                              title: req.title,
+                              version: selectedVersion,
+                              cues: activeCues,
+                            });
+                            showToast(`자막 파일 ‘${res.filename}’을 내려받았습니다.`, {
+                              type: "success",
+                            });
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error ? err.message : "내려받을 자막이 없습니다.",
+                              { type: "warning" },
+                            );
+                          }
+                        }}
+                        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0"
+                      >
+                        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                        자막 (.srt)
+                      </button>
+                    )}
+
+                    {isUploadReady && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const caption = buildUploadCaptionText({
+                            title: req.title,
+                            dept: req.dept,
+                            durationSec: req.durationSec,
+                            aspectRatio: req.aspectRatio,
+                            summary: req.purpose,
+                            cues: activeCues,
+                            aiNoticeText: policy.aiWatermarkText,
+                            portalPhone: PORTAL_META.phone,
+                            admissionsUrl: PORTAL_META.admissionUrl,
+                          });
+                          const ok = await copyToClipboard(caption);
+                          if (ok) {
+                            showToast("유튜브·SNS·홈페이지 업로드 문구를 복사했습니다.", {
+                              type: "success",
+                            });
+                          } else {
+                            showToast("클립보드 자동 복사에 실패했습니다.", { type: "warning" });
+                          }
+                        }}
+                        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0"
+                      >
+                        <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+                        업로드 문구 복사
+                      </button>
+                    )}
+
                     {req.status === "PUBLISHED" && copyTargetUrl && (
                       <button
                         type="button"
                         onClick={async () => {
                           const ok = await copyToClipboard(copyTargetUrl);
                           if (ok) {
-                            showToast("홈페이지 공개 URL을 복사했습니다.", { type: "success" });
+                            showToast("홈페이지 삽입 URL을 복사했습니다.", { type: "success" });
                           } else {
-                            showToast("자동 복사에 실패했습니다. 공개 페이지를 열어 주소를 복사해 주세요.", {
+                            showToast("자동 복사에 실패했습니다. 미리보기 페이지를 열어 주소를 복사해 주세요.", {
                               type: "warning",
                             });
                           }
                         }}
-                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
+                        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F3D75] hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0"
                       >
                         <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        홈페이지 URL 복사
+                        삽입 URL 복사
                       </button>
                     )}
 
@@ -3254,17 +3333,17 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         href={publicViewerPath}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F3D75] hover:bg-[#EEF2F6]"
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#334155] hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0"
                       >
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        공개 페이지 열기
+                        미리보기 열기
                       </Link>
                     )}
 
                     {req.status === "REJECTED" && canEditThis && (
                       <Link
                         href={`/requests/${req.id}/edit`}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white hover:bg-[#0A2E5C] sm:h-9 sm:min-h-0"
                       >
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                         스튜디오에서 수정 · 재제출
@@ -3275,23 +3354,22 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       <button
                         type="button"
                         onClick={() => router.push(`/requests/new?duplicate=${req.id}`)}
-                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6]"
+                        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0"
                       >
                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                         이 설정으로 새 영상 복제
                       </button>
                     )}
 
-                    {(req.status === "PUBLISH_PENDING" || req.status === "PUBLISH_SCHEDULED" || req.status === "PUBLISHED") &&
-                      canViewPublications && (
-                        <Link
-                          href="/publications"
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-white px-3 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                          {isAdmin ? "배포 관리로 이동" : "배포 현황 보기"}
-                        </Link>
-                      )}
+                    {isUploadReady && canViewPublications && (
+                      <Link
+                        href="/publications"
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-white px-3 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 sm:h-9 sm:min-h-0"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        {isAdmin ? "영상 · 배포 보관함" : "완성 영상 보관함"}
+                      </Link>
+                    )}
                   </div>
                 </div>
               );
@@ -3682,11 +3760,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             setDiscardDraftsOnApprove(false);
           }
         }}
-        title="이 영상을 최종 승인하고 배포 대기 목록으로 넘길까요?"
+        title="이 영상을 최종 승인할까요?"
         message={[
           `• 최종 사양: ${latestVersionNum}차본 · ${resCode} · ${req.durationSec}초 (${showWatermarkOverlay ? "AI 고지 포함" : "AI 고지 미포함"} · ${effectiveEndingCard ? "공식 엔딩카드 포함" : "엔딩카드 미포함"})`,
           `• 누적 제작 비용: ${formatKrwApprox(req.totalCostUsd)} (승인 자체는 추가 비용 없음)`,
-          "• 공개 범위: 즉시 외부 공개되지 않으며 입학홍보처 관리자 확인 후 대학 홈페이지에 게시됩니다.",
+          "• 승인 후 진행: '승인 완료' 상태로 전환되며, '영상 · 배포' 보관함에서 유튜브·SNS·공식 홈페이지 업로드용 MP4·자막(.srt)·설명 문구를 내려받거나 필요 시 홈페이지 삽입 링크를 발행할 수 있습니다.",
           "• 되돌림 안내: 승인 후에는 검수자가 직접 취소할 수 없으며, 수정이 필요하면 관리자에게 요청해야 합니다.",
         ].join("\n")}
         confirmLabel="최종 승인 확정"

@@ -16,12 +16,176 @@ import {
   getStoredAccessToken,
   notifySessionExpiredIfActive,
 } from "@/lib/api/client";
-import { API_BASE_URL, resolveMediaUrl, sanitizeFileName } from "@/lib/config";
+import { API_BASE_URL, PORTAL_META, resolveMediaUrl, sanitizeFileName } from "@/lib/config";
 import type { AspectRatioCode, SubtitleCue } from "@/types/domain";
 
 // ==========================================================================
-// 1. 내부 브라우저 다운로드 트리거 & 오리진 보안 검사 헬퍼
+// 1. 내부 브라우저 다운로드 트리거 · 오리진 보안 검사 · SRT/업로드 문구 헬퍼
 // ==========================================================================
+
+/** 초 단위 실수 시각을 표준 SubRip(SRT) 타임스탬프(`HH:MM:SS,mmm`)로 변환합니다. */
+export function formatSrtTimestamp(sec: number): string {
+  const clamped = Math.max(0, Math.min(Number.isFinite(sec) ? sec : 0, 359_999.999));
+  const totalMs = Math.round(clamped * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const s = totalSec % 60;
+  const m = Math.floor(totalSec / 60) % 60;
+  const h = Math.floor(totalSec / 3600);
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+}
+
+/** 자막 문구에서 ASS/HTML 오버라이드 태그와 제어 문자를 제거합니다. */
+function sanitizeCueText(raw: string): string {
+  return String(raw ?? "")
+    .replace(/\{[^}]*\}/g, "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/[<>{}\\]/g, "")
+    .replace(/[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, " ")
+    .replace(/[\s\u3000\u00A0]+/g, " ")
+    .trim();
+}
+
+/**
+ * 자막 큐 목록을 유튜브 Studio · 홈페이지 플레이어 호환 표준 UTF-8 SRT 문자열로 직렬화합니다.
+ * - 빈 문구 큐는 제외하고, 각 큐는 최소 0.1초 길이를 보장하며 다음 큐 시작 시각을 넘지 않게 클램핑합니다.
+ */
+export function buildSrtContent(cues: SubtitleCue[] | undefined | null): string {
+  if (!cues || cues.length === 0) return "";
+  const items: { start: number; end: number; text: string }[] = [];
+  for (const cue of cues) {
+    const clean = sanitizeCueText(cue?.text ?? "");
+    if (!clean) continue;
+    const start = Math.max(0, Number.isFinite(cue.startSec) ? cue.startSec : 0);
+    const end = Math.max(start + 0.1, Number.isFinite(cue.endSec) ? cue.endSec : start + 3);
+    items.push({ start, end, text: clean });
+  }
+  return items
+    .map((cur, idx) => {
+      let end = cur.end;
+      if (idx + 1 < items.length) {
+        const nextStart = items[idx + 1].start;
+        if (nextStart >= cur.start + 0.1 - 1e-6 && end > nextStart) {
+          end = nextStart;
+        }
+      }
+      return `${idx + 1}\n${formatSrtTimestamp(cur.start)} --> ${formatSrtTimestamp(end)}\n${cur.text}\n`;
+    })
+    .join("\n");
+}
+
+/**
+ * 완성 영상의 자막을 유튜브·인스타그램·홈페이지 업로드용 표준 `.srt` 파일(UTF-8 BOM)로 즉시 내려받습니다.
+ */
+export function downloadSubtitleSrt(opts: {
+  title: string;
+  version?: number;
+  cues?: SubtitleCue[] | null;
+}): { filename: string; cueCount: number } {
+  const baseName = sanitizeFileName(
+    `${opts.title}${opts.version ? `_v${opts.version}` : ""}`,
+    "cnsu_promo_video",
+  );
+  const srtBody = buildSrtContent(opts.cues);
+  const cueCount = (opts.cues ?? []).filter((c) => sanitizeCueText(c?.text ?? "").length > 0).length;
+  if (!srtBody) {
+    throw new Error("내려받을 자막 내용이 없습니다.");
+  }
+  const blob = new Blob(["\uFEFF" + srtBody], {
+    type: "application/x-subrip;charset=utf-8",
+  });
+  const filename = `${baseName}.srt`;
+  triggerBlobDownload(blob, filename);
+  return { filename, cueCount };
+}
+
+/**
+ * 유튜브 쇼츠 · 인스타그램 릴스 · 충남도립대학교 공식 홈페이지 업로드 시
+ * 그대로 붙여넣기 할 수 있는 제목·요약·AI 기본법 제31조 고지·입학처 안내·해시태그 문구를 생성합니다.
+ */
+export function buildUploadCaptionText(opts: {
+  title: string;
+  dept: string;
+  durationSec: number;
+  aspectRatio?: AspectRatioCode;
+  summary?: string | null;
+  cues?: SubtitleCue[] | null;
+  aiNoticeText?: string | null;
+  portalPhone?: string;
+  admissionsUrl?: string;
+}): string {
+  const cleanDept = String(opts.dept ?? "").trim() || "입학홍보처";
+  const cleanTitle = String(opts.title ?? "").trim() || "충남도립대학교 입시 홍보영상";
+  const cleanSummary = sanitizeCueText(opts.summary ?? "");
+  const fallbackSnippet = (opts.cues ?? [])
+    .map((c) => sanitizeCueText(c?.text ?? ""))
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(" ");
+  const body = cleanSummary || fallbackSnippet;
+  const aiNotice =
+    sanitizeCueText(opts.aiNoticeText ?? "") ||
+    "본 영상은 AI 기술을 활용하여 제작되었습니다.";
+  const phone = opts.portalPhone || PORTAL_META.phone;
+  const admissionsUrl = opts.admissionsUrl || PORTAL_META.admissionUrl;
+  const deptTag = cleanDept.replace(/\s+/g, "");
+  const formatTags =
+    opts.aspectRatio === "9:16"
+      ? ["#유튜브쇼츠", "#쇼츠", "#릴스"]
+      : ["#학과소개", "#대학홍보"];
+  const uniqueTags = Array.from(
+    new Set([
+      "#충남도립대학교",
+      "#충남도립대",
+      deptTag ? `#${deptTag}` : "",
+      "#입시홍보",
+      "#수시모집",
+      ...formatTags,
+    ].filter(Boolean)),
+  );
+
+  const lines: string[] = [`[충남도립대학교 ${cleanDept}] ${cleanTitle}`];
+  if (body) {
+    lines.push("", body);
+  }
+  lines.push(
+    "",
+    `※ ${aiNotice} (2026 「AI 기본법」 제31조 고지)`,
+    `입학 문의: 충남도립대학교 입학홍보처 (${phone}) | ${admissionsUrl}`,
+    "",
+    uniqueTags.join(" "),
+  );
+  return lines.join("\n");
+}
+
+/**
+ * 학교 홈페이지 게시판·배너에 직접 삽입할 안전한 `<iframe>` 임베드 코드를 생성합니다.
+ * URL에 `?embed=1`을 보장하고 `title` 속성의 HTML 특수문자를 이스케이프합니다.
+ */
+export function buildIframeEmbedHtml(
+  url: string,
+  title: string,
+  aspectRatio?: AspectRatioCode,
+): string {
+  const trimmed = String(url ?? "").trim();
+  const safeBase =
+    /^https?:\/\//i.test(trimmed) || trimmed.startsWith("/") ? trimmed : "/shorts";
+  const embedUrl = safeBase.includes("embed=1")
+    ? safeBase
+    : safeBase.includes("?")
+      ? `${safeBase}&embed=1`
+      : `${safeBase}?embed=1`;
+  const escapedSrc = embedUrl.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const escapedTitle = String(title || "충남도립대학교 입시 홍보영상")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  const isVertical = aspectRatio === "9:16";
+  const width = isVertical ? "360" : "100%";
+  const height = isVertical ? "640" : "450";
+  return `<iframe src="${escapedSrc}" title="${escapedTitle}" width="${width}" height="${height}" style="border:0;border-radius:12px;max-width:100%;" allowfullscreen loading="lazy"></iframe>`;
+}
 /** 메모리 Blob을 임시 ObjectURL로 감싸 `<a download>` 클릭 다운로드를 실행하고 4초 뒤 URL을 해제합니다. */
 function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -252,22 +416,8 @@ export async function downloadVideoAsset(opts: {
     }
   }
 
-  // 3) 최후 폴백: 자막 SRT 파일 다운로드 (정수 ms 변환으로 소수·60초+·.9995ms 반올림 오류 원천 차단)
-  const formatSrtTime = (sec: number): string => {
-    const totalMs = Math.round(Math.max(0, Number.isFinite(sec) ? sec : 0) * 1000);
-    const ms = totalMs % 1000;
-    const totalSec = Math.floor(totalMs / 1000);
-    const s = totalSec % 60;
-    const m = Math.floor(totalSec / 60) % 60;
-    const h = Math.floor(totalSec / 3600);
-    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
-  };
-  const srtLines = (opts.cues ?? [])
-    .map(
-      (c, i) =>
-        `${i + 1}\n${formatSrtTime(c.startSec)} --> ${formatSrtTime(c.endSec)}\n${c.text}\n`,
-    )
-    .join("\n");
+  // 3) 최후 폴백: 자막 SRT 파일 다운로드 (공용 buildSrtContent 재사용)
+  const srtLines = buildSrtContent(opts.cues);
   const blob = new Blob(["\uFEFF" + (srtLines || opts.title)], {
     type: "text/plain;charset=utf-8",
   });

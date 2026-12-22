@@ -197,15 +197,15 @@ export default function DashboardPage() {
       const firstReview = visibleRequests.find((r) => r.status === "REVIEW_PENDING");
       if (firstReview) {
         return {
-          headline: `검수 대기 ${counts.review}건 · 배포 대기 ${counts.publishPending}건`,
+          headline: `검수 대기 ${counts.review}건 · 승인 완료 ${counts.publishPending}건`,
           cta: "바로 검수하기",
           href: `/requests/${firstReview.id}/review`,
         };
       }
       if (counts.publishPending > 0) {
         return {
-          headline: `배포 대기 ${counts.publishPending}건 · 배포 완료 ${counts.published}건`,
-          cta: "배포 관리",
+          headline: `승인 완료 ${counts.publishPending}건 · 링크 공개 ${counts.published}건`,
+          cta: "영상 보관 · 배포",
           href: "/publications",
         };
       }
@@ -217,7 +217,7 @@ export default function DashboardPage() {
         };
       }
       return {
-        headline: `만드는 중 ${counts.generating}건 · 배포 완료 ${counts.published}건`,
+        headline: `만드는 중 ${counts.generating}건 · 링크 공개 ${counts.published}건`,
         cta: "제작 현황",
         href: "/requests",
       };
@@ -330,15 +330,15 @@ export default function DashboardPage() {
                 },
                 {
                   status: "PUBLISH_PENDING" as const,
-                  label: "배포 대기",
-                  sublabel: counts.publishScheduled > 0 ? `예약 ${counts.publishScheduled}건` : null,
+                  label: "승인 완료",
+                  sublabel: counts.publishScheduled > 0 ? `링크 예약 ${counts.publishScheduled}건` : null,
                   dot: "#0D9488",
                   count: counts.publishPending,
                   href: "/requests?group=publish_wait",
                 },
                 {
                   status: "PUBLISHED" as const,
-                  label: "배포 완료",
+                  label: "링크 공개",
                   sublabel: null,
                   dot: "#157347",
                   count: counts.published,

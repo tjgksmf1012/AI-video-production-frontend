@@ -181,8 +181,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     ) {
       items.push({
         key: "act-pub-review",
-        label: "배포 현황",
-        sublabel: "배포",
+        label: "완성 영상 보관함 (자막 · 문구 복사)",
+        sublabel: "보관",
         href: "/publications",
       });
     }
@@ -190,8 +190,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       items.push(
         {
           key: "act-pub",
-          label: "배포 관리",
-          sublabel: "배포",
+          label: "영상 보관 · 배포 (MP4 · 자막 · 문구)",
+          sublabel: "보관",
           href: "/publications",
         },
         {

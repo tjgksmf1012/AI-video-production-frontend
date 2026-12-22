@@ -225,9 +225,9 @@ export const REQUEST_STATUS_META: Record<
   REVIEW_PENDING: { label: "검수 대기", dotColor: "#B45309" },
   REJECTED: { label: "수정 요청", dotColor: "#C81E1E" },
   FAILED: { label: "생성 실패", dotColor: "#C81E1E" },
-  PUBLISH_PENDING: { label: "배포 대기", dotColor: "#0D9488" },
-  PUBLISH_SCHEDULED: { label: "배포 예약", dotColor: "#0F3D75" },
-  PUBLISHED: { label: "배포 완료", dotColor: "#157347" },
+  PUBLISH_PENDING: { label: "승인 완료", dotColor: "#0D9488" },
+  PUBLISH_SCHEDULED: { label: "링크 예약", dotColor: "#0F3D75" },
+  PUBLISHED: { label: "링크 공개", dotColor: "#157347" },
   CANCELED: { label: "취소", dotColor: "#9CA3AF" },
 };
 

@@ -336,7 +336,7 @@ function RolePermissionMatrixCard({
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-3">
         <span className="text-xs text-[#475569]">
-          기본 보안: 원본 MP4 내려받기는 관리자 전용이며 위 체크박스로 선별 허용할 수 있습니다.
+          유튜브·홈페이지 업로드용 MP4 다운로드는 기본 관리자 전용이며, 위 체크박스로 검수자·학과 담당자에게도 바로 허용할 수 있습니다.
         </span>
         <div className="flex flex-wrap items-center gap-2">
           {isDirty && (
