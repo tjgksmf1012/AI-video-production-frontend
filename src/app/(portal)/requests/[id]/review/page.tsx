@@ -67,7 +67,15 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
 import { resolveMediaUrl, PORTAL_META } from "@/lib/config";
 import { ApiError } from "@/lib/api/client";
-import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
+import {
+  canEditRequest,
+  canViewRequest,
+  useAdminDomain,
+  useAppActions,
+  useAuthPolicy,
+  useRequestsStore,
+  useToast,
+} from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import {
@@ -153,7 +161,9 @@ function buildWebVttText(cues: SubtitleCue[]): string {
  */
 export default function RequestReviewPage() {
   const params = useParams<{ id: string }>();
-  const { currentUser, isMockMode, requests, policy, refreshRequest, sessionExpired } = useAppStore();
+  const { currentUser, isMockMode, policy, sessionExpired } = useAuthPolicy();
+  const { requests } = useRequestsStore();
+  const { refreshRequest } = useAppActions();
   // URL 경로 파라미터는 양의 안전 정수만 허용해 비정상 문자열/음수 ID 요청을 사전 차단
   const rawId = (params.id ?? "").trim();
   const numericId = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : Number.NaN;
@@ -414,20 +424,17 @@ export default function RequestReviewPage() {
 function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const router = useRouter();
   const pathname = usePathname();
+  const { currentUser, isMockMode, policy } = useAuthPolicy();
+  const { requests, dashboardSummary } = useRequestsStore();
+  const { publications } = useAdminDomain();
   const {
-    currentUser,
-    isMockMode,
-    requests,
-    publications,
-    policy,
-    dashboardSummary,
     refreshRequest,
     updateSubtitlesLightweight,
     submitReview,
     requestPartialRegen,
     resolveVideoDownloadUrl,
-    showToast,
-  } = useAppStore();
+  } = useAppActions();
+  const { showToast } = useToast();
 
   // --- 버전 · 미디어 재생 · 자막 초안 상태 ---
   const latestVersionObj = req.versions[req.versions.length - 1];
@@ -1482,10 +1489,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     BGM_PRESETS.find((b) => b.code === (req.bgmPreset ?? "campus_bright"))?.label ??
     "밝은 캠퍼스 팝";
   const anyReviewActionBusy = savingSubtitles || submittingReview || submittingRegen;
-  // 부동소수점 오차를 피하기 위해 센트(×100) 정수로 건당 한도 및 월간 예산 잔여 한도를 동시 판정
-  const monthlySpentUsd =
-    dashboardSummary?.monthlySpentUsd ??
-    requests.reduce((acc, item) => acc + (item.totalCostUsd || 0), 0);
+  // 부동소수점 오차를 피하기 위해 센트(×100) 정수로 건당 한도 및 월간 예산 잔여 한도를 동시 판정 (timeupdate 리렌더 비용 절감)
+  const monthlySpentUsd = useMemo(
+    () =>
+      dashboardSummary?.monthlySpentUsd ??
+      requests.reduce((acc, item) => acc + (item.totalCostUsd || 0), 0),
+    [dashboardSummary, requests],
+  );
   const exceedsCostLimit = (addUsd: number) => {
     if (addUsd <= 0) return false;
     const perRequestOver =
@@ -1517,10 +1527,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     },
   ];
   const showWatermarkOverlay = policy.enforceAiWatermark || req.showAiWatermark;
-  const latestRevisionNote = prevVersionObj
-    ? req.reviews.find((rv) => rv.version === prevVersionObj.version)
-    : undefined;
-  const changedCueCount = cueDiffs.filter(Boolean).length;
+  const latestRevisionNote = useMemo(
+    () => (prevVersionObj ? req.reviews.find((rv) => rv.version === prevVersionObj.version) : undefined),
+    [prevVersionObj, req.reviews],
+  );
+  const changedCueCount = useMemo(() => cueDiffs.filter(Boolean).length, [cueDiffs]);
   // 직전 버전 검수 메모에서 "3장면"/"3컷"/"3번" 패턴을 추출해 변경 요약 카드의 바로가기 버튼으로 연결
   const revisionCutMatch = latestRevisionNote?.comment?.match(/(\d+)\s*(?:장면|컷|번)/);
   const highlightedCutNo = revisionCutMatch ? Number(revisionCutMatch[1]) : null;
@@ -1528,9 +1539,32 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     highlightedCutNo && activeCues[highlightedCutNo - 1]
       ? activeCues[highlightedCutNo - 1]
       : null;
-  const publishedRecord = publications.find(
-    (p) => p.requestId === req.id && p.status === "PUBLISHED",
+  const publishedRecord = useMemo(
+    () => publications.find((p) => p.requestId === req.id && p.status === "PUBLISHED"),
+    [publications, req.id],
   );
+  // V8 버전별 시나리오 스냅샷 diff 사전 계산 (재생 중 onTimeUpdate 틱마다 Map·배열 재생성 차단)
+  const planSnapshotMeta = useMemo(() => {
+    const snap = activeVersionObj?.planSnapshot;
+    if (!snap) return null;
+    const prevSnap = prevVersionObj?.planSnapshot ?? null;
+    const snapScenes = snap.scenes ?? [];
+    const prevScenesByNo = new Map((prevSnap?.scenes ?? []).map((sc) => [sc.sceneNo, sc]));
+    const changedSceneNos = new Set<number>();
+    if (prevSnap) {
+      for (const sc of snapScenes) {
+        const prevSc = prevScenesByNo.get(sc.sceneNo);
+        if (
+          !prevSc ||
+          (prevSc.narrationKo ?? "").trim() !== (sc.narrationKo ?? "").trim() ||
+          (prevSc.visualPromptEn ?? "").trim() !== (sc.visualPromptEn ?? "").trim()
+        ) {
+          changedSceneNos.add(sc.sceneNo);
+        }
+      }
+    }
+    return { snap, snapScenes, changedSceneNos };
+  }, [activeVersionObj, prevVersionObj]);
 
   // ==========================================================================
   // 9. UI 렌더링 — 검수 대기열 · 헤더 · 2단 스플릿 워크스페이스 · 확인 모달
@@ -1665,8 +1699,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
-                    {v.version}차본 (v{v.version})
-                    {isLatest ? " · 현재" : ""}
+                    {`${v.version}차본 (v${v.version})${isLatest ? " · 현재" : ""}`}
                   </button>
                 );
               })}
@@ -1688,8 +1721,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
       {/* 9-3. 메인 2단 스플릿 워크스페이스 (좌 7/12: Sticky 시네마 플레이어 · 버전 비교 / 우 5/12: 자막·재생성 2탭 · 검수 결정) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* 좌측 영역: 스크롤 시 화면 상단 고정 + 뷰포트 높이 상한(`calc(100dvh-5.5rem)`)으로 헤더 뒤 영상 잘림 원천 방지 */}
-        <div className="space-y-3 lg:sticky lg:top-[4.5rem] lg:col-span-7 lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
+        {/* 좌측 영역: 16:9 상한(42dvh) + 컴팩트 보조 바 조합으로 768px 화면에서 이중 스크롤바 및 푸터 도달 시 헤더 뒤 영상 잘림 동시 방지 */}
+        <div className="space-y-2.5 lg:sticky lg:top-[4.5rem] lg:col-span-7 lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
           <div
             ref={playerContainerRef}
             data-surface="dark"
@@ -1702,8 +1735,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               <div
                 className={`relative overflow-hidden ${
                   aspectCode === "9:16"
-                    ? "mx-auto aspect-[9/16] h-[420px] max-h-[54dvh] w-auto sm:h-[460px] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-h-full"
-                    : "mx-auto aspect-video w-full lg:max-w-[min(100%,calc(48dvh*16/9))] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-w-full group-[:fullscreen]/player:w-full"
+                    ? "mx-auto aspect-[9/16] h-[380px] max-h-[48dvh] w-auto sm:h-[420px] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-h-full"
+                    : "mx-auto aspect-video w-full lg:max-w-[min(100%,calc(42dvh*16/9))] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-w-full group-[:fullscreen]/player:w-full"
                 }`}
                 style={{
                   background: `linear-gradient(135deg, ${req.thumbColor} 0%, #0A0F18 75%)`,
@@ -1733,8 +1766,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     onPlay={() => setPlaying(true)}
                     onPause={() => setPlaying(false)}
                     onTimeUpdate={(e) => {
-                      currentSecRef.current = e.currentTarget.currentTime;
-                      setCurrentSec(e.currentTarget.currentTime);
+                      const rawSec = e.currentTarget.currentTime;
+                      currentSecRef.current = rawSec;
+                      const quantized = Math.floor(rawSec * 10) / 10;
+                      setCurrentSec((prev) => (prev === quantized ? prev : quantized));
                     }}
                     onError={() => {
                       setPlaying(false);
@@ -2000,15 +2035,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
           {/* v2.20 버전 변경 요약 카드 (v1 → v2 전환 시 무엇이 바뀌었는지 1초 파악) */}
           {req.versions.length >= 2 && prevVersionObj && (
-            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-[#065F46]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-[#065F46]">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="font-bold">
-                  {prevVersionObj.version}차본(v{prevVersionObj.version}) → {selectedVersion}차본(v
-                  {selectedVersion}) 변경 요약
-                  {changedCueCount > 0 ? ` · 자막 ${changedCueCount}개 장면 변경` : " · 영상 장면 수정 반영"}
+                  {`${prevVersionObj.version}차본(v${prevVersionObj.version}) → ${selectedVersion}차본(v${selectedVersion}) 변경 요약${changedCueCount > 0 ? ` · 자막 ${changedCueCount}개 장면 변경` : " · 영상 장면 수정 반영"}`}
                 </div>
                 {latestRevisionNote?.comment && (
-                  <p className="whitespace-pre-line break-words text-[#065F46]/90">
+                  <p className="line-clamp-2 whitespace-pre-line break-words text-[#065F46]/90">
                     {latestRevisionNote.comment}
                   </p>
                 )}
@@ -2025,133 +2058,111 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             </div>
           )}
 
-          {/* v2.31 V8 버전별 시나리오 스냅샷 (v1 ↔ v2 생성 당시 6컷 구성 확인·비교) */}
-          {activeVersionObj?.planSnapshot && (() => {
-            const snap = activeVersionObj.planSnapshot;
-            const prevSnap = prevVersionObj?.planSnapshot ?? null;
-            const snapScenes = snap.scenes ?? [];
-            const prevScenesByNo = new Map(
-              (prevSnap?.scenes ?? []).map((sc) => [sc.sceneNo, sc]),
-            );
-            const changedSceneCount = prevSnap
-              ? snapScenes.filter((sc) => {
-                  const prevSc = prevScenesByNo.get(sc.sceneNo);
-                  return (
-                    !prevSc ||
-                    (prevSc.narrationKo ?? "").trim() !== (sc.narrationKo ?? "").trim() ||
-                    (prevSc.visualPromptEn ?? "").trim() !== (sc.visualPromptEn ?? "").trim()
-                  );
-                }).length
-              : 0;
-            return (
-              <details className="surface-panel group overflow-hidden text-xs">
-                <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 font-semibold text-[#0F172A] hover:bg-[#F8FAFC] sm:min-h-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-[#E8EFF8] px-2 py-0.5 text-[11px] font-bold text-[#0F3D75]">
-                      v{selectedVersion} 시나리오 스냅샷
-                    </span>
-                    <span className="text-[#334155]">
-                      {snap.proposalName
-                        ? snap.proposalCode && !snap.proposalName.startsWith(`${snap.proposalCode}안`)
-                          ? `${snap.proposalCode}안 · ${snap.proposalName}`
-                          : snap.proposalName
-                        : `${snapScenes.length}개 장면 구성`}
-                    </span>
-                    {changedSceneCount > 0 && prevVersionObj && (
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
-                        v{prevVersionObj.version} 대비 {changedSceneCount}장면 변경
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[11px] font-medium text-[#64748B] group-open:hidden">
-                    펼쳐서 보기 ▾
+          {/* v2.31 V8 버전별 시나리오 스냅샷 (메모이제이션으로 재생 중 재연산 차단) */}
+          {planSnapshotMeta && (
+            <details className="surface-panel group overflow-hidden text-xs">
+              <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-2.5 font-semibold text-[#0F172A] hover:bg-[#F8FAFC] sm:min-h-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-[#E8EFF8] px-2 py-0.5 text-[11px] font-bold text-[#0F3D75]">
+                    {`v${selectedVersion} 시나리오 스냅샷`}
                   </span>
-                  <span className="hidden text-[11px] font-medium text-[#64748B] group-open:inline">
-                    접기 ▴
+                  <span className="text-[#334155]">
+                    {planSnapshotMeta.snap.proposalName
+                      ? planSnapshotMeta.snap.proposalCode &&
+                        !planSnapshotMeta.snap.proposalName.startsWith(
+                          `${planSnapshotMeta.snap.proposalCode}안`,
+                        )
+                        ? `${planSnapshotMeta.snap.proposalCode}안 · ${planSnapshotMeta.snap.proposalName}`
+                        : planSnapshotMeta.snap.proposalName
+                      : `${planSnapshotMeta.snapScenes.length}개 장면 구성`}
                   </span>
-                </summary>
-                <div className="space-y-3 border-t hairline bg-[#F8FAFC]/60 px-4 py-3.5">
-                  <div className="space-y-1">
-                    {snap.title && (
-                      <div className="text-sm font-bold text-[#0F172A]">{snap.title}</div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#475569]">
-                      {snap.dept && <span>{snap.dept}</span>}
-                      {snap.durationSec && <span>· {snap.durationSec}초</span>}
-                      {snap.tone && <span>· 톤: {snap.tone}</span>}
-                    </div>
-                    {snap.purpose && (
-                      <p className="whitespace-pre-line leading-relaxed text-[#334155]">
-                        {snap.purpose}
-                      </p>
-                    )}
-                  </div>
-                  {snapScenes.length > 0 && (
-                    <div className="space-y-2">
-                      {snapScenes.map((sc) => {
-                        const prevSc = prevScenesByNo.get(sc.sceneNo);
-                        const sceneChanged = Boolean(
-                          prevSnap &&
-                            (!prevSc ||
-                              (prevSc.narrationKo ?? "").trim() !== (sc.narrationKo ?? "").trim() ||
-                              (prevSc.visualPromptEn ?? "").trim() !==
-                                (sc.visualPromptEn ?? "").trim()),
-                        );
-                        return (
-                          <div
-                            key={sc.sceneNo}
-                            className={`rounded-lg border p-2.5 ${
-                              sceneChanged
-                                ? "border-emerald-300 bg-emerald-50/60"
-                                : "hairline bg-white"
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0F172A]">
-                                <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] text-[#0F3D75]">
-                                  {sc.sceneNo}장면
-                                </span>
-                                {sc.timeRangeLabel && (
-                                  <span className="tnum text-[11px] text-[#64748B]">
-                                    {sc.timeRangeLabel}
-                                  </span>
-                                )}
-                                {sc.label && <span>{sc.label}</span>}
-                              </div>
-                              {sceneChanged && prevVersionObj && (
-                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-[#065F46]">
-                                  v{prevVersionObj.version} 대비 변경
-                                </span>
-                              )}
-                            </div>
-                            {sc.narrationKo && (
-                              <p className="mt-1 text-xs leading-relaxed text-[#1E293B]">
-                                {sc.narrationKo}
-                              </p>
-                            )}
-                            {sc.visualPromptEn && (
-                              <details className="mt-1">
-                                <summary className="cursor-pointer text-[11px] text-[#64748B] hover:text-[#0F3D75]">
-                                  영상 연출 상세 보기
-                                </summary>
-                                <p className="mt-1 rounded bg-[#F8FAFC] p-2 font-mono text-[11px] leading-relaxed text-[#475569]">
-                                  {sc.visualPromptEn}
-                                </p>
-                              </details>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                  {planSnapshotMeta.changedSceneNos.size > 0 && prevVersionObj && (
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
+                      {`v${prevVersionObj.version} 대비 ${planSnapshotMeta.changedSceneNos.size}장면 변경`}
+                    </span>
                   )}
                 </div>
-              </details>
-            );
-          })()}
+                <span className="text-[11px] font-medium text-[#64748B] group-open:hidden">
+                  펼쳐서 보기 ▾
+                </span>
+                <span className="hidden text-[11px] font-medium text-[#64748B] group-open:inline">
+                  접기 ▴
+                </span>
+              </summary>
+              <div className="space-y-3 border-t hairline bg-[#F8FAFC]/60 px-4 py-3.5">
+                <div className="space-y-1">
+                  {planSnapshotMeta.snap.title && (
+                    <div className="text-sm font-bold text-[#0F172A]">{planSnapshotMeta.snap.title}</div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#475569]">
+                    {planSnapshotMeta.snap.dept && <span>{planSnapshotMeta.snap.dept}</span>}
+                    {planSnapshotMeta.snap.durationSec && <span>· {planSnapshotMeta.snap.durationSec}초</span>}
+                    {planSnapshotMeta.snap.tone && <span>· 톤: {planSnapshotMeta.snap.tone}</span>}
+                  </div>
+                  {planSnapshotMeta.snap.purpose && (
+                    <p className="whitespace-pre-line leading-relaxed text-[#334155]">
+                      {planSnapshotMeta.snap.purpose}
+                    </p>
+                  )}
+                </div>
+                {planSnapshotMeta.snapScenes.length > 0 && (
+                  <div className="space-y-2">
+                    {planSnapshotMeta.snapScenes.map((sc) => {
+                      const sceneChanged = planSnapshotMeta.changedSceneNos.has(sc.sceneNo);
+                      return (
+                        <div
+                          key={sc.sceneNo}
+                          className={`rounded-lg border p-2.5 ${
+                            sceneChanged
+                              ? "border-emerald-300 bg-emerald-50/60"
+                              : "hairline bg-white"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0F172A]">
+                              <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] text-[#0F3D75]">
+                                {sc.sceneNo}장면
+                              </span>
+                              {sc.timeRangeLabel && (
+                                <span className="tnum text-[11px] text-[#64748B]">
+                                  {sc.timeRangeLabel}
+                                </span>
+                              )}
+                              {sc.label && <span>{sc.label}</span>}
+                            </div>
+                            {sceneChanged && prevVersionObj && (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-[#065F46]">
+                                {`v${prevVersionObj.version} 대비 변경`}
+                              </span>
+                            )}
+                          </div>
+                          {sc.narrationKo && (
+                            <p className="mt-1 text-xs leading-relaxed text-[#1E293B]">
+                              {sc.narrationKo}
+                            </p>
+                          )}
+                          {sc.visualPromptEn && (
+                            <details className="mt-1">
+                              <summary className="cursor-pointer text-[11px] text-[#64748B] hover:text-[#0F3D75]">
+                                영상 연출 상세 보기
+                              </summary>
+                              <p className="mt-1 rounded bg-[#F8FAFC] p-2 font-mono text-[11px] leading-relaxed text-[#475569]">
+                                {sc.visualPromptEn}
+                              </p>
+                            </details>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
 
           {/* v2.14 Player-Synced Cut Revision Bar (영상 재생 중 타임라인 보며 바로 5초 컷 수정 요청) */}
           {canPerformReviewActions && activeCue && (
-            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#0F3D75]/20 bg-[#F4F7FB] px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#0F3D75]/20 bg-[#F4F7FB] px-3.5 py-2 text-xs">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-md bg-[#0F3D75] px-2 py-0.5 font-bold text-white">
                   <Clock className="h-3 w-3" aria-hidden="true" />
@@ -2182,11 +2193,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               type="button"
               aria-expanded={infoOpen}
               onClick={() => setInfoOpen((v) => !v)}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 px-5 py-3.5 text-left font-semibold hover:bg-[#F8FAFC]"
+              className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-semibold hover:bg-[#F8FAFC]"
             >
               <span>
-                요청 정보 · {req.dept} {req.requesterName} · {req.durationSec}초 (5초×
-                {totalCutCount}장면 · {resCode} · {aspectCode})
+                {`요청 정보 · ${req.dept} ${req.requesterName} · ${req.durationSec}초 (5초×${totalCutCount}장면 · ${resCode} · ${aspectCode})`}
               </span>
               {infoOpen ? (
                 <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -3246,6 +3256,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   </label>
                   <Select
                     id="reject-reason"
+                    aria-label="반려 사유 선택"
                     wrapperClassName="w-full"
                     value={reasonCode}
                     aria-invalid={Boolean(rejectError && !reasonCode)}
@@ -3256,7 +3267,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     }}
                     className="border-red-200"
                   >
-                    <option value="">반려 사유 선택 (필수)</option>
+                    <option value="" disabled>
+                      반려 사유 선택 (필수)
+                    </option>
                     {REJECT_REASONS.map((rr) => (
                       <option key={rr.code} value={rr.code}>
                         {rr.label}

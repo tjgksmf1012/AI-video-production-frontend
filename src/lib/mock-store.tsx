@@ -1989,7 +1989,35 @@ interface AppStoreValue {
   updatePolicy: (next: SystemPolicy) => Promise<boolean>;
 }
 
-const AppStoreContext = createContext<AppStoreValue | null>(null);
+type ToastContextValue = Pick<AppStoreValue, "showToast" | "dismissToast">;
+type AuthPolicyContextValue = Pick<
+  AppStoreValue,
+  "hydrated" | "isMockMode" | "currentUser" | "sessionExpired" | "policy" | "policyLoaded"
+>;
+type NotificationsContextValue = Pick<AppStoreValue, "notifications">;
+type RequestsContextValue = Pick<
+  AppStoreValue,
+  "requests" | "dashboardSummary" | "domainHydrating" | "domainSyncError" | "domainErrors"
+>;
+type AdminDomainContextValue = Pick<
+  AppStoreValue,
+  "users" | "schedules" | "scenarioPresets" | "triggers" | "publications" | "audits"
+>;
+type AppActionsContextValue = Omit<
+  AppStoreValue,
+  | keyof ToastContextValue
+  | keyof AuthPolicyContextValue
+  | keyof NotificationsContextValue
+  | keyof RequestsContextValue
+  | keyof AdminDomainContextValue
+>;
+
+const ToastContext = createContext<ToastContextValue | null>(null);
+const AppActionsContext = createContext<AppActionsContextValue | null>(null);
+const AuthPolicyContext = createContext<AuthPolicyContextValue | null>(null);
+const NotificationsContext = createContext<NotificationsContextValue | null>(null);
+const RequestsContext = createContext<RequestsContextValue | null>(null);
+const AdminDomainContext = createContext<AdminDomainContextValue | null>(null);
 
 /** Mock 모드 전용 초기 요청·배포 시드 (요청과 배포 이력 간 1:1 정합성 유지를 위해 모듈 로드 시 1회 생성) */
 const INITIAL_REQUESTS_SEED = createInitialRequests();
@@ -3716,20 +3744,51 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             void refreshNotifications();
             return { stopPolling: true };
           }
-          setRequests((prev) =>
-            prev.map((r) =>
+          setRequests((prev) => {
+            const target = prev.find((r) => r.id === id);
+            if (!target) return prev;
+            const nextVersion = prog.currentVersion ?? target.currentVersion;
+            const nextUpdatedAt = prog.updatedAt ?? target.updatedAt;
+            const stepsUnchanged =
+              target.steps.length === prog.steps.length &&
+              target.steps.every((st, idx) => {
+                const ns = prog.steps[idx];
+                return (
+                  ns &&
+                  st.step === ns.step &&
+                  st.status === ns.status &&
+                  st.attempts === ns.attempts &&
+                  st.durationSec === ns.durationSec &&
+                  st.costUsd === ns.costUsd &&
+                  st.log === ns.log &&
+                  st.error === ns.error &&
+                  st.previewText === ns.previewText &&
+                  st.audioPreviewUrl === ns.audioPreviewUrl
+                );
+              });
+            // 5초 진행 폴링에서 상태·비용·단계에 실질적 변화가 없으면 이전 배열 참조를 그대로 반환해 전역 리렌더 차단
+            if (
+              target.status === prog.status &&
+              target.totalCostUsd === prog.totalCostUsd &&
+              target.currentVersion === nextVersion &&
+              target.updatedAt === nextUpdatedAt &&
+              stepsUnchanged
+            ) {
+              return prev;
+            }
+            return prev.map((r) =>
               r.id === id
                 ? {
                     ...r,
                     status: prog.status,
                     totalCostUsd: prog.totalCostUsd,
-                    currentVersion: prog.currentVersion ?? r.currentVersion,
+                    currentVersion: nextVersion,
                     steps: prog.steps,
-                    updatedAt: prog.updatedAt ?? r.updatedAt,
+                    updatedAt: nextUpdatedAt,
                   }
                 : r,
-            ),
-          );
+            );
+          });
           return { stopPolling: false };
         } catch (err) {
           if (err instanceof ApiError) {
@@ -5368,29 +5427,54 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     });
   }, [notifications, currentUser]);
 
-  const value = useMemo<AppStoreValue>(
+  const toastValue = useMemo<ToastContextValue>(
+    () => ({ showToast, dismissToast }),
+    [showToast, dismissToast],
+  );
+
+  const authPolicyValue = useMemo<AuthPolicyContextValue>(
     () => ({
       hydrated,
       isMockMode: USE_MOCK_API,
       currentUser,
       sessionExpired,
-      clearSessionExpired,
-      users,
+      policy,
+      policyLoaded,
+    }),
+    [hydrated, currentUser, sessionExpired, policy, policyLoaded],
+  );
+
+  const notificationsValue = useMemo<NotificationsContextValue>(
+    () => ({ notifications: scopedNotifications }),
+    [scopedNotifications],
+  );
+
+  const requestsValue = useMemo<RequestsContextValue>(
+    () => ({
       requests,
+      dashboardSummary,
+      domainHydrating,
+      domainSyncError,
+      domainErrors,
+    }),
+    [requests, dashboardSummary, domainHydrating, domainSyncError, domainErrors],
+  );
+
+  const adminDomainValue = useMemo<AdminDomainContextValue>(
+    () => ({
+      users,
       schedules,
       scenarioPresets,
       triggers,
       publications,
-      notifications: scopedNotifications,
-      policy,
       audits,
-      dashboardSummary,
-      domainHydrating,
-      domainSyncError,
-      policyLoaded,
-      domainErrors,
-      dismissToast,
-      showToast,
+    }),
+    [users, schedules, scenarioPresets, triggers, publications, audits],
+  );
+
+  const actionsValue = useMemo<AppActionsContextValue>(
+    () => ({
+      clearSessionExpired,
       login,
       quickLoginAsRole,
       requestPasswordReset,
@@ -5438,26 +5522,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updatePolicy,
     }),
     [
-      hydrated,
-      currentUser,
-      sessionExpired,
       clearSessionExpired,
-      users,
-      requests,
-      schedules,
-      scenarioPresets,
-      triggers,
-      publications,
-      scopedNotifications,
-      policy,
-      audits,
-      dashboardSummary,
-      domainHydrating,
-      domainSyncError,
-      policyLoaded,
-      domainErrors,
-      dismissToast,
-      showToast,
       login,
       quickLoginAsRole,
       requestPasswordReset,
@@ -5506,15 +5571,78 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>;
+  return (
+    <ToastContext.Provider value={toastValue}>
+      <AppActionsContext.Provider value={actionsValue}>
+        <AuthPolicyContext.Provider value={authPolicyValue}>
+          <NotificationsContext.Provider value={notificationsValue}>
+            <RequestsContext.Provider value={requestsValue}>
+              <AdminDomainContext.Provider value={adminDomainValue}>
+                {children}
+              </AdminDomainContext.Provider>
+            </RequestsContext.Provider>
+          </NotificationsContext.Provider>
+        </AuthPolicyContext.Provider>
+      </AppActionsContext.Provider>
+    </ToastContext.Provider>
+  );
+}
+
+/** 토스트 알림 전용 슬라이스 훅 (상태 변경 리렌더 없음) */
+export function useToast(): ToastContextValue {
+  const ctx = useContext(ToastContext);
+  if (!ctx) throw new Error("useToast must be used inside AppStoreProvider");
+  return ctx;
+}
+
+/** 전역 액션 콜백 전용 슬라이스 훅 */
+export function useAppActions(): AppActionsContextValue {
+  const ctx = useContext(AppActionsContext);
+  if (!ctx) throw new Error("useAppActions must be used inside AppStoreProvider");
+  return ctx;
+}
+
+/** 인증·세션·시스템 정책 슬라이스 훅 */
+export function useAuthPolicy(): AuthPolicyContextValue {
+  const ctx = useContext(AuthPolicyContext);
+  if (!ctx) throw new Error("useAuthPolicy must be used inside AppStoreProvider");
+  return ctx;
+}
+
+/** 상단 알림 목록 전용 슬라이스 훅 (알림 갱신이 스튜디오·검수실 리렌더로 전파되지 않도록 격리) */
+export function useNotifications(): NotificationsContextValue {
+  const ctx = useContext(NotificationsContext);
+  if (!ctx) throw new Error("useNotifications must be used inside AppStoreProvider");
+  return ctx;
+}
+
+/** 영상 제작 요청 및 대시보드 요약 슬라이스 훅 */
+export function useRequestsStore(): RequestsContextValue {
+  const ctx = useContext(RequestsContext);
+  if (!ctx) throw new Error("useRequestsStore must be used inside AppStoreProvider");
+  return ctx;
+}
+
+/** 사용자·입시일정·프리셋·자동예약·배포·감사로그 도메인 슬라이스 훅 */
+export function useAdminDomain(): AdminDomainContextValue {
+  const ctx = useContext(AdminDomainContext);
+  if (!ctx) throw new Error("useAdminDomain must be used inside AppStoreProvider");
+  return ctx;
 }
 
 /**
- * 포털 전역 상태 및 액션에 접근하는 커스텀 훅.
+ * 포털 전역 상태 및 액션에 접근하는 하위호환 통합 커스텀 훅.
  * 반드시 `AppStoreProvider` 하위 클라이언트 컴포넌트에서만 호출해야 합니다.
  */
-export function useAppStore() {
-  const ctx = useContext(AppStoreContext);
-  if (!ctx) throw new Error("useAppStore must be used inside AppStoreProvider");
-  return ctx;
+export function useAppStore(): AppStoreValue {
+  const toast = useToast();
+  const actions = useAppActions();
+  const auth = useAuthPolicy();
+  const notifs = useNotifications();
+  const reqs = useRequestsStore();
+  const admin = useAdminDomain();
+  return useMemo(
+    () => ({ ...auth, ...reqs, ...admin, ...notifs, ...toast, ...actions }),
+    [auth, reqs, admin, notifs, toast, actions],
+  );
 }

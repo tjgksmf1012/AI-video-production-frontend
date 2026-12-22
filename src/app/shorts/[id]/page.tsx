@@ -56,7 +56,13 @@ import { ApiError } from "@/lib/api/client";
 import { getPublicPublicationApi, listPublicPublicationsApi } from "@/lib/api/publications";
 import type { PublicPublicationDetail } from "@/lib/api/types";
 import { cleanPublicTitle, PORTAL_META, resolveMediaUrl } from "@/lib/config";
-import { useAppStore } from "@/lib/mock-store";
+import {
+  useAdminDomain,
+  useAppActions,
+  useAuthPolicy,
+  useRequestsStore,
+  useToast,
+} from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { formatDurationTimecode } from "@/lib/utils/date";
 import { downloadVideoAsset } from "@/lib/utils/download";
@@ -118,16 +124,11 @@ export default function PublicShortViewerPage() {
 function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
   const searchParams = useSearchParams();
   const isEmbed = searchParams.get("embed") === "1";
-  const {
-    hydrated,
-    currentUser,
-    isMockMode,
-    requests,
-    publications,
-    policy,
-    resolveVideoDownloadUrl,
-    showToast,
-  } = useAppStore();
+  const { hydrated, currentUser, isMockMode, policy } = useAuthPolicy();
+  const { requests } = useRequestsStore();
+  const { publications } = useAdminDomain();
+  const { resolveVideoDownloadUrl } = useAppActions();
+  const { showToast } = useToast();
   const isStaff = Boolean(hydrated && currentUser);
   const canDownloadPublicMp4 = hasRolePermission(currentUser?.role, "downloadMp4", policy);
 
@@ -630,9 +631,9 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     const ok = await copyToClipboard(embed);
     if (ok) {
       scheduleCopiedReset("embed");
-      showToast("홈페이지 삽입용 iframe 코드를 복사했습니다.", { type: "success" });
+      showToast("홈페이지 삽입 코드를 복사했습니다.", { type: "success" });
     } else {
-      showToast("임베드 코드 복사에 실패했습니다.", { type: "error" });
+      showToast("홈페이지 삽입 코드 복사에 실패했습니다.", { type: "error" });
     }
   };
 
@@ -660,7 +661,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
         aspectRatio: data.aspectRatio,
         allowClientFallback: isMockMode,
       });
-      showToast("MP4 파일 다운로드를 시작했습니다.");
+      showToast("영상 파일 다운로드를 시작했습니다.");
     } catch (err) {
       showToast(
         err instanceof Error && err.message
@@ -691,18 +692,33 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     }
     if (!data || networkError || notFound) {
       return (
-        <div className="flex h-dvh w-screen flex-col items-center justify-center gap-2 bg-[#0B0F17] p-4 text-center text-xs text-slate-200">
-          <div className="font-semibold">현재 재생할 수 없는 영상입니다.</div>
-          <a
-            href={PORTAL_META.admissionUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-[#0F3D75] px-3 font-semibold text-white"
-          >
-            <span>입학처 홈페이지</span>
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="sr-only"> (새 창 열림)</span>
-          </a>
+        <div className="flex h-dvh w-screen flex-col items-center justify-center gap-2.5 bg-[#0B0F17] p-4 text-center text-xs text-slate-200">
+          <div className="font-semibold">
+            {networkError
+              ? "영상을 불러오지 못했습니다. 네트워크를 확인해 주세요."
+              : "현재 재생할 수 없는 영상입니다."}
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {networkError && (
+              <button
+                type="button"
+                onClick={() => setReloadSeq((s) => s + 1)}
+                className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-white/25 bg-white/10 px-3.5 font-semibold text-white hover:bg-white/20 sm:min-h-9"
+              >
+                다시 시도
+              </button>
+            )}
+            <a
+              href={PORTAL_META.admissionUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-[#0F3D75] px-3.5 font-semibold text-white sm:min-h-9"
+            >
+              <span>입학처 홈페이지</span>
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sr-only"> (새 창 열림)</span>
+            </a>
+          </div>
         </div>
       );
     }
@@ -733,8 +749,10 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
               onPause={() => setPlaying(false)}
               onEnded={() => setPlaying(false)}
               onTimeUpdate={(e) => {
-                currentSecRef.current = e.currentTarget.currentTime;
-                setCurrentSec(e.currentTarget.currentTime);
+                const rawSec = e.currentTarget.currentTime;
+                currentSecRef.current = rawSec;
+                const quantized = Math.floor(rawSec * 4) / 4;
+                setCurrentSec((prev) => (prev === quantized ? prev : quantized));
               }}
               onError={() => {
                 setMediaErrorUrl(resolvedVideoUrl);
@@ -767,8 +785,8 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
             </button>
           )}
           {data.showAiWatermark && (
-            <span className="pointer-events-none absolute top-2 right-2 rounded bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white/90">
-              AI 제작 · 기본법 제31조 고지
+            <span className="pointer-events-none absolute top-2 right-2 rounded bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white/90">
+              AI 생성 · AI 기본법 제31조 고지
             </span>
           )}
         </div>
@@ -784,13 +802,14 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
             type="button"
             onClick={togglePlay}
             aria-label={playing ? "일시정지" : "재생"}
-            className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#0F3D75] text-white"
+            className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#0F3D75] text-white sm:h-9 sm:w-9"
           >
             {playing ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4 translate-x-0.5" aria-hidden="true" />}
           </button>
           <input
             type="range"
             aria-label="영상 재생 위치"
+            aria-valuetext={`${formatDurationTimecode(Math.floor(currentSec))} / ${formatDurationTimecode(durationSec)}`}
             min={0}
             max={durationSec}
             step={0.25}
@@ -805,7 +824,8 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
             type="button"
             onClick={toggleMuted}
             aria-label={muted ? "음소거 해제" : "음소거"}
-            className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-200 hover:bg-white/10"
+            aria-pressed={muted}
+            className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 sm:h-9 sm:w-9"
           >
             {muted ? <VolumeX className="h-4 w-4" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
           </button>
@@ -813,7 +833,8 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
             type="button"
             onClick={handleFullscreen}
             aria-label={isFullscreen ? "전체화면 종료" : "전체화면 보기"}
-            className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-200 hover:bg-white/10"
+            aria-pressed={isFullscreen}
+            className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 sm:h-9 sm:w-9"
           >
             <Maximize2 className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -993,13 +1014,15 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                             <span className="inline-block rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
                               {item.dept}
                             </span>
-                            <div className="line-clamp-2 text-sm font-bold text-[#0F172A]">
+                            <h3 className="line-clamp-2 text-sm font-bold text-[#0F172A]">
                               {isStaff ? item.title : cleanPublicTitle(item.title)}
-                            </div>
+                            </h3>
                           </div>
                           <div className="tnum flex items-center justify-between text-xs text-[#475569]">
                             <span>{item.durationSec}초 안내</span>
-                            <span className="font-semibold text-[#0F3D75]">영상 보기 →</span>
+                            <span className="font-semibold text-[#0F3D75]">
+                              영상 보기 <span aria-hidden="true">→</span>
+                            </span>
                           </div>
                         </div>
                       </Link>
@@ -1047,8 +1070,10 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           onPause={() => setPlaying(false)}
                           onEnded={() => setPlaying(false)}
                           onTimeUpdate={(e) => {
-                            currentSecRef.current = e.currentTarget.currentTime;
-                            setCurrentSec(e.currentTarget.currentTime);
+                            const rawSec = e.currentTarget.currentTime;
+                            currentSecRef.current = rawSec;
+                            const quantized = Math.floor(rawSec * 4) / 4;
+                            setCurrentSec((prev) => (prev === quantized ? prev : quantized));
                           }}
                           onError={() => {
                             setMediaErrorUrl(resolvedVideoUrl);
@@ -1141,6 +1166,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                         <input
                           type="range"
                           aria-label="영상 재생 위치"
+                          aria-valuetext={`${formatDurationTimecode(Math.floor(currentSec))} / ${formatDurationTimecode(durationSec)}`}
                           min={0}
                           max={durationSec}
                           step={0.25}
@@ -1175,6 +1201,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           type="button"
                           onClick={toggleMuted}
                           aria-label={muted ? "음소거 해제" : "음소거"}
+                          aria-pressed={muted}
                           className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
                         >
                           {muted ? (
@@ -1272,7 +1299,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
 
                   {/* 수험생·학부모 최우선 입학 안내 CTA (외부 방문자 기준 주 액션) */}
                   <div className="space-y-2 border-t hairline pt-4">
-                    <div className="text-xs font-bold text-[#0F172A]">입학 안내 바로가기</div>
+                    <h2 className="text-xs font-bold text-[#0F172A]">입학 안내 바로가기</h2>
                     <a
                       href={PORTAL_META.admissionUrl}
                       target="_blank"
@@ -1351,7 +1378,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border hairline-strong bg-white px-3.5 font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-45"
                         >
                           <Download className="h-4 w-4" aria-hidden="true" />
-                          <span>MP4 저장</span>
+                          <span>영상 저장 (MP4)</span>
                         </button>
                       )}
                     </div>
@@ -1459,13 +1486,15 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                             <span className="inline-block rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
                               {item.dept}
                             </span>
-                            <div className="line-clamp-2 text-sm font-bold text-[#0F172A]">
+                            <h3 className="line-clamp-2 text-sm font-bold text-[#0F172A]">
                               {isStaff ? item.title : cleanPublicTitle(item.title)}
-                            </div>
+                            </h3>
                           </div>
                           <div className="tnum flex items-center justify-between text-xs text-[#475569]">
                             <span>{item.durationSec}초 안내</span>
-                            <span className="font-semibold text-[#0F3D75]">영상 보기 →</span>
+                            <span className="font-semibold text-[#0F3D75]">
+                              영상 보기 <span aria-hidden="true">→</span>
+                            </span>
                           </div>
                         </div>
                       </Link>

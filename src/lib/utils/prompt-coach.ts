@@ -141,7 +141,7 @@ export const SLOT_CATEGORY_META: Record<
     badgeClass: "bg-sky-50 text-[#0F3D75] border-sky-200",
   },
   CAST_AUDIO: {
-    label: "인물 · Kling 음성",
+    label: "인물 · AI 음성",
     shortLabel: "인물·음성",
     badgeClass: "bg-violet-50 text-violet-800 border-violet-200",
   },
@@ -361,10 +361,44 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
   const photoCorpus = attachedPhotos
     .map((p) => `${p.name} ${getPhotoSceneTagLabel(p.sceneTag)} ${p.description ?? ""}`)
     .join("\n");
-  // 기존에 명시적으로 채워진 슬롯은 덮어쓰지 않고, 비어 있는 슬롯만 통합 텍스트 코퍼스에서 키워드 추출합니다.
+  // 기존 슬롯은 유지하되, 최신 사용자 발화(자유 입력)에 명시적 수정 의도가 있으면 해당 슬롯을 덮어써 사용자 지시를 반영합니다.
+  const latestUserMsg = (userMsgs[userMsgs.length - 1] ?? "").toLowerCase();
   const corpus = [payload.title, payload.purpose, payload.draftPrompt ?? "", photoCorpus, ...userMsgs]
     .join("\n")
     .toLowerCase();
+
+  if (latestUserMsg) {
+    if (/성인학습자|만학도|재직자/.test(latestUserMsg)) slotsMap.targetAudience = "성인학습자·재직자";
+    else if (/특성화고/.test(latestUserMsg)) slotsMap.targetAudience = "특성화고 졸업예정자";
+    else if (/학부모/.test(latestUserMsg)) slotsMap.targetAudience = "수험생 및 학부모";
+
+    if (/인물 없|장비 중심/.test(latestUserMsg))
+      slotsMap.charactersAndOutfit = "인물 없이 캠퍼스·실습 장비 중심";
+    else if (/실습복|조리복|제복|가운/.test(latestUserMsg))
+      slotsMap.charactersAndOutfit = "학과 특화 실습복 (조리·경찰·소방·실습가운)";
+    else if (/교수|멘토링/.test(latestUserMsg))
+      slotsMap.charactersAndOutfit = "교수님+대학생 멘토링";
+    else if (/2인|대화|수험생.*선배|선배.*수험생/.test(latestUserMsg))
+      slotsMap.charactersAndOutfit = "수험생+선배 2인 대화 · 캐주얼 사복/과잠";
+
+    if (/2인|대화/.test(latestUserMsg))
+      slotsMap.voiceAndDialogueStyle = "2인 대화 · 수험생 질문 ↔ 선배 친근한 안내 톤";
+    else if (/브이로그|선배/.test(latestUserMsg))
+      slotsMap.voiceAndDialogueStyle = "친근한 선배 브이로그 · 따뜻한 대화 톤";
+    else if (/공식|신뢰|차분/.test(latestUserMsg))
+      slotsMap.voiceAndDialogueStyle = "주인공 직접 말하기 · 신뢰감 있는 공식 안내 톤";
+    else if (/자막 중심|무음/.test(latestUserMsg))
+      slotsMap.voiceAndDialogueStyle = "대사 최소화 · 캠퍼스 분위기 및 자막 중심";
+
+    if (/골든아워|아침|햇살/.test(latestUserMsg))
+      slotsMap.lightingAndMood = "따뜻한 골든아워 아침 햇살 (시네마틱)";
+    else if (/저녁|축제|전구/.test(latestUserMsg))
+      slotsMap.lightingAndMood = "캠퍼스 저녁 감성·축제 조명";
+    else if (/모던|실내|블루/.test(latestUserMsg))
+      slotsMap.lightingAndMood = "모던하고 세련된 실내 실습실 조명";
+    else if (/자연광|맑은|청량/.test(latestUserMsg))
+      slotsMap.lightingAndMood = "청량하고 맑은 낮 자연광";
+  }
 
   if (!slotsMap.targetAudience) {
     if (/성인학습자|만학도|재직자/.test(corpus)) slotsMap.targetAudience = "성인학습자·재직자";

@@ -458,7 +458,9 @@ function PublicationsPageInner() {
           type="button"
           disabled={filteredPubs.length === 0}
           onClick={handleCsvExport}
-          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45 sm:h-10 sm:min-h-0"
+          className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:opacity-45 sm:h-10 sm:min-h-0 ${
+            filteredPubs.length === 0 ? "cursor-not-allowed" : "cursor-pointer"
+          }`}
         >
           <Download className="h-4 w-4" aria-hidden="true" />
           엑셀(CSV) 내려받기
@@ -1007,19 +1009,19 @@ function PublicationsPageInner() {
             <caption className="sr-only">홈페이지 배포 이력</caption>
             <thead>
               <tr className="border-b hairline bg-[#F8FAFC] text-[0.8125rem] text-[#475569]">
-                <th scope="col" className="px-4 py-3.5 font-medium">
+                <th scope="col" className="w-[42%] px-4 py-3.5 font-medium">
                   콘텐츠명
                 </th>
-                <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-medium">
+                <th scope="col" className="w-[14%] whitespace-nowrap px-4 py-3.5 font-medium">
                   채널
                 </th>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-3.5 font-medium">
+                <th scope="col" className="w-[16%] whitespace-nowrap px-3.5 py-3.5 font-medium">
                   일시
                 </th>
-                <th scope="col" className="whitespace-nowrap px-3.5 py-3.5 font-medium">
+                <th scope="col" className="w-[12%] whitespace-nowrap px-3.5 py-3.5 font-medium">
                   상태
                 </th>
-                <th scope="col" className="sticky-action-col whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-medium">
+                <th scope="col" className="sticky-action-col w-[16%] whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-medium">
                   파일 · 링크 · 작업
                 </th>
               </tr>

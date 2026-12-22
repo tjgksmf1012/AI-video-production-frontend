@@ -220,4 +220,27 @@ describe("10-Slot Multi-Turn AI Prompt Coach (v2.13)", () => {
     expect(safeFacts).toHaveLength(20);
     expect(safeFacts[0].length).toBe(200);
   });
+
+  // v2.36 자유 입력 덮어쓰기 검증: 이전 턴에 자동 추론된 슬롯이 있더라도 최신 사용자 발화에
+  // 명시적 변경 요청(예: "학부모 대상으로 바꿔주세요")이 있으면 해당 슬롯을 즉시 갱신해야 한다.
+  it("allows explicit latest user free-text turn to override auto-inferred slots (v2.36)", () => {
+    const res = evaluateLocalPromptCoach({
+      title: "2027 수시 1차 전액장학금 안내",
+      dept: "입학홍보처",
+      purpose: "수시 모집 안내",
+      durationSec: 20,
+      documentIds: [],
+      currentSlots: {
+        targetAudience: "고3 수험생 (수시·정시)",
+      },
+      conversation: [
+        { role: "assistant", content: "현재 고3 수험생 대상으로 설정되었습니다." },
+        { role: "user", content: "학부모 대상으로 바꿔주시고 따뜻한 골든아워 아침 햇살 분위기로 해주세요" },
+      ],
+    });
+    const audience = res.slots?.find((s) => s.key === "targetAudience");
+    const mood = res.slots?.find((s) => s.key === "lightingAndMood");
+    expect(audience?.value).toBe("수험생 및 학부모");
+    expect(mood?.value).toContain("골든아워");
+  });
 });

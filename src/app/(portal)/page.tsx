@@ -128,22 +128,31 @@ export default function DashboardPage() {
     };
   }, [visibleRequests, requests, dashboardSummary]);
 
+  // 입시 일정별 오늘(KST) 대비 D-Day 일수를 1회 사전 계산 (정렬·렌더 루프 내 반복 Date/Intl 생성 방지)
+  const scheduleDiffMap = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const s of schedules) {
+      map.set(s.id, diffDaysFromTodayKst(s.baseDate));
+    }
+    return map;
+  }, [schedules]);
+
   // 입시 일정 정렬: 오늘(KST) 이후 다가오는 일정을 가까운 순으로 먼저 보여주고, 지난 일정은 최근순으로 하단 배치
   const sortedSchedules = useMemo(() => {
     const upcoming = schedules
-      .filter((s) => diffDaysFromTodayKst(s.baseDate) >= 0)
+      .filter((s) => (scheduleDiffMap.get(s.id) ?? 0) >= 0)
       .sort((a, b) => a.baseDate.localeCompare(b.baseDate));
     const past = schedules
-      .filter((s) => diffDaysFromTodayKst(s.baseDate) < 0)
+      .filter((s) => (scheduleDiffMap.get(s.id) ?? 0) < 0)
       .sort((a, b) => b.baseDate.localeCompare(a.baseDate));
     return [...upcoming, ...past];
-  }, [schedules]);
+  }, [schedules, scheduleDiffMap]);
 
   // 가장 임박한 다음 입시 일정 ID (하이라이트 강조용)
   const nextScheduleId = useMemo(() => {
-    const upcoming = sortedSchedules.find((s) => diffDaysFromTodayKst(s.baseDate) >= 0);
+    const upcoming = sortedSchedules.find((s) => (scheduleDiffMap.get(s.id) ?? 0) >= 0);
     return upcoming?.id ?? null;
-  }, [sortedSchedules]);
+  }, [sortedSchedules, scheduleDiffMap]);
 
   // ============================================================================
   // 3. 월간 예산 사용률 계산 & 역할별 최우선 액션(actionFocus) 결정
@@ -220,6 +229,13 @@ export default function DashboardPage() {
         headline: `수정 요청 ${counts.rejected}건 · 만드는 중 ${counts.generating}건`,
         cta: "수정하러 가기",
         href: `/requests/${rejected.id}/edit`,
+      };
+    }
+    if (visibleRequests.length === 0) {
+      return {
+        headline: "아직 만든 홍보영상이 없습니다",
+        cta: canCreateRequest ? "첫 영상 만들기" : "제작 현황",
+        href: canCreateRequest ? "/requests/new" : "/requests",
       };
     }
     return {
@@ -300,7 +316,7 @@ export default function DashboardPage() {
                 {
                   status: "GENERATING" as const,
                   label: "만드는 중",
-                  sublabel: counts.queued > 0 ? `대기열 ${counts.queued}건` : null,
+                  sublabel: counts.queued > 0 ? `순서 대기 ${counts.queued}건` : null,
                   dot: "#0F3D75",
                   count: counts.generating,
                   href: "/requests?group=generating",
@@ -365,7 +381,7 @@ export default function DashboardPage() {
                 href="/requests?group=drafting"
                 className="inline-flex min-h-11 items-center font-semibold text-[#0F3D75] hover:underline sm:min-h-0"
               >
-                작성 중 보기 →
+                작성 중 보기 <span aria-hidden="true">→</span>
               </Link>
             </div>
           )}
@@ -434,19 +450,19 @@ export default function DashboardPage() {
           )}
         </div>
 
-        {/* 우측 5열: 2027 입시 일정 D-Day 타임라인 레일 */}
-        <div className="surface-panel flex flex-col justify-between p-6 lg:col-span-5">
+        {/* 우측 5열: 주요 입시 일정 D-Day 타임라인 레일 (상단 정렬로 카드 내부 불필요한 빈 여백 방지) */}
+        <div className="surface-panel flex flex-col p-6 lg:col-span-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
-              <h2 className="text-base font-semibold text-[#0F172A]">2027 입시 일정</h2>
+              <h2 className="text-base font-semibold text-[#0F172A]">주요 입시 일정</h2>
               <InfoTip
-                label="2027 입시 일정"
+                label="주요 입시 일정"
                 align="right"
                 side="bottom"
                 text={
                   currentUser?.role === "ADMIN"
-                    ? "등록된 입시 일정 기준일 D-n 전에 맞춰 담당자 알림과 홍보영상 초안 생성을 예약할 수 있습니다."
+                    ? "등록된 입시 일정 기준일 며칠 전에 맞춰 담당자 알림과 홍보영상 초안 생성을 예약할 수 있습니다."
                     : "입학홍보처에 등록된 주요 입시 일정입니다. 마감일에 맞춰 미리 홍보영상을 준비해 보세요."
                 }
               />
@@ -469,7 +485,7 @@ export default function DashboardPage() {
             ) : (
               sortedSchedules.slice(0, 5).map((sc) => {
                 const linked = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
-                const diff = diffDaysFromTodayKst(sc.baseDate);
+                const diff = scheduleDiffMap.get(sc.id) ?? 0;
                 const isPast = diff < 0;
                 const isNext = sc.id === nextScheduleId;
                 return (
@@ -479,7 +495,7 @@ export default function DashboardPage() {
                       isNext
                         ? "bg-[#0F3D75]/[0.06] ring-1 ring-[#0F3D75]/20"
                         : isPast
-                          ? "bg-[#F1F5F9]"
+                          ? "bg-[#F1F5F9]/80 opacity-80"
                           : "bg-[#F8FAFC]"
                     }`}
                   >
@@ -489,28 +505,32 @@ export default function DashboardPage() {
                           isNext
                             ? "bg-[#0F3D75] text-white"
                             : isPast
-                              ? "bg-[#E2E8F0] text-[#475569]"
+                              ? "bg-[#E2E8F0] text-[#64748B]"
                               : "bg-[#E2E8F0] text-[#334155]"
                         }`}
                       >
-                        {formatDDay(sc.baseDate)}
+                        {isPast ? "종료" : formatDDay(sc.baseDate)}
                       </span>
                       <div className="min-w-0">
                         <div
                           className={`line-clamp-2 text-sm font-medium leading-snug ${
-                            isPast ? "text-[#475569]" : "text-[#0F172A]"
+                            isPast ? "text-[#64748B]" : "text-[#0F172A]"
                           }`}
                         >
                           {sc.name}
                         </div>
                         {linked > 0 && (
                           <div className="tnum text-xs text-[#334155]">
-                            초안 예약 {linked}건 활성
+                            자동 초안 예약 {linked}건
                           </div>
                         )}
                       </div>
                     </div>
-                    <span className="tnum shrink-0 whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]">
+                    <span
+                      className={`tnum shrink-0 whitespace-nowrap text-[0.8125rem] font-medium ${
+                        isPast ? "text-[#64748B]" : "text-[#334155]"
+                      }`}
+                    >
                       {formatScheduleDate(sc.baseDate)}
                     </span>
                   </li>
@@ -621,7 +641,7 @@ export default function DashboardPage() {
                 href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                 className="group flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition hover:bg-[#F8FAFC]"
               >
-                <div className="flex min-w-0 items-center gap-4">
+                <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
                   <div className="w-24 shrink-0 overflow-hidden rounded-lg">
                     <VideoThumbnail
                       seed={r.id}
@@ -632,11 +652,11 @@ export default function DashboardPage() {
                       compact
                     />
                   </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-[0.9375rem] font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="truncate text-[0.9375rem] font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
                       <span className="tnum mr-1.5 text-xs font-bold text-[#64748B]">#{r.id}</span>
                       {r.title}
-                    </div>
+                    </h3>
                     <div className="tnum mt-0.5 text-[0.8125rem] text-[#475569]">
                       {r.dept} · {formatDurationTimecode(r.durationSec)} ·{" "}
                       {r.aspectRatio === "9:16" ? "세로형" : "가로형"} · {r.currentVersion}차본

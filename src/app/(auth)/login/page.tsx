@@ -24,7 +24,7 @@ import { CnsuLogo } from "@/components/ui/cnsu-logo";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { IS_DEMO_MODE, PORTAL_META, sanitizeInternalPath } from "@/lib/config";
-import { useAppStore } from "@/lib/mock-store";
+import { useAppActions, useAuthPolicy } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import type { UserRole } from "@/types/domain";
 
@@ -78,7 +78,8 @@ function getSafeNextPath(): string {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { hydrated, currentUser, login, quickLoginAsRole, requestPasswordReset } = useAppStore();
+  const { hydrated, currentUser } = useAuthPolicy();
+  const { login, quickLoginAsRole, requestPasswordReset } = useAppActions();
 
   // 기본 로그인 폼 상태 및 중복 제출·중복 리다이렉트 방지 ref
   const [email, setEmail] = useState("");
@@ -345,7 +346,7 @@ export default function LoginPage() {
                 자동 제작 포털
               </div>
               <p className="max-w-sm text-[0.9375rem] leading-relaxed text-white/85">
-                학과 요청부터 AI 3안 시안 비교, 자막 검수, 대학 홈페이지 게시까지 한 곳에서 간편하게
+                학과 요청부터 3가지 AI 시안 비교, 자막 검수, 대학 홈페이지 게시까지 한 곳에서 간편하게
                 관리합니다.
               </p>
             </div>
@@ -563,7 +564,7 @@ export default function LoginPage() {
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-[0.8125rem]">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 text-[0.8125rem]">
                 <label
                   htmlFor="login-remember"
                   className="flex min-h-[44px] cursor-pointer items-center gap-2 text-[#475569]"
@@ -602,15 +603,15 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <p className="mt-6 border-t hairline pt-4 text-center text-xs leading-relaxed text-[#475569]">
-              계정 발급 및 잠금 해제 문의 · {PORTAL_META.departmentName}{" "}
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-x-1 border-t hairline pt-4 text-center text-xs leading-relaxed text-[#475569]">
+              <span>계정 발급 및 잠금 해제 문의 · {PORTAL_META.departmentName}</span>
               <a
                 href={`tel:${PORTAL_META.phone}`}
                 className="inline-flex min-h-[44px] items-center whitespace-nowrap px-1 font-semibold text-[#0F172A] hover:text-[#0F3D75] hover:underline"
               >
                 ({PORTAL_META.phone})
               </a>
-            </p>
+            </div>
 
             <div className="mt-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3.5 py-2.5 text-center">
               <a
@@ -704,13 +705,12 @@ export default function LoginPage() {
                   type="button"
                   aria-pressed={samplePlaying}
                   onClick={() => {
-                    setSamplePlaying((prev) => {
-                      if (prev) {
-                        stopVoicePreview();
-                        setSampleMuted(true);
-                      }
-                      return !prev;
-                    });
+                    const next = !samplePlaying;
+                    setSamplePlaying(next);
+                    if (!next) {
+                      stopVoicePreview();
+                      setSampleMuted(true);
+                    }
                   }}
                   className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3.5 font-medium text-white hover:bg-white/25"
                 >

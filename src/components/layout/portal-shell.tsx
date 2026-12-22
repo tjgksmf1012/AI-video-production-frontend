@@ -36,7 +36,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { CommandPalette, getSmartRequestRoute } from "@/components/layout/command-palette";
 import { CnsuLogo } from "@/components/ui/cnsu-logo";
@@ -258,6 +258,37 @@ export function PortalShell({ children }: { children: ReactNode }) {
   // 4. 하이드레이션 스켈레톤 · 권한별 GNB 구성 · 폼/액션 핸들러
   // ============================================================================
 
+  // 헤더 팝오버(알림·진행 작업)가 열려 있을 때 어느 요소에 포커스가 있든 Escape로 즉시 닫히도록 보장
+  useEffect(() => {
+    if (!notifOpen && !jobsOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setNotifOpen(false);
+        setJobsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [notifOpen, jobsOpen]);
+
+  // 헤더 배지·팝오버·메뉴 노출에 사용하는 파생 상태 계산 (불필요한 배열 재생성 방지)
+  const visibleRequests = useMemo(
+    () => (currentUser ? requests.filter((r) => canViewRequest(r, currentUser, policy)) : []),
+    [requests, currentUser, policy],
+  );
+  const reviewPendingList = useMemo(
+    () => visibleRequests.filter((r) => r.status === "REVIEW_PENDING"),
+    [visibleRequests],
+  );
+  const generatingList = useMemo(
+    () => visibleRequests.filter((r) => r.status === "GENERATING" || r.status === "QUEUED"),
+    [visibleRequests],
+  );
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications],
+  );
+
   // 스토어 초기화(세션 복원) 전에는 깜빡임 없이 공통 셸 스켈레톤을 표시
   if (!hydrated) {
     return (
@@ -296,12 +327,6 @@ export function PortalShell({ children }: { children: ReactNode }) {
 
   // 헤더 배지·팝오버·메뉴 노출에 사용하는 파생 상태 계산
   const mustForceChangePw = Boolean(currentUser.mustChangePassword);
-  const visibleRequests = requests.filter((r) => canViewRequest(r, currentUser, policy));
-  const reviewPendingList = visibleRequests.filter((r) => r.status === "REVIEW_PENDING");
-  const generatingList = visibleRequests.filter(
-    (r) => r.status === "GENERATING" || r.status === "QUEUED",
-  );
-  const unreadCount = notifications.filter((n) => !n.read).length;
 
   // 사용자 역할별 상단 주 메뉴 및 모바일 축약 탭 목록 구성
   const navItems: {
@@ -677,6 +702,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     align="end"
                     sideOffset={8}
                     collisionPadding={12}
+                    onOpenAutoFocus={(e) => e.preventDefault()}
+                    onEscapeKeyDown={() => setNotifOpen(false)}
                     className="radix-popover-content z-50 w-[min(22rem,calc(100vw-24px))] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl outline-none"
                   >
                     <div className="flex items-center justify-between border-b hairline px-4 py-2 text-[0.8125rem]">
@@ -694,7 +721,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                         </button>
                       )}
                     </div>
-                    <div className="max-h-80 divide-y divide-hairline overflow-y-auto text-[0.8125rem]">
+                    <div className="max-h-[340px] divide-y divide-hairline overflow-y-auto pb-2 text-[0.8125rem]">
                       {notifications.length === 0 ? (
                         <div className="px-4 py-8 text-center text-[#475569]">
                           새로운 알림이 없습니다.
