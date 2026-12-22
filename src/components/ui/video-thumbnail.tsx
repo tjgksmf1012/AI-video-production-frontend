@@ -46,6 +46,8 @@ interface VideoThumbnailProps {
   aspectRatio?: AspectRatioCode;
   /** true일 때 9:16 세로 컨테이너 자체로 렌더링 (스튜디오 3단계 컷 카드 등) */
   verticalFrame?: boolean;
+  /** true일 때 대시보드 첫 화면 등 위쪽 카드의 썸네일을 즉시(eager + high priority) 로딩 */
+  priority?: boolean;
 }
 
 // ==========================================================================
@@ -67,6 +69,7 @@ export function VideoThumbnail({
   labelOverlay,
   aspectRatio = "16:9",
   verticalFrame = false,
+  priority = false,
 }: VideoThumbnailProps) {
   const resolvedImageUrl = resolveMediaUrl(imageUrl);
   // 직전 실패한 URL을 기억해 URL이 새로 바뀌었을 때는 자동으로 재시도되도록 처리합니다.
@@ -93,32 +96,20 @@ export function VideoThumbnail({
     >
       {effectiveImageUrl ? (
         showVerticalGuide ? (
-          <>
-            {/* 9:16 세로형 영상임을 한눈에 구분할 수 있는 블러 배경 + 중앙 세로 프레임 */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={effectiveImageUrl}
-              alt=""
-              aria-hidden="true"
-              loading="lazy"
-              decoding="async"
-              onError={() => setFailedUrl(effectiveImageUrl)}
-              className="h-full w-full scale-110 object-cover opacity-35 blur-xs"
-            />
-            <div className="absolute inset-0 z-[1] flex items-center justify-center">
-              <div className="relative aspect-[9/16] h-full overflow-hidden shadow-lg ring-1 ring-white/25">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={effectiveImageUrl}
-                  alt={dept ? `${dept} 세로형 영상 썸네일` : "세로형 영상 썸네일"}
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => setFailedUrl(effectiveImageUrl)}
-                  className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-                />
-              </div>
+          <div className="absolute inset-0 z-[1] flex items-center justify-center bg-gradient-to-br from-[#0F3D75]/60 via-[#0F172A]/80 to-[#0B0F17]">
+            <div className="relative aspect-[9/16] h-full overflow-hidden shadow-lg ring-1 ring-white/25">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={effectiveImageUrl}
+                alt={dept ? `${dept} 세로형 영상 썸네일` : "세로형 영상 썸네일"}
+                loading={priority || compact ? "eager" : "lazy"}
+                fetchPriority={priority ? "high" : undefined}
+                decoding="async"
+                onError={() => setFailedUrl(effectiveImageUrl)}
+                className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+              />
             </div>
-          </>
+          </div>
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -130,7 +121,8 @@ export function VideoThumbnail({
                   ? "세로형 영상 썸네일"
                   : "영상 썸네일"
             }
-            loading={compact ? "eager" : "lazy"}
+            loading={priority || compact ? "eager" : "lazy"}
+            fetchPriority={priority ? "high" : undefined}
             decoding="async"
             onError={() => setFailedUrl(effectiveImageUrl)}
             className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"

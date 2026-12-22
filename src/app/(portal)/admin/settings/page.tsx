@@ -1594,9 +1594,9 @@ function AdminSettingsInner() {
           const alignMode = runtimeStatus.ffmpeg.subtitleAlignMode;
           const alignLabel =
             alignMode === "whisper-gpu"
-              ? "GPU 자동 정렬"
+              ? "Whisper GPU 정렬"
               : alignMode === "whisper-cpu"
-                ? "CPU 자동 정렬"
+                ? "Whisper CPU 정렬"
                 : alignMode === "ffmpeg-silencedetect"
                   ? "음성 구간 정렬"
                   : "균등 분배";
@@ -1605,15 +1605,17 @@ function AdminSettingsInner() {
             alignMode === "whisper-cpu" ||
             alignMode === "ffmpeg-silencedetect";
           return (
-            <span
-              className={`hidden items-center rounded-full px-2 py-0.5 font-medium sm:inline-flex ${
+            <button
+              type="button"
+              onClick={() => setTab("diagnostics")}
+              className={`inline-flex min-h-11 cursor-pointer items-center rounded-full px-2.5 py-1 font-medium transition sm:min-h-0 sm:px-2 sm:py-0.5 ${
                 isSmartAlign
-                  ? "bg-emerald-50 text-[#157347]"
-                  : "bg-slate-100 text-[#475569]"
+                  ? "bg-emerald-50 text-[#157347] hover:bg-emerald-100"
+                  : "bg-slate-100 text-[#475569] hover:bg-slate-200"
               }`}
             >
               자막 정렬: {alignLabel}
-            </span>
+            </button>
           );
         })()}
         {runtimeStatus && runtimeStatus.scheduler.failedJobs > 0 && (

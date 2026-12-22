@@ -613,15 +613,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       if (startVal + 0.001 < prevEnd) {
         return `${i + 1}장면 시작 시점(${startVal}초)이 이전 장면 종료 시점(${prevEnd}초)과 겹칩니다.`;
       }
-      // 엔딩카드(2.5초) 포함 실측 영상 길이와 설정 길이 중 큰 값에 반올림 여유(0.6초)를 더해 종료 시점 검증
-      const maxAllowedEndSec = Math.max(req.durationSec, mediaDuration?.sec ?? 0) + 0.6;
+      // 백엔드 자막 상한(req.durationSec + 0.6초 · 엔딩카드 2.5초 구간 침범 방지)과 일치시켜 저장 시 400 오류를 사전 차단
+      const maxAllowedEndSec = req.durationSec + 0.6;
       if (endVal > maxAllowedEndSec) {
-        return `${i + 1}장면 종료 시점(${endVal}초)이 영상 길이(${Math.max(req.durationSec, mediaDuration?.sec ?? 0).toFixed(1)}초)를 초과합니다.`;
+        return `${i + 1}장면 종료 시점(${endVal}초)이 본편 길이(${req.durationSec}초)를 초과합니다.`;
       }
       prevEnd = endVal;
     }
     return null;
-  }, [editedCues, cueTimeDrafts, req.durationSec, mediaDuration]);
+  }, [editedCues, cueTimeDrafts, req.durationSec]);
 
   // --- DOM Ref · 중복 실행 방지 동기 락 Ref · 히스토리 이탈 가드 Ref ---
   const playerContainerRef = useRef<HTMLDivElement>(null);

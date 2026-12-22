@@ -597,7 +597,7 @@ export default function DashboardPage() {
           </div>
         ) : viewMode === "grid" ? (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {recentEight.map((r) => (
+            {recentEight.map((r, idx) => (
               <Link
                 key={r.id}
                 href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
@@ -611,6 +611,7 @@ export default function DashboardPage() {
                   version={r.currentVersion}
                   dept={r.dept}
                   aspectRatio={r.aspectRatio}
+                  priority={idx < 4}
                 />
                 <div className="flex flex-1 flex-col justify-between gap-2.5 p-4">
                   <div className="space-y-1">

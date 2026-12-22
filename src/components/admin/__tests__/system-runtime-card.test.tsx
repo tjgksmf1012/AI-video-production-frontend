@@ -257,4 +257,49 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     });
     expect(screen.queryByText("균등 분배 폴백")).toBeNull();
   });
+
+  // v2.40 회귀 검증: whisper-gpu는 "Whisper GPU 정렬" + "API v2.35" 라벨로 표시되고,
+  // autoAlignSubtitles가 꺼져 subtitleAlignMode="fixed-cut"이면 whisperModelReady=true여도 "균등 분배 폴백"으로 일관 표시한다.
+  it("renders Whisper GPU label with API prefix and avoids false-ready when mode is fixed-cut (v2.40)", async () => {
+    getAdminSystemStatusApiMock.mockResolvedValueOnce(
+      makeStatus({
+        appVersion: "v2.35",
+        ffmpeg: {
+          available: true,
+          binary: "ffmpeg",
+          version: "ffmpeg version 4.4.2",
+          fontPath: "/usr/share/fonts/NotoSansCJK.ttc",
+          fontExists: true,
+          whisperModelReady: true,
+          subtitleAlignMode: "whisper-gpu",
+        },
+      }),
+    );
+
+    render(<SystemRuntimeCard isMockMode={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("Whisper GPU 정렬")).toBeTruthy();
+      expect(screen.getByText(/API v2\.35/)).toBeTruthy();
+    });
+
+    cleanup();
+    getAdminSystemStatusApiMock.mockResolvedValueOnce(
+      makeStatus({
+        ffmpeg: {
+          available: true,
+          binary: "ffmpeg",
+          version: "ffmpeg version 4.4.2",
+          fontPath: "/usr/share/fonts/NotoSansCJK.ttc",
+          fontExists: true,
+          whisperModelReady: true,
+          subtitleAlignMode: "fixed-cut",
+        },
+      }),
+    );
+
+    render(<SystemRuntimeCard isMockMode={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("균등 분배 폴백")).toBeTruthy();
+    });
+  });
 });

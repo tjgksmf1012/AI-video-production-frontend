@@ -998,6 +998,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                               src={thumb}
                               alt=""
                               aria-hidden="true"
+                              loading="lazy"
+                              decoding="async"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
                               className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
                             />
                           ) : (
@@ -1470,6 +1475,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                               src={thumb}
                               alt=""
                               aria-hidden="true"
+                              loading="lazy"
+                              decoding="async"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
                               className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
                             />
                           ) : (

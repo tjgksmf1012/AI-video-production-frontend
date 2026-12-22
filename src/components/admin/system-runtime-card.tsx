@@ -339,7 +339,7 @@ export function SystemRuntimeCard({
           )}
           {status && (
             <span className="tnum text-xs text-[#64748B]">
-              {status.appVersion} · Java {status.javaVersion}
+              API {status.appVersion} · Java {status.javaVersion}
             </span>
           )}
         </div>
@@ -489,18 +489,15 @@ export function SystemRuntimeCard({
                 {(() => {
                   const alignMode = status.ffmpeg.subtitleAlignMode;
                   const alignReady =
-                    Boolean(status.ffmpeg.whisperModelReady) ||
                     alignMode === "whisper-gpu" ||
                     alignMode === "whisper-cpu" ||
                     alignMode === "ffmpeg-silencedetect";
                   const alignOkLabel =
                     alignMode === "whisper-gpu"
-                      ? "GPU 정렬 활성"
+                      ? "Whisper GPU 정렬"
                       : alignMode === "whisper-cpu"
-                        ? "CPU 정렬 활성"
-                        : alignMode === "ffmpeg-silencedetect"
-                          ? "음성 구간 정렬"
-                          : "준비됨";
+                        ? "Whisper CPU 정렬"
+                        : "음성 구간 정렬";
                   return (
                     <StatusPill
                       ok={alignReady}
