@@ -370,7 +370,7 @@ export function RequestStudio({
   const [resolution, setResolution] = useState<VideoResolution>(existing?.resolution ?? "720p");
   const [aspectRatio, setAspectRatio] = useState<AspectRatioCode>(existing?.aspectRatio ?? "16:9");
   const [bgmPreset, setBgmPreset] = useState<BgmPresetCode>(
-    existing?.bgmPreset ?? "campus_bright",
+    existing?.bgmPreset ?? "none",
   );
   const [scriptMode, setScriptMode] = useState<ScriptMode>(existing?.scriptMode ?? "AI");
   const [scriptText, setScriptText] = useState(existing?.scriptText ?? "");
@@ -737,7 +737,7 @@ export function RequestStudio({
       setDurationSec(src.durationSec);
       setResolution(src.resolution ?? "720p");
       setAspectRatio(src.aspectRatio ?? "16:9");
-      setBgmPreset(src.bgmPreset ?? "campus_bright");
+      setBgmPreset(src.bgmPreset ?? "none");
       setScriptMode(src.scriptMode);
       setScriptText(src.scriptText);
       setTtsVoice(src.ttsVoice);
@@ -907,7 +907,7 @@ export function RequestStudio({
             parsed.durationSec !== existing.durationSec ||
             (parsed.resolution && parsed.resolution !== (existing.resolution ?? "720p")) ||
             (parsed.aspectRatio && parsed.aspectRatio !== (existing.aspectRatio ?? "16:9")) ||
-            (parsed.bgmPreset && parsed.bgmPreset !== (existing.bgmPreset ?? "campus_bright")) ||
+            (parsed.bgmPreset && parsed.bgmPreset !== (existing.bgmPreset ?? "none")) ||
             parsed.scriptMode !== existing.scriptMode ||
             parsed.scriptText !== existing.scriptText ||
             (parsed.ttsVoice && parsed.ttsVoice !== existing.ttsVoice) ||
@@ -3674,7 +3674,10 @@ export function RequestStudio({
                     <strong className="font-semibold text-[#0F3D75]">
                       대본 구성과 실제 영상 장면
                     </strong>
-                    에 자동으로 반영됩니다.
+                    에 자동으로 반영됩니다.{" "}
+                    <span className="text-[#64748B]">
+                      (현수막·표지판 글자가 큰 사진은 AI 영상에서 글자가 깨질 수 있어 배경이 깔끔한 사진을 권장합니다.)
+                    </span>
                   </p>
 
                   <div className="space-y-3">
@@ -4173,8 +4176,8 @@ export function RequestStudio({
                           배경음악
                         </label>
                         <InfoTip
-                          label="AI 맞춤 배경음악 안내"
-                          text="선택한 분위기(밝은 캠퍼스 등)는 유지하면서, 입력한 제목·프롬프트·시나리오에 어울리는 새 연주곡을 로컬 GPU AI가 매번 맞춤 작곡합니다. (추가 비용 0원)"
+                          label="배경음악 · Kling 자체 오디오 안내"
+                          text="기본값(배경음악 없음)은 Kling 4.0이 영상 장면에 어울리는 배경음악·환경음을 직접 함께 생성합니다. 특정 분위기를 고르면 Kling 음악 대신 로컬 GPU AI가 맞춤 연주곡을 작곡해 입힙니다 (무료)."
                         />
                       </div>
                       <Select
@@ -4195,11 +4198,11 @@ export function RequestStudio({
                         ))}
                       </Select>
                     </div>
-                    {bgmPreset !== "none" && (
-                      <p className="text-[0.6875rem] text-[#64748B]">
-                        분위기에 맞춰 매 영상 새 AI 연주곡을 작곡합니다 (무료).
-                      </p>
-                    )}
+                    <p className="text-[0.6875rem] text-[#64748B]">
+                      {bgmPreset === "none"
+                        ? "기본값: Kling이 장면에 어울리는 배경음을 직접 생성합니다."
+                        : "분위기에 맞춰 매 영상 새 AI 연주곡을 작곡합니다 (무료)."}
+                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">

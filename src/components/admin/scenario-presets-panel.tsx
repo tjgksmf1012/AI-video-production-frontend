@@ -729,6 +729,7 @@ export function ScenarioPresetsPanel({
                 </div>
                 <p className="text-[0.6875rem] text-[#475569]">
                   이 프리셋에 어울리는 학과·캠퍼스 사진만 골라 넣을 수 있습니다. 비워두면 글·시나리오만 채워집니다.
+                  현수막·표지판 글자가 없는 깔끔한 사진을 쓰면 AI 영상 깨짐을 방지할 수 있습니다.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">

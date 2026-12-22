@@ -205,12 +205,12 @@ export const ASPECT_RATIOS: { code: AspectRatioCode; label: string; short: strin
   { code: "9:16", label: "9:16 세로형 (쇼츠·릴스)", short: "9:16 세로" },
 ];
 
-/** S03 배경음악 선택 UI 옵션 목록 */
+/** S03 배경음악 선택 UI 옵션 목록 (기본값: 없음 — Kling 영상 자체 배경음·환경음 사용) */
 export const BGM_PRESETS: { code: BgmPresetCode; label: string }[] = [
+  { code: "none", label: "배경음악 없음" },
   { code: "campus_bright", label: "밝은 캠퍼스 배경음악" },
   { code: "acoustic_calm", label: "차분한 어쿠스틱" },
   { code: "trendy_beat", label: "경쾌한 숏폼 음악" },
-  { code: "none", label: "배경음악 없음" },
 ];
 
 /** 요청 상태별 한국어 배지 라벨 · 상태 점 색상 · 진행 중 펄스 애니메이션 여부 */
@@ -350,7 +350,7 @@ export const CAMPUS_PHOTO_LIBRARY: readonly CampusPhotoLibraryItem[] = [
     imageUrl: "/samples/campus/cnsu-campus-summer.jpg",
     sceneTag: "CAMPUS_AERIAL",
     description:
-      "담쟁이 덩굴이 덮인 붉은 벽돌 본관, 학생회관, 푸른 산자락의 충남도립대학교 간판이 선명한 여름 캠퍼스 항공 전경",
+      "담쟁이 덩굴이 덮인 붉은 벽돌 본관, 학생회관, 푸른 산자락이 어우러진 충남도립대학교 여름 캠퍼스 항공 전경",
     official: true,
   },
   {
@@ -383,7 +383,7 @@ export const CAMPUS_PHOTO_LIBRARY: readonly CampusPhotoLibraryItem[] = [
     imageUrl: "/samples/campus/cnsu-iot-lab.jpg",
     sceneTag: "CLASSROOM_LAB",
     description:
-      "깔끔한 대형 모니터가 배치된 예지관 2211호 컴퓨터 실습실의 IoT·아두이노 기초 실습 특강 현장",
+      "깔끔한 대형 모니터가 배치된 예지관 2211호 컴퓨터·IoT 실습실 수업 현장",
     official: true,
   },
   {

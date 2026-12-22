@@ -3023,7 +3023,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const resolvedResolution: VideoResolution = input.resolution ?? "720p";
       const resolvedAspectRatio: AspectRatioCode = input.aspectRatio ?? "16:9";
-      const resolvedBgmPreset: BgmPresetCode = input.bgmPreset ?? "campus_bright";
+      const resolvedBgmPreset: BgmPresetCode = input.bgmPreset ?? "none";
       const safeProposals: ProposalVariant[] = input.proposals.map((p) => ({
         ...p,
         scenes: p.scenes.map((sc) => ({

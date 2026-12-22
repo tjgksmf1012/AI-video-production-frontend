@@ -303,11 +303,11 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     });
   });
 
-  // v2.42 회귀 검증: MusicGen GPU 사이드카가 활성화되면 "MusicGen GPU 작곡" 배지를 표시한다.
-  it("renders MusicGen GPU BGM status pill when bgmGenerationMode is musicgen-gpu (v2.42)", async () => {
+  // v1.0 회귀 검증: MusicGen GPU 사이드카가 활성화되면 "MusicGen GPU 작곡" 배지와 API v1.0을 표시한다.
+  it("renders MusicGen GPU BGM status pill when bgmGenerationMode is musicgen-gpu (v1.0)", async () => {
     getAdminSystemStatusApiMock.mockResolvedValueOnce(
       makeStatus({
-        appVersion: "v2.36",
+        appVersion: "v1.0",
         storage: {
           backend: "local",
           location: "./uploads",
@@ -324,7 +324,7 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     render(<SystemRuntimeCard isMockMode={false} />);
     await waitFor(() => {
       expect(screen.getByText("MusicGen GPU 작곡")).toBeTruthy();
-      expect(screen.getByText(/API v2\.36/)).toBeTruthy();
+      expect(screen.getByText(/API v1\.0/)).toBeTruthy();
     });
   });
 });

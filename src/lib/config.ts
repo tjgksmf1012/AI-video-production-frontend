@@ -47,7 +47,7 @@ export const PORTAL_META = {
   address: "충청남도 청양군 청양읍 학사길 55",
   phone: "041-635-6600",
   admissionUrl: "https://ipsi.cnsu.ac.kr",
-  version: "v2.42",
+  version: "v1.0",
 } as const;
 
 /**

@@ -473,7 +473,7 @@ export function evaluateLocalPromptCoach(payload: ClarifyRequestPayload): Clarif
 
   // 1단계 제작 설정(화면비·길이·해상도·BGM·자막)과 AI 기본법/금지 규칙은 매 턴 최신값으로 자동 동기화합니다.
   const cutCount = getCutCountForDuration(payload.durationSec);
-  slotsMap.formatAndBgm = `${payload.aspectRatio ?? "16:9"} · ${payload.durationSec}초(5초×${cutCount}컷) · ${payload.resolution ?? "720p"} · BGM(${payload.bgmPreset ?? "campus_bright"})`;
+  slotsMap.formatAndBgm = `${payload.aspectRatio ?? "16:9"} · ${payload.durationSec}초(5초×${cutCount}컷) · ${payload.resolution ?? "720p"} · BGM(${payload.bgmPreset ?? "none"})`;
   slotsMap.safetyAndCompliance = `교복·깨진문자·로고 금지 자동 주입 · 자막(${payload.subtitleStyle ?? "clean_white"}) · 2026 AI 기본법 제31조 표기`;
 
   // "나머지 자동 완성" 요청 시 아직 비어 있는 슬롯에 대학 표준 권장 기본값을 일괄 채워 넣습니다.
