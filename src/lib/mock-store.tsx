@@ -68,11 +68,15 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+
+/** SSR 환경 경고 없이 클라이언트에서는 페인트·하위 useEffect 이전에 Ref를 동기화한다. */
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import { toast as sonnerToast } from "sonner";
 
 import {
@@ -2101,13 +2105,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   /** Mock 모드 localStorage 5MB 쿼터 초과 경고 토스트 중복 표시 방지 플래그 */
   const quotaWarnedRef = useRef(false);
 
-  useEffect(() => {
+  // 하위 페이지 마운트 useEffect(refreshServerData 등)가 실행되기 전에 최신 사용자·요청 Ref를 보장
+  useIsomorphicLayoutEffect(() => {
     requestsRef.current = requests;
-  }, [requests]);
-
-  useEffect(() => {
     currentUserRef.current = currentUser;
-  }, [currentUser]);
+  }, [requests, currentUser]);
 
   /** Sonner 토스트 알림 표시 (톤 지정 및 선택적 '되돌리기' Undo 액션 버튼 지원) */
   const showToast: AppStoreValue["showToast"] = useCallback((message, opts) => {
@@ -5083,14 +5085,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       const target = users.find((u) => u.id === id);
-      const nextStatus = target?.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+      // ACTIVE뿐만 아니라 LOCKED(잠긴) 계정도 '계정 비활성화' 실행 시 즉시 INACTIVE로 전환해야 한다
+      const nextStatus = target?.status === "INACTIVE" ? "ACTIVE" : "INACTIVE";
       if (target && nextStatus === "INACTIVE") {
         if (currentUser.id === id) {
           showToast("본인 계정은 비활성화할 수 없습니다.", { type: "warning" });
           return;
         }
         const activeAdmins = users.filter((u) => u.role === "ADMIN" && u.status === "ACTIVE");
-        if (target.role === "ADMIN" && activeAdmins.length <= 1) {
+        if (target.role === "ADMIN" && target.status === "ACTIVE" && activeAdmins.length <= 1) {
           showToast("최소 1명의 활성 관리자가 필요합니다.", { type: "warning" });
           return;
         }
@@ -5472,103 +5475,115 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [users, schedules, scenarioPresets, triggers, publications, audits],
   );
 
+  // 최신 액션 구현을 레이아웃 이펙트에서 단일 Ref에 동기화해 AppActionsContext 참조를 앱 수명 동안 불변 유지
+  // (알림 폴링·도메인 상태 갱신이 useAppActions() 소비 컴포넌트의 불필요한 리렌더로 전파되지 않도록 차단)
+  const latestActions: AppActionsContextValue = {
+    clearSessionExpired,
+    login,
+    quickLoginAsRole,
+    requestPasswordReset,
+    changePassword,
+    logout,
+    refreshServerData,
+    refreshRequest,
+    createOrUpdateRequest,
+    uploadDocument,
+    deleteDocument,
+    uploadPhoto,
+    fetchClarifyQuestions,
+    generateProposalsForRequest,
+    saveProposalEdits,
+    duplicateRequest,
+    deleteRequestsBulk,
+    cancelRequest,
+    advanceRequestStep,
+    retryFailedJob,
+    updateSubtitlesLightweight,
+    submitReview,
+    requestPartialRegen,
+    resolveVideoDownloadUrl,
+    toggleTrigger,
+    addTrigger,
+    updateTrigger,
+    deleteTrigger,
+    publishRequest,
+    cancelPublication,
+    unpublishPublication,
+    refreshNotifications,
+    markNotificationRead,
+    markAllNotificationsRead,
+    addUser,
+    updateUser,
+    unlockUser,
+    resetUserPassword,
+    toggleUserActive,
+    addSchedule,
+    updateSchedule,
+    deleteSchedule,
+    addScenarioPreset,
+    updateScenarioPreset,
+    deleteScenarioPreset,
+    updatePolicy,
+  };
+  const latestActionsRef = useRef<AppActionsContextValue>(latestActions);
+  useIsomorphicLayoutEffect(() => {
+    latestActionsRef.current = latestActions;
+  });
+
   const actionsValue = useMemo<AppActionsContextValue>(
     () => ({
-      clearSessionExpired,
-      login,
-      quickLoginAsRole,
-      requestPasswordReset,
-      changePassword,
-      logout,
-      refreshServerData,
-      refreshRequest,
-      createOrUpdateRequest,
-      uploadDocument,
-      deleteDocument,
-      uploadPhoto,
-      fetchClarifyQuestions,
-      generateProposalsForRequest,
-      saveProposalEdits,
-      duplicateRequest,
-      deleteRequestsBulk,
-      cancelRequest,
-      advanceRequestStep,
-      retryFailedJob,
-      updateSubtitlesLightweight,
-      submitReview,
-      requestPartialRegen,
-      resolveVideoDownloadUrl,
-      toggleTrigger,
-      addTrigger,
-      updateTrigger,
-      deleteTrigger,
-      publishRequest,
-      cancelPublication,
-      unpublishPublication,
-      refreshNotifications,
-      markNotificationRead,
-      markAllNotificationsRead,
-      addUser,
-      updateUser,
-      unlockUser,
-      resetUserPassword,
-      toggleUserActive,
-      addSchedule,
-      updateSchedule,
-      deleteSchedule,
-      addScenarioPreset,
-      updateScenarioPreset,
-      deleteScenarioPreset,
-      updatePolicy,
+      clearSessionExpired: (...args) => latestActionsRef.current.clearSessionExpired(...args),
+      login: (...args) => latestActionsRef.current.login(...args),
+      quickLoginAsRole: (...args) => latestActionsRef.current.quickLoginAsRole(...args),
+      requestPasswordReset: (...args) => latestActionsRef.current.requestPasswordReset(...args),
+      changePassword: (...args) => latestActionsRef.current.changePassword(...args),
+      logout: (...args) => latestActionsRef.current.logout(...args),
+      refreshServerData: (...args) => latestActionsRef.current.refreshServerData(...args),
+      refreshRequest: (...args) => latestActionsRef.current.refreshRequest(...args),
+      createOrUpdateRequest: (...args) => latestActionsRef.current.createOrUpdateRequest(...args),
+      uploadDocument: (...args) => latestActionsRef.current.uploadDocument(...args),
+      deleteDocument: (...args) => latestActionsRef.current.deleteDocument(...args),
+      uploadPhoto: (...args) => latestActionsRef.current.uploadPhoto(...args),
+      fetchClarifyQuestions: (...args) => latestActionsRef.current.fetchClarifyQuestions(...args),
+      generateProposalsForRequest: (...args) =>
+        latestActionsRef.current.generateProposalsForRequest(...args),
+      saveProposalEdits: (...args) => latestActionsRef.current.saveProposalEdits(...args),
+      duplicateRequest: (...args) => latestActionsRef.current.duplicateRequest(...args),
+      deleteRequestsBulk: (...args) => latestActionsRef.current.deleteRequestsBulk(...args),
+      cancelRequest: (...args) => latestActionsRef.current.cancelRequest(...args),
+      advanceRequestStep: (...args) => latestActionsRef.current.advanceRequestStep(...args),
+      retryFailedJob: (...args) => latestActionsRef.current.retryFailedJob(...args),
+      updateSubtitlesLightweight: (...args) =>
+        latestActionsRef.current.updateSubtitlesLightweight(...args),
+      submitReview: (...args) => latestActionsRef.current.submitReview(...args),
+      requestPartialRegen: (...args) => latestActionsRef.current.requestPartialRegen(...args),
+      resolveVideoDownloadUrl: (...args) =>
+        latestActionsRef.current.resolveVideoDownloadUrl(...args),
+      toggleTrigger: (...args) => latestActionsRef.current.toggleTrigger(...args),
+      addTrigger: (...args) => latestActionsRef.current.addTrigger(...args),
+      updateTrigger: (...args) => latestActionsRef.current.updateTrigger(...args),
+      deleteTrigger: (...args) => latestActionsRef.current.deleteTrigger(...args),
+      publishRequest: (...args) => latestActionsRef.current.publishRequest(...args),
+      cancelPublication: (...args) => latestActionsRef.current.cancelPublication(...args),
+      unpublishPublication: (...args) => latestActionsRef.current.unpublishPublication(...args),
+      refreshNotifications: (...args) => latestActionsRef.current.refreshNotifications(...args),
+      markNotificationRead: (...args) => latestActionsRef.current.markNotificationRead(...args),
+      markAllNotificationsRead: (...args) =>
+        latestActionsRef.current.markAllNotificationsRead(...args),
+      addUser: (...args) => latestActionsRef.current.addUser(...args),
+      updateUser: (...args) => latestActionsRef.current.updateUser(...args),
+      unlockUser: (...args) => latestActionsRef.current.unlockUser(...args),
+      resetUserPassword: (...args) => latestActionsRef.current.resetUserPassword(...args),
+      toggleUserActive: (...args) => latestActionsRef.current.toggleUserActive(...args),
+      addSchedule: (...args) => latestActionsRef.current.addSchedule(...args),
+      updateSchedule: (...args) => latestActionsRef.current.updateSchedule(...args),
+      deleteSchedule: (...args) => latestActionsRef.current.deleteSchedule(...args),
+      addScenarioPreset: (...args) => latestActionsRef.current.addScenarioPreset(...args),
+      updateScenarioPreset: (...args) => latestActionsRef.current.updateScenarioPreset(...args),
+      deleteScenarioPreset: (...args) => latestActionsRef.current.deleteScenarioPreset(...args),
+      updatePolicy: (...args) => latestActionsRef.current.updatePolicy(...args),
     }),
-    [
-      clearSessionExpired,
-      login,
-      quickLoginAsRole,
-      requestPasswordReset,
-      changePassword,
-      logout,
-      refreshServerData,
-      refreshRequest,
-      createOrUpdateRequest,
-      uploadDocument,
-      deleteDocument,
-      uploadPhoto,
-      fetchClarifyQuestions,
-      generateProposalsForRequest,
-      saveProposalEdits,
-      duplicateRequest,
-      deleteRequestsBulk,
-      cancelRequest,
-      advanceRequestStep,
-      retryFailedJob,
-      updateSubtitlesLightweight,
-      submitReview,
-      requestPartialRegen,
-      resolveVideoDownloadUrl,
-      toggleTrigger,
-      addTrigger,
-      updateTrigger,
-      deleteTrigger,
-      publishRequest,
-      cancelPublication,
-      unpublishPublication,
-      refreshNotifications,
-      markNotificationRead,
-      markAllNotificationsRead,
-      addUser,
-      updateUser,
-      unlockUser,
-      resetUserPassword,
-      toggleUserActive,
-      addSchedule,
-      updateSchedule,
-      deleteSchedule,
-      addScenarioPreset,
-      updateScenarioPreset,
-      deleteScenarioPreset,
-      updatePolicy,
-    ],
+    [],
   );
 
   return (

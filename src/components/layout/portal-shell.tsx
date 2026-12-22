@@ -23,7 +23,6 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import {
-  Bell,
   Check,
   ChevronDown,
   Eye,
@@ -38,15 +37,20 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import { CommandPalette, getSmartRequestRoute } from "@/components/layout/command-palette";
+import { CommandPalette } from "@/components/layout/command-palette";
+import { NotificationBell } from "@/components/layout/notification-bell";
 import { CnsuLogo } from "@/components/ui/cnsu-logo";
 import { Modal } from "@/components/ui/modal";
 import { ScrollToTopButton } from "@/components/ui/scroll-to-top";
 import { getRememberLoginPreference } from "@/lib/api/client";
 import { IS_DEMO_MODE, PORTAL_META, sanitizeInternalPath } from "@/lib/config";
-import { canViewRequest, useAppStore } from "@/lib/mock-store";
+import {
+  canViewRequest,
+  useAppActions,
+  useAuthPolicy,
+  useRequestsStore,
+} from "@/lib/mock-store";
 import { cn } from "@/lib/utils/cn";
-import { canNavigateTo } from "@/lib/utils/nav-guard";
 import { hasRolePermission } from "@/lib/utils/permissions";
 import { ROLE_LABEL, type UserRole } from "@/types/domain";
 
@@ -79,29 +83,13 @@ function getPageTitleForPath(pathname: string, role?: UserRole): string {
 export function PortalShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const {
-    hydrated,
-    isMockMode,
-    currentUser,
-    sessionExpired,
-    clearSessionExpired,
-    requests,
-    policy,
-    notifications,
-    refreshNotifications,
-    markNotificationRead,
-    markAllNotificationsRead,
-    quickLoginAsRole,
-    changePassword,
-    login,
-    logout,
-    showToast,
-  } = useAppStore();
+  const { hydrated, currentUser, sessionExpired, policy } = useAuthPolicy();
+  const { requests } = useRequestsStore();
+  const { clearSessionExpired, quickLoginAsRole, changePassword, login, logout } = useAppActions();
 
   // 상단 셸 팝오버/모달 열림 상태 및 해상도 맞춤 UI 배율 상태
   const [cmdOpen, setCmdOpen] = useState(false);
   const [jobsOpen, setJobsOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
   const [pwModalOpen, setPwModalOpen] = useState(false);
   const [uiScale, setUiScale] = useState<"compact" | "auto" | "large">("auto");
 
@@ -159,7 +147,6 @@ export function PortalShell({ children }: { children: ReactNode }) {
     setPrevSessionExpired(sessionExpired);
     if (sessionExpired) {
       setCmdOpen(false);
-      setNotifOpen(false);
       setJobsOpen(false);
     } else {
       setReloginPw("");
@@ -170,8 +157,6 @@ export function PortalShell({ children }: { children: ReactNode }) {
   // 비동기 액션 중복 실행 및 수동 로그아웃 구분용 ref 가드
   const manualLogoutRef = useRef(false);
   const loggingOutRef = useRef(false);
-  const [markingAllRead, setMarkingAllRead] = useState(false);
-  const markingAllReadRef = useRef(false);
   const cmdOpenRef = useRef(false);
 
   // ============================================================================
@@ -258,18 +243,17 @@ export function PortalShell({ children }: { children: ReactNode }) {
   // 4. 하이드레이션 스켈레톤 · 권한별 GNB 구성 · 폼/액션 핸들러
   // ============================================================================
 
-  // 헤더 팝오버(알림·진행 작업)가 열려 있을 때 어느 요소에 포커스가 있든 Escape로 즉시 닫히도록 보장
+  // 진행 작업 팝오버가 열려 있을 때 어느 요소에 포커스가 있든 Escape로 즉시 닫히도록 보장
   useEffect(() => {
-    if (!notifOpen && !jobsOpen) return;
+    if (!jobsOpen) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setNotifOpen(false);
         setJobsOpen(false);
       }
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
-  }, [notifOpen, jobsOpen]);
+  }, [jobsOpen]);
 
   // 헤더 배지·팝오버·메뉴 노출에 사용하는 파생 상태 계산 (불필요한 배열 재생성 방지)
   const visibleRequests = useMemo(
@@ -283,10 +267,6 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const generatingList = useMemo(
     () => visibleRequests.filter((r) => r.status === "GENERATING" || r.status === "QUEUED"),
     [visibleRequests],
-  );
-  const unreadCount = useMemo(
-    () => notifications.filter((n) => !n.read).length,
-    [notifications],
   );
 
   // 스토어 초기화(세션 복원) 전에는 깜빡임 없이 공통 셸 스켈레톤을 표시
@@ -459,25 +439,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
     }
   };
 
-  /** 읽지 않은 알림 전체 읽음 처리 (중복 클릭 방지 가드 포함) */
-  const handleMarkAllRead = async () => {
-    if (markingAllReadRef.current) return;
-    markingAllReadRef.current = true;
-    setMarkingAllRead(true);
-    try {
-      await markAllNotificationsRead();
-    } finally {
-      markingAllReadRef.current = false;
-      setMarkingAllRead(false);
-    }
-  };
-
   /** 수동 로그아웃 처리: 팝오버·폼을 정리하고 `?next=` 없이 `/login`으로 이동한다. */
   const handleLogout = async () => {
     if (loggingOutRef.current) return;
     loggingOutRef.current = true;
     manualLogoutRef.current = true;
-    setNotifOpen(false);
     setJobsOpen(false);
     resetPasswordForm();
     try {
@@ -505,7 +471,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
       {/* 상단 고정 글로벌 헤더 (집중 스튜디오 모드에서는 숨김 · 모바일 가로 모드에서는 공간 확보를 위해 고정 해제) */}
       {!isFocusStudio && (
         <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm [@media(orientation:landscape)_and_(max-height:500px)]:static">
-          <div className="portal-container flex h-14 items-center justify-between gap-2 max-[380px]:gap-1">
+          <div className="portal-container flex min-h-14 items-center justify-between gap-2 max-[380px]:gap-1">
             {/* 좌측: 브랜드 로고 + 데스크톱 단일 행 주 메뉴 */}
             <div className="flex min-w-0 items-center gap-2 max-[380px]:gap-1 sm:gap-3 lg:gap-3 xl:gap-6">
               <Link
@@ -616,7 +582,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     >
                       <div className="flex items-center justify-between border-b hairline px-4 py-2.5">
                         <span className="text-xs font-bold text-[#0F172A]">
-                          진행·대기 중인 제작 ({generatingList.length}건)
+                          {`진행·대기 중인 제작 (${generatingList.length}건)`}
                         </span>
                         <Link
                           href="/requests"
@@ -646,12 +612,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
                                   {job.status === "QUEUED" ? "대기" : `${pct}%`}
                                 </span>
                               </div>
-                              <div className="mt-1 flex items-center justify-between text-xs text-[#475569]">
-                                <span>
-                                  {job.dept} · {job.aspectRatio ?? "16:9"}
+                              <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[#475569]">
+                                <span className="min-w-0 truncate">
+                                  {`${job.dept} · ${job.aspectRatio ?? "16:9"}`}
                                 </span>
-                                <span className="tnum">
-                                  {doneSteps}/{steps.length || 5}단계
+                                <span className="tnum shrink-0">
+                                  {`${doneSteps}/${steps.length || 5}단계`}
                                 </span>
                               </div>
                               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
@@ -669,113 +635,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
                 </PopoverPrimitive.Root>
               )}
 
-              {/* 알림 팝오버 (Radix Portal + collisionPadding으로 375px 좌측 이탈 원천 차단) */}
-              <PopoverPrimitive.Root
-                open={notifOpen}
-                onOpenChange={(open) => {
-                  setNotifOpen(open);
-                  if (open && !isMockMode) {
-                    void refreshNotifications();
-                  }
-                }}
-              >
-                <PopoverPrimitive.Trigger asChild>
-                  <button
-                    type="button"
-                    aria-label={unreadCount > 0 ? `읽지 않은 알림 ${unreadCount}건` : "알림"}
-                    aria-haspopup="dialog"
-                    className="relative flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] md:h-9 md:w-9"
-                  >
-                    <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
-                    {unreadCount > 0 && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[#C81E1E] md:top-1.5 md:right-1.5"
-                      />
-                    )}
-                  </button>
-                </PopoverPrimitive.Trigger>
-                <PopoverPrimitive.Portal>
-                  <PopoverPrimitive.Content
-                    role="dialog"
-                    aria-label="알림 목록"
-                    align="end"
-                    sideOffset={8}
-                    collisionPadding={12}
-                    onOpenAutoFocus={(e) => e.preventDefault()}
-                    onEscapeKeyDown={() => setNotifOpen(false)}
-                    className="radix-popover-content z-50 w-[min(22rem,calc(100vw-24px))] overflow-hidden rounded-xl border hairline-strong bg-white shadow-xl outline-none"
-                  >
-                    <div className="flex items-center justify-between border-b hairline px-4 py-2 text-[0.8125rem]">
-                      <span className="font-semibold text-[#0F172A]">
-                        알림 {unreadCount > 0 ? `(${unreadCount})` : ""}
-                      </span>
-                      {unreadCount > 0 && (
-                        <button
-                          type="button"
-                          disabled={markingAllRead}
-                          onClick={() => void handleMarkAllRead()}
-                          className="inline-flex min-h-[44px] cursor-pointer items-center px-2 font-medium text-[#0F3D75] hover:underline disabled:opacity-45 md:min-h-[32px]"
-                        >
-                          {markingAllRead ? "처리 중…" : "모두 읽음"}
-                        </button>
-                      )}
-                    </div>
-                    <div className="max-h-[340px] divide-y divide-hairline overflow-y-auto pb-2 text-[0.8125rem]">
-                      {notifications.length === 0 ? (
-                        <div className="px-4 py-8 text-center text-[#475569]">
-                          새로운 알림이 없습니다.
-                        </div>
-                      ) : (
-                        notifications.map((n) => (
-                          <button
-                            key={n.id}
-                            type="button"
-                            onClick={() => {
-                              const safeUrl = sanitizeInternalPath(n.targetUrl, "/");
-                              const reqMatch = /^\/requests\/(\d+)(\/|$)/.exec(safeUrl);
-                              let dest = safeUrl;
-                              if (reqMatch) {
-                                const targetId = Number(reqMatch[1]);
-                                const targetReq = requests.find((r) => r.id === targetId);
-                                if (targetReq) {
-                                  dest = getSmartRequestRoute(targetReq, currentUser.role, policy, currentUser.id);
-                                } else if (isMockMode) {
-                                  showToast("삭제되었거나 찾을 수 없는 요청입니다.", {
-                                    type: "warning",
-                                  });
-                                  dest = "/requests";
-                                }
-                              }
-                              setNotifOpen(false);
-                              if (!canNavigateTo(dest)) return;
-                              void markNotificationRead(n.id);
-                              router.push(dest);
-                            }}
-                            className={cn(
-                              "flex w-full cursor-pointer items-start gap-2.5 px-4 py-3 text-left transition hover:bg-[#F8FAFC]",
-                              !n.read && "bg-[#0F3D75]/[0.04]",
-                            )}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                                n.read ? "bg-transparent" : "bg-[#0F3D75]",
-                              )}
-                            />
-                            <div className="min-w-0 flex-1">
-                              {!n.read && <span className="sr-only">읽지 않음: </span>}
-                              <div className="font-medium text-[#0F172A]">{n.message}</div>
-                              <div className="tnum mt-1 text-xs text-[#475569]">{n.createdAt}</div>
-                            </div>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  </PopoverPrimitive.Content>
-                </PopoverPrimitive.Portal>
-              </PopoverPrimitive.Root>
+              {/* 알림 팝오버 (독립 컴포넌트로 분리해 알림 갱신이 셸·하위 페이지 리렌더로 전파되지 않도록 격리) */}
+              <NotificationBell forceClosed={sessionExpired} />
 
               {/* 사용자 메뉴 (Radix DropdownMenu — modal={false} + rAF 모달 전환으로 닫힘 후 무반응 원천 차단) */}
               <DropdownMenu.Root modal={false}>
@@ -789,10 +650,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     <span className="font-semibold text-[#0F172A] xl:hidden">
                       {ROLE_LABEL[currentUser.role]}
                     </span>
-                    <span className="hidden whitespace-nowrap xl:inline">
-                      <span className="font-semibold text-[#0F172A]">{currentUser.name}</span>{" "}
+                    <span className="hidden items-center gap-1 whitespace-nowrap xl:inline-flex">
+                      <span className="max-w-[7.5rem] truncate font-semibold text-[#0F172A]">
+                        {currentUser.name}
+                      </span>
                       <span className="text-xs text-[#475569]">
-                        ({ROLE_LABEL[currentUser.role]})
+                        {`(${ROLE_LABEL[currentUser.role]})`}
                       </span>
                     </span>
                     <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#475569]" aria-hidden="true" />
@@ -806,9 +669,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
                     className="radix-popover-content z-50 w-64 overflow-hidden rounded-xl border hairline-strong bg-white p-1.5 text-[0.8125rem] shadow-xl outline-none"
                   >
                     <div className="border-b hairline px-3 py-2.5">
-                      <div className="font-semibold text-[#0F172A]">{currentUser.name}</div>
-                      <div className="text-xs text-[#475569]">
-                        {currentUser.dept} · {ROLE_LABEL[currentUser.role]}
+                      <div className="truncate font-semibold text-[#0F172A]">{currentUser.name}</div>
+                      <div className="truncate text-xs text-[#475569]">
+                        {`${currentUser.dept} · ${ROLE_LABEL[currentUser.role]}`}
                       </div>
                       <div className="mt-0.5 truncate text-xs text-[#475569]">
                         {currentUser.email}
@@ -1175,12 +1038,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
         open={sessionExpired}
         onClose={clearSessionExpired}
         preventClose
-        title="로그인 세션이 만료되었습니다"
-        description="작업 중인 내용을 잃지 않도록 비밀번호를 다시 입력해 세션을 연장해 주세요."
+        title="보안을 위해 로그인 유효 시간이 지났습니다"
+        description="작업 중인 내용을 잃지 않도록 비밀번호를 다시 입력해 이어서 이용해 주세요."
       >
         <form noValidate onSubmit={handleReloginSubmit} className="space-y-4 text-sm">
           <div className="surface-inset px-3.5 py-2.5 text-[0.8125rem] text-[#475569]">
-            계정: <strong className="text-[#111827]">{currentUser.email}</strong>
+            계정: <strong className="break-all text-[#111827]">{currentUser.email}</strong>
           </div>
           <div>
             <label
@@ -1228,9 +1091,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
             <button
               type="submit"
               disabled={reloginSubmitting}
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white disabled:opacity-45"
+              className="min-h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 py-2 font-semibold text-white disabled:opacity-45"
             >
-              {reloginSubmitting ? "확인 중…" : "세션 연장"}
+              {reloginSubmitting ? "확인 중…" : "다시 로그인"}
             </button>
           </div>
         </form>

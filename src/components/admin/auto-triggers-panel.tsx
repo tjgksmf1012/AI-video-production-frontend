@@ -22,7 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
-import { useAppStore } from "@/lib/mock-store";
+import { useAdminDomain, useAppActions, useToast } from "@/lib/mock-store";
 import { getTodayKstStr, subtractDays } from "@/lib/utils/date";
 import { TTS_VOICES, type AutoTrigger, type VideoDurationSec } from "@/types/domain";
 
@@ -44,15 +44,9 @@ const TRIGGER_TOPIC_PRESETS = [
 
 /** 입시 일정 연계 자동 알림·초안 예약 규칙 목록과 추가/수정/삭제 UI를 제공한다. */
 export function AutoTriggersPanel() {
-  const {
-    schedules,
-    triggers,
-    toggleTrigger,
-    addTrigger,
-    updateTrigger,
-    deleteTrigger,
-    showToast,
-  } = useAppStore();
+  const { schedules, triggers } = useAdminDomain();
+  const { toggleTrigger, addTrigger, updateTrigger, deleteTrigger } = useAppActions();
+  const { showToast } = useToast();
 
   // 규칙별 활성(ON/OFF) 토글 진행 중 상태 — 행 단위 비활성화 UI(state)와 동기 중복 클릭 차단(ref)을 병행
   const [togglingTriggerIds, setTogglingTriggerIds] = useState<Set<number>>(() => new Set());
@@ -274,9 +268,9 @@ export function AutoTriggersPanel() {
               <div key={t.id} className="surface-panel space-y-2.5 p-4 text-sm">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-bold text-[#111827]">{t.name}</div>
-                    <div className="tnum mt-0.5 text-xs text-[#475569]">
-                      {sc?.name ?? "-"} · {t.offsetDays}일 전 · {t.durationSec}초
+                    <div className="break-words font-bold text-[#111827]">{t.name}</div>
+                    <div className="tnum mt-0.5 truncate text-xs text-[#475569]">
+                      {`${sc?.name ?? "-"} · ${t.offsetDays}일 전 · ${t.durationSec}초`}
                     </div>
                   </div>
                   <button
@@ -361,15 +355,17 @@ export function AutoTriggersPanel() {
                 const runDate = sc ? subtractDays(sc.baseDate, t.offsetDays) : "-";
                 return (
                   <tr key={t.id} className="group hover:bg-[#F8FAFC]">
-                    <td className="px-4 py-3.5 font-semibold text-[#111827]">{t.name}</td>
-                    <td className="tnum whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
-                      {sc?.name ?? "-"} ({t.offsetDays}일 전)
+                    <td className="max-w-[16rem] px-4 py-3.5 font-semibold text-[#111827]">
+                      <div className="truncate">{t.name}</div>
+                    </td>
+                    <td className="tnum max-w-[14rem] px-4 py-3.5 text-[0.8125rem] text-[#475569]">
+                      <div className="truncate">{`${sc?.name ?? "-"} (${t.offsetDays}일 전)`}</div>
                     </td>
                     <td className="tnum whitespace-nowrap px-4 py-3.5 font-semibold text-[#0F3D75]">
                       {runDate}
                     </td>
                     <td className="tnum whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
-                      {t.durationSec}초
+                      {`${t.durationSec}초`}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3.5">
                       <button

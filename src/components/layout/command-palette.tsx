@@ -19,7 +19,11 @@ import { useCallback, useMemo, useState } from "react";
 
 import { StatusBadge } from "@/components/requests/status-badge";
 import { Modal } from "@/components/ui/modal";
-import { canViewRequest, useAppStore } from "@/lib/mock-store";
+import {
+  canViewRequest,
+  useAuthPolicy,
+  useRequestsStore,
+} from "@/lib/mock-store";
 import { canNavigateTo } from "@/lib/utils/nav-guard";
 import { hasRolePermission } from "@/lib/utils/permissions";
 import {
@@ -126,7 +130,8 @@ export function CommandPalette({
  */
 function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
-  const { requests, currentUser, policy } = useAppStore();
+  const { currentUser, policy } = useAuthPolicy();
+  const { requests } = useRequestsStore();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
 
@@ -383,7 +388,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                     >
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-[#111418]">
-                          <span className="tnum mr-1.5 text-xs font-medium text-[#475569]">#{r.id}</span>
+                          <span className="tnum mr-1.5 text-xs font-medium text-[#475569]">
+                            {`#${r.id}`}
+                          </span>
                           {r.title}
                         </div>
                         <div className="text-xs text-[#475569]">{r.dept}</div>
@@ -411,7 +418,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         <div className="flex items-center justify-between border-t hairline bg-[#F8FAFC] px-4 py-2 text-xs text-[#475569]">
           <span className="hidden sm:inline">↑/↓ 이동 · Enter 열기 · ESC 닫기</span>
           <span className="sm:hidden">항목을 눌러 바로 이동</span>
-          <span className="tnum">{allEntries.length}건</span>
+          <span role="status" aria-live="polite" className="tnum">
+            {`${allEntries.length}건`}
+          </span>
         </div>
       </div>
   );

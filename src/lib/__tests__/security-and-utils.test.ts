@@ -163,15 +163,15 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
   });
 
   // 프론트엔드 예상 제작 비용 계산이 백엔드 Java `BigDecimal HALF_UP` 반올림 결과와 정확히 일치하고
-  // 포털 메타 버전이 v2.36으로 동기화되어 있는지 검증한다.
-  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.36 version", () => {
+  // 포털 메타 버전이 v2.37로 동기화되어 있는지 검증한다.
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.37 version", () => {
     expect(calcVideoClipsCostUsd(10, "720p")).toBe(1.57);
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
     expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
     expect(calcVideoClipsCostUsd(25, "720p")).toBe(3.93);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v2.36");
+    expect(PORTAL_META.version).toBe("v2.37");
   });
 
   // v2.33 동적 5초 컷 수 계산 검증: 10초는 2컷, 25초는 5컷으로 로컬 프롬프트 코치의 formatAndBgm 슬롯에 반영되어야 한다.
@@ -368,8 +368,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
 
   // `uploadToPresignedUrl` 업로드 실패 시 로컬 스토리지 백엔드의 구조화된 JSON 에러는 원문 코드·메시지를
   // 그대로 노출하고, S3/MinIO의 XML 에러는 사용자 친화적 기본 메시지로 폴백하는지 검증한다.
-  it("exposes v2.36 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
-    expect(PORTAL_META.version).toBe("v2.36");
+  it("exposes v2.37 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
+    expect(PORTAL_META.version).toBe("v2.37");
 
     const file = new File([new Uint8Array([1, 2, 3])], "fake.png", { type: "image/png" });
 

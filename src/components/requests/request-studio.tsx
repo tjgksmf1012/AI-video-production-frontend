@@ -309,6 +309,7 @@ export function RequestStudio({
   const [savingDraft, setSavingDraft] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
+  const [pendingDeleteDoc, setPendingDeleteDoc] = useState<RequestDocument | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [loadingClarify, setLoadingClarify] = useState(false);
   const [generatingProposals, setGeneratingProposals] = useState(false);
@@ -635,7 +636,11 @@ export function RequestStudio({
       .replace(/\bKling\b/gi, "AI 영상")
       .replace(/\bBGM\b/gi, "배경음악")
       .replace(/\(@?ref_[a-z0-9]+\)/gi, "")
+      .replace(/마무리\s*행동\s*유도\s*\(CTA\)/g, "마무리 행동 유도")
+      .replace(/(?:마무리|엔딩)\s*CTA/g, "마무리 안내")
       .replace(/\bCTA\b/g, "마무리 안내")
+      .replace(/자동\s*주입/g, "자동 반영")
+      .replace(/(?<!표준\s)\b720p\b/g, "표준 720p")
       .replace(/타깃\s*시청자/g, "주요 시청 대상")
       .replace(/핵심\s*소구점(?:\s*·\s*팩트)?/g, "강조할 핵심 강점")
       .replace(/\(시네마틱\)/g, "(영화 같은 분위기)")
@@ -1298,13 +1303,22 @@ export function RequestStudio({
       hasEmptyCut: emptyIdx >= 0,
     };
   }, [activeProposal, limits.hardMax]);
-  const { incompleteSlots, completedSlots } = useMemo(
-    () => ({
-      incompleteSlots: coachSlots.filter((s) => !s.filled),
-      completedSlots: coachSlots.filter((s) => s.filled),
-    }),
-    [coachSlots],
-  );
+  const { incompleteSlots, completedSlots, liveCoachScore, liveCoachReady } = useMemo(() => {
+    const incomplete = coachSlots.filter((s) => !s.filled);
+    const completed = coachSlots.filter((s) => s.filled);
+    const computedScore =
+      coachSlots.length > 0
+        ? Math.round((completed.length / coachSlots.length) * 100)
+        : coachScore;
+    const computedReady =
+      coachSlots.length > 0 ? incomplete.every((s) => !s.required) : coachReady;
+    return {
+      incompleteSlots: incomplete,
+      completedSlots: completed,
+      liveCoachScore: computedScore,
+      liveCoachReady: computedReady,
+    };
+  }, [coachSlots, coachScore, coachReady]);
   const pendingChipCount = useMemo(
     () =>
       clarifyQuestions.reduce((acc, q) => acc + ((qaSelected[q.id]?.length ?? 0) > 0 ? 1 : 0), 0),
@@ -2740,7 +2754,7 @@ export function RequestStudio({
     <div className="min-h-screen bg-[#F6F8FA] pb-24 md:pb-16">
       {/* 8-1. 상단 스티키 집중 모드 헤더: 나가기 · 3단계 스텝퍼 · 자동저장 시각 · 임시저장 · 단계별 주 CTA */}
       <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
-        <div className="portal-container flex h-14 items-center justify-between gap-2">
+        <div className="portal-container flex min-h-14 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-3 max-[380px]:gap-1.5 sm:gap-5">
             <button
               type="button"
@@ -2755,8 +2769,8 @@ export function RequestStudio({
               |
             </span>
 
-            {/* 단일 h1은 본문 상단에 배치하고 헤더에서는 보조 라벨로만 표시 */}
-            <span className="hidden truncate text-[15px] font-bold tracking-tight text-[#0F172A] lg:block">
+            {/* 단일 h1은 본문 상단에 배치하고 헤더에서는 보조 라벨로만 표시 (1024px 좁은 폭 혼잡 방지를 위해 xl 이상에서 노출) */}
+            <span className="hidden truncate text-[0.9375rem] font-bold tracking-tight text-[#0F172A] xl:block">
               {pageTitleText}
             </span>
 
@@ -3448,7 +3462,14 @@ export function RequestStudio({
                       maxLength={2000}
                       value={scriptText}
                       aria-invalid={charLen > limits.hardMax}
-                      aria-describedby={validationError ? "studio-validation-error" : undefined}
+                      aria-describedby={
+                        [
+                          validationError ? "studio-validation-error" : null,
+                          charLen > limits.hardMax ? "studio-script-overlimit" : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || undefined
+                      }
                       onChange={(e) => {
                         setScriptText(e.target.value);
                         markDirty();
@@ -3483,8 +3504,12 @@ export function RequestStudio({
                       </span>
                     </div>
                     {charLen > limits.hardMax && (
-                      <p role="alert" className="text-xs font-medium text-[#C81E1E]">
-                        최대 {limits.hardMax}자를 {charLen - limits.hardMax}자 초과했습니다. 대본을 조금 줄이거나 영상 길이를 늘려 주세요.
+                      <p
+                        id="studio-script-overlimit"
+                        role="alert"
+                        className="text-xs font-medium text-[#C81E1E]"
+                      >
+                        {`최대 ${limits.hardMax}자를 ${charLen - limits.hardMax}자 초과했습니다. 대본을 조금 줄이거나 영상 길이를 늘려 주세요.`}
                       </p>
                     )}
                   </div>
@@ -3535,50 +3560,15 @@ export function RequestStudio({
                           <div className="min-w-0">
                             <div className="truncate font-medium text-[#0F172A]">{d.name}</div>
                             <div className="text-xs text-[#157347]">
-                              핵심 정보 {d.facts.length}건 추출
+                              {`핵심 정보 ${d.facts.length}건 추출`}
                             </div>
                           </div>
                           <button
                             type="button"
                             disabled={deletingDocId !== null || uploadingDoc || studioBusy}
-                            onClick={async () => {
+                            onClick={() => {
                               if (deletingDocRef.current || uploadingDocRef.current || studioBusy) return;
-                              deletingDocRef.current = true;
-                              setDeletingDocId(d.id);
-                              try {
-                                const currentId = draftRequestIdRef.current ?? draftRequestId;
-                                if (!isMockMode && currentId) {
-                                  const ok = await deleteDocument(currentId, d.id);
-                                  if (!mountedRef.current || !ok) return;
-                                }
-                                if (!mountedRef.current) return;
-                                // 삭제된 문서에서만 유래한 팩트를 `extraExtractedFacts` 및 `selectedFacts`에서도 함께 정리
-                                // (다른 남아 있는 문서에도 중복 포함된 팩트는 유지)
-                                const remainingDocs = documentsRef.current.filter((item) => item.id !== d.id);
-                                const removedFacts = new Set(d.facts);
-                                const remainingDocFacts = new Set(
-                                  remainingDocs.flatMap((doc) => doc.facts),
-                                );
-                                const nextExtraFacts =
-                                  remainingDocs.length === 0
-                                    ? []
-                                    : extraExtractedFactsRef.current.filter(
-                                        (f) => !removedFacts.has(f) || remainingDocFacts.has(f),
-                                      );
-                                const allowedFactSet = new Set([
-                                  ...remainingDocFacts,
-                                  ...nextExtraFacts,
-                                ]);
-                                setDocuments((prev) => prev.filter((item) => item.id !== d.id));
-                                setExtraExtractedFacts(nextExtraFacts);
-                                setSelectedFacts((prev) =>
-                                  prev.filter((fact) => allowedFactSet.has(fact)),
-                                );
-                                markDirty();
-                              } finally {
-                                deletingDocRef.current = false;
-                                if (mountedRef.current) setDeletingDocId(null);
-                              }
+                              setPendingDeleteDoc(d);
                             }}
                             aria-label={`${d.name} 삭제`}
                             className="flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center p-1 text-[#64748B] hover:text-[#C81E1E] disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-0 sm:min-w-0"
@@ -4231,13 +4221,15 @@ export function RequestStudio({
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label
+                      id="studio-subtitle-style-label"
                       htmlFor="studio-subtitle-style"
-                      className="whitespace-nowrap text-[13px] font-medium text-[#334155]"
+                      className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
                     >
                       자막
                     </label>
                     <SubtitleStyleSelect
                       id="studio-subtitle-style"
+                      ariaLabelledBy="studio-subtitle-style-label"
                       value={subtitleStyle}
                       disabled={studioBusy}
                       onChange={(st) => {
@@ -4294,6 +4286,11 @@ export function RequestStudio({
                           min={todayKst}
                           value={desiredPublishDate}
                           aria-invalid={Boolean(desiredPublishDate && desiredPublishDate < todayKst)}
+                          aria-describedby={
+                            desiredPublishDate && desiredPublishDate < todayKst
+                              ? "studio-publish-date-error"
+                              : undefined
+                          }
                           onChange={(e) => {
                             setDesiredPublishDate(e.target.value);
                             markDirty(false);
@@ -4305,7 +4302,7 @@ export function RequestStudio({
                               );
                             }
                           }}
-                          className={`tnum h-9 rounded-lg border px-2.5 text-[13px] focus:border-[#0F3D75] ${
+                          className={`tnum h-9 rounded-lg border px-2.5 text-[0.8125rem] focus:border-[#0F3D75] ${
                             desiredPublishDate && desiredPublishDate < todayKst
                               ? "border-[#C81E1E] bg-red-50/40"
                               : "hairline-strong"
@@ -4313,8 +4310,12 @@ export function RequestStudio({
                         />
                       </div>
                       {desiredPublishDate && desiredPublishDate < todayKst && (
-                        <p role="alert" className="text-right text-xs font-medium text-[#C81E1E]">
-                          오늘({todayKst}) 이후 날짜를 선택해 주세요.
+                        <p
+                          id="studio-publish-date-error"
+                          role="alert"
+                          className="text-right text-xs font-medium text-[#C81E1E]"
+                        >
+                          {`오늘(${todayKst}) 이후 날짜를 선택해 주세요.`}
                         </p>
                       )}
                     </div>
@@ -4451,16 +4452,16 @@ export function RequestStudio({
                   <span>AI 기획 도우미 · 맞춤 질문</span>
                 </h2>
                 <span className="tnum rounded-full border hairline bg-white px-2.5 py-0.5 text-xs font-semibold text-[#475569]">
-                  질문 {coachTurn}/{coachMaxTurns}단계
+                  {`질문 ${coachTurn}/${coachMaxTurns}단계`}
                 </span>
                 <span
                   className={`tnum rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                    coachReady
+                    liveCoachReady
                       ? "bg-emerald-100 text-emerald-800"
                       : "bg-[#0F3D75]/10 text-[#0F3D75]"
                   }`}
                 >
-                  완성도 {coachScore}%
+                  {`완성도 ${liveCoachScore}%`}
                 </span>
               </div>
               <button
@@ -4482,7 +4483,7 @@ export function RequestStudio({
                     영상 기획 핵심 항목 점검 (무료)
                   </div>
                   <p className="mt-0.5 text-xs text-[#475569]">
-                    {coachReady
+                    {liveCoachReady
                       ? "필수 항목이 모두 채워졌습니다. 아래 버튼으로 3가지 대본 시안을 무료로 만들어 보세요."
                       : "질문 2~3개에만 답해 주시면 AI가 대본과 장면 구성을 훨씬 정확하게 써 드립니다."}
                   </p>
@@ -4491,12 +4492,13 @@ export function RequestStudio({
                   <button
                     type="button"
                     aria-expanded={showCompletedSlots}
+                    aria-controls="studio-completed-slots"
                     onClick={() => setShowCompletedSlots((v) => !v)}
                     className="tnum inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-[#065F46] hover:bg-emerald-100/70 sm:min-h-0 sm:px-2.5"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>
-                      완료 {completedSlots.length}/{coachSlots.length} {showCompletedSlots ? "접기 ▴" : "보기 ▾"}
+                      {`완료 ${completedSlots.length}/${coachSlots.length} ${showCompletedSlots ? "접기 ▴" : "보기 ▾"}`}
                     </span>
                   </button>
                 )}
@@ -4507,15 +4509,15 @@ export function RequestStudio({
                 className="h-2 w-full overflow-hidden rounded-full bg-slate-200"
                 role="progressbar"
                 aria-label="기획 완성도"
-                aria-valuenow={coachScore}
+                aria-valuenow={liveCoachScore}
                 aria-valuemin={0}
                 aria-valuemax={100}
               >
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${
-                    coachReady ? "bg-emerald-600" : "bg-[#0F3D75]"
+                    liveCoachReady ? "bg-emerald-600" : "bg-[#0F3D75]"
                   }`}
-                  style={{ width: `${Math.min(100, Math.max(0, coachScore))}%` }}
+                  style={{ width: `${Math.min(100, Math.max(0, liveCoachScore))}%` }}
                 />
               </div>
 
@@ -4557,7 +4559,10 @@ export function RequestStudio({
               )}
 
               {showCompletedSlots && completedSlots.length > 0 && (
-                <div className="grid grid-cols-1 gap-2 border-t hairline pt-3 sm:grid-cols-2">
+                <div
+                  id="studio-completed-slots"
+                  className="grid grid-cols-1 gap-2 border-t hairline pt-3 sm:grid-cols-2"
+                >
                   {completedSlots.map((slot) => {
                     const isSystemFixed =
                       slot.key === "formatAndBgm" || slot.key === "safetyAndCompliance";
@@ -5183,14 +5188,16 @@ export function RequestStudio({
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-xl font-bold tracking-tight">시안 선택</h2>
+                <div className="flex items-center gap-1.5">
+                  <h2 className="text-xl font-bold tracking-tight">시안 선택</h2>
+                  <InfoTip
+                    label="시안 선택 안내"
+                    text="기획 AI로 3가지 장면 구성을 먼저 비교한 뒤, 선택한 1안만 AI 영상으로 제작합니다. 완성 후에도 마음에 안 드는 장면만 골라 다시 만들 수 있습니다."
+                  />
+                </div>
                 <span className="tnum rounded-full bg-[#0F3D75]/10 px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
                   {`${durationSec}초 (${activeProposal.scenes.length}장면 · 5초 단위 편집) · ${resolution === "1080p" ? "고화질 1080p" : "표준 720p"} · ${aspectRatio === "9:16" ? "세로형" : "가로형"}`}
                 </span>
-                <InfoTip
-                  label="시안 선택 안내"
-                  text="기획 AI로 3가지 장면 구성을 먼저 비교한 뒤, 선택한 1안만 AI 영상으로 제작합니다. 완성 후에도 마음에 안 드는 장면만 골라 다시 만들 수 있습니다."
-                />
               </div>
               <button
                 type="button"
@@ -5576,6 +5583,7 @@ export function RequestStudio({
                             <button
                               type="button"
                               aria-expanded={promptOpen}
+                              aria-controls={`scene-prompt-panel-${sc.sceneNo}`}
                               onClick={() =>
                                 setOpenPromptScenes((prev) => ({
                                   ...prev,
@@ -5593,9 +5601,9 @@ export function RequestStudio({
                               />
                             </button>
                             {promptOpen && (
-                              <div className="mt-2 space-y-1.5">
+                              <div id={`scene-prompt-panel-${sc.sceneNo}`} className="mt-2 space-y-1.5">
                                 <label htmlFor={`scene-prompt-${sc.sceneNo}`} className="sr-only">
-                                  {sc.sceneNo}장면 화면 연출 상세 지시 (영문)
+                                  {`${sc.sceneNo}장면 화면 연출 상세 지시 (영문)`}
                                 </label>
                                 <textarea
                                   id={`scene-prompt-${sc.sceneNo}`}
@@ -5932,6 +5940,56 @@ export function RequestStudio({
             applyPresetImmediately(pendingPresetIdx);
           }
           setPendingPresetIdx(null);
+        }}
+      />
+
+      {/* 12-8. 첨부 참고 문서 삭제 확인 대화상자 (서버 영구 삭제 실수 방지) */}
+      <ConfirmDialog
+        open={Boolean(pendingDeleteDoc)}
+        onClose={() => {
+          if (deletingDocId === null) setPendingDeleteDoc(null);
+        }}
+        title="첨부 문서를 삭제할까요?"
+        message={
+          pendingDeleteDoc
+            ? `‘${pendingDeleteDoc.name}’ 문서와 이 문서에서 추출된 핵심 정보(${pendingDeleteDoc.facts.length}건)가 삭제됩니다.`
+            : ""
+        }
+        confirmLabel="문서 삭제"
+        danger
+        onConfirm={async () => {
+          const targetDoc = pendingDeleteDoc;
+          setPendingDeleteDoc(null);
+          if (!targetDoc || deletingDocRef.current || uploadingDocRef.current || studioBusy) return;
+          deletingDocRef.current = true;
+          setDeletingDocId(targetDoc.id);
+          try {
+            const currentId = draftRequestIdRef.current ?? draftRequestId;
+            if (!isMockMode && currentId) {
+              const ok = await deleteDocument(currentId, targetDoc.id);
+              if (!mountedRef.current || !ok) return;
+            }
+            if (!mountedRef.current) return;
+            // 삭제된 문서에서만 유래한 팩트를 `extraExtractedFacts` 및 `selectedFacts`에서도 함께 정리
+            // (다른 남아 있는 문서에도 중복 포함된 팩트는 유지)
+            const remainingDocs = documentsRef.current.filter((item) => item.id !== targetDoc.id);
+            const removedFacts = new Set(targetDoc.facts);
+            const remainingDocFacts = new Set(remainingDocs.flatMap((doc) => doc.facts));
+            const nextExtraFacts =
+              remainingDocs.length === 0
+                ? []
+                : extraExtractedFactsRef.current.filter(
+                    (f) => !removedFacts.has(f) || remainingDocFacts.has(f),
+                  );
+            const allowedFactSet = new Set([...remainingDocFacts, ...nextExtraFacts]);
+            setDocuments((prev) => prev.filter((item) => item.id !== targetDoc.id));
+            setExtraExtractedFacts(nextExtraFacts);
+            setSelectedFacts((prev) => prev.filter((fact) => allowedFactSet.has(fact)));
+            markDirty();
+          } finally {
+            deletingDocRef.current = false;
+            if (mountedRef.current) setDeletingDocId(null);
+          }
         }}
       />
     </div>

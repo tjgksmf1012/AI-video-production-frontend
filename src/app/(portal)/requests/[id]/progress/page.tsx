@@ -51,8 +51,8 @@ import {
   canEditRequest,
   canViewRequest,
   useAppActions,
-  useAppStore,
   useAuthPolicy,
+  useRequestsStore,
 } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { formatKrwApprox, formatKrwWithUsd } from "@/lib/utils/date";
@@ -75,7 +75,9 @@ import {
  */
 export default function RequestProgressPage() {
   const params = useParams<{ id: string }>();
-  const { currentUser, isMockMode, requests, policy, refreshRequest, sessionExpired } = useAppStore();
+  const { currentUser, isMockMode, policy, sessionExpired } = useAuthPolicy();
+  const { requests } = useRequestsStore();
+  const { refreshRequest } = useAppActions();
 
   // 양의 정수 요청 ID 검증(비정상 경로의 불필요한 API 요청 방지)
   const rawId = (params.id ?? "").trim();
@@ -288,7 +290,18 @@ function humanizeProgressText(raw?: string | null): string {
     .replace(/\bSRT\b/g, "자막 파일")
     .replace(/자막\s+자막/g, "자막")
     .replace(/\bBGM\b/g, "배경음악")
+    .replace(/(\d+)\s*개\s*컷/g, "$1개 장면")
     .replace(/(\d+)\s*컷/g, "$1장면")
+    .replace(/파이프라인/g, "제작 과정")
+    .replace(/\bnavy_bar\b/gi, "충남 블루")
+    .replace(/\bhighlight_yellow\b/gi, "옐로")
+    .replace(/\bclean_white\b/gi, "화이트")
+    .replace(/\bcampus_bright\b/gi, "밝은 캠퍼스")
+    .replace(/\bacoustic_calm\b/gi, "차분한 어쿠스틱")
+    .replace(/\btrendy_beat\b/gi, "경쾌한 리듬")
+    .replace(/\bwarm_acoustic\b/gi, "따뜻한 어쿠스틱")
+    .replace(/\bcalm_piano\b/gi, "잔잔한 피아노")
+    .replace(/\btrendy_pop\b/gi, "경쾌한 팝")
     .replace(/프롬프트/g, "영상 기획안");
 }
 
@@ -540,7 +553,7 @@ function RequestProgressView({
     <div className="space-y-6">
       {/* 상단 브레드크럼·요청 제목·추정 비용 배지 및 상태/권한별 주요 액션 버튼 */}
       <div className="flex min-h-[64px] flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-[0.8125rem] text-[#475569]">
             <Link
               href="/requests"
@@ -549,9 +562,11 @@ function RequestProgressView({
               제작 현황
             </Link>
             <span aria-hidden="true">/</span>
-            <span className="tnum">#{req.id}</span>
+            <span className="tnum">{`#${req.id}`}</span>
           </div>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0F172A]">{req.title}</h1>
+          <h1 className="mt-1 break-words text-2xl font-bold tracking-tight text-[#0F172A]">
+            {req.title}
+          </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 text-[0.8125rem]">
@@ -915,7 +930,7 @@ function RequestProgressView({
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="tnum text-xs font-bold text-[#475569]">
-                          {idx + 1}단계
+                          {`${idx + 1}단계`}
                         </span>
                         <span className="text-[0.9375rem] font-bold text-[#111827]">
                           {meta.label.replace(/^\d+\.\s*/, "")}

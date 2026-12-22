@@ -1019,7 +1019,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                             </h3>
                           </div>
                           <div className="tnum flex items-center justify-between text-xs text-[#475569]">
-                            <span>{item.durationSec}초 안내</span>
+                            <span>{`${item.durationSec}초 안내`}</span>
                             <span className="font-semibold text-[#0F3D75]">
                               영상 보기 <span aria-hidden="true">→</span>
                             </span>
@@ -1122,7 +1122,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                                 setPlaying(false);
                                 setReloadSeq((s) => s + 1);
                               }}
-                              className="mt-0.5 inline-flex min-h-11 sm:min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white/20 px-3 text-xs font-semibold text-white ring-1 ring-white/30 hover:bg-white/30 sm:mt-1"
+                              className="mt-0.5 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white/20 px-3.5 text-xs font-semibold text-white ring-1 ring-white/30 hover:bg-white/30 sm:mt-1"
                             >
                               영상 다시 불러오기
                             </button>
@@ -1491,7 +1491,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                             </h3>
                           </div>
                           <div className="tnum flex items-center justify-between text-xs text-[#475569]">
-                            <span>{item.durationSec}초 안내</span>
+                            <span>{`${item.durationSec}초 안내`}</span>
                             <span className="font-semibold text-[#0F3D75]">
                               영상 보기 <span aria-hidden="true">→</span>
                             </span>

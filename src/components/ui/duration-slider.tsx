@@ -71,7 +71,7 @@ export function DurationSlider({ value, onChange, disabled = false }: DurationSl
             </span>
           )}
           <span className="tnum rounded-md bg-[#0F3D75]/10 px-2 py-0.5 text-xs font-bold text-[#0F3D75]">
-            {value}초 · 5초×{cutCount}장면
+            {`${value}초 · 5초×${cutCount}장면`}
           </span>
         </div>
       </div>
@@ -141,7 +141,7 @@ export function DurationSlider({ value, onChange, disabled = false }: DurationSl
                   : "font-medium text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               } disabled:cursor-not-allowed disabled:opacity-50`}
             >
-              {d}초
+              {`${d}초`}
             </button>
           );
         })}

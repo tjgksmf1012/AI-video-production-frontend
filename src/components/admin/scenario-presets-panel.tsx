@@ -144,14 +144,17 @@ export function ScenarioPresetsPanel({
 
     if (!payload.label) {
       setFormError("프리셋 이름을 입력해 주세요.");
+      document.getElementById("preset-label")?.focus();
       return;
     }
     if (!payload.title) {
       setFormError("영상 제목 예시를 입력해 주세요.");
+      document.getElementById("preset-title")?.focus();
       return;
     }
     if (!payload.purpose) {
       setFormError("기획 의도·시나리오 구성을 입력해 주세요.");
+      document.getElementById("preset-purpose")?.focus();
       return;
     }
 
@@ -242,8 +245,8 @@ export function ScenarioPresetsPanel({
                       <span className="rounded-full bg-[#E8EFF8] px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
                         {CATEGORY_LABEL[p.category] ?? p.category}
                       </span>
-                      <span className="tnum rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-[#334155]">
-                        {p.durationSec}초
+                      <span className="tnum rounded-full bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#334155]">
+                        {`${p.durationSec}초`}
                       </span>
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569]">
                         {p.dept}
@@ -261,7 +264,9 @@ export function ScenarioPresetsPanel({
                     </div>
                     <h3 className="text-sm font-bold text-[#0F172A]">{p.label}</h3>
                   </div>
-                  <span className="tnum shrink-0 text-[11px] text-[#64748B]">순서 {p.sortOrder}</span>
+                  <span className="tnum shrink-0 text-[0.6875rem] text-[#475569]">
+                    {`순서 ${p.sortOrder}`}
+                  </span>
                 </div>
 
                 <div className="text-xs font-semibold text-[#1E293B]">{p.title}</div>
@@ -288,8 +293,10 @@ export function ScenarioPresetsPanel({
                 <button
                   type="button"
                   disabled={togglingId === p.id}
+                  aria-pressed={p.active}
+                  aria-label={`${p.label} ${p.active ? "스튜디오 숨기기" : "스튜디오에 표시"}`}
                   onClick={() => void handleToggleActive(p)}
-                  className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border hairline-strong bg-white px-3 font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-50 sm:h-8 sm:min-h-0"
+                  className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border hairline-strong bg-white px-3 py-1.5 font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-50 sm:min-h-8"
                 >
                   {p.active ? "스튜디오 숨기기" : "스튜디오에 표시"}
                 </button>
@@ -297,16 +304,18 @@ export function ScenarioPresetsPanel({
                   <button
                     id={`edit-preset-${p.id}`}
                     type="button"
+                    aria-label={`${p.label} 프리셋 수정`}
                     onClick={() => openEdit(p, `#edit-preset-${p.id}`)}
-                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-3 font-semibold text-[#0F3D75] hover:bg-[#F8FAFC] sm:h-8 sm:min-h-0"
+                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-3 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#F8FAFC] sm:min-h-8"
                   >
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     수정
                   </button>
                   <button
                     type="button"
+                    aria-label={`${p.label} 프리셋 삭제`}
                     onClick={() => setPendingDelete(p)}
-                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-white px-3 font-semibold text-[#B91C1C] hover:bg-red-50 sm:h-8 sm:min-h-0"
+                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 font-semibold text-[#B91C1C] hover:bg-red-50 sm:min-h-8"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     삭제
@@ -333,6 +342,7 @@ export function ScenarioPresetsPanel({
         <form onSubmit={handleSubmit} noValidate className="space-y-3 text-sm">
           {formError && (
             <div
+              id="preset-form-error"
               role="alert"
               className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-[#991B1B]"
             >
@@ -351,8 +361,14 @@ export function ScenarioPresetsPanel({
                 type="text"
                 maxLength={60}
                 required
+                aria-required="true"
+                aria-invalid={Boolean(formError && !form.label.trim())}
+                aria-describedby={formError ? "preset-form-error" : undefined}
                 value={form.label}
-                onChange={(e) => setForm((prev) => ({ ...prev, label: e.target.value }))}
+                onChange={(e) => {
+                  setForm((prev) => ({ ...prev, label: e.target.value }));
+                  if (formError) setFormError(null);
+                }}
                 placeholder="예: 소방안전관리학과 체험형 (30초)"
                 className="h-10 w-full rounded-lg border hairline-strong bg-white px-3 text-sm focus:border-[#0F3D75]"
               />
@@ -450,8 +466,14 @@ export function ScenarioPresetsPanel({
               type="text"
               maxLength={120}
               required
+              aria-required="true"
+              aria-invalid={Boolean(formError && !form.title.trim())}
+              aria-describedby={formError ? "preset-form-error" : undefined}
               value={form.title}
-              onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, title: e.target.value }));
+                if (formError) setFormError(null);
+              }}
               placeholder="예: 선배, 여기 진짜 전액장학금이에요? — 30초 캠퍼스 체험"
               className="h-10 w-full rounded-lg border hairline-strong bg-white px-3 text-sm focus:border-[#0F3D75]"
             />
@@ -466,8 +488,14 @@ export function ScenarioPresetsPanel({
               rows={3}
               maxLength={2000}
               required
+              aria-required="true"
+              aria-invalid={Boolean(formError && !form.purpose.trim())}
+              aria-describedby={formError ? "preset-form-error" : undefined}
               value={form.purpose}
-              onChange={(e) => setForm((prev) => ({ ...prev, purpose: e.target.value }))}
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, purpose: e.target.value }));
+                if (formError) setFormError(null);
+              }}
               placeholder="1. 도입 → 2. 실습실 체험 → 3. 전액장학금 핵심 → 4. 2027 수시 지원 마무리"
               className="w-full rounded-lg border hairline-strong bg-white p-3 text-sm leading-relaxed focus:border-[#0F3D75]"
             />

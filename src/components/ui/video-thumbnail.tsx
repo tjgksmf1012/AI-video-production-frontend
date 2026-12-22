@@ -182,7 +182,7 @@ export function VideoThumbnail({
         <div className="tnum absolute right-2.5 bottom-2.5 z-[3] flex items-center gap-1">
           {version && version > 1 && (
             <span className="rounded bg-black/70 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-white">
-              {version}차본
+              {`${version}차본`}
             </span>
           )}
           <span className="rounded bg-black/75 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-white">

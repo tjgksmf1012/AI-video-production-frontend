@@ -84,7 +84,7 @@ export function InfoTip({ text, label, align = "left", side = "top" }: InfoTipPr
             setOpen(false);
           }}
           onClick={(e) => e.stopPropagation()}
-          className="radix-popover-content break-keep z-[70] w-68 max-w-[85vw] rounded-xl bg-[#181B20] px-3.5 py-2.5 text-[0.8125rem] font-normal leading-relaxed text-slate-100 shadow-xl !outline-none"
+          className="radix-popover-content break-keep z-[70] w-68 max-w-[85vw] rounded-xl bg-[#181B20] px-3.5 py-2.5 text-[0.8125rem] font-normal leading-relaxed text-slate-100 shadow-xl outline-none focus-visible:outline-2 focus-visible:outline-[#93C5FD] focus-visible:outline-offset-2"
         >
           {text}
           <PopoverPrimitive.Arrow className="fill-[#181B20]" width={10} height={5} />

@@ -23,7 +23,13 @@ import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { StatusBadge } from "@/components/requests/status-badge";
 import { InfoTip } from "@/components/ui/info-tip";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import { canViewRequest, useAppStore } from "@/lib/mock-store";
+import {
+  canViewRequest,
+  useAdminDomain,
+  useAppActions,
+  useAuthPolicy,
+  useRequestsStore,
+} from "@/lib/mock-store";
 import { classifyRequestGroup, hasRolePermission } from "@/lib/utils/permissions";
 import {
   EXCHANGE_RATE_LABEL,
@@ -42,18 +48,10 @@ import {
 // ============================================================================
 
 export default function DashboardPage() {
-  const {
-    currentUser,
-    isMockMode,
-    requests,
-    schedules,
-    triggers,
-    policy,
-    dashboardSummary,
-    domainHydrating,
-    domainSyncError,
-    refreshServerData,
-  } = useAppStore();
+  const { currentUser, isMockMode, policy } = useAuthPolicy();
+  const { requests, dashboardSummary, domainHydrating, domainSyncError } = useRequestsStore();
+  const { schedules, triggers } = useAdminDomain();
+  const { refreshServerData } = useAppActions();
   // 하단 '최근 영상' 영역의 카드/목록 보기 모드 상태
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
@@ -495,7 +493,7 @@ export default function DashboardPage() {
                       isNext
                         ? "bg-[#0F3D75]/[0.06] ring-1 ring-[#0F3D75]/20"
                         : isPast
-                          ? "bg-[#F1F5F9]/80 opacity-80"
+                          ? "bg-[#F1F5F9]"
                           : "bg-[#F8FAFC]"
                     }`}
                   >
@@ -505,7 +503,7 @@ export default function DashboardPage() {
                           isNext
                             ? "bg-[#0F3D75] text-white"
                             : isPast
-                              ? "bg-[#E2E8F0] text-[#64748B]"
+                              ? "bg-[#E2E8F0] text-[#475569]"
                               : "bg-[#E2E8F0] text-[#334155]"
                         }`}
                       >
@@ -513,22 +511,22 @@ export default function DashboardPage() {
                       </span>
                       <div className="min-w-0">
                         <div
-                          className={`line-clamp-2 text-sm font-medium leading-snug ${
-                            isPast ? "text-[#64748B]" : "text-[#0F172A]"
+                          className={`line-clamp-2 break-words text-sm font-medium leading-snug ${
+                            isPast ? "text-[#475569]" : "text-[#0F172A]"
                           }`}
                         >
                           {sc.name}
                         </div>
                         {linked > 0 && (
                           <div className="tnum text-xs text-[#334155]">
-                            자동 초안 예약 {linked}건
+                            {`자동 초안 예약 ${linked}건`}
                           </div>
                         )}
                       </div>
                     </div>
                     <span
                       className={`tnum shrink-0 whitespace-nowrap text-[0.8125rem] font-medium ${
-                        isPast ? "text-[#64748B]" : "text-[#334155]"
+                        isPast ? "text-[#475569]" : "text-[#334155]"
                       }`}
                     >
                       {formatScheduleDate(sc.baseDate)}
@@ -615,8 +613,10 @@ export default function DashboardPage() {
                 />
                 <div className="flex flex-1 flex-col justify-between gap-2.5 p-4">
                   <div className="space-y-1">
-                    <h3 className="line-clamp-2 text-[0.9375rem] leading-snug font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
-                      <span className="tnum mr-1.5 text-xs font-bold text-[#64748B]">#{r.id}</span>
+                    <h3 className="line-clamp-2 break-words text-[0.9375rem] leading-snug font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
+                      <span className="tnum mr-1.5 text-xs font-bold text-[#475569]">
+                        {`#${r.id}`}
+                      </span>
                       {r.title}
                     </h3>
                     {r.purpose?.trim() && (
@@ -654,12 +654,13 @@ export default function DashboardPage() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <h3 className="truncate text-[0.9375rem] font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
-                      <span className="tnum mr-1.5 text-xs font-bold text-[#64748B]">#{r.id}</span>
+                      <span className="tnum mr-1.5 text-xs font-bold text-[#475569]">
+                        {`#${r.id}`}
+                      </span>
                       {r.title}
                     </h3>
-                    <div className="tnum mt-0.5 text-[0.8125rem] text-[#475569]">
-                      {r.dept} · {formatDurationTimecode(r.durationSec)} ·{" "}
-                      {r.aspectRatio === "9:16" ? "세로형" : "가로형"} · {r.currentVersion}차본
+                    <div className="tnum mt-0.5 truncate text-[0.8125rem] text-[#475569]">
+                      {`${r.dept} · ${formatDurationTimecode(r.durationSec)} · ${r.aspectRatio === "9:16" ? "세로형" : "가로형"} · ${r.currentVersion}차본`}
                     </div>
                   </div>
                 </div>

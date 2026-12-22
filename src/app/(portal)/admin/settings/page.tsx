@@ -60,7 +60,13 @@ import { getAdminSystemStatusApi, getKlingQuotaApi, listAuditLogsApi } from "@/l
 import type { KlingQuota, SystemRuntimeStatus } from "@/lib/api/types";
 import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
 import { PORTAL_META } from "@/lib/config";
-import { useAppStore } from "@/lib/mock-store";
+import {
+  useAdminDomain,
+  useAppActions,
+  useAuthPolicy,
+  useRequestsStore,
+  useToast,
+} from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
 import {
@@ -738,20 +744,10 @@ function AdminSettingsInner() {
   // --------------------------------------------------------------------------
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { currentUser, isMockMode, sessionExpired, policy, policyLoaded } = useAuthPolicy();
+  const { requests, dashboardSummary, domainErrors } = useRequestsStore();
+  const { users, schedules, scenarioPresets, triggers, audits } = useAdminDomain();
   const {
-    currentUser,
-    isMockMode,
-    sessionExpired,
-    policyLoaded,
-    domainErrors,
-    users,
-    schedules,
-    scenarioPresets,
-    triggers,
-    requests,
-    policy,
-    audits,
-    dashboardSummary,
     refreshServerData,
     addUser,
     updateUser,
@@ -765,8 +761,8 @@ function AdminSettingsInner() {
     updateScenarioPreset,
     deleteScenarioPreset,
     updatePolicy,
-    showToast,
-  } = useAppStore();
+  } = useAppActions();
+  const { showToast } = useToast();
 
   // 관리자 계정으로 진입 시 최신 사용자·일정·프리셋·정책·감사 로그 스냅샷을 서버와 동기화한다.
   const currentUserId = currentUser?.id;
@@ -1979,7 +1975,7 @@ function AdminSettingsInner() {
                         <div className="truncate text-xs text-[#64748B]">{u.dept}</div>
                         <div className="mt-0.5 truncate text-xs text-[#64748B] xl:hidden">{u.email}</div>
                       </td>
-                      <td className="hidden px-4 py-3.5 text-[13px] text-[#475569] xl:table-cell">
+                      <td className="hidden max-w-[15rem] truncate px-4 py-3.5 text-[0.8125rem] text-[#475569] xl:table-cell">
                         {u.email}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-[13px] font-medium">
@@ -2042,8 +2038,8 @@ function AdminSettingsInner() {
                               className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-2.5 font-medium text-[#0F172A] hover:bg-[#EEF2F6]"
                             >
                               <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span className="hidden lg:inline">비밀번호 초기화</span>
-                              <span className="lg:hidden">초기화</span>
+                              <span className="hidden xl:inline">비밀번호 초기화</span>
+                              <span className="xl:hidden">초기화</span>
                             </button>
                           )}
                           {/* 자기 보호 & 최소 관리자 보호: 잠긴 계정도 잠금 해제 없이 즉시 비활성화 가능 */}
@@ -2151,9 +2147,8 @@ function AdminSettingsInner() {
               </p>
             )}
             {isNewSchedulePast && (
-              <p className="text-xs font-medium text-[#B45309]">
-                선택한 기준일자({scDate})는 오늘({todayKst})보다 이전 날짜입니다. 등록 시 확인 창이
-                표시됩니다.
+              <p role="status" className="text-xs font-medium text-[#B45309]">
+                {`선택한 기준일자(${scDate})는 오늘(${todayKst})보다 이전 날짜입니다. 등록 시 확인 창이 표시됩니다.`}
               </p>
             )}
           </form>
@@ -2188,13 +2183,13 @@ function AdminSettingsInner() {
                 return (
                   <div
                     key={sc.id}
-                    className={`surface-panel space-y-2.5 p-4 text-sm ${isPast ? "opacity-75" : ""}`}
+                    className={`surface-panel space-y-2.5 p-4 text-sm ${isPast ? "bg-slate-50/70" : ""}`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0F172A]">
-                        <span>{sc.name}</span>
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-semibold text-[#0F172A]">
+                        <span className={`break-words ${isPast ? "text-[#475569]" : ""}`}>{sc.name}</span>
                         {isPast && (
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-[#64748B]">
+                          <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#475569]">
                             종료됨
                           </span>
                         )}
@@ -2202,7 +2197,7 @@ function AdminSettingsInner() {
                       <span
                         className={`tnum shrink-0 rounded px-2 py-0.5 text-xs font-semibold ${
                           isPast
-                            ? "bg-slate-100 text-[#64748B]"
+                            ? "bg-slate-200 text-[#475569]"
                             : "bg-[#EEF2F6] text-[#0F3D75]"
                         }`}
                       >
@@ -2211,7 +2206,7 @@ function AdminSettingsInner() {
                     </div>
                     <div className="flex items-center justify-between gap-2 border-t hairline pt-2.5 text-xs">
                       <span className="tnum text-[#475569]">
-                        연결 규칙: 활성 {linkedActive}건 (전체 {linkedTotal}건)
+                        {`연결 규칙: 활성 ${linkedActive}건 (전체 ${linkedTotal}건)`}
                       </span>
                       <div className="inline-flex items-center gap-2">
                         <button
@@ -2295,23 +2290,19 @@ function AdminSettingsInner() {
                     >
                       <td className="px-4 py-3.5 font-semibold text-[#0F172A]">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className={isPast ? "text-[#475569]" : ""}>{sc.name}</span>
+                          <span className={`break-words ${isPast ? "text-[#475569]" : ""}`}>{sc.name}</span>
                           {isPast && (
-                            <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[11px] font-semibold text-[#64748B]">
+                            <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#475569]">
                               종료됨
                             </span>
                           )}
                         </div>
                       </td>
-                      <td
-                        className={`tnum whitespace-nowrap px-4 py-3.5 text-[13px] ${
-                          isPast ? "text-[#64748B]" : "text-[#475569]"
-                        }`}
-                      >
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
                         {sc.baseDate}
                       </td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
-                        활성 {linkedActive}건 (전체 {linkedTotal}건)
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
+                        {`활성 ${linkedActive}건 (전체 ${linkedTotal}건)`}
                       </td>
                       <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
                         <div className="inline-flex items-center gap-3">
@@ -2880,8 +2871,8 @@ function AdminSettingsInner() {
               className="tnum h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
             />
             {editScDate && editScDate < todayKst && (
-              <p className="mt-1 text-xs font-medium text-[#B45309]">
-                선택한 날짜가 오늘({todayKst})보다 이전입니다. 저장 시 확인 창이 표시됩니다.
+              <p role="status" className="mt-1 text-xs font-medium text-[#B45309]">
+                {`선택한 날짜가 오늘(${todayKst})보다 이전입니다. 저장 시 확인 창이 표시됩니다.`}
               </p>
             )}
           </div>
@@ -2996,22 +2987,22 @@ function AdminSettingsInner() {
         )}
       </Modal>
 
-      {/* 계정 비활성화 / 재활성화 확인 다이얼로그 */}
+      {/* 계정 비활성화 / 재활성화 확인 다이얼로그 (LOCKED 계정도 '비활성화' 경고 문구·위험 톤으로 정확히 분기) */}
       <ConfirmDialog
         open={Boolean(pendingToggleUser)}
         onClose={() => setPendingToggleUser(null)}
         title={
-          pendingToggleUser?.status === "ACTIVE"
+          pendingToggleUser?.status !== "INACTIVE"
             ? "계정을 비활성화할까요?"
             : "계정을 다시 활성화할까요?"
         }
         message={
-          pendingToggleUser?.status === "ACTIVE"
-            ? `${pendingToggleUser.name} (${pendingToggleUser.email}) 계정은 즉시 로그인이 차단됩니다.`
+          pendingToggleUser?.status !== "INACTIVE"
+            ? `${pendingToggleUser?.name ?? ""} (${pendingToggleUser?.email ?? ""}) 계정은 즉시 로그인이 차단됩니다.`
             : `${pendingToggleUser?.name ?? ""} 계정의 포털 접속 권한을 다시 허용합니다.`
         }
-        confirmLabel={pendingToggleUser?.status === "ACTIVE" ? "계정 비활성화" : "계정 활성화"}
-        danger={pendingToggleUser?.status === "ACTIVE"}
+        confirmLabel={pendingToggleUser?.status !== "INACTIVE" ? "계정 비활성화" : "계정 활성화"}
+        danger={pendingToggleUser?.status !== "INACTIVE"}
         onConfirm={async () => {
           if (pendingToggleUser) await toggleUserActive(pendingToggleUser.id);
           setPendingToggleUser(null);

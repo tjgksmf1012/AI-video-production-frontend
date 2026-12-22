@@ -1578,10 +1578,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           <div className="flex flex-col gap-2.5 rounded-xl border hairline bg-white px-4 py-2.5 text-[13px] shadow-2xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
               <span className="shrink-0 font-bold text-[#0F3D75]">
-                검수 대기열{" "}
-                <span className="tnum">
-                  ({queueIdx >= 0 ? `${queueIdx + 1} / ${reviewQueue.length}` : `총 ${reviewQueue.length}건`})
-                </span>
+                {`검수 대기 목록 (${queueIdx >= 0 ? `${queueIdx + 1} / ${reviewQueue.length}` : `총 ${reviewQueue.length}건`})`}
               </span>
               <Select
                 aria-label="검수 대기 영상 선택"
@@ -1637,21 +1634,17 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               ← 제작 현황
             </Link>
             <span aria-hidden="true">/</span>
-            <span className="tnum">#{req.id}</span>
+            <span className="tnum">{`#${req.id}`}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
+            <h1 className="break-words text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
               {req.title}
             </h1>
             <StatusBadge status={req.status} />
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#475569]">
             <span className="tnum rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-[#334155]">
-              {resCode} · {req.durationSec}초
-              {hasRealVideoLoaded && totalSec > req.durationSec + 1
-                ? ` (실제 ${Math.round(totalSec)}초)`
-                : ""}{" "}
-              · {aspectCode === "9:16" ? "세로형" : "가로형"}
+              {`${resCode} · ${req.durationSec}초${hasRealVideoLoaded && totalSec > req.durationSec + 1 ? ` (실제 ${Math.round(totalSec)}초)` : ""} · ${aspectCode === "9:16" ? "세로형" : "가로형"}`}
             </span>
             {showWatermarkOverlay && (
               <span className="rounded-md bg-sky-50 px-2 py-0.5 font-semibold text-[#0F3D75]">
@@ -1719,10 +1712,35 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         </div>
       </div>
 
-      {/* 9-3. 메인 2단 스플릿 워크스페이스 (좌 7/12: Sticky 시네마 플레이어 · 버전 비교 / 우 5/12: 자막·재생성 2탭 · 검수 결정) */}
+      {/* v2.37 상단 슬림 버전 변경 요약 배너 (v2+ 진입 시 첫 화면에서 즉시 확인하고, 하단 스크롤 시 플레이어 영역을 밀지 않도록 분리) */}
+      {req.versions.length >= 2 && prevVersionObj && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/75 px-4 py-2.5 text-xs text-[#065F46]">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="font-bold">
+              {`${prevVersionObj.version}차본(v${prevVersionObj.version}) → ${selectedVersion}차본(v${selectedVersion}) 변경 요약${changedCueCount > 0 ? ` · 자막 ${changedCueCount}개 장면 변경` : " · 영상 장면 수정 반영"}`}
+            </div>
+            {latestRevisionNote?.comment && (
+              <p className="line-clamp-2 whitespace-pre-line break-words text-[#065F46]/90">
+                {latestRevisionNote.comment}
+              </p>
+            )}
+          </div>
+          {highlightedCue && (
+            <button
+              type="button"
+              onClick={() => seekTo(highlightedCue.startSec)}
+              className="shrink-0 cursor-pointer rounded-lg bg-white px-3 py-1.5 font-semibold text-[#065F46] ring-1 ring-emerald-300 hover:bg-emerald-100/70"
+            >
+              {`${highlightedCutNo}장면 바로 보기 ▶`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 9-3. 메인 2단 스플릿 워크스페이스 (좌 7/12: 경량 Sticky 시네마 플레이어 + 현재 장면 바 / 우 5/12: 자막·재생성 2탭 · 검수 결정) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* 좌측 영역: 16:9 상한(42dvh) + 컴팩트 보조 바 조합으로 768px 화면에서 이중 스크롤바 및 푸터 도달 시 헤더 뒤 영상 잘림 동시 방지 */}
-        <div className="space-y-2.5 lg:sticky lg:top-[4.5rem] lg:col-span-7 lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
+        {/* 좌측 Sticky 스테이지: 플레이어(44dvh 상한) + 현재 장면 바만 유지(~520px)해 768px 화면에서 내부 이중 스크롤 및 푸터 도달 시 헤더 뒤 영상 잘림을 구조적으로 원천 차단 */}
+        <div className="space-y-2.5 lg:sticky lg:top-[4.5rem] lg:col-span-7 lg:self-start">
           <div
             ref={playerContainerRef}
             data-surface="dark"
@@ -1736,7 +1754,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 className={`relative overflow-hidden ${
                   aspectCode === "9:16"
                     ? "mx-auto aspect-[9/16] h-[380px] max-h-[48dvh] w-auto sm:h-[420px] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-h-full"
-                    : "mx-auto aspect-video w-full lg:max-w-[min(100%,calc(42dvh*16/9))] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-w-full group-[:fullscreen]/player:w-full"
+                    : "mx-auto aspect-video w-full lg:max-w-[min(100%,calc(44dvh*16/9))] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-w-full group-[:fullscreen]/player:w-full"
                 }`}
                 style={{
                   background: `linear-gradient(135deg, ${req.thumbColor} 0%, #0A0F18 75%)`,
@@ -1820,7 +1838,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         {!isLatestVersion && (
                           <span className="shrink-0 rounded-md bg-[#B45309] px-2 py-0.5 font-semibold text-white">
-                            이전 버전 ({selectedVersion}차본 · v{selectedVersion})
+                            {`이전 버전 (${selectedVersion}차본 · v${selectedVersion})`}
                           </span>
                         )}
                         {videoLoadFailed && (
@@ -2033,196 +2051,31 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             </div>
           </div>
 
-          {/* v2.20 버전 변경 요약 카드 (v1 → v2 전환 시 무엇이 바뀌었는지 1초 파악) */}
-          {req.versions.length >= 2 && prevVersionObj && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-[#065F46]">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="font-bold">
-                  {`${prevVersionObj.version}차본(v${prevVersionObj.version}) → ${selectedVersion}차본(v${selectedVersion}) 변경 요약${changedCueCount > 0 ? ` · 자막 ${changedCueCount}개 장면 변경` : " · 영상 장면 수정 반영"}`}
-                </div>
-                {latestRevisionNote?.comment && (
-                  <p className="line-clamp-2 whitespace-pre-line break-words text-[#065F46]/90">
-                    {latestRevisionNote.comment}
-                  </p>
-                )}
-              </div>
-              {highlightedCue && (
-                <button
-                  type="button"
-                  onClick={() => seekTo(highlightedCue.startSec)}
-                  className="shrink-0 cursor-pointer rounded-lg bg-white px-3 py-1.5 font-semibold text-[#065F46] ring-1 ring-emerald-300 hover:bg-emerald-100/70"
-                >
-                  {highlightedCutNo}장면 바로 보기 ▶
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* v2.31 V8 버전별 시나리오 스냅샷 (메모이제이션으로 재생 중 재연산 차단) */}
-          {planSnapshotMeta && (
-            <details className="surface-panel group overflow-hidden text-xs">
-              <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-2.5 font-semibold text-[#0F172A] hover:bg-[#F8FAFC] sm:min-h-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-[#E8EFF8] px-2 py-0.5 text-[11px] font-bold text-[#0F3D75]">
-                    {`v${selectedVersion} 시나리오 스냅샷`}
-                  </span>
-                  <span className="text-[#334155]">
-                    {planSnapshotMeta.snap.proposalName
-                      ? planSnapshotMeta.snap.proposalCode &&
-                        !planSnapshotMeta.snap.proposalName.startsWith(
-                          `${planSnapshotMeta.snap.proposalCode}안`,
-                        )
-                        ? `${planSnapshotMeta.snap.proposalCode}안 · ${planSnapshotMeta.snap.proposalName}`
-                        : planSnapshotMeta.snap.proposalName
-                      : `${planSnapshotMeta.snapScenes.length}개 장면 구성`}
-                  </span>
-                  {planSnapshotMeta.changedSceneNos.size > 0 && prevVersionObj && (
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
-                      {`v${prevVersionObj.version} 대비 ${planSnapshotMeta.changedSceneNos.size}장면 변경`}
-                    </span>
-                  )}
-                </div>
-                <span className="text-[11px] font-medium text-[#64748B] group-open:hidden">
-                  펼쳐서 보기 ▾
-                </span>
-                <span className="hidden text-[11px] font-medium text-[#64748B] group-open:inline">
-                  접기 ▴
-                </span>
-              </summary>
-              <div className="space-y-3 border-t hairline bg-[#F8FAFC]/60 px-4 py-3.5">
-                <div className="space-y-1">
-                  {planSnapshotMeta.snap.title && (
-                    <div className="text-sm font-bold text-[#0F172A]">{planSnapshotMeta.snap.title}</div>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#475569]">
-                    {planSnapshotMeta.snap.dept && <span>{planSnapshotMeta.snap.dept}</span>}
-                    {planSnapshotMeta.snap.durationSec && <span>· {planSnapshotMeta.snap.durationSec}초</span>}
-                    {planSnapshotMeta.snap.tone && <span>· 톤: {planSnapshotMeta.snap.tone}</span>}
-                  </div>
-                  {planSnapshotMeta.snap.purpose && (
-                    <p className="whitespace-pre-line leading-relaxed text-[#334155]">
-                      {planSnapshotMeta.snap.purpose}
-                    </p>
-                  )}
-                </div>
-                {planSnapshotMeta.snapScenes.length > 0 && (
-                  <div className="space-y-2">
-                    {planSnapshotMeta.snapScenes.map((sc) => {
-                      const sceneChanged = planSnapshotMeta.changedSceneNos.has(sc.sceneNo);
-                      return (
-                        <div
-                          key={sc.sceneNo}
-                          className={`rounded-lg border p-2.5 ${
-                            sceneChanged
-                              ? "border-emerald-300 bg-emerald-50/60"
-                              : "hairline bg-white"
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0F172A]">
-                              <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] text-[#0F3D75]">
-                                {sc.sceneNo}장면
-                              </span>
-                              {sc.timeRangeLabel && (
-                                <span className="tnum text-[11px] text-[#64748B]">
-                                  {sc.timeRangeLabel}
-                                </span>
-                              )}
-                              {sc.label && <span>{sc.label}</span>}
-                            </div>
-                            {sceneChanged && prevVersionObj && (
-                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-[#065F46]">
-                                {`v${prevVersionObj.version} 대비 변경`}
-                              </span>
-                            )}
-                          </div>
-                          {sc.narrationKo && (
-                            <p className="mt-1 text-xs leading-relaxed text-[#1E293B]">
-                              {sc.narrationKo}
-                            </p>
-                          )}
-                          {sc.visualPromptEn && (
-                            <details className="mt-1">
-                              <summary className="cursor-pointer text-[11px] text-[#64748B] hover:text-[#0F3D75]">
-                                영상 연출 상세 보기
-                              </summary>
-                              <p className="mt-1 rounded bg-[#F8FAFC] p-2 font-mono text-[11px] leading-relaxed text-[#475569]">
-                                {sc.visualPromptEn}
-                              </p>
-                            </details>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </details>
-          )}
-
-          {/* v2.14 Player-Synced Cut Revision Bar (영상 재생 중 타임라인 보며 바로 5초 컷 수정 요청) */}
+          {/* v2.14 Player-Synced Cut Revision Bar (영상 재생 중 타임라인 보며 바로 5초 장면 수정 요청) */}
           {canPerformReviewActions && activeCue && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#0F3D75]/20 bg-[#F4F7FB] px-3.5 py-2 text-xs">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-md bg-[#0F3D75] px-2 py-0.5 font-bold text-white">
                   <Clock className="h-3 w-3" aria-hidden="true" />
-                  현재 {activeCueIdx + 1}장면
+                  {`현재 ${activeCueIdx + 1}장면`}
                 </span>
                 <span className="tnum font-semibold text-[#0F172A]">
-                  {formatDurationTimecode(activeCue.startSec)} ~{" "}
-                  {formatDurationTimecode(Math.min(activeCue.endSec, totalSec))}
+                  {`${formatDurationTimecode(activeCue.startSec)} ~ ${formatDurationTimecode(Math.min(activeCue.endSec, totalSec))}`}
                 </span>
                 <span className="tnum text-[#475569]">
-                  (재생 위치 {formatPreciseTimecode(currentSec)})
+                  {`(재생 위치 ${formatPreciseTimecode(currentSec)})`}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={handleOpenCurrentCutRevision}
-                className="inline-flex min-h-11 sm:h-8 sm:min-h-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 font-semibold text-[#0F3D75] shadow-2xs ring-1 ring-[#0F3D75]/25 transition hover:bg-[#0F3D75] hover:text-white"
+                className="inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 font-semibold text-[#0F3D75] shadow-2xs ring-1 ring-[#0F3D75]/25 transition hover:bg-[#0F3D75] hover:text-white"
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                이 장면({activeCueIdx + 1}장면) 수정 요청하기
+                {`이 장면(${activeCueIdx + 1}장면) 수정 요청하기`}
               </button>
             </div>
           )}
-
-          {/* 접이식 원본 요청 정보 요약 (학과·요청자·목적·배경음악·첨부 수량) */}
-          <div className="surface-panel overflow-hidden text-sm">
-            <button
-              type="button"
-              aria-expanded={infoOpen}
-              onClick={() => setInfoOpen((v) => !v)}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-semibold hover:bg-[#F8FAFC]"
-            >
-              <span>
-                {`요청 정보 · ${req.dept} ${req.requesterName} · ${req.durationSec}초 (5초×${totalCutCount}장면 · ${resCode} · ${aspectCode})`}
-              </span>
-              {infoOpen ? (
-                <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-              )}
-            </button>
-            {infoOpen && (
-              <div className="space-y-2 border-t hairline px-5 py-4 text-[13px] text-[#4B5563]">
-                <div>
-                  <strong className="text-[#111827]">목적:</strong> {req.purpose}
-                </div>
-                <div>
-                  <strong className="text-[#111827]">사양 · 배경음악:</strong> {resCode} ·{" "}
-                  {aspectCode} · {bgmLabel}
-                </div>
-                <div>
-                  <strong className="text-[#111827]">희망 배포일:</strong> {req.desiredPublishDate}
-                </div>
-                <div>
-                  <strong className="text-[#111827]">첨부:</strong> 문서 {req.documents.length}건 ·
-                  사진 {req.photos.length}장
-                </div>
-              </div>
-            )}
-          </div>
         </div>
 
         {/* 9-4. 우측 작업 패널 (5/12): 2탭 도구([자막·엔딩카드(무료)] ↔ [영상 재생성·수정]) + 하단 검수 의사결정 + 검수 이력 */}
@@ -2375,7 +2228,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       className={`inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-3 py-2 sm:py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed ${
                         cuesDirty
                           ? "bg-[#157347] text-white hover:opacity-90 disabled:opacity-45"
-                          : "border hairline bg-slate-50 text-[#64748B]"
+                          : "border hairline bg-slate-50 text-[#475569]"
                       }`}
                     >
                       {savingSubtitles
@@ -3112,6 +2965,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 <button
                   type="button"
                   aria-expanded={showAdvancedRegen}
+                  aria-controls="review-advanced-regen-panel"
                   onClick={() => setShowAdvancedRegen((v) => !v)}
                   className="flex min-h-11 sm:min-h-0 w-full cursor-pointer items-center justify-between py-2 sm:py-1.5 text-xs font-semibold text-[#475569] hover:text-[#0F172A]"
                 >
@@ -3123,7 +2977,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   )}
                 </button>
                 {showAdvancedRegen && (
-                  <div className="mt-2 space-y-1.5">
+                  <div id="review-advanced-regen-panel" className="mt-2 space-y-1.5">
                     {regenOptions
                       .filter((opt) => opt.key !== "SUBTITLE")
                       .map((opt) => {
@@ -3232,6 +3086,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 type="button"
                 disabled={!isLatestVersion || anyReviewActionBusy}
                 aria-expanded={activePanel === "reject"}
+                aria-controls="review-reject-panel"
                 onClick={() => {
                   setRejectError(null);
                   const nextOpen = activePanel !== "reject";
@@ -3250,7 +3105,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               </button>
 
               {activePanel === "reject" && isLatestVersion && (
-                <div className="space-y-2.5 rounded-lg border border-red-200 bg-red-50/70 p-3.5">
+                <div
+                  id="review-reject-panel"
+                  className="space-y-2.5 rounded-lg border border-red-200 bg-red-50/70 p-3.5"
+                >
                   <label htmlFor="reject-reason" className="sr-only">
                     반려 사유 선택
                   </label>
@@ -3355,7 +3213,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     : req.status === "REJECTED"
                       ? canEditThis
                         ? "반려 의견을 확인한 뒤 스튜디오에서 내용을 수정해 다시 제출해 주세요."
-                        : "요청자에게 수정 요청이 전달되었습니다. 요청자가 수정·재제출하면 다시 검수 대기열에 등록됩니다."
+                        : "요청자에게 수정 요청이 전달되었습니다. 요청자가 수정·재제출하면 다시 검수 대기 목록에 등록됩니다."
                       : "검수 승인·반려는 검수자 또는 관리자 계정에서 진행할 수 있습니다.";
 
               return (
@@ -3467,7 +3325,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-[#475569]">
                     <span className="flex items-center gap-1.5 font-medium">
                       <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-xs font-semibold text-[#0F172A]">
-                        {rv.version}차본 (v{rv.version})
+                        {`${rv.version}차본 (v${rv.version})`}
                       </span>
                       <span
                         className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
@@ -3512,6 +3370,155 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 9-4b. 하단 참조 정보 영역 — 대본·장면 구성 + 원본 요청 정보를 Sticky 플레이어 밖으로 분리해 자유롭게 펼쳐볼 수 있도록 배치 */}
+      <div className={`grid grid-cols-1 gap-4 ${planSnapshotMeta ? "lg:grid-cols-2" : ""}`}>
+        {planSnapshotMeta && (
+          <details className="surface-panel group self-start overflow-hidden text-xs">
+            <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-2.5 font-semibold text-[#0F172A] hover:bg-[#F8FAFC] sm:min-h-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-[#E8EFF8] px-2 py-0.5 text-[0.6875rem] font-bold text-[#0F3D75]">
+                  {`${selectedVersion}차본 대본·장면 구성`}
+                </span>
+                <span className="text-[#334155]">
+                  {planSnapshotMeta.snap.proposalName
+                    ? planSnapshotMeta.snap.proposalCode &&
+                      !planSnapshotMeta.snap.proposalName.startsWith(
+                        `${planSnapshotMeta.snap.proposalCode}안`,
+                      )
+                      ? `${planSnapshotMeta.snap.proposalCode}안 · ${planSnapshotMeta.snap.proposalName}`
+                      : planSnapshotMeta.snap.proposalName
+                    : `${planSnapshotMeta.snapScenes.length}개 장면 구성`}
+                </span>
+                {planSnapshotMeta.changedSceneNos.size > 0 && prevVersionObj && (
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#157347]">
+                    {`${prevVersionObj.version}차본 대비 ${planSnapshotMeta.changedSceneNos.size}장면 변경`}
+                  </span>
+                )}
+              </div>
+              <span className="text-[0.6875rem] font-medium text-[#475569] group-open:hidden">
+                펼쳐서 보기 ▾
+              </span>
+              <span className="hidden text-[0.6875rem] font-medium text-[#475569] group-open:inline">
+                접기 ▴
+              </span>
+            </summary>
+            <div className="space-y-3 border-t hairline bg-[#F8FAFC]/60 px-4 py-3.5">
+              <div className="space-y-1">
+                {planSnapshotMeta.snap.title && (
+                  <div className="break-words text-sm font-bold text-[#0F172A]">
+                    {planSnapshotMeta.snap.title}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2 text-[0.6875rem] text-[#475569]">
+                  {planSnapshotMeta.snap.dept && <span>{planSnapshotMeta.snap.dept}</span>}
+                  {planSnapshotMeta.snap.durationSec && (
+                    <span>{`· ${planSnapshotMeta.snap.durationSec}초`}</span>
+                  )}
+                  {planSnapshotMeta.snap.tone && <span>{`· 톤: ${planSnapshotMeta.snap.tone}`}</span>}
+                </div>
+                {planSnapshotMeta.snap.purpose && (
+                  <p className="whitespace-pre-line break-words leading-relaxed text-[#334155]">
+                    {planSnapshotMeta.snap.purpose}
+                  </p>
+                )}
+              </div>
+              {planSnapshotMeta.snapScenes.length > 0 && (
+                <div className="space-y-2">
+                  {planSnapshotMeta.snapScenes.map((sc) => {
+                    const sceneChanged = planSnapshotMeta.changedSceneNos.has(sc.sceneNo);
+                    return (
+                      <div
+                        key={sc.sceneNo}
+                        className={`rounded-lg border p-2.5 ${
+                          sceneChanged
+                            ? "border-emerald-300 bg-emerald-50/60"
+                            : "hairline bg-white"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0F172A]">
+                            <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[0.6875rem] text-[#0F3D75]">
+                              {`${sc.sceneNo}장면`}
+                            </span>
+                            {sc.timeRangeLabel && (
+                              <span className="tnum text-[0.6875rem] text-[#475569]">
+                                {sc.timeRangeLabel}
+                              </span>
+                            )}
+                            {sc.label && <span>{sc.label}</span>}
+                          </div>
+                          {sceneChanged && prevVersionObj && (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#065F46]">
+                              {`${prevVersionObj.version}차본 대비 변경`}
+                            </span>
+                          )}
+                        </div>
+                        {sc.narrationKo && (
+                          <p className="mt-1 text-xs leading-relaxed text-[#1E293B]">
+                            {sc.narrationKo}
+                          </p>
+                        )}
+                        {sc.visualPromptEn && (
+                          <details className="mt-1">
+                            <summary className="cursor-pointer text-[0.6875rem] text-[#475569] hover:text-[#0F3D75]">
+                              영상 연출 상세 보기
+                            </summary>
+                            <p className="mt-1 rounded bg-[#F8FAFC] p-2 font-mono text-[0.6875rem] leading-relaxed text-[#475569]">
+                              {sc.visualPromptEn}
+                            </p>
+                          </details>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </details>
+        )}
+
+        {/* 접이식 원본 요청 정보 요약 (학과·요청자·목적·배경음악·첨부 수량) */}
+        <div className="surface-panel self-start overflow-hidden text-sm">
+          <button
+            type="button"
+            aria-expanded={infoOpen}
+            aria-controls="review-request-info-panel"
+            onClick={() => setInfoOpen((v) => !v)}
+            className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-semibold hover:bg-[#F8FAFC] sm:min-h-0"
+          >
+            <span className="min-w-0 truncate">
+              {`요청 정보 · ${req.dept} ${req.requesterName} · ${req.durationSec}초 (5초×${totalCutCount}장면 · ${resCode} · ${aspectCode})`}
+            </span>
+            {infoOpen ? (
+              <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+          {infoOpen && (
+            <div
+              id="review-request-info-panel"
+              className="space-y-2 border-t hairline px-5 py-4 text-[0.8125rem] text-[#4B5563]"
+            >
+              <div className="break-words">
+                <strong className="text-[#111827]">목적:</strong> {req.purpose}
+              </div>
+              <div>
+                <strong className="text-[#111827]">사양 · 배경음악:</strong>{" "}
+                {`${resCode} · ${aspectCode} · ${bgmLabel}`}
+              </div>
+              <div>
+                <strong className="text-[#111827]">희망 배포일:</strong> {req.desiredPublishDate}
+              </div>
+              <div>
+                <strong className="text-[#111827]">첨부:</strong>{" "}
+                {`문서 ${req.documents.length}건 · 사진 ${req.photos.length}장`}
+              </div>
             </div>
           )}
         </div>

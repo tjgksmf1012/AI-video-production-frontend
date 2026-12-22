@@ -31,7 +31,13 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import { buildPublicShareUrl, resolveMediaUrl } from "@/lib/config";
-import { useAppStore } from "@/lib/mock-store";
+import {
+  useAdminDomain,
+  useAppActions,
+  useAuthPolicy,
+  useRequestsStore,
+  useToast,
+} from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { downloadCsv } from "@/lib/utils/csv";
 import { formatDurationTimecode, getNowKstDateTimeLocal } from "@/lib/utils/date";
@@ -83,22 +89,18 @@ function defaultFutureDateTimeLocal(): string {
 function PublicationsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { currentUser, isMockMode, policy } = useAuthPolicy();
+  const { requests, domainHydrating, domainErrors } = useRequestsStore();
+  const { publications } = useAdminDomain();
   const {
-    currentUser,
-    isMockMode,
-    domainHydrating,
-    domainErrors,
-    requests,
-    publications,
-    policy,
     refreshServerData,
     refreshRequest,
     publishRequest,
     cancelPublication,
     unpublishPublication,
     resolveVideoDownloadUrl,
-    showToast,
-  } = useAppStore();
+  } = useAppActions();
+  const { showToast } = useToast();
 
   // 역할 기반 접근 권한 판별: 관리자는 전체 관리, 검수자는 reviewVideo 정책이 켜져 있을 때 열람 전용 접근 허용
   const currentUserId = currentUser?.id;
@@ -502,7 +504,7 @@ function PublicationsPageInner() {
       <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
         <section className="surface-panel flex flex-col p-6 lg:col-span-7">
           <div className="mb-4 flex items-center justify-between text-base">
-            <h2 className="font-bold text-[#111827]">배포 대기 ({pendingList.length})</h2>
+            <h2 className="font-bold text-[#111827]">{`배포 대기 (${pendingList.length})`}</h2>
           </div>
           {pendingList.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center text-sm text-[#475569]">
@@ -510,9 +512,9 @@ function PublicationsPageInner() {
               {reviewPendingCount > 0 ? (
                 <Link
                   href="/requests?status=REVIEW_PENDING"
-                  className="inline-flex min-h-11 items-center rounded-lg border border-[#0F3D75]/25 bg-[#0F3D75]/[0.05] px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/10 sm:h-9 sm:min-h-0"
+                  className="inline-flex min-h-11 items-center rounded-lg border border-[#0F3D75]/25 bg-[#0F3D75]/[0.05] px-4 py-1.5 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/10 sm:min-h-9"
                 >
-                  검수 대기 {reviewPendingCount}건 확인하기 →
+                  {`검수 대기 ${reviewPendingCount}건 확인하기 →`}
                 </Link>
               ) : (
                 <Link
@@ -918,9 +920,9 @@ function PublicationsPageInner() {
                 <div key={p.id} className="surface-panel space-y-2.5 p-4 text-sm">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-bold text-[#111827]">{p.requestTitle}</div>
-                      <div className="text-xs text-[#475569]">
-                        {p.dept} · 홈페이지 · {p.publishedAt ?? p.scheduledAt ?? "-"}
+                      <div className="break-words font-bold text-[#111827]">{p.requestTitle}</div>
+                      <div className="truncate text-xs text-[#475569]">
+                        {`${p.dept} · 홈페이지 · ${p.publishedAt ?? p.scheduledAt ?? "-"}`}
                       </div>
                     </div>
                     <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold">
@@ -1009,19 +1011,19 @@ function PublicationsPageInner() {
             <caption className="sr-only">홈페이지 배포 이력</caption>
             <thead>
               <tr className="border-b hairline bg-[#F8FAFC] text-[0.8125rem] text-[#475569]">
-                <th scope="col" className="w-[42%] px-4 py-3.5 font-medium">
+                <th scope="col" className="w-[38%] px-4 py-3.5 font-medium">
                   콘텐츠명
                 </th>
-                <th scope="col" className="w-[14%] whitespace-nowrap px-4 py-3.5 font-medium">
+                <th scope="col" className="w-[10%] whitespace-nowrap px-4 py-3.5 font-medium">
                   채널
                 </th>
-                <th scope="col" className="w-[16%] whitespace-nowrap px-3.5 py-3.5 font-medium">
+                <th scope="col" className="w-[15%] whitespace-nowrap px-3.5 py-3.5 font-medium">
                   일시
                 </th>
                 <th scope="col" className="w-[12%] whitespace-nowrap px-3.5 py-3.5 font-medium">
                   상태
                 </th>
-                <th scope="col" className="sticky-action-col w-[16%] whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-medium">
+                <th scope="col" className="sticky-action-col min-w-[16rem] whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-medium">
                   파일 · 링크 · 작업
                 </th>
               </tr>
@@ -1056,14 +1058,14 @@ function PublicationsPageInner() {
                   const st = getPubStatusMeta(p.status);
                   return (
                     <tr key={p.id} className="group hover:bg-[#F8FAFC]">
-                      <td className="px-4 py-3.5">
+                      <td className="max-w-[26rem] px-4 py-3.5">
                         <Link
                           href={`/requests/${p.requestId}/review`}
-                          className="inline-flex items-center gap-1.5 font-semibold text-[#0F172A] hover:text-[#0F3D75] hover:underline"
+                          className="line-clamp-2 break-words font-semibold text-[#0F172A] hover:text-[#0F3D75] hover:underline"
                         >
-                          <span>{p.requestTitle}</span>
+                          {p.requestTitle}
                         </Link>
-                        <div className="text-xs text-[#475569]">{p.dept}</div>
+                        <div className="truncate text-xs text-[#475569]">{p.dept}</div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
                         홈페이지

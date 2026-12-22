@@ -22,7 +22,7 @@ import { Suspense, useEffect, useState } from "react";
 import { RequestStudio } from "@/components/requests/request-studio";
 import { ApiError } from "@/lib/api/client";
 import { PORTAL_META } from "@/lib/config";
-import { useAppStore } from "@/lib/mock-store";
+import { useAppActions, useAuthPolicy, useRequestsStore } from "@/lib/mock-store";
 
 // ==========================================================================
 // 1. 단건 요청 검증 · 실서버 최신 동기화 게이트(EditRequestContent)
@@ -35,7 +35,9 @@ import { useAppStore } from "@/lib/mock-store";
 function EditRequestContent() {
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
-  const { currentUser, requests, isMockMode, refreshRequest, sessionExpired } = useAppStore();
+  const { currentUser, isMockMode, sessionExpired } = useAuthPolicy();
+  const { requests } = useRequestsStore();
+  const { refreshRequest } = useAppActions();
 
   // 양의 정수 형태의 안전한 요청 ID만 허용해 잘못된 URL 경로의 불필요한 API 호출을 차단
   const rawId = (params.id ?? "").trim();

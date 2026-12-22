@@ -293,8 +293,7 @@ export function SystemRuntimeCard({
           </span>
         </div>
         <p className="text-xs text-[#475569]">
-          실제 Spring Boot 백엔드 연동(`NEXT_PUBLIC_USE_MOCK=false`) 시 AI 모드(Stub/Live), API 키 설정 여부,
-          FFmpeg·한글 폰트·BGM 준비 상태 및 디스크 여유 공간을 실시간으로 진단합니다.
+          실서버 연동 환경에서는 AI 실행 모드(테스트/실제 과금), 외부 API 연결 상태, 영상 합성 도구·한글 자막 폰트·배경음악 준비 상태 및 디스크 여유 공간을 실시간으로 진단합니다.
         </p>
       </div>
     );

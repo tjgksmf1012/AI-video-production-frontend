@@ -174,8 +174,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
             className={cn(
               "flex w-full cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-lg border hairline-strong bg-white text-left text-[#111827] transition hover:border-slate-500 focus-visible:border-[#0F3D75] aria-[invalid=true]:border-[#C81E1E] disabled:cursor-not-allowed disabled:bg-[#F7F7F4] disabled:text-[#64748B]",
               compact
-                ? "min-h-11 sm:min-h-9 h-11 sm:h-9 px-3 text-[0.8125rem] font-medium"
-                : "min-h-11 sm:min-h-10 h-11 sm:h-10 px-3.5 text-sm font-medium",
+                ? "min-h-11 sm:min-h-9 px-3 py-1.5 text-[0.8125rem] font-medium"
+                : "min-h-11 sm:min-h-10 px-3.5 py-1.5 text-sm font-medium",
               className,
             )}
           >

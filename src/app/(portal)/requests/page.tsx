@@ -47,7 +47,16 @@ import { StatusBadge } from "@/components/requests/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import { canDeleteRequest, canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
+import {
+  canDeleteRequest,
+  canEditRequest,
+  canViewRequest,
+  useAdminDomain,
+  useAppActions,
+  useAuthPolicy,
+  useRequestsStore,
+  useToast,
+} from "@/lib/mock-store";
 import { downloadCsv } from "@/lib/utils/csv";
 import { formatKrwApprox, usdToKrwRounded } from "@/lib/utils/date";
 import {
@@ -80,17 +89,11 @@ const ALL_STATUSES = Object.keys(REQUEST_STATUS_META) as RequestStatus[];
 function RequestsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const {
-    currentUser,
-    isMockMode,
-    requests,
-    triggers,
-    policy,
-    refreshServerData,
-    deleteRequestsBulk,
-    cancelRequest,
-    showToast,
-  } = useAppStore();
+  const { currentUser, isMockMode, policy } = useAuthPolicy();
+  const { requests } = useRequestsStore();
+  const { triggers } = useAdminDomain();
+  const { refreshServerData, deleteRequestsBulk, cancelRequest } = useAppActions();
+  const { showToast } = useToast();
 
   // 실서버 모드 진입 시 최신 목록 동기화 (최초 비밀번호 변경 강제 상태에서는 불필요한 호출 생략)
   const currentUserId = currentUser?.id;
@@ -507,7 +510,7 @@ function RequestsPageInner() {
         label: "만드는 중",
         count: stageCounts.generating,
         active: groupTab === "generating" && statusFilter === "ALL",
-        desc: "제작 대기열 · AI 생성 진행 중",
+        desc: "순서 대기 · AI 생성 진행 중",
         onClick: () => updateParams({ group: "generating", status: null, page: "1" }),
       },
       {
@@ -583,7 +586,7 @@ function RequestsPageInner() {
               className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#334155] hover:bg-[#EEF2F6] hover:text-[#0F172A] sm:h-10 sm:min-h-0"
             >
               <CalendarClock className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
-              <span>일정 · 초안 예약 ({triggers.length})</span>
+              <span>{`일정 · 초안 예약 (${triggers.length})`}</span>
             </Link>
           )}
           <button
@@ -648,7 +651,7 @@ function RequestsPageInner() {
               : groupTab === "drafting"
                 ? "임시저장·시안·반려 항목을 누르면 제작 스튜디오로 이동합니다."
                 : groupTab === "generating"
-                  ? "제작 대기열 및 영상 생성이 진행 중인 항목입니다."
+                  ? "순서 대기 및 영상 생성이 진행 중인 항목입니다."
                   : groupTab === "publish_wait"
                     ? "승인 완료 후 홈페이지 배포 또는 예약을 기다리는 항목입니다."
                     : "표 제목·상태·비용·희망 배포일 헤더를 눌러 바로 정렬할 수 있습니다."}
@@ -695,6 +698,7 @@ function RequestsPageInner() {
               <button
                 type="button"
                 aria-expanded={mobileFiltersOpen}
+                aria-controls="requests-mobile-filter-panel"
                 onClick={() => setMobileFiltersOpen((v) => !v)}
                 className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] md:hidden"
               >
@@ -706,6 +710,7 @@ function RequestsPageInner() {
 
               {/* Desktop Inline Filters (and Mobile Expanded Filters) */}
               <div
+                id="requests-mobile-filter-panel"
                 className={`${
                   mobileFiltersOpen ? "grid grid-cols-2" : "hidden"
                 } w-full gap-2 md:flex md:w-auto md:flex-wrap md:items-center`}
@@ -817,8 +822,8 @@ function RequestsPageInner() {
               </span>
             )}
             {deptFilter !== "ALL" && (
-              <span className="inline-flex items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
-                <span>학과: {deptFilter}</span>
+              <span className="inline-flex max-w-full items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
+                <span className="max-w-[14rem] truncate">{`학과: ${deptFilter}`}</span>
                 <button
                   type="button"
                   aria-label="학과 필터 해제"
@@ -843,8 +848,8 @@ function RequestsPageInner() {
               </span>
             )}
             {debouncedQuery.trim() && (
-              <span className="inline-flex items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
-                <span>검색: {debouncedQuery}</span>
+              <span className="inline-flex max-w-full items-center gap-1 rounded-lg border hairline-strong bg-white py-0.5 pr-1 pl-3 font-medium">
+                <span className="max-w-[14rem] truncate">{`검색: ${debouncedQuery}`}</span>
                 <button
                   type="button"
                   aria-label="검색 필터 해제"
@@ -1220,24 +1225,25 @@ function RequestsPageInner() {
                           <div className="min-w-0">
                             <div className="flex items-start gap-1.5">
                               <span className="tnum shrink-0 pt-0.5 text-xs font-bold text-[#475569]">
-                                #{r.id}
+                                {`#${r.id}`}
                               </span>
-                              <span className="line-clamp-2 leading-snug hover:underline">
+                              <span className="line-clamp-2 break-words leading-snug hover:underline">
                                 {r.title}
                               </span>
                             </div>
                             <div className="tnum mt-0.5 text-xs font-normal text-[#475569]">
-                              {r.durationSec}초 · {r.aspectRatio === "9:16" ? "세로형" : "가로형"} ·{" "}
-                              {r.currentVersion}차본
+                              {`${r.durationSec}초 · ${r.aspectRatio === "9:16" ? "세로형" : "가로형"} · ${r.currentVersion}차본`}
                               {r.desiredPublishDate && (
-                                <span className="xl:hidden"> · 희망 {r.desiredPublishDate}</span>
+                                <span className="xl:hidden">{` · 희망 ${r.desiredPublishDate}`}</span>
                               )}
                             </div>
                           </div>
                         </Link>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
-                        {r.dept} · {r.requesterName}
+                      <td className="px-4 py-3.5 text-[0.8125rem] text-[#475569]">
+                        <div className="max-w-[14rem] truncate">
+                          {`${r.dept} · ${r.requesterName}`}
+                        </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5">
                         <StatusBadge
