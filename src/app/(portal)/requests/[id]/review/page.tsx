@@ -1575,7 +1575,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       {/* 9-1. 검수 대기열 연속 내비게이션 바 (목록 복귀 없이 REVIEW_PENDING 건을 연속 검수) */}
       {hasRolePermission(currentUser?.role, "reviewVideo", policy) &&
         reviewQueue.length > 0 && (
-          <div className="flex flex-col gap-2.5 rounded-xl border hairline bg-white px-4 py-2.5 text-[13px] shadow-2xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2.5 rounded-xl border hairline bg-white px-4 py-2.5 text-[0.8125rem] shadow-2xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
               <span className="shrink-0 font-bold text-[#0F3D75]">
                 {`검수 대기 목록 (${queueIdx >= 0 ? `${queueIdx + 1} / ${reviewQueue.length}` : `총 ${reviewQueue.length}건`})`}
@@ -1978,7 +1978,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[13px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[0.8125rem]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -3028,7 +3028,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     type="button"
                     disabled={!isLatestVersion}
                     onClick={handleInsertTimestamp}
-                    className="tnum inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-[#F8FAFC] px-2.5 py-2 sm:px-2 sm:py-0.5 text-[11px] font-semibold text-[#0F3D75] transition hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
+                    className="tnum inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 rounded-md border hairline-strong bg-[#F8FAFC] px-2.5 py-2 sm:px-2 sm:py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75] transition hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Clock className="h-3 w-3" aria-hidden="true" />+ [{currentTimecode}] 현재 시점
                     삽입
@@ -3217,7 +3217,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       : "검수 승인·반려는 검수자 또는 관리자 계정에서 진행할 수 있습니다.";
 
               return (
-                <div className="surface-inset space-y-3.5 border-t hairline p-4 text-[13px]">
+                <div className="surface-inset space-y-3.5 border-t hairline p-4 text-[0.8125rem]">
                   <div className="space-y-1">
                     <div className="font-bold text-[#0F172A]">{readonlyHeadline}</div>
                     <p className="text-xs leading-relaxed text-[#475569]">{readonlyDesc}</p>
@@ -3300,7 +3300,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
           {/* 검수 · 배포 이력 타임라인 — 코멘트 속 `[MM:SS]` 패턴을 클릭 가능한 플레이어 시점 이동 칩으로 자동 파싱 */}
           {(req.reviews.length > 0 || Boolean(publishedRecord)) && (
-            <div className="space-y-2 border-t hairline pt-4 text-[13px]">
+            <div className="space-y-2 border-t hairline pt-4 text-[0.8125rem]">
               <div className="flex items-center justify-between">
                 <h2 className="font-bold text-[#475569]">검수 · 배포 이력</h2>
                 {req.reviews.length > 0 && (

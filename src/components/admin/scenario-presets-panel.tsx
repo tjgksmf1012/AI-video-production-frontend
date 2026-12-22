@@ -242,22 +242,22 @@ export function ScenarioPresetsPanel({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-full bg-[#E8EFF8] px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                      <span className="rounded-full bg-[#E8EFF8] px-2 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
                         {CATEGORY_LABEL[p.category] ?? p.category}
                       </span>
                       <span className="tnum rounded-full bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#334155]">
                         {`${p.durationSec}초`}
                       </span>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569]">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-medium text-[#475569]">
                         {p.dept}
                       </span>
                       {p.autoOfficialPhotos && (
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#157347]">
                           공식 사진 4장 자동
                         </span>
                       )}
                       {!p.active && (
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#92400E]">
+                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#92400E]">
                           스튜디오 숨김
                         </span>
                       )}
@@ -274,7 +274,7 @@ export function ScenarioPresetsPanel({
                   {p.purpose}
                 </p>
                 {(p.voicePreset || p.charPreset) && (
-                  <div className="flex flex-wrap gap-1.5 text-[11px] text-[#475569]">
+                  <div className="flex flex-wrap gap-1.5 text-[0.6875rem] text-[#475569]">
                     {p.voicePreset && (
                       <span className="rounded bg-[#F8FAFC] px-2 py-0.5 ring-1 ring-slate-200">
                         화자: {p.voicePreset}

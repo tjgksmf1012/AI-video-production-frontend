@@ -45,7 +45,7 @@ export default function RouteError({
           )}
           {/* 서버 컴포넌트 예외 추적용 Next.js digest 식별자 */}
           {error.digest && (
-            <p className="rounded-lg bg-[#F8FAFC] px-3 py-1.5 font-mono text-[11px] text-[#64748B]">
+            <p className="rounded-lg bg-[#F8FAFC] px-3 py-1.5 font-mono text-[0.6875rem] text-[#64748B]">
               오류 코드: {error.digest}
             </p>
           )}

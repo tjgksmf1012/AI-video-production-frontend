@@ -785,7 +785,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
             </button>
           )}
           {data.showAiWatermark && (
-            <span className="pointer-events-none absolute top-2 right-2 rounded bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white/90">
+            <span className="pointer-events-none absolute top-2 right-2 rounded bg-black/65 px-2 py-0.5 text-[0.6875rem] font-medium text-white/90">
               AI 생성 · AI 기본법 제31조 고지
             </span>
           )}
@@ -817,7 +817,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
             onChange={(e) => seekTo(Number(e.target.value))}
             className="h-1.5 flex-1 cursor-pointer accent-sky-400"
           />
-          <span className="tnum shrink-0 text-[11px] text-slate-300">
+          <span className="tnum shrink-0 text-[0.6875rem] text-slate-300">
             {formatDurationTimecode(Math.floor(currentSec))}/{formatDurationTimecode(durationSec)}
           </span>
           <button
@@ -1005,7 +1005,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                               <Film className="h-7 w-7 text-white/40" aria-hidden="true" />
                             </div>
                           )}
-                          <span className="tnum absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                          <span className="tnum absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-white">
                             {formatDurationTimecode(item.durationSec)}
                           </span>
                         </div>
@@ -1097,13 +1097,13 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                             inverted
                             className="h-7 w-7 shrink-0 sm:h-11 sm:w-11 [@media(orientation:landscape)_and_(max-height:500px)]:hidden"
                           />
-                          <div className="shrink-0 text-[11px] font-medium text-sky-200 sm:text-xs">
+                          <div className="shrink-0 text-[0.6875rem] font-medium text-sky-200 sm:text-xs">
                             {data.dept}
                           </div>
                           <div className="line-clamp-1 max-w-[92%] shrink-0 text-xs font-bold leading-snug sm:line-clamp-2 sm:text-base">
                             {displayTitle}
                           </div>
-                          <div className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] text-white/90 sm:mt-0.5 sm:px-3 sm:text-xs">
+                          <div className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-[0.6875rem] text-white/90 sm:mt-0.5 sm:px-3 sm:text-xs">
                             {mediaErrorUrl && resolvedVideoUrl === mediaErrorUrl
                               ? "영상 연결이 만료되었거나 재생할 수 없습니다"
                               : isStaff
@@ -1433,7 +1433,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                                 {formatDurationTimecode(cue.startSec)}
                               </span>
                               {cue.speaker && (
-                                <span className="shrink-0 rounded-full bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                                <span className="shrink-0 rounded-full bg-[#0F3D75]/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
                                   {cue.speaker}
                                 </span>
                               )}
@@ -1477,7 +1477,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                               <Film className="h-7 w-7 text-white/40" aria-hidden="true" />
                             </div>
                           )}
-                          <span className="tnum absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                          <span className="tnum absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-white">
                             {formatDurationTimecode(item.durationSec)}
                           </span>
                         </div>

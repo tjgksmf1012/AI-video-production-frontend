@@ -1,19 +1,19 @@
 "use client";
 
 /**
- * @file S08 시스템 설정(`/admin/settings`) — 입학홍보처 관리자 전용 4탭 운영 콘솔.
+ * @file S08 시스템 설정(`/admin/settings`) — 입학홍보처 관리자 전용 5탭 운영 콘솔.
  *
  * ## 전체 화면 구조
  * 1. **상단 실시간 운영 요약 배너**: 어느 탭에 머물든 앱 버전, AI 실행 모드(LIVE/STUB),
  *    당월(KST) AI 예산 집행률, Kling 잔여 쿼터, 자막 정렬 방식, 실패 작업·잠금 계정 바로가기를 상시 노출한다.
- * 2. **4개 탭 콘솔 (`?tab=` 쿼리 파라미터 동기화 + KWCAG 키보드 네비게이션)**:
+ * 2. **5개 탭 콘솔 (`?tab=` 쿼리 파라미터 동기화 + KWCAG 키보드 네비게이션)**:
  *    - `사용자` (`users`): 교내 이메일(`@cnsu.ac.kr`) 계정 등록·수정, 검색/역할/상태 필터,
- *      5회 실패 잠금 해제, 1회용 임시 비밀번호 초기화, 계정 활성/비활성 전환.
+ *      5회 실패 잠금 해제, 1회용 임시 비밀번호 초기화, 계정 활성/비활성 전환(잠금 계정 즉시 비활성화 포함).
  *    - `입시 일정 · 예약` (`schedules`): 주요 입시 기준일자 CRUD + 하단 `AutoTriggersPanel`(일정 연동 자동 초안 예약 규칙).
  *    - `시나리오 프리셋` (`presets`): `ScenarioPresetsPanel`을 통한 DB 영속 시나리오 프리셋 CRUD.
  *    - `비용 · 정책 · 권한` (`policy`): 당월 AI 비용 게이지 + `PolicyForm`(비용 가드레일·AI 기본법 제31조 표기)
- *      + `RolePermissionMatrixCard`(역할별 권한 매트릭스) + `SystemRuntimeCard`(서버·AI 런타임 진단)
- *      + 검색/분류/서버 페이지네이션/CSV 내보내기 지원 감사 로그 뷰어.
+ *      + `RolePermissionMatrixCard`(역할별 권한 매트릭스).
+ *    - `진단 · 이력` (`diagnostics`): `SystemRuntimeCard`(서버·AI 런타임 진단) + 검색/분류/서버 페이지네이션/CSV 내보내기 지원 감사 로그 뷰어.
  *
  * ## 연결 구성요소
  * - 전역 스토어: `useAppStore`(`@/lib/mock-store`) — 사용자·일정·프리셋·트리거·정책·감사 로그 상태 및 CRUD 액션.
@@ -186,7 +186,7 @@ function RolePermissionMatrixCard({
             text="체크박스를 변경한 뒤 ‘권한 저장’을 누르면 서버와 포털 화면 권한에 즉시 반영됩니다. 완성 영상 파일 저장은 외부 유출 방지를 위해 기본적으로 관리자 전용으로 잠겨 있습니다."
           />
         </div>
-        <span className="rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+        <span className="rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
           저장 시 서버 반영
         </span>
       </div>
@@ -198,7 +198,7 @@ function RolePermissionMatrixCard({
           return (
             <div key={row.key} className="rounded-xl border hairline bg-[#F8FAFC] p-3.5 space-y-2.5">
               <div>
-                <div className="text-[13px] font-semibold text-[#0F172A]">{row.label}</div>
+                <div className="text-[0.8125rem] font-semibold text-[#0F172A]">{row.label}</div>
                 <div className="text-xs text-[#64748B]">{row.hint}</div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -258,7 +258,7 @@ function RolePermissionMatrixCard({
         <table className="w-full border-collapse text-left">
           <caption className="sr-only">역할별 시스템 기능 접근 권한 편집표</caption>
           <thead>
-            <tr className="border-b hairline text-[13px] text-[#475569]">
+            <tr className="border-b hairline text-[0.8125rem] text-[#475569]">
               <th scope="col" className="py-2.5 pr-3 font-semibold">
                 기능
               </th>
@@ -273,14 +273,14 @@ function RolePermissionMatrixCard({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-hairline text-[13px]">
+          <tbody className="divide-y divide-hairline text-[0.8125rem]">
             {PERMISSION_MATRIX_ROWS.map((row) => {
               const locked = Boolean(row.adminOnlyLocked);
               return (
                 <tr key={row.key} className="hover:bg-[#F8FAFC]">
                   <td className="py-2.5 pr-3">
                     <div className="font-medium text-[#0F172A]">{row.label}</div>
-                    <div className="text-[11px] text-[#64748B]">{row.hint}</div>
+                    <div className="text-[0.6875rem] text-[#64748B]">{row.hint}</div>
                   </td>
                   {(["REQUESTER", "REVIEWER"] as const).map((role) => {
                     const checked = draft[role][row.key];
@@ -296,7 +296,7 @@ function RolePermissionMatrixCard({
                                 : "자체 승인 방지를 위해 요청자에게는 검수 권한을 부여할 수 없습니다."
                             }
                             aria-label={`${roleKo} ${row.label} 권한 제한 (${locked ? "관리자 전용 고정" : "자체 승인 방지 고정"})`}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569]"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-medium text-[#475569]"
                           >
                             <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
                             제한
@@ -321,7 +321,7 @@ function RolePermissionMatrixCard({
                     <span
                       title="관리자는 모든 권한을 항상 유지합니다."
                       aria-label={`관리자 ${row.label} 권한 허용 (고정)`}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#0F3D75]/25 bg-[#E8EFF8] px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]"
+                      className="inline-flex items-center gap-1 rounded-md border border-[#0F3D75]/25 bg-[#E8EFF8] px-2 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]"
                     >
                       <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
                       허용
@@ -539,7 +539,7 @@ function PolicyForm({
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
-          <div className="mb-1.5 flex min-h-[24px] items-center gap-1.5 text-[13px] font-medium text-[#475569]">
+          <div className="mb-1.5 flex min-h-[24px] items-center gap-1.5 text-[0.8125rem] font-medium text-[#475569]">
             <label htmlFor="policy-cost-limit">요청당 상한 ($)</label>
             <InfoTip
               label="요청당 상한 안내"
@@ -575,7 +575,7 @@ function PolicyForm({
           )}
         </div>
         <div>
-          <div className="mb-1.5 flex min-h-[24px] items-center gap-1.5 text-[13px] font-medium text-[#475569]">
+          <div className="mb-1.5 flex min-h-[24px] items-center gap-1.5 text-[0.8125rem] font-medium text-[#475569]">
             <label htmlFor="policy-monthly-budget">월 예산 ($)</label>
             <InfoTip
               label="월 예산 안내"
@@ -639,7 +639,7 @@ function PolicyForm({
 
         {/* 하위 종속 정책으로 시각적 들여쓰기 */}
         <div className="ml-3 rounded-lg border-l-2 border-[#0F3D75]/35 bg-[#F8FAFC] py-2.5 pr-3 pl-3.5">
-          <div className="flex min-h-11 items-center justify-between gap-2 text-[13px] font-medium text-[#0F172A] sm:min-h-0">
+          <div className="flex min-h-11 items-center justify-between gap-2 text-[0.8125rem] font-medium text-[#0F172A] sm:min-h-0">
             <div className="flex items-center gap-1.5">
               <label htmlFor="policy-wm-enforce" className="cursor-pointer py-1 sm:py-0">
                 요청자 임의 해제 금지 (필수 고정)
@@ -1701,7 +1701,7 @@ function AdminSettingsInner() {
               setUserModalReturnFocus("#add-user-btn");
               openAddUserModal();
             }}
-            className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white hover:bg-[#0A2E5C]"
+            className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0A2E5C] sm:min-h-10"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             사용자 추가
@@ -1839,7 +1839,7 @@ function AdminSettingsInner() {
                         </span>
                         <span className="text-xs font-medium text-[#475569]">· {u.dept}</span>
                         {isSelf && (
-                          <span className="rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F3D75]">
+                          <span className="rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[0.625rem] font-semibold text-[#0F3D75]">
                             나
                           </span>
                         )}
@@ -1927,7 +1927,7 @@ function AdminSettingsInner() {
             <table className="w-full border-collapse text-left text-sm">
               <caption className="sr-only">포털 사용자 계정 목록</caption>
               <thead>
-                <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#475569]">
+                <tr className="border-b hairline bg-[#F8FAFC] text-[0.8125rem] text-[#475569]">
                   <th scope="col" className="px-4 py-3.5 font-medium">
                     이름 · 부서
                   </th>
@@ -1967,7 +1967,7 @@ function AdminSettingsInner() {
                             {u.name}
                           </span>
                           {isSelf && (
-                            <span className="shrink-0 rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F3D75]">
+                            <span className="shrink-0 rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[0.625rem] font-semibold text-[#0F3D75]">
                               나
                             </span>
                           )}
@@ -1978,10 +1978,10 @@ function AdminSettingsInner() {
                       <td className="hidden max-w-[15rem] truncate px-4 py-3.5 text-[0.8125rem] text-[#475569] xl:table-cell">
                         {u.email}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-[13px] font-medium">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-[0.8125rem] font-medium">
                         {ROLE_LABEL[u.role]}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-[13px]">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-[0.8125rem]">
                         <span className="inline-flex items-center gap-1.5 font-medium">
                           <span
                             aria-hidden="true"
@@ -2002,10 +2002,10 @@ function AdminSettingsInner() {
                               : "비활성"}
                         </span>
                       </td>
-                      <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569] lg:table-cell">
+                      <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569] lg:table-cell">
                         {u.lastLoginAt}
                       </td>
-                      <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
+                      <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[0.8125rem] group-hover:bg-[#F8FAFC]">
                         <div className="inline-flex items-center gap-1.5 lg:gap-2">
                           <button
                             id={`edit-user-btn-${u.id}`}
@@ -2253,7 +2253,7 @@ function AdminSettingsInner() {
             <table className="w-full min-w-[560px] border-collapse text-left text-sm">
               <caption className="sr-only">입시 주요 일정 목록</caption>
               <thead>
-                <tr className="border-b hairline bg-[#F8FAFC] text-[13px] text-[#475569]">
+                <tr className="border-b hairline bg-[#F8FAFC] text-[0.8125rem] text-[#475569]">
                   <th scope="col" className="px-4 py-3.5 font-medium">
                     일정명
                   </th>
@@ -2304,7 +2304,7 @@ function AdminSettingsInner() {
                       <td className="tnum whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
                         {`활성 ${linkedActive}건 (전체 ${linkedTotal}건)`}
                       </td>
-                      <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[13px] group-hover:bg-[#F8FAFC]">
+                      <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[0.8125rem] group-hover:bg-[#F8FAFC]">
                         <div className="inline-flex items-center gap-3">
                           <button
                             id={`edit-schedule-btn-${sc.id}`}
@@ -2431,7 +2431,7 @@ function AdminSettingsInner() {
                 <div className="rounded-lg border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-xs leading-relaxed text-[#475569]">
                   대본 상담·한국어 음성·자막 재합성은 <strong className="text-[#157347]">무료(0원)</strong>이며,
                   실제 AI 영상 생성 시에만 요금이 발생합니다.
-                  <details className="mt-1.5 text-[11px] text-[#64748B]">
+                  <details className="mt-1.5 text-[0.6875rem] text-[#64748B]">
                     <summary className="cursor-pointer select-none font-semibold text-[#0F3D75] hover:underline">
                       화질별 상세 단가 기준 보기
                     </summary>
@@ -2585,7 +2585,7 @@ function AdminSettingsInner() {
                     setAuditPage(1);
                   }}
                   placeholder="작업자·작업 내용·대상 검색"
-                  className="h-11 w-full rounded-lg border hairline-strong px-3 text-[13px] focus:border-[#0F3D75] sm:h-9"
+                  className="h-11 w-full rounded-lg border hairline-strong px-3 text-[0.8125rem] focus:border-[#0F3D75] sm:h-9"
                 />
               </div>
               <div className="sm:w-36">
@@ -2612,7 +2612,7 @@ function AdminSettingsInner() {
               </div>
             </div>
 
-            <div className="divide-y divide-hairline text-[13px]">
+            <div className="divide-y divide-hairline text-[0.8125rem]">
               {visibleAudits.length === 0 ? (
                 <div className="py-6 text-center text-[#475569]">일치하는 변경 이력이 없습니다.</div>
               ) : (
@@ -2687,7 +2687,7 @@ function AdminSettingsInner() {
       >
         <form noValidate onSubmit={handleSaveUser} className="space-y-4 text-sm">
           <div>
-            <label htmlFor="u-name" className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]">
+            <label htmlFor="u-name" className="mb-1.5 block text-[0.8125rem] font-semibold text-[#4B5563]">
               이름
             </label>
             <input
@@ -2709,7 +2709,7 @@ function AdminSettingsInner() {
             />
           </div>
           <div>
-            <label htmlFor="u-dept" className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]">
+            <label htmlFor="u-dept" className="mb-1.5 block text-[0.8125rem] font-semibold text-[#4B5563]">
               소속 학과 · 부서
             </label>
             <Select
@@ -2730,7 +2730,7 @@ function AdminSettingsInner() {
             </Select>
           </div>
           <div>
-            <label htmlFor="u-email" className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]">
+            <label htmlFor="u-email" className="mb-1.5 block text-[0.8125rem] font-semibold text-[#4B5563]">
               교내 이메일
             </label>
             <input
@@ -2757,7 +2757,7 @@ function AdminSettingsInner() {
             )}
           </div>
           <div>
-            <label htmlFor="u-role" className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]">
+            <label htmlFor="u-role" className="mb-1.5 block text-[0.8125rem] font-semibold text-[#4B5563]">
               역할
             </label>
             <Select
@@ -2790,7 +2790,7 @@ function AdminSettingsInner() {
             <div
               id="u-modal-error"
               role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-[13px] font-medium text-[#C81E1E]"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-[0.8125rem] font-medium text-[#C81E1E]"
             >
               {userError}
             </div>
@@ -2834,7 +2834,7 @@ function AdminSettingsInner() {
       >
         <form noValidate onSubmit={handleSaveEditSchedule} className="space-y-4 text-sm">
           <div>
-            <label htmlFor="edit-sc-name" className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]">
+            <label htmlFor="edit-sc-name" className="mb-1.5 block text-[0.8125rem] font-semibold text-[#4B5563]">
               일정명
             </label>
             <input
@@ -2852,7 +2852,7 @@ function AdminSettingsInner() {
             />
           </div>
           <div>
-            <label htmlFor="edit-sc-date" className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]">
+            <label htmlFor="edit-sc-date" className="mb-1.5 block text-[0.8125rem] font-semibold text-[#4B5563]">
               기준일자
             </label>
             <input

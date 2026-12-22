@@ -477,11 +477,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
               <Link
                 href="/"
                 aria-label={`${PORTAL_META.universityName} 입시 홍보영상 홈`}
-                className="flex min-w-0 items-center gap-1.5 whitespace-nowrap sm:gap-2.5"
+                className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 whitespace-nowrap sm:min-h-0 sm:min-w-0 sm:justify-start sm:gap-2.5"
               >
                 <CnsuLogo className="h-7 w-7 shrink-0 sm:h-8 sm:w-8" />
                 <div className="min-w-0 leading-tight">
-                  <div className="truncate text-[13px] font-bold tracking-tight text-[#0F172A] sm:text-sm xl:text-[0.9375rem]">
+                  <div className="truncate text-[0.8125rem] font-bold tracking-tight text-[#0F172A] sm:text-sm xl:text-[0.9375rem]">
                     <span className="hidden min-[420px]:inline xl:hidden">충남도립대</span>
                     <span className="hidden xl:inline">{PORTAL_META.universityName}</span>
                   </div>

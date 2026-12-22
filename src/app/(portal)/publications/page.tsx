@@ -566,7 +566,7 @@ function PublicationsPageInner() {
                       <Link
                         href={`/requests/${r.id}/review`}
                         aria-label={`${r.title} 검수 화면 보기`}
-                        className="inline-flex min-h-11 items-center px-1.5 text-xs font-semibold text-[#475569] hover:text-[#0F3D75] hover:underline md:min-h-8"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center px-1.5 text-xs font-semibold text-[#475569] hover:text-[#0F3D75] hover:underline md:min-h-8 md:min-w-0"
                       >
                         보기
                       </Link>

@@ -55,18 +55,18 @@ export function DurationSlider({ value, onChange, disabled = false }: DurationSl
       <div className="flex items-center justify-between gap-2">
         <label
           htmlFor="studio-duration-slider"
-          className="text-[13px] font-medium text-[#334155]"
+          className="text-[0.8125rem] font-medium text-[#334155]"
         >
           영상 길이
         </label>
         <div className="flex items-center gap-1.5">
           {value === 10 && (
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[0.6875rem] font-medium text-[#475569]">
               짧은 티저
             </span>
           )}
           {value === 30 && (
-            <span className="rounded bg-[#E8EFF8] px-1.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+            <span className="rounded bg-[#E8EFF8] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
               권장
             </span>
           )}

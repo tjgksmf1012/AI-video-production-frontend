@@ -453,7 +453,7 @@ export function AutoTriggersPanel() {
               필수 입력 — 아래 빠른 주제 칩을 눌러 자동으로 채울 수도 있습니다.
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-medium text-[#64748B]">포함 주제 빠른 입력:</span>
+              <span className="text-[0.6875rem] font-medium text-[#64748B]">포함 주제 빠른 입력:</span>
               {TRIGGER_TOPIC_PRESETS.map((topic) => (
                 <button
                   key={topic}
@@ -463,7 +463,7 @@ export function AutoTriggersPanel() {
                     setTrigName(`${schedPrefix}${topic}`.slice(0, 120));
                     if (trigError) setTrigError(null);
                   }}
-                  className="cursor-pointer rounded-full border hairline-strong bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-medium text-[#334155] hover:border-[#0F3D75] hover:text-[#0F3D75]"
+                  className="cursor-pointer rounded-full border hairline-strong bg-[#F8FAFC] px-2.5 py-0.5 text-[0.6875rem] font-medium text-[#334155] hover:border-[#0F3D75] hover:text-[#0F3D75]"
                 >
                   + {topic}
                 </button>

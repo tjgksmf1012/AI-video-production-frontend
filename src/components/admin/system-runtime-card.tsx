@@ -91,7 +91,7 @@ export function formatKlingQuota(quota: KlingQuota | null): { text: string; tone
 function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; failLabel: string }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold ${
         ok ? "bg-emerald-50 text-[#157347]" : "bg-amber-50 text-[#B45309]"
       }`}
     >
@@ -328,7 +328,7 @@ export function SystemRuntimeCard({
           )}
           {status && (
             <span
-              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+              className={`rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold ${
                 status.aiMode === "live"
                   ? "bg-amber-50 text-[#92400E]"
                   : "bg-slate-100 text-[#475569]"
@@ -435,10 +435,10 @@ export function SystemRuntimeCard({
                 </span>
               </div>
               {quota?.state === "OK" && (
-                <p className="text-[11px] text-[#64748B]">최대 12시간 늦게 반영될 수 있어요 · 조회 {quota.checkedAtKst}</p>
+                <p className="text-[0.6875rem] text-[#64748B]">최대 12시간 늦게 반영될 수 있어요 · 조회 {quota.checkedAtKst}</p>
               )}
               {quota?.state === "ERROR" && quota.message && (
-                <p role="status" className="text-[11px] text-[#B45309]">
+                <p role="status" className="text-[0.6875rem] text-[#B45309]">
                   {quota.message}
                 </p>
               )}
@@ -446,7 +446,7 @@ export function SystemRuntimeCard({
                 <span className="text-[#475569]">한국어 음성 · 립싱크</span>
                 <StatusPill ok={true} okLabel="Kling 네이티브 통합" failLabel="미설정" />
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t hairline pt-1.5 text-[11px] text-[#64748B]">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t hairline pt-1.5 text-[0.6875rem] text-[#64748B]">
                 <span>영상 생성 방식</span>
                 <span className="font-semibold text-[#0F3D75]">
                   {status.providers.klingContinuousMode === false
@@ -454,11 +454,11 @@ export function SystemRuntimeCard({
                     : `연속 멀티샷 (최대 ${status.providers.klingMaxSingleClipSec ?? 30}초)`}
                 </span>
               </div>
-              <details className="pt-0.5 text-[11px] text-[#64748B]">
+              <details className="pt-0.5 text-[0.6875rem] text-[#64748B]">
                 <summary className="cursor-pointer select-none font-medium text-[#475569] hover:text-[#0F3D75]">
                   모델 · 인증 상세 보기
                 </summary>
-                <div className="mt-1.5 space-y-1 rounded-lg bg-white px-2.5 py-2 font-mono text-[11px] text-[#475569]">
+                <div className="mt-1.5 space-y-1 rounded-lg bg-white px-2.5 py-2 font-mono text-[0.6875rem] text-[#475569]">
                   <div>LLM: {status.providers.llmProvider} / {status.providers.llmModel}</div>
                   <div>Kling Auth: {status.providers.klingAuthMode || "none"}</div>
                   <div>Audio: {status.providers.nativeAudioMode || status.lipsyncMode}</div>
@@ -521,11 +521,11 @@ export function SystemRuntimeCard({
                 </span>
               </div>
               {status.ffmpeg.version && (
-                <details className="border-t hairline pt-1.5 text-[11px] text-[#64748B]">
+                <details className="border-t hairline pt-1.5 text-[0.6875rem] text-[#64748B]">
                   <summary className="cursor-pointer select-none font-medium text-[#475569] hover:text-[#0F3D75]">
                     FFmpeg 버전 상세 보기
                   </summary>
-                  <p className="mt-1 break-all rounded-lg bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#475569]">
+                  <p className="mt-1 break-all rounded-lg bg-white px-2.5 py-1.5 font-mono text-[0.6875rem] text-[#475569]">
                     {status.ffmpeg.version}
                   </p>
                 </details>
@@ -559,7 +559,7 @@ export function SystemRuntimeCard({
                 </span>
                 <StatusPill ok={status.scheduler.enabled} okLabel="가동 중" failLabel="중지됨" />
               </div>
-              <div className="tnum flex flex-wrap gap-2 text-[11px] text-[#475569]">
+              <div className="tnum flex flex-wrap gap-2 text-[0.6875rem] text-[#475569]">
                 <span>대기 {status.scheduler.queuedJobs}</span>
                 <span>진행 {status.scheduler.runningJobs}</span>
                 <span>완료 {status.scheduler.doneJobs}</span>

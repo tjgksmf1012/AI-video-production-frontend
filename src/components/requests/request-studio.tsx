@@ -2780,7 +2780,7 @@ export function RequestStudio({
             </span>
 
             {/* Desktop 3-step stepper */}
-            <nav aria-label="영상 제작 단계" className="hidden items-center gap-1.5 text-[13px] md:flex">
+            <nav aria-label="영상 제작 단계" className="hidden items-center gap-1.5 text-[0.8125rem] md:flex">
               {(
                 [
                   { n: 1, label: "1. 입력" },
@@ -2812,7 +2812,7 @@ export function RequestStudio({
             </nav>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 text-[13px]">
+          <div className="flex shrink-0 items-center gap-2 text-[0.8125rem]">
             <span
               role="status"
               aria-live="polite"
@@ -3240,7 +3240,7 @@ export function RequestStudio({
                     </span>
                     <span
                       title="선택 시 제목·내용·길이를 자동으로 채웁니다"
-                      className="whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-[#475569]"
+                      className="whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5 text-[0.6875rem] font-medium text-[#475569]"
                     >
                       선택 · 자동 채움
                     </span>
@@ -3248,7 +3248,7 @@ export function RequestStudio({
                   {currentUser?.role === "ADMIN" && (
                     <Link
                       href="/admin/settings?tab=presets"
-                      className="text-xs font-semibold text-[#0F3D75] hover:underline"
+                      className="inline-flex min-h-11 items-center text-xs font-semibold text-[#0F3D75] hover:underline sm:min-h-0"
                     >
                       프리셋 관리 →
                     </Link>
@@ -3270,7 +3270,7 @@ export function RequestStudio({
                     <div className="space-y-2">
                       {groups.map((group) => (
                         <div key={group.key} className="flex flex-wrap items-center gap-1.5">
-                          <span className="w-16 shrink-0 text-[11px] font-semibold text-[#64748B]">
+                          <span className="w-16 shrink-0 text-[0.6875rem] font-semibold text-[#64748B]">
                             {group.title}
                           </span>
                           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
@@ -3283,7 +3283,7 @@ export function RequestStudio({
                                   title={`${p.title} (${p.durationSec}초) — ${p.purpose}`}
                                   aria-pressed={isActive}
                                   onClick={() => requestPreset(i)}
-                                  className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-[12.5px] font-semibold transition ${
+                                  className={`inline-flex min-h-11 cursor-pointer items-center rounded-lg border px-2.5 py-1.5 text-[0.78125rem] font-semibold transition sm:min-h-0 ${
                                     isActive
                                       ? "border-[#0F3D75] bg-[#0F3D75]/10 text-[#0F3D75]"
                                       : "hairline-strong bg-[#F8FAFC] text-[#1E293B] hover:border-[#0F3D75] hover:bg-white hover:text-[#0F3D75]"
@@ -3384,7 +3384,7 @@ export function RequestStudio({
                       markDirty();
                     }}
                     placeholder="수험생에게 꼭 알리고 싶은 일정·장학금·전형 강점을 한두 줄로 적어주세요"
-                    className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-4 text-[15px] leading-relaxed placeholder:text-[#64748B] focus:border-[#0F3D75] focus:bg-white"
+                    className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-4 text-[0.9375rem] leading-relaxed placeholder:text-[#64748B] focus:border-[#0F3D75] focus:bg-white"
                   />
                 </div>
               </div>
@@ -3393,11 +3393,11 @@ export function RequestStudio({
               <div className="space-y-3 border-t hairline pt-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
-                    <span className="text-[15px] font-bold text-[#111827]">대본</span>
+                    <span className="text-[0.9375rem] font-bold text-[#111827]">대본</span>
                     <div
                       role="group"
                       aria-label="대본 작성 방식"
-                      className="inline-flex rounded-lg bg-[#EEF2F6] p-1 text-[13px]"
+                      className="inline-flex rounded-lg bg-[#EEF2F6] p-1 text-[0.8125rem]"
                     >
                       <button
                         type="button"
@@ -3431,7 +3431,7 @@ export function RequestStudio({
                   </div>
                   {scriptMode === "MANUAL" && (
                     <span
-                      className={`tnum text-[13px] font-semibold ${
+                      className={`tnum text-[0.8125rem] font-semibold ${
                         charLen === 0
                           ? "text-[#475569]"
                           : charLen > limits.hardMax
@@ -3475,7 +3475,7 @@ export function RequestStudio({
                         markDirty();
                       }}
                       placeholder={`${durationSec}초 기준 공백 제외 권장 ${limits.recommendedMin}~${limits.recommendedMax}자 (장면당 16~20자) · 입력한 대본이 3단계 시안에 바로 반영됩니다`}
-                      className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-4 text-[15px] leading-relaxed placeholder:text-[#64748B] focus:border-[#0F3D75] focus:bg-white"
+                      className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-4 text-[0.9375rem] leading-relaxed placeholder:text-[#64748B] focus:border-[#0F3D75] focus:bg-white"
                     />
                     <div className="relative h-1 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
                       <div
@@ -3495,7 +3495,7 @@ export function RequestStudio({
                         }}
                       />
                     </div>
-                    <div className="tnum flex justify-between text-[11px] text-[#6B7280]">
+                    <div className="tnum flex justify-between text-[0.6875rem] text-[#6B7280]">
                       <span>
                         공백 제외 권장 {limits.recommendedMin}~{limits.recommendedMax}자 (초당 4.2자)
                       </span>
@@ -3534,8 +3534,8 @@ export function RequestStudio({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <FileText className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
-                      <span className="text-[15px] font-bold text-[#111827]">참고 문서</span>
-                      <span className="tnum text-[13px] text-[#6B7280]">{documents.length}/3</span>
+                      <span className="text-[0.9375rem] font-bold text-[#111827]">참고 문서</span>
+                      <span className="tnum text-[0.8125rem] text-[#6B7280]">{documents.length}/3</span>
                       <InfoTip
                         label="참고 문서 안내"
                         text="모집요강·학과 안내서를 끌어다 놓거나 올리면 날짜·장학금·전형비율을 자동 추출해 대본에 반영합니다. (PDF·DOCX·HWP·HWPX·TXT, 15MB 이하)"
@@ -3553,7 +3553,7 @@ export function RequestStudio({
                     />
                   </div>
 
-                  <div className="space-y-2 text-[13px]">
+                  <div className="space-y-2 text-[0.8125rem]">
                     {documents.map((d) => (
                       <div key={d.id} className="surface-inset space-y-2 px-3.5 py-2.5">
                         <div className="flex items-center justify-between gap-2">
@@ -3581,7 +3581,7 @@ export function RequestStudio({
                             {d.facts.slice(0, 3).map((fact) => (
                               <span
                                 key={fact}
-                                className="max-w-full truncate rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-[#334155] ring-1 ring-slate-200"
+                                className="max-w-full truncate rounded-md bg-white px-2 py-0.5 text-[0.6875rem] font-medium text-[#334155] ring-1 ring-slate-200"
                               >
                                 ✓ {fact}
                               </span>
@@ -3596,7 +3596,7 @@ export function RequestStudio({
                         disabled={uploadingDoc || deletingDocId !== null || studioBusy}
                         aria-busy={uploadingDoc || deletingDocId !== null}
                         onClick={() => docInputRef.current?.click()}
-                        className={`w-full cursor-pointer rounded-lg border border-dashed py-3.5 text-[13px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                        className={`w-full cursor-pointer rounded-lg border border-dashed py-3.5 text-[0.8125rem] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
                           docDragging
                             ? "border-[#0F3D75] bg-white text-[#0F3D75]"
                             : "hairline-strong text-[#4B5563] hover:bg-[#F8FAFC]"
@@ -3628,8 +3628,8 @@ export function RequestStudio({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <ImageIcon className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
-                      <span className="text-[15px] font-bold text-[#111827]">사진</span>
-                      <span className="tnum text-[13px] text-[#475569]">{photos.length}/6</span>
+                      <span className="text-[0.9375rem] font-bold text-[#111827]">사진</span>
+                      <span className="tnum text-[0.8125rem] text-[#475569]">{photos.length}/6</span>
                       <InfoTip
                         label="학교 사진 안내"
                         text="실제 캠퍼스·실습실 사진을 최대 6장 선택할 수 있습니다. 1번 사진은 우측 미리보기에 바로 반영됩니다."
@@ -3852,7 +3852,7 @@ export function RequestStudio({
                           type="button"
                           disabled={studioBusy}
                           onClick={addCampusAerialPhotos}
-                          className="flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs font-medium text-[#334155] transition hover:border-[#0F3D75]/40 hover:bg-white hover:text-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-0"
+                          className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs font-medium text-[#334155] transition hover:border-[#0F3D75]/40 hover:bg-white hover:text-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-0"
                         >
                           <ImageIcon className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
                           <span>캠퍼스 전경 2장만 빠르게 담기 (전 학과 공통)</span>
@@ -3866,7 +3866,7 @@ export function RequestStudio({
               {fileError && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-[13px] font-medium text-[#C81E1E]"
+                  className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-[0.8125rem] font-medium text-[#C81E1E]"
                 >
                   {fileError}
                 </div>
@@ -3917,7 +3917,7 @@ export function RequestStudio({
                       background: "linear-gradient(145deg, #0F2744 0%, #09182C 100%)",
                     }}
                   >
-                    <span className="mb-1.5 rounded-full border border-[#D4AF37]/50 bg-[#D4AF37]/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[#FDE68A]">
+                    <span className="mb-1.5 rounded-full border border-[#D4AF37]/50 bg-[#D4AF37]/15 px-2 py-0.5 text-[0.625rem] font-semibold tracking-wide text-[#FDE68A]">
                       공식 엔딩카드 · 2.5초 (무료)
                     </span>
                     <div className="text-sm font-bold tracking-tight text-white">
@@ -3925,10 +3925,10 @@ export function RequestStudio({
                     </div>
                     <div className="mt-0.5 text-xs font-semibold text-[#FDE68A]">{dept}</div>
                     <div className="my-2 h-0.5 w-10 rounded-full bg-[#D4AF37]" />
-                    <div className="text-[11px] font-medium text-white/90">
+                    <div className="text-[0.6875rem] font-medium text-white/90">
                       2027 신입생 수시 · 정시 모집
                     </div>
-                    <div className="mt-0.5 text-[10px] text-white/65">ipsi.cnsu.ac.kr</div>
+                    <div className="mt-0.5 text-[0.625rem] text-white/65">ipsi.cnsu.ac.kr</div>
                   </div>
                 ) : (
                   <div
@@ -3960,7 +3960,7 @@ export function RequestStudio({
                       </>
                     )}
 
-                    <div className="tnum relative z-10 flex flex-wrap items-center justify-between gap-1 text-[10px] text-white/95">
+                    <div className="tnum relative z-10 flex flex-wrap items-center justify-between gap-1 text-[0.625rem] text-white/95">
                       <span className="rounded bg-black/60 px-1.5 py-0.5 font-medium backdrop-blur-xs">
                         {durationSec}초 · {aspectRatio} · {resolution}
                       </span>
@@ -3978,7 +3978,7 @@ export function RequestStudio({
                     </div>
                     <div className="relative z-10 flex justify-center">
                       {subtitleStyle === "none" ? (
-                        <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-white/85">
+                        <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[0.6875rem] font-medium text-white/85">
                           자막 없음 (검수실 무료 추가)
                         </span>
                       ) : (
@@ -4012,7 +4012,7 @@ export function RequestStudio({
                       type="button"
                       aria-pressed={previewMode === "main"}
                       onClick={() => setPreviewMode("main")}
-                      className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition ${
+                      className={`inline-flex min-h-11 cursor-pointer items-center rounded-md px-2.5 py-1 font-medium transition sm:min-h-0 ${
                         previewMode === "main"
                           ? "bg-white font-semibold text-[#0F172A] shadow-2xs"
                           : "text-[#64748B] hover:text-[#0F172A]"
@@ -4024,7 +4024,7 @@ export function RequestStudio({
                       type="button"
                       aria-pressed={previewMode === "ending"}
                       onClick={() => setPreviewMode("ending")}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
+                      className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition sm:min-h-0 ${
                         previewMode === "ending"
                           ? "bg-white font-semibold text-[#0F172A] shadow-2xs"
                           : "text-[#64748B] hover:text-[#0F172A]"
@@ -4073,7 +4073,7 @@ export function RequestStudio({
                   />
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <span className="whitespace-nowrap text-[13px] font-medium text-[#334155]">
+                    <span className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]">
                       화질
                     </span>
                     <div
@@ -4090,7 +4090,7 @@ export function RequestStudio({
                             setResolution(resOpt.code);
                             markDirty(false);
                           }}
-                          className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-medium transition ${
+                          className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[0.8125rem] font-medium transition ${
                             resolution === resOpt.code
                               ? "bg-white font-semibold text-[#0F172A] shadow-xs"
                               : "text-[#475569] hover:text-[#0F172A]"
@@ -4103,7 +4103,7 @@ export function RequestStudio({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="whitespace-nowrap text-[13px] font-medium text-[#334155]">
+                    <span className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]">
                       비율
                     </span>
                     <div
@@ -4120,7 +4120,7 @@ export function RequestStudio({
                             setAspectRatio(ar.code);
                             markDirty();
                           }}
-                          className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[13px] font-medium transition ${
+                          className={`tnum min-h-11 sm:min-h-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 text-[0.8125rem] font-medium transition ${
                             aspectRatio === ar.code
                               ? "bg-white font-semibold text-[#0F172A] shadow-xs"
                               : "text-[#475569] hover:text-[#0F172A]"
@@ -4138,7 +4138,7 @@ export function RequestStudio({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label
                       htmlFor="studio-bgm"
-                      className="whitespace-nowrap text-[13px] font-medium text-[#334155]"
+                      className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
                     >
                       배경음악
                     </label>
@@ -4165,12 +4165,12 @@ export function RequestStudio({
                     <div className="flex shrink-0 items-center gap-1.5">
                       <label
                         htmlFor="studio-voice"
-                        className="whitespace-nowrap text-[13px] font-medium text-[#334155]"
+                        className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
                       >
                         목소리
                       </label>
                       {playingVoice && (
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
                           <span
                             aria-hidden="true"
                             className="dot-pulse h-1.5 w-1.5 rounded-full bg-[#0F3D75]"
@@ -4249,7 +4249,7 @@ export function RequestStudio({
                     aria-expanded={advancedOptionsOpen}
                     aria-controls="studio-advanced-options-panel"
                     onClick={() => setAdvancedOptionsOpen((v) => !v)}
-                    className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs text-[#475569] hover:text-[#0F172A] sm:min-h-0"
+                    className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs text-[#475569] hover:text-[#0F172A] sm:min-h-0"
                   >
                     <div className="min-w-0 truncate">
                       <span className="font-semibold text-[#334155]">배포 · 부가 옵션</span>
@@ -4276,7 +4276,7 @@ export function RequestStudio({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label
                           htmlFor="studio-publish-date"
-                          className="whitespace-nowrap text-[13px] font-medium text-[#334155]"
+                          className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
                         >
                           희망 배포일
                         </label>
@@ -4324,7 +4324,7 @@ export function RequestStudio({
                       <div className="flex items-center gap-1.5">
                         <label
                           htmlFor="studio-ai-watermark"
-                          className="text-[13px] font-medium text-[#334155]"
+                          className="text-[0.8125rem] font-medium text-[#334155]"
                         >
                           AI 표기
                         </label>
@@ -4336,7 +4336,7 @@ export function RequestStudio({
                       </div>
                       <div className="flex items-center gap-2">
                         {policy.enforceAiWatermark && (
-                          <span className="rounded bg-[#0F3D75]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F3D75]">
+                          <span className="rounded bg-[#0F3D75]/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
                             필수 정책
                           </span>
                         )}
@@ -4358,12 +4358,12 @@ export function RequestStudio({
                     <div className="flex items-center justify-between">
                       <label
                         htmlFor="studio-ending-card"
-                        className="cursor-pointer text-[13px] font-medium text-[#334155]"
+                        className="cursor-pointer text-[0.8125rem] font-medium text-[#334155]"
                       >
                         공식 엔딩카드 (2.5초)
                       </label>
                       <div className="flex items-center gap-2">
-                        <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#157347]">
+                        <span className="rounded bg-emerald-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#157347]">
                           무료
                         </span>
                         <input
@@ -4387,7 +4387,7 @@ export function RequestStudio({
                 <div className="space-y-1 pt-2.5 lg:sticky lg:bottom-0 lg:z-10 lg:-mx-4 lg:-mb-4 lg:rounded-b-2xl lg:border-t lg:border-slate-200/80 lg:bg-white/95 lg:px-4 lg:py-2.5 lg:backdrop-blur-xs">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[13px] font-semibold text-[#334155]">
+                      <span className="text-[0.8125rem] font-semibold text-[#334155]">
                         {existingAccumulatedCost > 0 ? "누적 포함 예상 제작비" : "예상 제작비"}
                       </span>
                       <InfoTip
@@ -4602,7 +4602,7 @@ export function RequestStudio({
                                     `'${humanizeCoachText(slot.label)}' 항목을 비웠습니다. 아래에서 원하시는 방향을 직접 입력하거나 다시 점검해 보세요.`,
                                   );
                                 }}
-                                className="shrink-0 cursor-pointer text-[11px] font-semibold text-[#0F3D75] hover:underline disabled:opacity-45"
+                                className="shrink-0 cursor-pointer text-[0.6875rem] font-semibold text-[#0F3D75] hover:underline disabled:opacity-45"
                               >
                                 다시 선택
                               </button>
@@ -4648,7 +4648,7 @@ export function RequestStudio({
                           );
                           markDirty();
                         }}
-                        className={`min-h-11 cursor-pointer rounded-lg border px-3 py-1.5 text-[13px] font-semibold sm:min-h-0 ${
+                        className={`min-h-11 cursor-pointer rounded-lg border px-3 py-1.5 text-[0.8125rem] font-semibold sm:min-h-0 ${
                           checked
                             ? "border-[#0F3D75] bg-[#0F3D75]/10 text-[#0F3D75]"
                             : "hairline-strong bg-[#F8FAFC] text-[#475569]"
@@ -4856,7 +4856,7 @@ export function RequestStudio({
                   role="log"
                   aria-live="polite"
                   aria-label="AI 기획 도우미 대화 기록"
-                  className="max-h-52 space-y-2 overflow-y-auto pr-1 text-[13px]"
+                  className="max-h-52 space-y-2 overflow-y-auto pr-1 text-[0.8125rem]"
                 >
                   {interviewTurns.length > 0 ? (
                     interviewTurns.map((turn, idx) => (
@@ -4950,7 +4950,7 @@ export function RequestStudio({
                   return (
                     <div key={q.id} className="surface-panel space-y-3 p-5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-[15px] font-bold text-[#0F172A]">
+                        <div className="text-[0.9375rem] font-bold text-[#0F172A]">
                           {humanizeCoachText(q.question)}
                         </div>
                         <span className="rounded-md bg-[#F8FAFC] px-2 py-0.5 text-xs font-medium text-[#475569]">
@@ -4960,7 +4960,7 @@ export function RequestStudio({
                       <div
                         role={q.mode === "single" ? "radiogroup" : "group"}
                         aria-label={humanizeCoachText(q.question)}
-                        className="flex flex-wrap gap-2 text-[13px]"
+                        className="flex flex-wrap gap-2 text-[0.8125rem]"
                       >
                         {q.chips.map((chip, cIdx) => {
                           const on = picked.includes(chip);
@@ -5366,7 +5366,7 @@ export function RequestStudio({
                     {activeProposalEstSec}초
                   </span>
                 </div>
-                <span className="tnum text-[13px] font-semibold text-[#4B5563]">
+                <span className="tnum text-[0.8125rem] font-semibold text-[#4B5563]">
                   AI 영상 제작 예상 ({resolution === "1080p" ? "고화질 1080p" : "표준 720p"}){" "}
                   <strong className="text-[#0F3D75]">{formatKrwApprox(estVideoCost)}</strong>
                 </span>
@@ -5498,7 +5498,7 @@ export function RequestStudio({
                                 if (!dirty) setDirty(true);
                                 if (validationError) setValidationError(null);
                               }}
-                              className={`w-full resize-none rounded-lg border p-2.5 text-[13px] leading-relaxed focus:border-[#0F3D75] ${
+                              className={`w-full resize-none rounded-lg border p-2.5 text-[0.8125rem] leading-relaxed focus:border-[#0F3D75] ${
                                 sceneChars === 0
                                   ? "border-[#C81E1E] bg-red-50/40"
                                   : "hairline bg-white"
@@ -5661,7 +5661,7 @@ export function RequestStudio({
                     <span aria-hidden="true">← </span>이전 (AI 질문)
                   </button>
                   <div className="hidden flex-wrap items-center gap-3 md:flex">
-                    <span className="tnum text-[13px] text-[#475569]">
+                    <span className="tnum text-[0.8125rem] text-[#475569]">
                       {activeProposal.code}안 · 5초×{activeProposal.scenes.length}장면 (
                       {resolution === "1080p" ? "고화질 1080p" : "표준 720p"}) ·{" "}
                       <strong className="text-[#0F172A]">예상 {formatKrwApprox(estVideoCost)}</strong>

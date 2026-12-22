@@ -1030,7 +1030,7 @@ function RequestsPageInner() {
                       <Link
                         href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
                         aria-label={`${r.title} ${getActionLabel(r)}`}
-                        className="inline-flex min-h-[44px] items-center font-semibold text-[#0F3D75] sm:min-h-[32px]"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center font-semibold text-[#0F3D75] sm:min-h-[32px] sm:min-w-0"
                       >
                         {getActionLabel(r)}
                       </Link>
@@ -1039,7 +1039,7 @@ function RequestsPageInner() {
                           type="button"
                           aria-label={`${r.title} 복제`}
                           onClick={() => handleDuplicate(r.id)}
-                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 font-semibold text-[#475569] hover:text-[#111827] sm:min-h-[32px]"
+                          className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1 font-semibold text-[#475569] hover:text-[#111827] sm:min-h-[32px] sm:min-w-0"
                         >
                           <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                           복제

@@ -120,7 +120,7 @@ export function SubtitleStyleSelect({
           <span
             aria-hidden="true"
             className={cn(
-              "inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[11px] leading-none font-bold",
+              "inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[0.6875rem] leading-none font-bold",
               current.chipClass,
             )}
           >
@@ -160,7 +160,7 @@ export function SubtitleStyleSelect({
                     <span
                       aria-hidden="true"
                       className={cn(
-                        "inline-flex w-13 shrink-0 items-center justify-center rounded-md px-2 py-1 text-[11px] leading-none font-bold shadow-2xs",
+                        "inline-flex w-13 shrink-0 items-center justify-center rounded-md px-2 py-1 text-[0.6875rem] leading-none font-bold shadow-2xs",
                         opt.chipClass,
                       )}
                     >
@@ -168,11 +168,11 @@ export function SubtitleStyleSelect({
                     </span>
                     <div className="min-w-0">
                       <SelectPrimitive.ItemText>
-                        <span className="block text-[13px] font-semibold text-[#0F172A]">
+                        <span className="block text-[0.8125rem] font-semibold text-[#0F172A]">
                           {opt.label}
                         </span>
                       </SelectPrimitive.ItemText>
-                      <span className="block truncate text-[11px] text-[#475569]">
+                      <span className="block truncate text-[0.6875rem] text-[#475569]">
                         {opt.hint}
                       </span>
                     </div>
