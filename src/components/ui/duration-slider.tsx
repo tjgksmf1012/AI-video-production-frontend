@@ -77,7 +77,7 @@ export function DurationSlider({ value, onChange, disabled = false }: DurationSl
       </div>
 
       {/* 가로 스냅 슬라이더: 접근성용 투명 네이티브 range + 시각용 커스텀 트랙/눈금/썸 */}
-      <div className={`relative flex h-7 items-center px-1 ${disabled ? "opacity-55" : ""}`}>
+      <div className={`relative flex h-11 items-center px-1 sm:h-8 ${disabled ? "opacity-55" : ""}`}>
         <input
           id="studio-duration-slider"
           type="range"
@@ -92,10 +92,10 @@ export function DurationSlider({ value, onChange, disabled = false }: DurationSl
           className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
         />
 
-        {/* 배경 레일 (peer-focus-visible로 키보드 초점 시 포커스 링 표시) */}
+        {/* 배경 레일 (peer-focus-visible로 키보드 초점 시 고대비 포커스 링 표시) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none relative h-1.5 w-full rounded-full bg-[#E2E8F0] peer-focus-visible:ring-2 peer-focus-visible:ring-[#0F3D75]/25 peer-focus-visible:ring-offset-2"
+          className="pointer-events-none relative h-1.5 w-full rounded-full bg-[#E2E8F0] peer-focus-visible:ring-2 peer-focus-visible:ring-[#0F3D75] peer-focus-visible:ring-offset-4"
         >
           {/* 선택 구간까지 채워지는 진행 바 */}
           <div
@@ -118,14 +118,14 @@ export function DurationSlider({ value, onChange, disabled = false }: DurationSl
           })}
           {/* 현재 위치 커스텀 원형 손잡이(Thumb) */}
           <span
-            className="absolute top-1/2 h-4.5 w-4.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0F3D75] bg-white shadow-sm transition-[left,box-shadow] duration-150"
+            className="absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0F3D75] bg-white shadow-sm transition-[left,box-shadow] duration-150 sm:h-4.5 sm:w-4.5"
             style={{ left: `${pct}%` }}
           />
         </div>
       </div>
 
       {/* 하단 5단계 원클릭 선택 눈금 버튼 (드래그가 불편한 모바일/행정 PC 마우스 클릭 편의성 보완) */}
-      <div className="grid grid-cols-5 gap-1">
+      <div role="group" aria-label="영상 길이 빠른 선택" className="grid grid-cols-5 gap-1">
         {VIDEO_DURATIONS.map((d) => {
           const active = value === d;
           return (
@@ -135,10 +135,10 @@ export function DurationSlider({ value, onChange, disabled = false }: DurationSl
               disabled={disabled}
               aria-pressed={active}
               onClick={() => onChange(d)}
-              className={`tnum min-h-9 cursor-pointer rounded-md py-1 text-center text-xs transition sm:min-h-0 ${
+              className={`tnum min-h-11 cursor-pointer rounded-md py-1 text-center text-xs transition lg:min-h-8 ${
                 active
                   ? "bg-[#0F3D75]/10 font-bold text-[#0F3D75]"
-                  : "font-medium text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                  : "font-medium text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               } disabled:cursor-not-allowed disabled:opacity-50`}
             >
               {d}초

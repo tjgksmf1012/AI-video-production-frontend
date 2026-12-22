@@ -30,23 +30,26 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  Copy,
   FastForward,
   Loader2,
   Play,
   RefreshCw,
   Square,
+  XCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { StatusBadge } from "@/components/requests/status-badge";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { ApiError } from "@/lib/api/client";
 import { IS_DEMO_MODE, PORTAL_META } from "@/lib/config";
 import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
-import { formatKrwApprox, formatKrwWithUsd, formatUsd } from "@/lib/utils/date";
+import { formatKrwApprox, formatKrwWithUsd } from "@/lib/utils/date";
 import { hasRolePermission } from "@/lib/utils/permissions";
 import {
   PIPELINE_STEPS,
@@ -104,7 +107,7 @@ export default function RequestProgressPage() {
   }
   if (prevSessionExpired !== sessionExpired) {
     setPrevSessionExpired(sessionExpired);
-    if (prevSessionExpired && !sessionExpired && isNetworkError) {
+    if (prevSessionExpired && !sessionExpired) {
       setReloadSeq((prev) => prev + 1);
     }
   }
@@ -117,8 +120,16 @@ export default function RequestProgressPage() {
     (async () => {
       try {
         const loaded = await refreshRequest(numericId, controller.signal, { throwOnError: true });
-        if (active && loaded) {
+        if (!active || controller.signal.aborted) return;
+        if (loaded) {
           setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+        } else {
+          setFetchState({
+            id: numericId,
+            seq: reloadSeq,
+            status: "network",
+            message: "세션이 변경되었거나 최신 진행 현황을 확인하지 못했습니다. 다시 시도해 주세요.",
+          });
         }
       } catch (err) {
         if (!active || controller.signal.aborted) return;
@@ -236,7 +247,14 @@ export default function RequestProgressPage() {
   }
 
   // key={req.id}로 다른 요청 전환 시 폴링·로그 펼침·음성 재생 상태를 완전히 초기화
-  return <RequestProgressView key={req.id} req={req} />;
+  return (
+    <RequestProgressView
+      key={req.id}
+      req={req}
+      syncError={isNetworkError ? (fetchState.message ?? "최신 진행 현황을 동기화하지 못했습니다.") : null}
+      onRetrySync={() => setReloadSeq((prev) => prev + 1)}
+    />
+  );
 }
 
 // ==========================================================================
@@ -273,12 +291,29 @@ function humanizeProgressText(raw?: string | null): string {
  * 단건 영상 요청의 5단계 진행 현황을 렌더링하고, 생성 중(`QUEUED`/`GENERATING`)일 때
  * 5초 주기의 가시성 인지(visibility-aware) 자동 폴링을 관리하는 핵심 뷰 컴포넌트.
  */
-function RequestProgressView({ req }: { req: ContentRequestItem }) {
-  const { isMockMode, currentUser, policy, sessionExpired, advanceRequestStep, retryFailedJob } =
-    useAppStore();
+function RequestProgressView({
+  req,
+  syncError,
+  onRetrySync,
+}: {
+  req: ContentRequestItem;
+  syncError?: string | null;
+  onRetrySync?: () => void;
+}) {
+  const {
+    isMockMode,
+    currentUser,
+    policy,
+    sessionExpired,
+    advanceRequestStep,
+    retryFailedJob,
+    cancelRequest,
+  } = useAppStore();
   const [logsOpen, setLogsOpen] = useState(false);
   const [playingVoice, setPlayingVoice] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   // 실패 재시도 버튼 연타로 중복 작업이 큐에 쌓이는 것을 방지하는 동기 가드
   const retryingRef = useRef(false);
   const [pollError, setPollError] = useState<{
@@ -390,17 +425,33 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
   const failedStep = safeSteps.find((s) => s.status === "FAILED");
   const ttsStep = stepByKey.get("TTS");
   const doneCount = safeSteps.filter((s) => s.status === "DONE").length;
-  const estRemainingSec = isRunning ? Math.max(10, (5 - doneCount) * 28) : 0;
   const progressPct = Math.round((doneCount / 5) * 100);
   const canEditThis = canEditRequest(req, currentUser, policy);
+  const canCancelQueued =
+    req.status === "QUEUED" &&
+    hasRolePermission(currentUser?.role, "createRequest", policy) &&
+    (currentUser?.role === "ADMIN" || req.requesterId === currentUser?.id);
+  const canCreateRequest = hasRolePermission(currentUser?.role, "createRequest", policy);
   const clipsDone = stepByKey.get("CLIPS")?.status === "DONE";
-  // 자막·최종 합성 및 클립 생성 완료 후 TTS 단계 실패는 추가 유료 영상 생성 없이 무료 재시도 가능
+  // 대본·음성·자막·최종 합성 단계 실패는 추가 유료 영상 생성 없이 무료 재시도 가능
   const isFreeRetryStep =
-    (failedStep?.step === "TTS" && clipsDone) ||
+    failedStep?.step === "TTS" ||
     failedStep?.step === "SUBTITLE" ||
     failedStep?.step === "COMPOSE";
   // 실서버에서는 이미 완료된 컷·무료 재합성 여부를 백엔드가 정확히 판정하므로 목업 모드에서만 클라이언트 사전 차단 적용 (v2.23)
   const overCostLimit = isMockMode && !isFreeRetryStep && req.totalCostUsd >= policy.costLimitUsd;
+  const estRemainingLabel =
+    req.status === "QUEUED"
+      ? "대기열 순번 대기 중"
+      : clipsDone
+        ? "마무리 단계 (약 30초 내외)"
+        : req.durationSec <= 10
+          ? "약 1~2분 소요 예정"
+          : req.durationSec <= 15
+            ? "약 2~3분 소요 예정"
+            : req.durationSec <= 20
+              ? "약 3~4분 소요 예정"
+              : "약 4~6분 소요 예정";
 
   const isCompletedVideo =
     req.status === "REVIEW_PENDING" ||
@@ -430,8 +481,9 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
     const failedLabel =
       PIPELINE_STEPS.find((p) => p.key === failedStep?.step)?.label ?? "영상 제작";
     statusHeadline = `${failedLabel} 단계에서 중단되었습니다`;
-    statusSubcopy =
-      failedStep?.error ?? "서버 응답 지연으로 중단되었습니다. 관리자 재시도가 필요합니다.";
+    statusSubcopy = failedStep?.error
+      ? humanizeProgressText(failedStep.error)
+      : "서버 응답 지연으로 중단되었습니다. 관리자가 실패 단계를 다시 시도하거나 복제해 새로 만들 수 있습니다.";
   } else if (req.status === "QUEUED") {
     statusHeadline = "제작 대기열에 등록되었습니다";
     statusSubcopy =
@@ -486,7 +538,10 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
       <div className="flex min-h-[64px] flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[0.8125rem] text-[#475569]">
-            <Link href="/requests" className="hover:text-[#0F172A]">
+            <Link
+              href="/requests"
+              className="inline-flex min-h-11 items-center hover:text-[#0F172A] sm:min-h-0"
+            >
               제작 현황
             </Link>
             <span aria-hidden="true">/</span>
@@ -504,18 +559,29 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
             <span className="tnum rounded-lg bg-[#EEF2F6] px-3.5 py-2 font-semibold text-[#0F172A]">
               추정 비용 {formatKrwApprox(req.totalCostUsd)}{" "}
               <span className="font-normal text-[#475569]">
-                ({formatUsd(req.totalCostUsd)} / 상한 {formatUsd(policy.costLimitUsd)})
+                (상한 {formatKrwApprox(policy.costLimitUsd)})
               </span>
             </span>
+          )}
+          {canCancelQueued && (
+            <button
+              type="button"
+              disabled={canceling}
+              onClick={() => setCancelConfirmOpen(true)}
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-red-200 bg-white px-4 font-semibold text-[#C81E1E] hover:bg-red-50 disabled:opacity-45 sm:h-10 sm:min-h-0"
+            >
+              <XCircle className="h-4 w-4" aria-hidden="true" />
+              {canceling ? "취소 중…" : "대기 취소"}
+            </button>
           )}
           {IS_DEMO_MODE && isRunning && (
             <button
               type="button"
               onClick={() => void advanceRequestStep(req.id)}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 font-semibold hover:bg-[#EEF2F6]"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 font-semibold hover:bg-[#EEF2F6] sm:h-10 sm:min-h-0"
             >
               <FastForward className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
-              다음 단계 (개발)
+              다음 단계 (시연)
             </button>
           )}
           {req.status === "FAILED" && hasRolePermission(currentUser?.role, "retryFailed", policy) && (
@@ -524,7 +590,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
               disabled={retrying || overCostLimit}
               title={
                 overCostLimit
-                  ? `요청당 비용 상한(${formatUsd(policy.costLimitUsd)}) 초과로 재시도할 수 없습니다.`
+                  ? `요청당 비용 상한(${formatKrwApprox(policy.costLimitUsd)}) 초과로 재시도할 수 없습니다.`
                   : undefined
               }
               onClick={async () => {
@@ -538,7 +604,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                   setRetrying(false);
                 }
               }}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45 sm:h-10 sm:min-h-0"
             >
               <RefreshCw
                 aria-hidden="true"
@@ -550,6 +616,25 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
                   ? "재시도 요청 중…"
                   : "실패 단계 재시도"}
             </button>
+          )}
+          {req.status === "FAILED" && !hasRolePermission(currentUser?.role, "retryFailed", policy) && (
+            <>
+              {canCreateRequest && (
+                <Link
+                  href={`/requests/new?duplicate=${req.id}`}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-4 font-semibold text-white hover:bg-[#0A2E5C] sm:h-10 sm:min-h-0"
+                >
+                  <Copy className="h-4 w-4" aria-hidden="true" />
+                  <span>복제해서 새로 시도</span>
+                </Link>
+              )}
+              <Link
+                href="/requests"
+                className="inline-flex min-h-11 items-center rounded-lg border hairline-strong bg-white px-4 font-semibold text-[#334155] hover:bg-[#F8FAFC] sm:h-10 sm:min-h-0"
+              >
+                제작 현황으로
+              </Link>
+            </>
           )}
           {(req.status === "DRAFT" || req.status === "REJECTED") && canEditThis && (
             <Link
@@ -595,6 +680,25 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
         </div>
       </div>
 
+      {syncError && !visiblePollError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-[#92400E]"
+        >
+          <span>{syncError}</span>
+          {onRetrySync && (
+            <button
+              type="button"
+              onClick={onRetrySync}
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60 sm:h-8 sm:min-h-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              다시 불러오기
+            </button>
+          )}
+        </div>
+      )}
+
       {visiblePollError && (
         <div
           role="alert"
@@ -628,7 +732,7 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
               />
               {isRunning && (
                 <span className="tnum text-[0.8125rem] text-[#475569]">
-                  · 약 {estRemainingSec}초 남음
+                  · {estRemainingLabel}
                 </span>
               )}
             </div>
@@ -947,6 +1051,30 @@ function RequestProgressView({ req }: { req: ContentRequestItem }) {
         )}
       </section>
       )}
+
+      <ConfirmDialog
+        open={cancelConfirmOpen}
+        onClose={() => {
+          if (!canceling) setCancelConfirmOpen(false);
+        }}
+        title="대기 중인 영상 제작을 취소하시겠습니까?"
+        message={
+          isMockMode
+            ? `‘${req.title}’ 제작 대기를 취소합니다. 취소 직후 상단 알림에서 되돌릴 수 있습니다.`
+            : `‘${req.title}’ 제작 대기를 취소합니다. 취소된 요청은 되돌릴 수 없으며, 필요 시 복제해 다시 요청해야 합니다.`
+        }
+        confirmLabel="대기 취소"
+        danger
+        onConfirm={async () => {
+          setCanceling(true);
+          try {
+            await cancelRequest(req.id);
+            setCancelConfirmOpen(false);
+          } finally {
+            setCanceling(false);
+          }
+        }}
+      />
     </div>
   );
 }

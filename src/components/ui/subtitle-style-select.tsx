@@ -56,15 +56,19 @@ const SUBTITLE_STYLE_OPTIONS: readonly SubtitleStyleOption[] = [
   {
     code: "none",
     label: "자막 없음",
-    hint: "영상만 출력 · 검수실 무료 추가",
+    hint: "영상만 출력 · 추후 무료 추가 가능",
     sampleText: "없음",
-    chipClass: "border border-dashed border-slate-300 bg-[#F8FAFC] text-[#64748B]",
+    chipClass: "border border-dashed border-slate-300 bg-[#F8FAFC] text-[#475569]",
   },
 ] as const;
 
 interface SubtitleStyleSelectProps {
   /** 연결 `<label htmlFor>`용 요소 ID */
   id?: string;
+  /** 스크린리더용 직접 라벨 */
+  ariaLabel?: string;
+  /** 스크린리더용 외부 라벨 요소 ID */
+  ariaLabelledBy?: string;
   /** 현재 선택된 자막 스타일 코드 */
   value: SubtitleStyleCode;
   /** 스타일 변경 콜백 */
@@ -85,6 +89,8 @@ interface SubtitleStyleSelectProps {
  */
 export function SubtitleStyleSelect({
   id,
+  ariaLabel,
+  ariaLabelledBy,
   value,
   onChange,
   disabled = false,
@@ -103,6 +109,8 @@ export function SubtitleStyleSelect({
       {/* 트리거 버튼: 닫힌 상태에서도 현재 선택된 자막 스타일의 시각 배지 + 라벨을 즉시 확인 가능 */}
       <SelectPrimitive.Trigger
         id={id}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
         className={cn(
           "inline-flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border hairline-strong bg-white px-2.5 text-[13px] font-medium text-[#0F172A] transition hover:border-[#94A3B8] focus:border-[#0F3D75] focus-visible:ring-2 focus-visible:ring-[#0F3D75]/35 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:min-h-0",
           className,
@@ -131,6 +139,7 @@ export function SubtitleStyleSelect({
           position="popper"
           sideOffset={4}
           align="end"
+          onEscapeKeyDown={(e) => e.stopPropagation()}
           className="z-[100] w-[min(17.5rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-[#CBD5E1] bg-white p-1.5 shadow-xl"
         >
           <SelectPrimitive.Viewport className="space-y-0.5">
@@ -163,7 +172,7 @@ export function SubtitleStyleSelect({
                           {opt.label}
                         </span>
                       </SelectPrimitive.ItemText>
-                      <span className="block truncate text-[11px] text-[#64748B]">
+                      <span className="block truncate text-[11px] text-[#475569]">
                         {opt.hint}
                       </span>
                     </div>

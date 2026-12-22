@@ -229,7 +229,7 @@ export function Modal({
               )}
             </>
           ) : (
-            <div className="flex shrink-0 items-start justify-between gap-4 border-b hairline px-6 py-4">
+            <div className="flex shrink-0 items-start justify-between gap-4 border-b hairline px-6 py-4 [@media(orientation:landscape)_and_(max-height:500px)]:px-4 [@media(orientation:landscape)_and_(max-height:500px)]:py-2.5">
               <div>
                 <DialogPrimitive.Title className="text-lg font-bold tracking-tight text-[#111827]">
                   {title}
@@ -254,7 +254,12 @@ export function Modal({
           {/* 스크롤 가능한 모달 본문 컨테이너 (`bodyRef`가 초기 초점 탐색 범위로 사용됨) */}
           <div
             ref={bodyRef}
-            className={cn("overflow-y-auto", hideHeader ? "" : "p-6")}
+            className={cn(
+              "overflow-y-auto",
+              hideHeader
+                ? ""
+                : "p-6 [@media(orientation:landscape)_and_(max-height:500px)]:p-4",
+            )}
           >
             {children}
           </div>

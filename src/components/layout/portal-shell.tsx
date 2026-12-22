@@ -42,7 +42,6 @@ import { CommandPalette, getSmartRequestRoute } from "@/components/layout/comman
 import { CnsuLogo } from "@/components/ui/cnsu-logo";
 import { Modal } from "@/components/ui/modal";
 import { ScrollToTopButton } from "@/components/ui/scroll-to-top";
-import { ToastViewport } from "@/components/ui/toast-viewport";
 import { getRememberLoginPreference } from "@/lib/api/client";
 import { IS_DEMO_MODE, PORTAL_META, sanitizeInternalPath } from "@/lib/config";
 import { canViewRequest, useAppStore } from "@/lib/mock-store";
@@ -277,8 +276,19 @@ export function PortalShell({ children }: { children: ReactNode }) {
     );
   }
 
-  // 미로그인 상태에서는 위 리다이렉트 이펙트가 `/login`으로 보내므로 보호 UI를 그리지 않음
-  if (!currentUser) return null;
+  // 미로그인 상태에서는 위 리다이렉트 이펙트가 `/login`으로 이동하는 동안 빈 흰 화면 깜빡임을 방지
+  if (!currentUser) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        className="flex min-h-screen items-center justify-center bg-[var(--color-canvas)] px-4"
+      >
+        <div className="text-center text-sm text-[#475569]">로그인 화면으로 이동 중입니다…</div>
+      </div>
+    );
+  }
 
   // 헤더 배지·팝오버·메뉴 노출에 사용하는 파생 상태 계산
   const mustForceChangePw = Boolean(currentUser.mustChangePassword);
@@ -463,9 +473,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
         본문 바로가기
       </a>
 
-      {/* 상단 고정 글로벌 헤더 (집중 스튜디오 모드에서는 숨김) */}
+      {/* 상단 고정 글로벌 헤더 (집중 스튜디오 모드에서는 숨김 · 모바일 가로 모드에서는 공간 확보를 위해 고정 해제) */}
       {!isFocusStudio && (
-        <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm">
+        <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-sm [@media(orientation:landscape)_and_(max-height:500px)]:static">
           <div className="portal-container flex h-14 items-center justify-between gap-2 max-[380px]:gap-1">
             {/* 좌측: 브랜드 로고 + 데스크톱 단일 행 주 메뉴 */}
             <div className="flex min-w-0 items-center gap-2 max-[380px]:gap-1 sm:gap-3 lg:gap-3 xl:gap-6">
@@ -543,8 +553,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                   className="hidden h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#EEF2F6] px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#E2E8F0] md:inline-flex"
                 >
                   <span aria-hidden="true" className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" />
-                  <span className="tnum lg:hidden">제작중 1</span>
-                  <span className="tnum hidden lg:inline">만드는 중 1</span>
+                  <span className="tnum">만드는 중 1</span>
                 </Link>
               )}
 
@@ -557,8 +566,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                       className="hidden h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#EEF2F6] px-2.5 text-xs font-medium text-[#0F172A] transition hover:bg-[#E2E8F0] md:inline-flex"
                     >
                       <span aria-hidden="true" className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" />
-                      <span className="tnum lg:hidden">제작중 {generatingList.length}</span>
-                      <span className="tnum hidden lg:inline">만드는 중 {generatingList.length}</span>
+                      <span className="tnum">만드는 중 {generatingList.length}</span>
                       <ChevronDown
                         aria-hidden="true"
                         className={cn(
@@ -776,52 +784,54 @@ export function PortalShell({ children }: { children: ReactNode }) {
                       </div>
                     </div>
 
-                    {/* 화면 배율(해상도 맞춤) 라디오 선택 그룹 */}
-                    <DropdownMenu.Label className="flex items-center gap-1.5 px-3 pt-2.5 pb-1 text-xs font-medium text-[#475569]">
-                      <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>화면 크기 (해상도 맞춤)</span>
-                    </DropdownMenu.Label>
-                    <DropdownMenu.RadioGroup
-                      value={uiScale}
-                      onValueChange={(val) => {
-                        if (val === "compact" || val === "auto" || val === "large") {
-                          applyUiScale(val);
-                        }
-                      }}
-                    >
-                      {(
-                        [
-                          { code: "compact", label: "작게" },
-                          { code: "auto", label: "자동 (기본)" },
-                          { code: "large", label: "크게" },
-                        ] as const
-                      ).map((opt) => (
-                        <DropdownMenu.RadioItem
-                          key={opt.code}
-                          value={opt.code}
-                          className="flex cursor-pointer items-center justify-between rounded-md px-3 py-1.5 text-xs font-medium text-[#0F172A] outline-none select-none data-[highlighted]:bg-[#EEF2F6] data-[state=checked]:font-semibold data-[state=checked]:text-[#0F3D75]"
-                        >
-                          <span>{opt.label}</span>
-                          <DropdownMenu.ItemIndicator>
-                            <Check className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
-                          </DropdownMenu.ItemIndicator>
-                        </DropdownMenu.RadioItem>
-                      ))}
-                    </DropdownMenu.RadioGroup>
+                    {/* 화면 배율(해상도 맞춤) 라디오 선택 그룹 — 데스크톱(≥1024px) 전용 */}
+                    <div className="hidden lg:block">
+                      <DropdownMenu.Label className="flex items-center gap-1.5 px-3 pt-2.5 pb-1 text-xs font-medium text-[#475569]">
+                        <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>화면 크기 (해상도 맞춤)</span>
+                      </DropdownMenu.Label>
+                      <DropdownMenu.RadioGroup
+                        value={uiScale}
+                        onValueChange={(val) => {
+                          if (val === "compact" || val === "auto" || val === "large") {
+                            applyUiScale(val);
+                          }
+                        }}
+                      >
+                        {(
+                          [
+                            { code: "compact", label: "작게" },
+                            { code: "auto", label: "자동 (기본)" },
+                            { code: "large", label: "크게" },
+                          ] as const
+                        ).map((opt) => (
+                          <DropdownMenu.RadioItem
+                            key={opt.code}
+                            value={opt.code}
+                            className="flex cursor-pointer items-center justify-between rounded-md px-3 py-1.5 text-xs font-medium text-[#0F172A] outline-none select-none data-[highlighted]:bg-[#EEF2F6] data-[state=checked]:font-semibold data-[state=checked]:text-[#0F3D75]"
+                          >
+                            <span>{opt.label}</span>
+                            <DropdownMenu.ItemIndicator>
+                              <Check className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+                            </DropdownMenu.ItemIndicator>
+                          </DropdownMenu.RadioItem>
+                        ))}
+                      </DropdownMenu.RadioGroup>
+                    </div>
 
-                    {/* 로컬 데모 모드 전용 개발자 역할 즉시 전환 메뉴 */}
+                    {/* 로컬 데모 모드 전용 시연용 역할 즉시 전환 메뉴 */}
                     {IS_DEMO_MODE && (
                       <>
                         <DropdownMenu.Separator className="my-1 h-px bg-[var(--hairline)]" />
                         <DropdownMenu.Label className="px-3 py-1 text-xs font-medium text-[#475569]">
-                          개발자 역할 전환
+                          시연용 역할 전환
                         </DropdownMenu.Label>
                         {(["REQUESTER", "REVIEWER", "ADMIN"] as UserRole[]).map((role) => (
                           <DropdownMenu.Item
                             key={role}
                             onSelect={() => quickLoginAsRole(role)}
                             className={cn(
-                              "flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-left outline-none select-none data-[highlighted]:bg-[#EEF2F6]",
+                              "flex min-h-11 cursor-pointer items-center justify-between rounded-md px-3 py-2 text-left outline-none select-none lg:min-h-0 data-[highlighted]:bg-[#EEF2F6]",
                               currentUser.role === role && "font-semibold text-[#0F3D75]",
                             )}
                           >
@@ -840,7 +850,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                         resetPasswordForm();
                         window.requestAnimationFrame(() => setPwModalOpen(true));
                       }}
-                      className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 font-medium text-[#0F172A] outline-none select-none data-[highlighted]:bg-[#EEF2F6]"
+                      className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-3 py-2 font-medium text-[#0F172A] outline-none select-none lg:min-h-0 data-[highlighted]:bg-[#EEF2F6]"
                     >
                       <KeyRound className="h-4 w-4 text-[#475569]" aria-hidden="true" />
                       <span>비밀번호 변경</span>
@@ -849,7 +859,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                       onSelect={() => {
                         void handleLogout();
                       }}
-                      className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 font-medium text-[#C81E1E] outline-none select-none data-[highlighted]:bg-red-50"
+                      className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-3 py-2 font-medium text-[#C81E1E] outline-none select-none lg:min-h-0 data-[highlighted]:bg-red-50"
                     >
                       <LogOut className="h-4 w-4" aria-hidden="true" />
                       <span>로그아웃</span>
@@ -939,7 +949,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               문의{" "}
               <a
                 href={`tel:${PORTAL_META.phone}`}
-                className="whitespace-nowrap font-medium text-[#0F172A] hover:underline"
+                className="inline-flex min-h-[44px] items-center whitespace-nowrap font-medium text-[#0F172A] hover:underline sm:min-h-0"
               >
                 {PORTAL_META.phone}
               </a>
@@ -1169,13 +1179,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
         </form>
       </Modal>
 
-      {/* 전역 통합 검색(Ctrl+K) · 상단 이동 버튼 · 토스트 뷰포트 */}
+      {/* 전역 통합 검색(Ctrl+K) · 상단 이동 버튼 (ToastViewport는 루트 Providers에서 단일 마운트) */}
       <CommandPalette
         open={cmdOpen && !mustForceChangePw && !sessionExpired}
         onClose={() => setCmdOpen(false)}
       />
       {!isFocusStudio && <ScrollToTopButton offsetBottomClass="bottom-16" />}
-      <ToastViewport />
     </div>
   );
 }

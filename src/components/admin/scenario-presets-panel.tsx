@@ -321,6 +321,7 @@ export function ScenarioPresetsPanel({
       {/* 시나리오 프리셋 추가 / 수정 모달 */}
       <Modal
         open={modalOpen}
+        preventClose={submitting}
         onClose={() => {
           if (!submitting) setModalOpen(false);
         }}
@@ -329,7 +330,7 @@ export function ScenarioPresetsPanel({
         returnFocusSelector={returnFocus}
         maxWidthClass="max-w-2xl"
       >
-        <form onSubmit={handleSubmit} className="space-y-4 text-sm">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 text-sm">
           {formError && (
             <div
               role="alert"
@@ -411,11 +412,11 @@ export function ScenarioPresetsPanel({
                     }))
                   }
                 >
-                  <option value="10">10초 (2컷)</option>
-                  <option value="15">15초 (3컷)</option>
-                  <option value="20">20초 (4컷)</option>
-                  <option value="25">25초 (5컷)</option>
-                  <option value="30">30초 (6컷)</option>
+                  <option value="10">10초 (2장면)</option>
+                  <option value="15">15초 (3장면)</option>
+                  <option value="20">20초 (4장면)</option>
+                  <option value="25">25초 (5장면)</option>
+                  <option value="30">30초 (6장면)</option>
                 </Select>
               </div>
               <div>
@@ -543,14 +544,14 @@ export function ScenarioPresetsPanel({
               type="button"
               disabled={submitting}
               onClick={() => setModalOpen(false)}
-              className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+              className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#F8FAFC] sm:h-10 sm:min-h-0"
             >
               취소
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50"
+              className="min-h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50 sm:h-10 sm:min-h-0"
             >
               {submitting ? "저장 중…" : editing ? "변경사항 저장" : "프리셋 등록"}
             </button>
@@ -562,6 +563,7 @@ export function ScenarioPresetsPanel({
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         onClose={() => setPendingDelete(null)}
+        returnFocusSelector="#add-preset-btn"
         title="시나리오 프리셋을 삭제할까요?"
         message={`‘${pendingDelete?.label ?? ""}’ 프리셋을 영구 삭제합니다. 이미 작성된 영상 요청에는 영향을 주지 않습니다.`}
         confirmLabel="프리셋 삭제"

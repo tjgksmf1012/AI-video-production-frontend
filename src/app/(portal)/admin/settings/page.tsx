@@ -58,6 +58,7 @@ import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { getAdminSystemStatusApi, getKlingQuotaApi, listAuditLogsApi } from "@/lib/api/admin";
 import type { KlingQuota, SystemRuntimeStatus } from "@/lib/api/types";
+import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
 import { PORTAL_META } from "@/lib/config";
 import { useAppStore } from "@/lib/mock-store";
 import { copyToClipboard } from "@/lib/utils/clipboard";
@@ -110,10 +111,12 @@ function RolePermissionMatrixCard({
   policy,
   onSave,
   externalSaving = false,
+  onDirtyChange,
 }: {
   policy: SystemPolicy;
   onSave: (next: SystemPolicy) => Promise<boolean>;
   externalSaving?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   // 서버 값에 누락·비정상 플래그가 있더라도 불변 보안 규칙(관리자 전용/자체 승인 금지)을 보정한 기준 스냅샷
   const initialMatrix = useMemo(
@@ -129,6 +132,17 @@ function RolePermissionMatrixCard({
     () => JSON.stringify(draft) !== JSON.stringify(initialMatrix),
     [draft, initialMatrix],
   );
+  const isAtDefault = useMemo(
+    () =>
+      JSON.stringify(draft) ===
+      JSON.stringify(sanitizeRolePermissions(DEFAULT_ROLE_PERMISSIONS)),
+    [draft],
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => onDirtyChange?.(false);
+  }, [isDirty, onDirtyChange]);
 
   /** 요청자/검수자 개별 기능 체크박스 토글(실제 서버 저장은 하단 '권한 저장' 버튼 클릭 시 수행). */
   const toggleFlag = (role: "REQUESTER" | "REVIEWER", key: RoleFeatureKey) => {
@@ -318,12 +332,22 @@ function RolePermissionMatrixCard({
         <span className="text-xs text-[#475569]">
           기본 보안: 원본 MP4 내려받기는 관리자 전용이며 위 체크박스로 선별 허용할 수 있습니다.
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isDirty && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setDraft(initialMatrix)}
+              className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-45 sm:h-8 sm:min-h-0"
+            >
+              변경 취소
+            </button>
+          )}
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || isAtDefault}
             onClick={() => setDraft(sanitizeRolePermissions(DEFAULT_ROLE_PERMISSIONS))}
-            className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-45 sm:h-8 sm:min-h-0"
+            className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:min-h-0"
           >
             기본값 복원
           </button>
@@ -408,10 +432,12 @@ function PolicyForm({
   policy,
   onSave,
   externalSaving = false,
+  onDirtyChange,
 }: {
   policy: SystemPolicy;
   onSave: (next: SystemPolicy) => Promise<boolean>;
   externalSaving?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   // 숫자 입력 중 빈 값/소수점 타이핑이 끊기지 않도록 문자열 상태로 보관한 뒤 파싱해 검증한다.
   const [costLimitText, setCostLimitText] = useState(String(policy.costLimitUsd));
@@ -464,6 +490,11 @@ function PolicyForm({
     effectiveWmEnabled !== policy.aiWatermarkEnabled ||
     wmEnforced !== policy.enforceAiWatermark ||
     wmText.trim() !== policy.aiWatermarkText.trim();
+
+  useEffect(() => {
+    onDirtyChange?.(isPolicyDirty);
+    return () => onDirtyChange?.(false);
+  }, [isPolicyDirty, onDirtyChange]);
 
   return (
     <form
@@ -649,15 +680,33 @@ function PolicyForm({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="submit"
-          disabled={busy || hasValidationErr || !isPolicyDirty}
-          className="h-10 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          {saving ? "저장 중…" : "정책 저장"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            disabled={busy || hasValidationErr || !isPolicyDirty}
+            className="min-h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-5 font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45 sm:h-10 sm:min-h-0"
+          >
+            {saving ? "저장 중…" : "정책 저장"}
+          </button>
+          {isPolicyDirty && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setCostLimitText(String(policy.costLimitUsd));
+                setMonthlyBudgetText(String(policy.monthlyBudgetUsd));
+                setWmEnabled(policy.aiWatermarkEnabled);
+                setWmEnforced(policy.enforceAiWatermark);
+                setWmText(policy.aiWatermarkText);
+              }}
+              className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-3.5 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-45 sm:h-10 sm:min-h-0"
+            >
+              변경 취소
+            </button>
+          )}
+        </div>
         {!isPolicyDirty && !hasValidationErr && (
-          <span className="text-xs text-[#64748B]">변경된 설정이 없습니다</span>
+          <span className="text-xs text-[#475569]">변경된 설정이 없습니다</span>
         )}
       </div>
     </form>
@@ -682,6 +731,8 @@ function AdminSettingsInner() {
     currentUser,
     isMockMode,
     sessionExpired,
+    policyLoaded,
+    domainErrors,
     users,
     schedules,
     scenarioPresets,
@@ -732,6 +783,51 @@ function AdminSettingsInner() {
     policy: null,
   });
   const [unlockingUserIds, setUnlockingUserIds] = useState<Set<number>>(() => new Set());
+  const [policyDirty, setPolicyDirty] = useState(false);
+  const [rbacDirty, setRbacDirty] = useState(false);
+  // 서버 정책이 바뀔 때 편집 중(`policyDirty`/`rbacDirty`)이라면 입력값을 덮어쓰지 않도록 리마운트 키 동결 (early return 이전에 선언)
+  const latestPolicyFormKey = `${policy.costLimitUsd}|${policy.monthlyBudgetUsd}|${policy.aiWatermarkEnabled}|${policy.enforceAiWatermark}|${policy.aiWatermarkText}`;
+  const latestRbacFormKey = JSON.stringify(sanitizeRolePermissions(policy.rolePermissions));
+  const [syncedPolicyKey, setSyncedPolicyKey] = useState(latestPolicyFormKey);
+  const [syncedRbacKey, setSyncedRbacKey] = useState(latestRbacFormKey);
+  if (!policyDirty && syncedPolicyKey !== latestPolicyFormKey) {
+    setSyncedPolicyKey(latestPolicyFormKey);
+  }
+  if (!rbacDirty && syncedRbacKey !== latestRbacFormKey) {
+    setSyncedRbacKey(latestRbacFormKey);
+  }
+  const policyOutdatedByServer = policyDirty && syncedPolicyKey !== latestPolicyFormKey;
+  const rbacOutdatedByServer = rbacDirty && syncedRbacKey !== latestRbacFormKey;
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<
+    | { type: "tab"; next: SettingsTab; moveFocus: boolean; onAfter?: () => void }
+    | { type: "route"; href: string }
+    | null
+  >(null);
+  const hasUnsavedPolicyEdits = tab === "policy" && (policyDirty || rbacDirty);
+  const bypassNavGuardRef = useRef(false);
+
+  // 미저장 정책·권한 변경사항이 있을 때 브라우저 새로고침·닫기 및 헤더 메뉴 이탈을 차단
+  useEffect(() => {
+    if (!hasUnsavedPolicyEdits) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const onBeforeNavigate = (e: Event) => {
+      if (bypassNavGuardRef.current) return;
+      const href = (e as CustomEvent<{ href?: string }>).detail?.href;
+      if (!href || !href.startsWith("/") || href.startsWith("//")) return;
+      e.preventDefault();
+      setPendingLeaveAction({ type: "route", href });
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener(BEFORE_NAVIGATE_EVENT, onBeforeNavigate);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener(BEFORE_NAVIGATE_EVENT, onBeforeNavigate);
+    };
+  }, [hasUnsavedPolicyEdits]);
+
   const [runtimeStatus, setRuntimeStatus] = useState<SystemRuntimeStatus | null>(null);
   const [klingQuota, setKlingQuota] = useState<KlingQuota | null>(null);
   const [runtimeLoading, setRuntimeLoading] = useState(!isMockMode);
@@ -875,17 +971,26 @@ function AdminSettingsInner() {
   };
 
   /**
-   * URL 쿼리를 갱신해 활성 탭을 전환한다(`scroll: false`로 스크롤 점프 방지).
-   * 키보드 방향키로 전환한 경우(`moveFocus = true`) 다음 애니메이션 프레임에 새 탭으로 포커스를 옮긴다.
+   * URL 쿼리를 갱신해 활성 탭을 전환한다(`router.replace` + `scroll: false`로 뒤로가기 스택 오염 및 스크롤 점프 방지).
+   * 정책/권한 탭에 미저장 변경사항이 있으면 이탈 확인 다이얼로그를 먼저 띄운다.
    */
-  const setTab = (next: SettingsTab, moveFocus = false) => {
+  const commitTabSwitch = (next: SettingsTab, moveFocus = false, onAfter?: () => void) => {
     const nextUrl = next === "users" ? "/admin/settings" : `/admin/settings?tab=${next}`;
-    router.push(nextUrl, { scroll: false });
+    router.replace(nextUrl, { scroll: false });
+    onAfter?.();
     if (moveFocus) {
       window.requestAnimationFrame(() => {
         tabRefs.current[next]?.focus();
       });
     }
+  };
+
+  const setTab = (next: SettingsTab, moveFocus = false, onAfter?: () => void) => {
+    if (next !== tab && hasUnsavedPolicyEdits) {
+      setPendingLeaveAction({ type: "tab", next, moveFocus, onAfter });
+      return;
+    }
+    commitTabSwitch(next, moveFocus, onAfter);
   };
 
   /** WAI-ARIA / KWCAG 탭 목록 표준 키보드 탐색(좌/우 화살표 순환, Home/End 끝점 이동). */
@@ -1105,9 +1210,6 @@ function AdminSettingsInner() {
   const isOverBudget = rawBudgetPct >= 100;
   const isWarnBudget = !isOverBudget && rawBudgetPct >= 80;
   const budgetBarColor = isOverBudget ? "#C81E1E" : isWarnBudget ? "#B45309" : "#0F3D75";
-
-  // 서버 정책이 바뀔 때 `PolicyForm`을 리마운트해 내부 입력값을 자동으로 동기화하기 위한 복합 키
-  const policyFormKey = `${policy.costLimitUsd}|${policy.monthlyBudgetUsd}|${policy.aiWatermarkEnabled}|${policy.enforceAiWatermark}|${policy.aiWatermarkText}`;
 
   // --------------------------------------------------------------------------
   // 4-5. 사용자 · 입시 일정 · 감사 로그 · 임시 비밀번호 이벤트 핸들러
@@ -1509,10 +1611,11 @@ function AdminSettingsInner() {
             <button
               type="button"
               onClick={() => {
-                setTab("users");
-                setUserQuery("");
-                setUserRoleFilter("ALL");
-                setUserStatusFilter("LOCKED");
+                setTab("users", false, () => {
+                  setUserQuery("");
+                  setUserRoleFilter("ALL");
+                  setUserStatusFilter("LOCKED");
+                });
               }}
               className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 font-semibold text-[#92400E] hover:bg-amber-100 sm:min-h-0 sm:px-2.5 sm:py-0.5"
             >
@@ -1664,6 +1767,22 @@ function AdminSettingsInner() {
             </div>
           </div>
 
+          {!isMockMode && domainErrors.users && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-[#92400E]"
+            >
+              <span>사용자 목록을 불러오지 못했습니다. 다시 시도해 주세요.</span>
+              <button
+                type="button"
+                onClick={() => void refreshServerData(true)}
+                className="min-h-11 cursor-pointer rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60 sm:h-8 sm:min-h-0"
+              >
+                다시 불러오기
+              </button>
+            </div>
+          )}
+
           {filteredUsers.length === 0 ? (
             <div className="surface-panel space-y-2.5 p-8 text-center text-sm text-[#475569]">
               <p>조건에 맞는 사용자가 없습니다.</p>
@@ -1681,8 +1800,8 @@ function AdminSettingsInner() {
             </div>
           ) : (
             <>
-          {/* 모바일용 사용자 카드 목록 (본인 계정·마지막 활성 관리자 보호 규칙을 버튼 노출에 동일 적용) */}
-          <div className="space-y-3 md:hidden">
+          {/* 모바일·태블릿용 사용자 카드 목록 (< lg: 터치 기기 44px 타깃 보호) */}
+          <div className="space-y-3 lg:hidden">
             {filteredUsers.map((u) => {
               const isSelf = u.id === currentUser.id;
               const isLastActiveAdmin =
@@ -1759,18 +1878,18 @@ function AdminSettingsInner() {
                           비밀번호 초기화
                         </button>
                       )}
-                      {!isSelf && u.status !== "LOCKED" && !isLastActiveAdmin && (
+                      {!isSelf && !isLastActiveAdmin && (
                         <button
                           type="button"
-                          aria-label={`${u.name} 계정 ${u.status === "ACTIVE" ? "비활성화" : "활성화"}`}
+                          aria-label={`${u.name} 계정 ${u.status === "INACTIVE" ? "활성화" : "비활성화"}`}
                           onClick={() => setPendingToggleUser(u)}
                           className={`min-h-11 cursor-pointer rounded-md border px-3 py-1 font-semibold ${
-                            u.status === "ACTIVE"
-                              ? "border-red-200 text-[#C81E1E]"
-                              : "border-[#157347]/30 text-[#157347]"
+                            u.status === "INACTIVE"
+                              ? "border-[#157347]/30 text-[#157347]"
+                              : "border-red-200 text-[#C81E1E]"
                           }`}
                         >
-                          {u.status === "ACTIVE" ? "비활성화" : "활성화"}
+                          {u.status === "INACTIVE" ? "활성화" : "비활성화"}
                         </button>
                       )}
                     </div>
@@ -1780,8 +1899,8 @@ function AdminSettingsInner() {
             })}
           </div>
 
-          {/* 데스크톱용 사용자 테이블 (반화면 768~1024px에서도 열 잘림 없이 수용, 우측 관리 열 고정) */}
-          <div className="surface-panel hidden overflow-x-auto md:block">
+          {/* 데스크톱용 사용자 테이블 (>= lg, 우측 관리 열 고정) */}
+          <div className="surface-panel hidden overflow-x-auto lg:block">
             <table className="w-full border-collapse text-left text-sm">
               <caption className="sr-only">포털 사용자 계정 목록</caption>
               <thead>
@@ -1900,24 +2019,19 @@ function AdminSettingsInner() {
                               <span className="lg:hidden">초기화</span>
                             </button>
                           )}
-                          {/* 자기 보호 & 최소 관리자 보호: 본인 계정, 잠긴 계정, 유일한 활성 관리자는 비활성화 불가 */}
-                          {!isSelf && u.status !== "LOCKED" && !isLastActiveAdmin && (
+                          {/* 자기 보호 & 최소 관리자 보호: 잠긴 계정도 잠금 해제 없이 즉시 비활성화 가능 */}
+                          {!isSelf && !isLastActiveAdmin && (
                             <button
                               type="button"
-                              aria-label={`${u.name} 계정 ${u.status === "ACTIVE" ? "비활성화" : "활성화"}`}
+                              aria-label={`${u.name} 계정 ${u.status === "INACTIVE" ? "활성화" : "비활성화"}`}
                               onClick={() => setPendingToggleUser(u)}
                               className={`inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 font-medium transition ${
-                                u.status === "ACTIVE"
-                                  ? "border-red-200 bg-white text-[#C81E1E] hover:bg-red-50"
-                                  : "border-[#157347]/30 bg-white text-[#157347] hover:bg-emerald-50"
+                                u.status === "INACTIVE"
+                                  ? "border-[#157347]/30 bg-white text-[#157347] hover:bg-emerald-50"
+                                  : "border-red-200 bg-white text-[#C81E1E] hover:bg-red-50"
                               }`}
                             >
-                              <span className="hidden lg:inline">
-                                {u.status === "ACTIVE" ? "계정 비활성화" : "계정 활성화"}
-                              </span>
-                              <span className="lg:hidden">
-                                {u.status === "ACTIVE" ? "비활성화" : "활성화"}
-                              </span>
+                              <span>{u.status === "INACTIVE" ? "계정 활성화" : "계정 비활성화"}</span>
                             </button>
                           )}
                         </div>
@@ -2017,8 +2131,24 @@ function AdminSettingsInner() {
             )}
           </form>
 
-          {/* 모바일용 입시 일정 카드 목록 (375px 폭에서도 가로 스크롤 없이 표시) */}
-          <div className="space-y-3 md:hidden">
+          {!isMockMode && domainErrors.schedules && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-[#92400E]"
+            >
+              <span>입시 일정 목록을 불러오지 못했습니다. 다시 시도해 주세요.</span>
+              <button
+                type="button"
+                onClick={() => void refreshServerData(true)}
+                className="min-h-11 cursor-pointer rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60 sm:h-8 sm:min-h-0"
+              >
+                다시 불러오기
+              </button>
+            </div>
+          )}
+
+          {/* 모바일·태블릿용 입시 일정 카드 목록 (< lg) */}
+          <div className="space-y-3 lg:hidden">
             {sortedSchedules.length === 0 ? (
               <div className="surface-panel p-8 text-center text-sm text-[#4B5563]">
                 등록된 입시 일정이 없습니다.
@@ -2059,11 +2189,17 @@ function AdminSettingsInner() {
                         </button>
                         <button
                           type="button"
+                          disabled={linkedTotal > 0}
+                          title={
+                            linkedTotal > 0
+                              ? `연결된 초안 예약 ${linkedTotal}건을 먼저 삭제하거나 다른 일정으로 변경해 주세요.`
+                              : undefined
+                          }
                           aria-label={`${sc.name} 일정 삭제`}
                           onClick={() => setPendingDeleteSchedule(sc)}
-                          className="min-h-11 cursor-pointer rounded-md border border-red-200 px-3 py-1 font-semibold text-[#C81E1E]"
+                          className="min-h-11 cursor-pointer rounded-md border border-red-200 px-3 py-1 font-semibold text-[#C81E1E] disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-[#64748B]"
                         >
-                          삭제
+                          {linkedTotal > 0 ? `예약 ${linkedTotal}건 연결됨` : "삭제"}
                         </button>
                       </div>
                     </div>
@@ -2073,8 +2209,8 @@ function AdminSettingsInner() {
             )}
           </div>
 
-          {/* 데스크톱용 입시 일정 목록 테이블 */}
-          <div className="surface-panel hidden overflow-x-auto md:block">
+          {/* 데스크톱용 입시 일정 목록 테이블 (>= lg) */}
+          <div className="surface-panel hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[560px] border-collapse text-left text-sm">
               <caption className="sr-only">입시 주요 일정 목록</caption>
               <thead>
@@ -2137,11 +2273,17 @@ function AdminSettingsInner() {
                           </button>
                           <button
                             type="button"
+                            disabled={linkedTotal > 0}
+                            title={
+                              linkedTotal > 0
+                                ? `연결된 초안 예약 ${linkedTotal}건을 먼저 삭제하거나 다른 일정으로 변경해 주세요.`
+                                : undefined
+                            }
                             aria-label={`${sc.name} 일정 삭제`}
                             onClick={() => setPendingDeleteSchedule(sc)}
-                            className="cursor-pointer font-medium text-[#C81E1E] hover:underline"
+                            className="cursor-pointer font-medium text-[#C81E1E] hover:underline disabled:cursor-not-allowed disabled:text-[#64748B] disabled:no-underline"
                           >
-                            삭제
+                            {linkedTotal > 0 ? `예약 ${linkedTotal}건 연결` : "삭제"}
                           </button>
                         </div>
                       </td>
@@ -2249,23 +2391,90 @@ function AdminSettingsInner() {
                 </div>
               </div>
 
-              {/* 서버 정책 변경 시 key 변경으로 리마운트되어 초기값이 동기화되는 비용·AI 기본법 정책 폼 */}
-              <PolicyForm
-                key={policyFormKey}
-                policy={policy}
-                onSave={handleUpdatePolicy}
-                externalSaving={savingPolicy}
-              />
+              {/* 서버 정책 로드 실패 시 기본값 덮어쓰기를 차단하고 재시도 패널 표시 */}
+              {!isMockMode && !policyLoaded ? (
+                <div
+                  role="alert"
+                  className="surface-panel space-y-3 border-amber-200 bg-amber-50/70 p-6 text-sm text-[#92400E]"
+                >
+                  <div className="font-bold">서버 정책을 불러오지 못해 수정이 잠겨 있습니다</div>
+                  <p className="text-xs leading-relaxed">
+                    최신 정책을 불러오지 않은 상태에서 저장하면 운영 예산 한도와 AI 표기 설정이 기본값으로 덮어씌워질 수 있습니다.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void refreshServerData(true)}
+                    className="min-h-11 cursor-pointer rounded-lg border border-amber-300 bg-white px-4 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60 sm:h-9 sm:min-h-0"
+                  >
+                    서버 정책 다시 불러오기
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {policyOutdatedByServer && (
+                    <div
+                      role="status"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-[#0F3D75]"
+                    >
+                      <span>서버 정책이 새로 갱신되었습니다. 편집 중인 값은 보호되고 있습니다.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSyncedPolicyKey(latestPolicyFormKey);
+                          setPolicyDirty(false);
+                        }}
+                        className="cursor-pointer font-bold underline"
+                      >
+                        최신 서버값 불러오기
+                      </button>
+                    </div>
+                  )}
+                  <PolicyForm
+                    key={syncedPolicyKey}
+                    policy={policy}
+                    onSave={handleUpdatePolicy}
+                    externalSaving={savingPolicy}
+                    onDirtyChange={setPolicyDirty}
+                  />
+                </>
+              )}
             </div>
 
             <div className="lg:col-span-7">
-              {/* 역할별 권한 매트릭스 카드 (DB 영속화 + 백엔드 권한 검증 연동) */}
-              <RolePermissionMatrixCard
-                key={JSON.stringify(sanitizeRolePermissions(policy.rolePermissions))}
-                policy={policy}
-                onSave={handleUpdatePolicy}
-                externalSaving={savingPolicy}
-              />
+              {!isMockMode && !policyLoaded ? (
+                <div className="surface-panel space-y-2 p-6 text-sm text-[#475569]">
+                  <div className="font-bold text-[#0F172A]">역할별 권한 설정 대기 중</div>
+                  <p className="text-xs">서버 정책이 정상 로드되면 역할별 권한 매트릭스를 안전하게 편집할 수 있습니다.</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {rbacOutdatedByServer && (
+                    <div
+                      role="status"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-[#0F3D75]"
+                    >
+                      <span>서버 권한 설정이 새로 갱신되었습니다. 편집 중인 체크박스는 보호되고 있습니다.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSyncedRbacKey(latestRbacFormKey);
+                          setRbacDirty(false);
+                        }}
+                        className="cursor-pointer font-bold underline"
+                      >
+                        최신 서버값 불러오기
+                      </button>
+                    </div>
+                  )}
+                  <RolePermissionMatrixCard
+                    key={syncedRbacKey}
+                    policy={policy}
+                    onSave={handleUpdatePolicy}
+                    externalSaving={savingPolicy}
+                    onDirtyChange={setRbacDirty}
+                  />
+                </div>
+              )}
             </div>
           </div>
 
@@ -2762,6 +2971,32 @@ function AdminSettingsInner() {
             }
           }
           setPendingPastSchedule(null);
+        }}
+      />
+
+      {/* 정책·권한 탭 미저장 변경사항 이탈 보호 확인 다이얼로그 */}
+      <ConfirmDialog
+        open={Boolean(pendingLeaveAction)}
+        onClose={() => setPendingLeaveAction(null)}
+        title="저장하지 않은 정책·권한 변경사항이 있습니다"
+        message="‘정책 저장’ 또는 ‘권한 저장’을 누르지 않고 이동하면 수정 중인 내용이 사라집니다. 그대로 이동할까요?"
+        confirmLabel="변경 버리고 이동"
+        danger
+        onConfirm={() => {
+          const act = pendingLeaveAction;
+          setPendingLeaveAction(null);
+          setPolicyDirty(false);
+          setRbacDirty(false);
+          if (!act) return;
+          if (act.type === "tab") {
+            commitTabSwitch(act.next, act.moveFocus, act.onAfter);
+          } else {
+            bypassNavGuardRef.current = true;
+            router.push(act.href);
+            window.setTimeout(() => {
+              bypassNavGuardRef.current = false;
+            }, 200);
+          }
         }}
       />
 

@@ -260,8 +260,8 @@ export function AutoTriggersPanel() {
         </div>
       </div>
 
-      {/* 모바일 카드 목록 (< 768px) */}
-      <div className="space-y-3 md:hidden">
+      {/* 모바일·태블릿 카드 목록 (< lg: 터치 기기 44px 타깃 및 가로 넘침 보호) */}
+      <div className="space-y-3 lg:hidden">
         {triggers.length === 0 ? (
           <div className="surface-panel p-8 text-center text-sm text-[#475569]">
             등록된 일정 알림 · 초안 예약이 없습니다.
@@ -322,8 +322,8 @@ export function AutoTriggersPanel() {
         )}
       </div>
 
-      {/* 데스크톱 데이터 테이블 (>= 768px) */}
-      <div className="surface-panel hidden overflow-x-auto md:block">
+      {/* 데스크톱 데이터 테이블 (>= lg, 우측 고정 관리 열 적용) */}
+      <div className="surface-panel hidden overflow-x-auto lg:block">
         <table className="w-full border-collapse text-left text-sm">
           <caption className="sr-only">일정 알림 · 초안 예약 목록</caption>
           <thead>
@@ -343,7 +343,7 @@ export function AutoTriggersPanel() {
               <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-semibold">
                 활성
               </th>
-              <th scope="col" className="whitespace-nowrap px-4 py-3.5 text-right font-semibold">
+              <th scope="col" className="sticky-action-col whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-semibold">
                 관리
               </th>
             </tr>
@@ -360,7 +360,7 @@ export function AutoTriggersPanel() {
                 const sc = schedules.find((s) => s.id === t.scheduleId);
                 const runDate = sc ? subtractDays(sc.baseDate, t.offsetDays) : "-";
                 return (
-                  <tr key={t.id} className="hover:bg-[#F8FAFC]">
+                  <tr key={t.id} className="group hover:bg-[#F8FAFC]">
                     <td className="px-4 py-3.5 font-semibold text-[#111827]">{t.name}</td>
                     <td className="tnum whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
                       {sc?.name ?? "-"} ({t.offsetDays}일 전)
@@ -385,7 +385,7 @@ export function AutoTriggersPanel() {
                         {t.active ? "ON" : "OFF"}
                       </button>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 text-right text-[0.8125rem]">
+                    <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[0.8125rem] group-hover:bg-[#F8FAFC]">
                       <div className="inline-flex items-center gap-2.5">
                         <button
                           type="button"

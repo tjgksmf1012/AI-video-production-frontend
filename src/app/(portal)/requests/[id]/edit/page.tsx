@@ -74,7 +74,7 @@ function EditRequestContent() {
   }
   if (prevSessionExpired !== sessionExpired) {
     setPrevSessionExpired(sessionExpired);
-    if (prevSessionExpired && !sessionExpired && isNetworkError) {
+    if (prevSessionExpired && !sessionExpired) {
       setReloadSeq((prev) => prev + 1);
     }
   }
@@ -87,8 +87,16 @@ function EditRequestContent() {
     (async () => {
       try {
         const loaded = await refreshRequest(numericId, controller.signal, { throwOnError: true });
-        if (active && loaded) {
+        if (!active || controller.signal.aborted) return;
+        if (loaded) {
           setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+        } else {
+          setFetchState({
+            id: numericId,
+            seq: reloadSeq,
+            status: "network",
+            message: "세션이 변경되었거나 최신 요청 정보를 확인하지 못했습니다. 다시 시도해 주세요.",
+          });
         }
       } catch (err) {
         if (!active || controller.signal.aborted) return;

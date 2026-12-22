@@ -23,7 +23,6 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { CnsuLogo } from "@/components/ui/cnsu-logo";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
-import { ToastViewport } from "@/components/ui/toast-viewport";
 import { IS_DEMO_MODE, PORTAL_META, sanitizeInternalPath } from "@/lib/config";
 import { useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
@@ -89,6 +88,7 @@ export default function LoginPage() {
   const [remember, setRemember] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<"email" | "password" | "both" | null>(null);
   const [redirectNext, setRedirectNext] = useState<string | null>(null);
   const submittingRef = useRef(false);
   const redirectedRef = useRef(false);
@@ -132,14 +132,14 @@ export default function LoginPage() {
     }
   }, [hydrated, currentUser, router]);
 
-  // 예시 미리보기 모달이 재생 중일 때 3.5초 간격으로 4개 장면을 순환 전환
+  // 예시 미리보기 모달이 재생 중일 때 각 장면(5초) 기준으로 순환 전환 (수동 장면 선택 시 타이머 자동 초기화)
   useEffect(() => {
     if (!sampleOpen || !samplePlaying) return;
-    const timer = window.setInterval(() => {
+    const timer = window.setTimeout(() => {
       setSampleCutIdx((prev) => (prev + 1) % SAMPLE_PREVIEW_CUTS.length);
-    }, 3500);
-    return () => window.clearInterval(timer);
-  }, [sampleOpen, samplePlaying]);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [sampleOpen, samplePlaying, sampleCutIdx]);
 
   // 로그인 화면 이탈 시 재생 중인 음성 미리듣기를 확실히 정지
   useEffect(() => {
@@ -195,19 +195,23 @@ export default function LoginPage() {
     e.preventDefault();
     if (submittingRef.current || submitting) return;
     setError(null);
+    setErrorField(null);
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
       setError("교내 이메일을 입력해 주세요.");
+      setErrorField("email");
       document.getElementById("login-email")?.focus();
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setError("올바른 교내 이메일 주소 형식으로 입력해 주세요. (예: 아이디@cnsu.ac.kr)");
+      setErrorField("email");
       document.getElementById("login-email")?.focus();
       return;
     }
     if (!password) {
       setError("비밀번호를 입력해 주세요.");
+      setErrorField("password");
       document.getElementById("login-password")?.focus();
       return;
     }
@@ -218,6 +222,7 @@ export default function LoginPage() {
       const res = await login(trimmedEmail, password, remember);
       if (!res.ok) {
         setError(res.error ?? "교내 이메일 또는 비밀번호를 다시 확인해 주세요.");
+        setErrorField("both");
         return;
       }
       if (!redirectedRef.current) {
@@ -280,6 +285,20 @@ export default function LoginPage() {
   // ============================================================================
   // 5. 렌더링 (스킵 링크 · 좌측 브랜드 패널 · 우측 로그인 폼 · 예시/초기화 모달)
   // ============================================================================
+
+  // 이미 로그인된 세션이 복원된 상태라면 빈 로그인 폼 깜빡임 없이 전환 안내 표시
+  if (hydrated && currentUser) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        className="flex min-h-screen items-center justify-center bg-[#F6F8FA] px-4"
+      >
+        <div className="text-center text-sm text-[#475569]">포털 화면으로 이동 중입니다…</div>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -452,12 +471,17 @@ export default function LoginPage() {
                   required
                   aria-required="true"
                   maxLength={100}
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={error ? "login-error-alert" : undefined}
+                  aria-invalid={errorField === "email" || errorField === "both"}
+                  aria-describedby={
+                    errorField === "email" || errorField === "both" ? "login-error-alert" : undefined
+                  }
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
-                    if (error) setError(null);
+                    if (error) {
+                      setError(null);
+                      setErrorField(null);
+                    }
                   }}
                   placeholder="아이디@cnsu.ac.kr"
                   className="h-11 w-full rounded-lg border hairline-strong bg-white px-3.5 text-[0.9375rem] text-[#0F172A] focus:border-[#0F3D75]"
@@ -479,16 +503,22 @@ export default function LoginPage() {
                     required
                     aria-required="true"
                     maxLength={100}
-                    aria-invalid={Boolean(error)}
+                    aria-invalid={errorField === "password" || errorField === "both"}
                     aria-describedby={
-                      [error ? "login-error-alert" : "", capsLockOn ? "login-capslock-hint" : ""]
+                      [
+                        errorField === "password" || errorField === "both" ? "login-error-alert" : "",
+                        capsLockOn ? "login-capslock-hint" : "",
+                      ]
                         .filter(Boolean)
                         .join(" ") || undefined
                     }
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
-                      if (error) setError(null);
+                      if (error) {
+                        setError(null);
+                        setErrorField(null);
+                      }
                     }}
                     onKeyUp={checkCapsLock}
                     onKeyDown={checkCapsLock}
@@ -591,6 +621,7 @@ export default function LoginPage() {
               >
                 <span>수험생·학부모님이신가요? 입학처 홈페이지 바로가기</span>
                 <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="sr-only"> (새 창 열림)</span>
               </a>
             </div>
 
@@ -598,27 +629,27 @@ export default function LoginPage() {
             {IS_DEMO_MODE && (
               <div className="mt-5 border-t hairline pt-4">
                 <div className="mb-2.5 text-xs font-medium text-[#475569]">
-                  개발자 빠른 로그인 (로컬 전용)
+                  시연용 빠른 로그인 (역할 체험)
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-[0.8125rem]">
                   <button
                     type="button"
                     onClick={() => handleQuick("REQUESTER")}
-                    className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6]"
+                    className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] sm:h-10"
                   >
                     요청자
                   </button>
                   <button
                     type="button"
                     onClick={() => handleQuick("REVIEWER")}
-                    className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6]"
+                    className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] sm:h-10"
                   >
                     검수자
                   </button>
                   <button
                     type="button"
                     onClick={() => handleQuick("ADMIN")}
-                    className="h-10 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6]"
+                    className="h-11 cursor-pointer rounded-lg border hairline-strong bg-white font-medium text-[#0F172A] transition hover:bg-[#EEF2F6] sm:h-10"
                   >
                     관리자
                   </button>
@@ -672,7 +703,15 @@ export default function LoginPage() {
                 <button
                   type="button"
                   aria-pressed={samplePlaying}
-                  onClick={() => setSamplePlaying((p) => !p)}
+                  onClick={() => {
+                    setSamplePlaying((prev) => {
+                      if (prev) {
+                        stopVoicePreview();
+                        setSampleMuted(true);
+                      }
+                      return !prev;
+                    });
+                  }}
                   className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3.5 font-medium text-white hover:bg-white/25"
                 >
                   {samplePlaying ? (
@@ -754,7 +793,7 @@ export default function LoginPage() {
               placeholder="아이디@cnsu.ac.kr"
               aria-invalid={Boolean(resetError)}
               aria-describedby={resetError ? "reset-email-error" : undefined}
-              className={`h-10 w-full rounded-lg border px-3.5 text-sm focus:border-[#0F3D75] ${
+              className={`h-11 w-full rounded-lg border px-3.5 text-sm focus:border-[#0F3D75] sm:h-10 ${
                 resetError ? "border-[#C81E1E] bg-red-50/40" : "hairline-strong bg-white"
               }`}
             />
@@ -792,8 +831,6 @@ export default function LoginPage() {
           </div>
         </form>
       </Modal>
-
-      <ToastViewport />
     </>
   );
 }

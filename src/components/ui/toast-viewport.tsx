@@ -24,7 +24,7 @@ export function ToastViewport() {
     <Toaster
       position="top-right"
       offset={{ top: 76, right: 20 }}
-      mobileOffset={{ top: 76, right: 12, left: 12 }}
+      mobileOffset={{ top: 112, right: 12, left: 12 }}
       closeButton
       expand={false}
       duration={4500}
@@ -39,7 +39,8 @@ export function ToastViewport() {
           warning: "!bg-[#FFFBEB] !border-[#FDE68A] !text-[#92400E]",
           info: "!bg-[#EFF6FF] !border-[#BFDBFE] !text-[#1E3A8A]",
           actionButton: "!bg-[#0F3D75] !text-white !font-semibold !rounded-md",
-          closeButton: "!h-6 !w-6 !bg-white !border-slate-300 !text-[#334155]",
+          closeButton:
+            "!h-7 !w-7 !bg-white !border-slate-300 !text-[#334155] before:absolute before:-inset-2 before:content-['']",
         },
       }}
     />

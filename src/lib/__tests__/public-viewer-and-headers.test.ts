@@ -67,7 +67,7 @@ describe("Public Viewer Utilities (public-viewer.ts)", () => {
       `입시 "홍보" <script>&'`,
       "9:16",
     );
-    expect(embed).toContain('src="https://cnsu.ac.kr/shorts/205"');
+    expect(embed).toContain('src="https://cnsu.ac.kr/shorts/205?embed=1"');
     expect(embed).toContain('title="입시 &quot;홍보&quot; &lt;script&gt;&amp;&#39;"');
     expect(embed).toContain('width="360" height="640"');
     expect(embed).not.toContain("<script>");

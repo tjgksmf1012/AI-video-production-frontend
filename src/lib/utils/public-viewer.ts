@@ -103,7 +103,7 @@ export function buildPublicEmbedCode(
   aspectRatio: string,
 ): string {
   const safeOrigin = sanitizeExternalHttpUrl(origin)?.replace(/\/+$/, "") ?? "https://admission-shorts-studio.vercel.app";
-  const src = `${safeOrigin}/shorts/${requestId}`;
+  const src = `${safeOrigin}/shorts/${requestId}?embed=1`;
   const isPortrait = aspectRatio === "9:16";
   const width = isPortrait ? 360 : 640;
   const height = isPortrait ? 640 : 360;

@@ -13,7 +13,7 @@
  * - 접근성: WAI-ARIA `combobox` + `listbox` 패턴, `aria-activedescendant`, 한글 IME 조합 가드 준수.
  */
 
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
@@ -205,16 +205,17 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     );
   }, [currentUser, policy, query, scopedRequests]);
 
-  // 요청번호(#포함/미포함), 제목, 학과, 요청자명 기준 부분 일치 검색 (미입력 시 최근 5건, 검색 시 최대 6건)
+  // 요청번호(#포함/미포함), 제목, 학과, 요청자명 기준 부분 일치 검색 (미입력 시 최신 수정순 5건, 검색 시 최대 6건)
   const matchedRequests = useMemo<PaletteEntry[]>(() => {
     const q = query.trim().toLowerCase();
+    const sorted = [...scopedRequests].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const list = q
-      ? scopedRequests
+      ? sorted
           .filter((r) =>
             `#${r.id} ${r.id} ${r.title} ${r.dept} ${r.requesterName}`.toLowerCase().includes(q),
           )
           .slice(0, 6)
-      : scopedRequests.slice(0, 5);
+      : sorted.slice(0, 5);
 
     return list.map((r) => ({
       key: `req-${r.id}`,
@@ -293,8 +294,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 navigate(allEntries[safeActiveIdx].href);
               }
             }}
-            placeholder="학과, 영상 제목, 요청번호(#971) 또는 메뉴 검색…"
-            className="w-full bg-transparent text-[0.9375rem] text-[#111418] placeholder:text-[#64748B]"
+            placeholder="학과, 영상 제목, 요청번호 또는 메뉴 검색…"
+            className="w-full bg-transparent text-[0.9375rem] text-[#111418] placeholder:text-[#475569]"
           />
           <button
             type="button"
@@ -302,7 +303,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             aria-label="검색 창 닫기"
             className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded border hairline-strong px-2 py-0.5 text-xs font-medium text-[#475569] hover:bg-[#EEF2F6] sm:min-h-0 sm:min-w-0"
           >
-            ESC
+            <X className="h-4 w-4 sm:hidden" aria-hidden="true" />
+            <span className="hidden sm:inline">ESC</span>
           </button>
         </div>
 
@@ -373,7 +375,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                     >
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-[#111418]">
-                          <span className="tnum mr-1.5 text-xs font-medium text-[#64748B]">#{r.id}</span>
+                          <span className="tnum mr-1.5 text-xs font-medium text-[#475569]">#{r.id}</span>
                           {r.title}
                         </div>
                         <div className="text-xs text-[#475569]">{r.dept}</div>
@@ -386,20 +388,21 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             )}
           </div>
 
-          {/* 일치하는 영상 요청이 없을 때 안내 문구 */}
-          {matchedRequests.length === 0 && (
+          {/* 메뉴와 요청 모두 일치 항목이 없을 때만 빈 상태 표시 */}
+          {allEntries.length === 0 && (
             <div
               role="status"
-              className={`${quickActions.length > 0 ? "mt-2 border-t hairline pt-4" : ""} px-3 py-6 text-center text-sm text-[#475569]`}
+              className="px-3 py-6 text-center text-sm text-[#475569]"
             >
-              일치하는 요청이 없습니다.
+              일치하는 메뉴나 영상 요청이 없습니다.
             </div>
           )}
         </div>
 
         {/* 하단 키보드 단축키 안내 및 총 결과 건수 */}
         <div className="flex items-center justify-between border-t hairline bg-[#F8FAFC] px-4 py-2 text-xs text-[#475569]">
-          <span>↑/↓ 이동 · Enter 열기 · ESC 닫기</span>
+          <span className="hidden sm:inline">↑/↓ 이동 · Enter 열기 · ESC 닫기</span>
+          <span className="sm:hidden">항목을 눌러 바로 이동</span>
           <span className="tnum">{allEntries.length}건</span>
         </div>
       </div>

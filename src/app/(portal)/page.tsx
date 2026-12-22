@@ -255,13 +255,13 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-8">
-      {/* 실서버 최초 동기화 실패 시 수동 재시도 안내 배너 */}
-      {!isMockMode && domainSyncError && !dashboardSummary && requests.length === 0 && (
+      {/* 실서버 동기화 실패 시 수동 재시도 안내 배너 (부분 실패로 KPI와 목록이 불일치하는 경우 포함) */}
+      {!isMockMode && domainSyncError && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-[#92400E]"
         >
-          <span>대시보드 데이터를 불러오지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.</span>
+          <span>대시보드 일부 데이터를 불러오지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.</span>
           <button
             type="button"
             onClick={() => void refreshServerData(true)}
@@ -286,16 +286,16 @@ export default function DashboardPage() {
             </div>
             <Link
               href={actionFocus.href}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98]"
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0A2E5C] active:scale-[0.98] sm:h-10 sm:min-h-0"
             >
               <span>{actionFocus.cta}</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
 
-          {/* 4단계 핵심 파이프라인 KPI 타일 (균일한 기준선 정렬, 클릭 시 해당 필터 목록 이동) */}
+          {/* 4단계 핵심 파이프라인 KPI 타일 (2×2 모바일 격자선 정렬 + 데스크톱 4열 균일 기준선) */}
           <div className="mt-6 overflow-hidden rounded-xl bg-[#F8FAFC]">
-            <div className="grid grid-cols-2 divide-y divide-hairline sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            <div className="grid grid-cols-2 sm:grid-cols-4 sm:divide-x sm:divide-hairline">
               {[
                 {
                   status: "GENERATING" as const,
@@ -335,7 +335,7 @@ export default function DashboardPage() {
                   href={m.href}
                   className={`group flex flex-col justify-start p-4 transition hover:bg-white ${
                     idx % 2 === 1 ? "border-l hairline sm:border-l-0" : ""
-                  }`}
+                  } ${idx < 2 ? "border-b hairline sm:border-b-0" : ""}`}
                 >
                   <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium text-[#475569]">
                     <span
@@ -360,10 +360,10 @@ export default function DashboardPage() {
           </div>
           {counts.draftOrProposal > 0 && (
             <div className="tnum mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#475569]">
-              <span>작성·수정 중(임시저장 · 시안 · 반려) {counts.draftOrProposal}건 별도</span>
+              <span>작성·수정 중(임시저장 · 시안 · 수정 요청) {counts.draftOrProposal}건 별도</span>
               <Link
                 href="/requests?group=drafting"
-                className="font-semibold text-[#0F3D75] hover:underline"
+                className="inline-flex min-h-11 items-center font-semibold text-[#0F3D75] hover:underline sm:min-h-0"
               >
                 작성 중 보기 →
               </Link>
@@ -427,7 +427,7 @@ export default function DashboardPage() {
                 {canReviewVideo && !canCreateRequest
                   ? "검수 대기 영상을 순서대로 확인하고, 오타 자막은 추가 비용 없이 바로 수정할 수 있습니다."
                   : counts.rejected > 0
-                    ? "수정 요청된 영상이 있습니다. 반려 의견을 반영해 다시 제출해 주세요."
+                    ? "수정 요청된 영상이 있습니다. 수정 의견을 반영해 다시 제출해 주세요."
                     : "제목과 알릴 내용을 적고 학교 사진을 고르면, AI가 3가지 영상 대본을 무료로 제안해 드립니다."}
               </span>
             </div>
@@ -454,7 +454,7 @@ export default function DashboardPage() {
             {currentUser?.role === "ADMIN" && (
               <Link
                 href="/admin/settings?tab=schedules"
-                className="whitespace-nowrap text-[0.8125rem] font-medium text-[#0F3D75] hover:underline"
+                className="inline-flex min-h-11 items-center whitespace-nowrap text-[0.8125rem] font-medium text-[#0F3D75] hover:underline sm:min-h-0"
               >
                 일정 · 초안 예약 관리 <span aria-hidden="true">→</span>
               </Link>
@@ -467,7 +467,7 @@ export default function DashboardPage() {
                 등록된 입시 일정이 없습니다.
               </li>
             ) : (
-              sortedSchedules.map((sc) => {
+              sortedSchedules.slice(0, 5).map((sc) => {
                 const linked = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
                 const diff = diffDaysFromTodayKst(sc.baseDate);
                 const isPast = diff < 0;
@@ -528,7 +528,7 @@ export default function DashboardPage() {
             <h2 className="text-lg font-bold tracking-tight text-[#0F172A]">최근 영상</h2>
             <Link
               href="/requests"
-              className="text-[0.8125rem] font-medium text-[#475569] hover:text-[#0F3D75]"
+              className="inline-flex min-h-11 items-center text-[0.8125rem] font-medium text-[#475569] hover:text-[#0F3D75] sm:min-h-0"
             >
               전체 보기 <span aria-hidden="true">→</span>
             </Link>
@@ -541,7 +541,6 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={() => setViewMode("grid")}
-              aria-label="썸네일 보기"
               aria-pressed={viewMode === "grid"}
               className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition sm:min-h-[32px] ${
                 viewMode === "grid" ? "bg-white font-semibold text-[#0F172A] shadow-xs" : "text-[#475569]"
@@ -553,14 +552,13 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={() => setViewMode("list")}
-              aria-label="목록 보기"
               aria-pressed={viewMode === "list"}
               className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition sm:min-h-[32px] ${
                 viewMode === "list" ? "bg-white font-semibold text-[#0F172A] shadow-xs" : "text-[#475569]"
               }`}
             >
               <List className="h-4 w-4" aria-hidden="true" />
-              <span>목록</span>
+              <span>목록 보기</span>
             </button>
           </div>
         </div>
@@ -571,7 +569,7 @@ export default function DashboardPage() {
             {canCreateRequest && (
               <Link
                 href="/requests/new"
-                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-white px-5 text-sm font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/[0.05] sm:h-10 sm:min-h-0"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 첫 영상 만들기

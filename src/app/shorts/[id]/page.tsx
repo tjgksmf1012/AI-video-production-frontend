@@ -43,17 +43,15 @@ import {
   RefreshCw,
   Share2,
   ShieldCheck,
-  Sparkles,
   Subtitles,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CnsuLogo } from "@/components/ui/cnsu-logo";
-import { ToastViewport } from "@/components/ui/toast-viewport";
 import { ApiError } from "@/lib/api/client";
 import { getPublicPublicationApi, listPublicPublicationsApi } from "@/lib/api/publications";
 import type { PublicPublicationDetail } from "@/lib/api/types";
@@ -105,7 +103,11 @@ export default function PublicShortViewerPage() {
   const params = useParams<{ id: string }>();
   const rawId = params?.id ?? "";
   const numericId = parsePositiveSafeId(rawId);
-  return <PublicShortViewerContent key={String(numericId)} numericId={numericId} />;
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#F6F8FA]" />}>
+      <PublicShortViewerContent key={String(numericId)} numericId={numericId} />
+    </Suspense>
+  );
 }
 
 // ==========================================================================
@@ -114,7 +116,10 @@ export default function PublicShortViewerPage() {
 
 /** 대외 공개 쇼츠 뷰어 본문 컴포넌트 */
 function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
+  const searchParams = useSearchParams();
+  const isEmbed = searchParams.get("embed") === "1";
   const {
+    hydrated,
     currentUser,
     isMockMode,
     requests,
@@ -123,7 +128,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     resolveVideoDownloadUrl,
     showToast,
   } = useAppStore();
-  const isStaff = Boolean(currentUser);
+  const isStaff = Boolean(hydrated && currentUser);
   const canDownloadPublicMp4 = hasRolePermission(currentUser?.role, "downloadMp4", policy);
 
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -270,8 +275,46 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
     };
   }, [isMockMode, numericId, reloadSeq]);
 
-  const loading =
-    !isMockMode && numericId !== null && (fetched.id !== numericId || fetched.seq !== reloadSeq);
+  // 목업 모드 전용: 스토어의 PUBLISHED 요청들을 추천 카탈로그로 변환해 오프라인 시연에서도 이어보기 노출
+  const mockCatalog = useMemo<PublicPublicationDetail[]>(() => {
+    if (!isMockMode) return [];
+    return requests
+      .filter((r) => r.status === "PUBLISHED")
+      .map((req) => {
+        const pub = publications.find((p) => p.requestId === req.id && p.status === "PUBLISHED");
+        const ver = req.versions[req.versions.length - 1];
+        return {
+          publicationId: pub?.id ?? req.id,
+          requestId: req.id,
+          title: req.title,
+          dept: req.dept,
+          aspectRatio: req.aspectRatio ?? "16:9",
+          resolution: ver?.resolution ?? req.resolution ?? "720p",
+          durationSec: req.durationSec,
+          version: ver?.version ?? req.currentVersion,
+          publishedAt: pub?.publishedAt ?? req.updatedAt,
+          externalUrl: pub?.externalUrl ?? null,
+          videoUrl: ver?.videoUrl ?? null,
+          thumbnailUrl: ver?.thumbnailUrl ?? req.thumbImageUrl ?? null,
+          subtitleStyle: req.subtitleStyle,
+          cues: (ver?.cues ?? []).map((c) => ({
+            id: c.index,
+            index: c.index,
+            startSec: c.startSec,
+            endSec: c.endSec,
+            sceneLabel: c.sceneLabel,
+            speaker: c.speaker ?? null,
+            text: c.text,
+          })),
+          showAiWatermark: policy.enforceAiWatermark || req.showAiWatermark,
+          aiWatermarkText: policy.aiWatermarkText,
+        };
+      });
+  }, [isMockMode, requests, publications, policy]);
+
+  const loading = isMockMode
+    ? !hydrated
+    : numericId !== null && (fetched.id !== numericId || fetched.seq !== reloadSeq);
   const data = isMockMode ? mockDetail : fetched.id === numericId ? fetched.data : null;
   const networkError =
     !isMockMode && !loading && fetched.id === numericId && fetched.errorKind === "network";
@@ -293,10 +336,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
   }, [displayTitle, notFound]);
 
   const relatedVideos = useMemo(() => {
-    return publicCatalog
+    const source = isMockMode ? mockCatalog : publicCatalog;
+    return source
       .filter((item) => !data || item.requestId !== data.requestId)
       .slice(0, 3);
-  }, [publicCatalog, data]);
+  }, [isMockMode, mockCatalog, publicCatalog, data]);
 
   // ==========================================================================
   // 3. 재생 엔진 · 폴백 타이머 · 탐색 · 크로스브라우저 전체화면 · 음소거 컨트롤
@@ -633,8 +677,150 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
   const formattedPublished = formatKoreanPublishedDate(data?.publishedAt);
 
   // ==========================================================================
-  // 6. 화면 렌더링 (기관 헤더 · 플레이어/자막/AI고지 · 입학 CTA/대본 · 추천 영상 · 푸터)
+  // 6. 화면 렌더링 (임베드 전용 모드 + 일반 기관 뷰어 모드)
   // ==========================================================================
+
+  // 대학 홈페이지 iframe 삽입용(`?embed=1`) 크롬리스 전용 플레이어
+  if (isEmbed) {
+    if (loading) {
+      return (
+        <div role="status" aria-busy="true" className="flex h-dvh w-screen items-center justify-center bg-[#0B0F17] text-xs text-slate-300">
+          영상을 불러오는 중입니다…
+        </div>
+      );
+    }
+    if (!data || networkError || notFound) {
+      return (
+        <div className="flex h-dvh w-screen flex-col items-center justify-center gap-2 bg-[#0B0F17] p-4 text-center text-xs text-slate-200">
+          <div className="font-semibold">현재 재생할 수 없는 영상입니다.</div>
+          <a
+            href={PORTAL_META.admissionUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-[#0F3D75] px-3 font-semibold text-white"
+          >
+            <span>입학처 홈페이지</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="sr-only"> (새 창 열림)</span>
+          </a>
+        </div>
+      );
+    }
+    return (
+      <div
+        ref={stageWrapRef}
+        data-surface="dark"
+        className="group/stage flex h-dvh w-screen flex-col overflow-hidden bg-[#0B0F17] text-white"
+      >
+        <div className="relative flex min-h-0 flex-1 items-center justify-center bg-black">
+          {resolvedVideoUrl && !isFallbackActive ? (
+            <video
+              ref={videoRef}
+              src={resolvedVideoUrl}
+              poster={resolvedPosterUrl}
+              aria-label={`${displayTitle || "충남도립대학교 입시 홍보영상"} 플레이어`}
+              playsInline
+              preload="metadata"
+              muted={muted}
+              onClick={togglePlay}
+              onLoadedMetadata={(e) => {
+                const dur = e.currentTarget.duration;
+                if (Number.isFinite(dur) && dur > 0) {
+                  setMediaDuration({ url: resolvedVideoUrl, sec: +dur.toFixed(1) });
+                }
+              }}
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onEnded={() => setPlaying(false)}
+              onTimeUpdate={(e) => {
+                currentSecRef.current = e.currentTarget.currentTime;
+                setCurrentSec(e.currentTarget.currentTime);
+              }}
+              onError={() => {
+                setMediaErrorUrl(resolvedVideoUrl);
+                setMediaDuration(null);
+                currentSecRef.current = 0;
+                setCurrentSec(0);
+                setPlaying(false);
+              }}
+              className="h-full w-full cursor-pointer object-contain"
+            >
+              <track ref={trackRef} kind="captions" srcLang="ko" label="한국어 자막" />
+            </video>
+          ) : (
+            <div
+              onClick={togglePlay}
+              className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#0F3D75] via-[#1B365D] to-[#0B1324] px-3 text-center"
+            >
+              <div className="text-xs font-medium text-sky-200">{data.dept}</div>
+              <div className="line-clamp-2 max-w-[90%] text-sm font-bold">{displayTitle}</div>
+            </div>
+          )}
+          {!playing && !(mediaErrorUrl && resolvedVideoUrl === mediaErrorUrl) && (
+            <button
+              type="button"
+              onClick={togglePlay}
+              aria-label="영상 재생"
+              className="absolute inset-0 m-auto flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#0F3D75]/90 text-white shadow-xl ring-2 ring-white/40 transition hover:scale-105 hover:bg-[#0F3D75]"
+            >
+              <Play className="h-6 w-6 translate-x-0.5 fill-current" aria-hidden="true" />
+            </button>
+          )}
+          {data.showAiWatermark && (
+            <span className="pointer-events-none absolute top-2 right-2 rounded bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white/90">
+              AI 제작 · 기본법 제31조 고지
+            </span>
+          )}
+        </div>
+        {!hasRealVideoLoaded && showCaptions && data.subtitleStyle !== "none" && activeCue?.text && (
+          <div className="border-t border-white/10 bg-[#111827] px-3 py-1.5 text-center">
+            <p className={`text-xs font-semibold ${subtitleBarTone(data.subtitleStyle)}`}>
+              {activeCue.text}
+            </p>
+          </div>
+        )}
+        <div className="flex items-center gap-2 border-t border-white/10 bg-[#0F172A] px-2.5 py-1.5 text-xs">
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label={playing ? "일시정지" : "재생"}
+            className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#0F3D75] text-white"
+          >
+            {playing ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4 translate-x-0.5" aria-hidden="true" />}
+          </button>
+          <input
+            type="range"
+            aria-label="영상 재생 위치"
+            min={0}
+            max={durationSec}
+            step={0.25}
+            value={Math.min(currentSec, durationSec)}
+            onChange={(e) => seekTo(Number(e.target.value))}
+            className="h-1.5 flex-1 cursor-pointer accent-sky-400"
+          />
+          <span className="tnum shrink-0 text-[11px] text-slate-300">
+            {formatDurationTimecode(Math.floor(currentSec))}/{formatDurationTimecode(durationSec)}
+          </span>
+          <button
+            type="button"
+            onClick={toggleMuted}
+            aria-label={muted ? "음소거 해제" : "음소거"}
+            className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-200 hover:bg-white/10"
+          >
+            {muted ? <VolumeX className="h-4 w-4" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleFullscreen}
+            aria-label={isFullscreen ? "전체화면 종료" : "전체화면 보기"}
+            className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-200 hover:bg-white/10"
+          >
+            <Maximize2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F8FA] text-[#0F172A]">
@@ -675,6 +861,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
             >
               <span>입학처 홈페이지</span>
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sr-only"> (새 창 열림)</span>
             </a>
           )}
         </div>
@@ -718,6 +905,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                 >
                   <span>입학처 홈페이지</span>
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="sr-only"> (새 창 열림)</span>
                 </a>
               </div>
             </div>
@@ -745,6 +933,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                 >
                   <span>충남도립대 입학처 바로가기</span>
                   <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  <span className="sr-only"> (새 창 열림)</span>
                 </a>
                 <a
                   href={`tel:${PORTAL_META.phone}`}
@@ -773,26 +962,49 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                   지금 바로 볼 수 있는 충남도립대 입시 홍보영상
                 </h2>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  {relatedVideos.map((item) => (
-                    <Link
-                      key={item.requestId}
-                      href={`/shorts/${item.requestId}`}
-                      className="surface-panel flex flex-col justify-between gap-2 p-4 transition hover:border-[#0F3D75]/40 hover:shadow-md"
-                    >
-                      <div className="space-y-1.5">
-                        <span className="inline-block rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
-                          {item.dept}
-                        </span>
-                        <div className="line-clamp-2 text-sm font-bold text-[#0F172A]">
-                          {isStaff ? item.title : cleanPublicTitle(item.title)}
+                  {relatedVideos.map((item) => {
+                    const thumb = item.thumbnailUrl ? resolveMediaUrl(item.thumbnailUrl) : null;
+                    return (
+                      <Link
+                        key={item.requestId}
+                        href={`/shorts/${item.requestId}`}
+                        className="surface-panel group flex flex-col overflow-hidden transition hover:border-[#0F3D75]/40 hover:shadow-md"
+                      >
+                        <div className="relative aspect-video w-full overflow-hidden bg-gradient-to-br from-[#0F3D75] to-[#1B365D]">
+                          {thumb ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={thumb}
+                              alt=""
+                              aria-hidden="true"
+                              className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center">
+                              <Film className="h-7 w-7 text-white/40" aria-hidden="true" />
+                            </div>
+                          )}
+                          <span className="tnum absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                            {formatDurationTimecode(item.durationSec)}
+                          </span>
                         </div>
-                      </div>
-                      <div className="tnum flex items-center justify-between text-xs text-[#475569]">
-                        <span>{item.durationSec}초 안내</span>
-                        <span className="font-semibold text-[#0F3D75]">영상 보기 →</span>
-                      </div>
-                    </Link>
-                  ))}
+                        <div className="flex flex-1 flex-col justify-between gap-2 p-3.5">
+                          <div className="space-y-1">
+                            <span className="inline-block rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
+                              {item.dept}
+                            </span>
+                            <div className="line-clamp-2 text-sm font-bold text-[#0F172A]">
+                              {isStaff ? item.title : cleanPublicTitle(item.title)}
+                            </div>
+                          </div>
+                          <div className="tnum flex items-center justify-between text-xs text-[#475569]">
+                            <span>{item.durationSec}초 안내</span>
+                            <span className="font-semibold text-[#0F3D75]">영상 보기 →</span>
+                          </div>
+                        </div>
+                      </Link>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -811,8 +1023,8 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                     <div
                       className={`relative mx-auto overflow-hidden rounded-xl bg-black ${
                         data.aspectRatio === "9:16"
-                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[min(320px,calc(65dvh*9/16))] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*9/16)] group-[&:fullscreen]/stage:h-full group-[&:fullscreen]/stage:max-h-full group-[&:fullscreen]/stage:w-auto group-[&:fullscreen]/stage:max-w-full"
-                          : "aspect-video max-h-[calc(100dvh-185px)] w-full sm:max-h-[460px] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-210px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-210px)*16/9)] group-[&:fullscreen]/stage:h-full group-[&:fullscreen]/stage:max-h-full group-[&:fullscreen]/stage:w-full group-[&:fullscreen]/stage:max-w-full"
+                          ? "aspect-[9/16] max-h-[65dvh] w-full max-w-[min(320px,calc(65dvh*9/16))] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-132px)] [@media(orientation:landscape)_and_(max-height:500px)]:min-w-[160px] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-132px)*9/16)] group-[&:fullscreen]/stage:h-full group-[&:fullscreen]/stage:max-h-full group-[&:fullscreen]/stage:w-auto group-[&:fullscreen]/stage:max-w-full"
+                          : "aspect-video max-h-[calc(100dvh-185px)] w-full sm:max-h-[460px] [@media(orientation:landscape)_and_(max-height:500px)]:max-h-[calc(100dvh-132px)] [@media(orientation:landscape)_and_(max-height:500px)]:max-w-[calc((100dvh-132px)*16/9)] group-[&:fullscreen]/stage:h-full group-[&:fullscreen]/stage:max-h-full group-[&:fullscreen]/stage:w-full group-[&:fullscreen]/stage:max-w-full"
                       }`}
                     >
                       {resolvedVideoUrl && !isFallbackActive ? (
@@ -824,6 +1036,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           playsInline
                           preload="metadata"
                           muted={muted}
+                          onClick={togglePlay}
                           onLoadedMetadata={(e) => {
                             const dur = e.currentTarget.duration;
                             if (Number.isFinite(dur) && dur > 0) {
@@ -844,13 +1057,21 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                             setCurrentSec(0);
                             setPlaying(false);
                           }}
-                          className="h-full w-full object-contain"
+                          className="h-full w-full cursor-pointer object-contain"
                         >
                           <track ref={trackRef} kind="captions" srcLang="ko" label="한국어 자막" />
                         </video>
                       ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#0F3D75] via-[#1B365D] to-[#0B1324] px-3 py-2.5 text-center text-white sm:gap-1.5 sm:px-4 sm:py-4">
-                          <CnsuLogo inverted className="h-7 w-7 shrink-0 sm:h-11 sm:w-11" />
+                        <div
+                          onClick={mediaErrorUrl && resolvedVideoUrl === mediaErrorUrl ? undefined : togglePlay}
+                          className={`flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#0F3D75] via-[#1B365D] to-[#0B1324] px-3 py-2.5 text-center text-white sm:gap-1.5 sm:px-4 sm:py-4 ${
+                            mediaErrorUrl && resolvedVideoUrl === mediaErrorUrl ? "" : "cursor-pointer"
+                          }`}
+                        >
+                          <CnsuLogo
+                            inverted
+                            className="h-7 w-7 shrink-0 sm:h-11 sm:w-11 [@media(orientation:landscape)_and_(max-height:500px)]:hidden"
+                          />
                           <div className="shrink-0 text-[11px] font-medium text-sky-200 sm:text-xs">
                             {data.dept}
                           </div>
@@ -867,7 +1088,8 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           {mediaErrorUrl && resolvedVideoUrl === mediaErrorUrl && (
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 setMediaErrorUrl(null);
                                 setMediaDuration(null);
                                 currentSecRef.current = 0;
@@ -881,6 +1103,18 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                             </button>
                           )}
                         </div>
+                      )}
+
+                      {/* 일시정지/초기 상태 중앙 재생 버튼 오버레이 (영상 본문 탭 즉시 재생 지원) */}
+                      {!playing && !(mediaErrorUrl && resolvedVideoUrl === mediaErrorUrl) && (
+                        <button
+                          type="button"
+                          onClick={togglePlay}
+                          aria-label="영상 재생"
+                          className="absolute inset-0 m-auto flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#0F3D75]/90 text-white shadow-xl ring-2 ring-white/40 backdrop-blur-xs transition hover:scale-105 hover:bg-[#0F3D75]"
+                        >
+                          <Play className="h-6 w-6 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </button>
                       )}
                     </div>
                   </div>
@@ -956,9 +1190,9 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                           data.subtitleStyle !== "none" && (
                             <span
                               title="최종 배포 영상에 한글 자막이 포함되어 있습니다."
-                              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-white/10 px-3 text-xs font-medium text-slate-200"
+                              className="inline-flex shrink-0 items-center gap-1 px-2 text-xs text-slate-300"
                             >
-                              <Subtitles className="h-4 w-4" aria-hidden="true" />
+                              <Subtitles className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>자막 포함</span>
                             </span>
                           )
@@ -1024,7 +1258,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                       </span>
                       {isStaff && (
                         <span className="tnum rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-[#157347]">
-                          v{data.version} 공식 배포
+                          {data.version}차본 공식 게시
                         </span>
                       )}
                     </div>
@@ -1036,29 +1270,61 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                     )}
                   </div>
 
-                  {/* 공유 액션 (외부 방문자는 모바일 공유/링크 복사, 로그인 교직원은 임베드 코드·MP4 추가 제공) */}
-                  <div className="flex flex-wrap gap-2 border-t hairline pt-4 text-xs">
-                    <button
-                      type="button"
-                      onClick={handleShareOrCopyLink}
-                      className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#0F3D75] px-4 font-semibold text-white hover:bg-[#0A2E5C] sm:flex-none"
+                  {/* 수험생·학부모 최우선 입학 안내 CTA (외부 방문자 기준 주 액션) */}
+                  <div className="space-y-2 border-t hairline pt-4">
+                    <div className="text-xs font-bold text-[#0F172A]">입학 안내 바로가기</div>
+                    <a
+                      href={PORTAL_META.admissionUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition ${
+                        isStaff
+                          ? "border border-[#0F3D75]/25 bg-[#0F3D75]/[0.04] text-[#0F3D75] hover:bg-[#0F3D75]/10"
+                          : "bg-[#0F3D75] text-white shadow-xs hover:bg-[#0A2E5C]"
+                      }`}
                     >
-                      {copiedMode === "link" ? (
-                        <>
-                          <Check className="h-4 w-4" aria-hidden="true" />
-                          <span>링크 복사됨</span>
-                        </>
-                      ) : (
-                        <>
-                          <Share2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
-                          <Copy className="hidden h-4 w-4 sm:inline" aria-hidden="true" />
-                          <span className="sm:hidden">공유하기</span>
-                          <span className="hidden sm:inline">공유 링크 복사</span>
-                        </>
-                      )}
-                    </button>
+                      <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>입학처 모집요강 · 원서접수</span>
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="sr-only"> (새 창 열림)</span>
+                    </a>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <a
+                        href={`tel:${PORTAL_META.phone}`}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                      >
+                        <Phone className="h-4 w-4 shrink-0 text-[#0F3D75]" aria-hidden="true" />
+                        <span className="whitespace-nowrap">입학상담 {PORTAL_META.phone}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={handleShareOrCopyLink}
+                        className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition ${
+                          isStaff
+                            ? "bg-[#0F3D75] text-white hover:bg-[#0A2E5C]"
+                            : "border hairline-strong bg-white text-[#0F172A] hover:bg-[#F8FAFC]"
+                        }`}
+                      >
+                        {copiedMode === "link" ? (
+                          <>
+                            <Check className="h-4 w-4" aria-hidden="true" />
+                            <span>링크 복사됨</span>
+                          </>
+                        ) : (
+                          <>
+                            <Share2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
+                            <Copy className="hidden h-4 w-4 sm:inline" aria-hidden="true" />
+                            <span className="sm:hidden">공유하기</span>
+                            <span className="hidden sm:inline">공유 링크 복사</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
 
-                    {isStaff && (
+                  {/* 교직원 전용 도구 (홈페이지 삽입 코드 · MP4 저장) */}
+                  {isStaff && (
+                    <div className="flex flex-wrap gap-2 border-t hairline pt-3 text-xs">
                       <button
                         type="button"
                         onClick={handleCopyEmbedCode}
@@ -1072,58 +1338,24 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                         ) : (
                           <>
                             <Code2 className="h-4 w-4" aria-hidden="true" />
-                            <span>임베드 코드</span>
+                            <span>홈페이지 삽입 코드</span>
                           </>
                         )}
                       </button>
-                    )}
 
-                    {isStaff && canDownloadPublicMp4 && (data.videoUrl || isMockMode) && (
-                      <button
-                        type="button"
-                        disabled={downloading}
-                        onClick={handleDownload}
-                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border hairline-strong bg-white px-3.5 font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-45"
-                      >
-                        <Download className="h-4 w-4" aria-hidden="true" />
-                        <span>MP4 저장</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {/* 수험생·학부모 전환용 입학 안내 바로가기 CTA (모집요강·입학상담 전화·전액장학금) */}
-                  <div className="space-y-2 border-t hairline pt-4">
-                    <div className="text-xs font-bold text-[#0F172A]">입학 안내 바로가기</div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <a
-                        href={PORTAL_META.admissionUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#0F3D75]/25 bg-[#0F3D75]/[0.04] px-3 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/10"
-                      >
-                        <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>모집요강·원서접수</span>
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      </a>
-                      <a
-                        href={`tel:${PORTAL_META.phone}`}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
-                      >
-                        <Phone className="h-4 w-4 shrink-0 text-[#0F3D75]" aria-hidden="true" />
-                        <span className="whitespace-nowrap">입학상담 {PORTAL_META.phone}</span>
-                      </a>
+                      {canDownloadPublicMp4 && (data.videoUrl || isMockMode) && (
+                        <button
+                          type="button"
+                          disabled={downloading}
+                          onClick={handleDownload}
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border hairline-strong bg-white px-3.5 font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-45"
+                        >
+                          <Download className="h-4 w-4" aria-hidden="true" />
+                          <span>MP4 저장</span>
+                        </button>
+                      )}
                     </div>
-                    <a
-                      href={PORTAL_META.admissionUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 text-xs font-semibold text-[#065F46] hover:bg-emerald-100/70"
-                    >
-                      <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>전국 최초 전액장학금 · 신축 생활관 혜택 보기</span>
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    </a>
-                  </div>
+                  )}
 
                   {isStaff && safeExternalUrl && (
                     <div className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs text-[#475569]">
@@ -1137,6 +1369,7 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                         >
                           <span className="max-w-[200px] truncate">{safeExternalUrl}</span>
                           <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="sr-only"> (새 창 열림)</span>
                         </a>
                       </div>
                     </div>
@@ -1195,26 +1428,49 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
                   충남도립대학교 다른 입시 홍보영상 이어보기
                 </h2>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  {relatedVideos.map((item) => (
-                    <Link
-                      key={item.requestId}
-                      href={`/shorts/${item.requestId}`}
-                      className="surface-panel flex flex-col justify-between gap-2 p-4 transition hover:border-[#0F3D75]/40 hover:shadow-md"
-                    >
-                      <div className="space-y-1.5">
-                        <span className="inline-block rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
-                          {item.dept}
-                        </span>
-                        <div className="line-clamp-2 text-sm font-bold text-[#0F172A]">
-                          {isStaff ? item.title : cleanPublicTitle(item.title)}
+                  {relatedVideos.map((item) => {
+                    const thumb = item.thumbnailUrl ? resolveMediaUrl(item.thumbnailUrl) : null;
+                    return (
+                      <Link
+                        key={item.requestId}
+                        href={`/shorts/${item.requestId}`}
+                        className="surface-panel group flex flex-col overflow-hidden transition hover:border-[#0F3D75]/40 hover:shadow-md"
+                      >
+                        <div className="relative aspect-video w-full overflow-hidden bg-gradient-to-br from-[#0F3D75] to-[#1B365D]">
+                          {thumb ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={thumb}
+                              alt=""
+                              aria-hidden="true"
+                              className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center">
+                              <Film className="h-7 w-7 text-white/40" aria-hidden="true" />
+                            </div>
+                          )}
+                          <span className="tnum absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                            {formatDurationTimecode(item.durationSec)}
+                          </span>
                         </div>
-                      </div>
-                      <div className="tnum flex items-center justify-between text-xs text-[#475569]">
-                        <span>{item.durationSec}초 안내</span>
-                        <span className="font-semibold text-[#0F3D75]">영상 보기 →</span>
-                      </div>
-                    </Link>
-                  ))}
+                        <div className="flex flex-1 flex-col justify-between gap-2 p-3.5">
+                          <div className="space-y-1">
+                            <span className="inline-block rounded-full bg-[#E8EFF8] px-2.5 py-0.5 text-xs font-semibold text-[#0F3D75]">
+                              {item.dept}
+                            </span>
+                            <div className="line-clamp-2 text-sm font-bold text-[#0F172A]">
+                              {isStaff ? item.title : cleanPublicTitle(item.title)}
+                            </div>
+                          </div>
+                          <div className="tnum flex items-center justify-between text-xs text-[#475569]">
+                            <span>{item.durationSec}초 안내</span>
+                            <span className="font-semibold text-[#0F3D75]">영상 보기 →</span>
+                          </div>
+                        </div>
+                      </Link>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -1245,12 +1501,11 @@ function PublicShortViewerContent({ numericId }: { numericId: number | null }) {
             >
               <span>입학처 홈페이지</span>
               <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              <span className="sr-only"> (새 창 열림)</span>
             </a>
           </div>
         </div>
       </footer>
-
-      <ToastViewport />
     </div>
   );
 }

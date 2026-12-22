@@ -86,6 +86,8 @@ function PublicationsPageInner() {
   const {
     currentUser,
     isMockMode,
+    domainHydrating,
+    domainErrors,
     requests,
     publications,
     policy,
@@ -452,12 +454,42 @@ function PublicationsPageInner() {
           type="button"
           disabled={filteredPubs.length === 0}
           onClick={handleCsvExport}
-          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#EEF2F6] disabled:cursor-not-allowed disabled:opacity-45 sm:h-10 sm:min-h-0"
         >
           <Download className="h-4 w-4" aria-hidden="true" />
           엑셀(CSV) 내려받기
         </button>
       </div>
+
+      {/* 실서버 초기 동기화 실패 시 재시도 안내 배너 */}
+      {!isMockMode && (domainErrors.publications || domainErrors.requests) && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-[#92400E]"
+        >
+          <span>배포 목록을 불러오지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.</span>
+          <button
+            type="button"
+            onClick={() => void refreshServerData(true)}
+            className="inline-flex min-h-[44px] cursor-pointer items-center rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-[#92400E] hover:bg-amber-100/60 sm:h-9 sm:min-h-0"
+          >
+            다시 불러오기
+          </button>
+        </div>
+      )}
+
+      {/* 최초 하이드레이션 스켈레톤 (빈 상태 깜빡임 방지) */}
+      {!isMockMode && domainHydrating && pendingList.length === 0 && publications.length === 0 ? (
+        <div role="status" aria-busy="true" className="space-y-6">
+          <span className="sr-only">배포 관리 데이터를 불러오는 중입니다.</span>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="h-64 animate-pulse rounded-2xl bg-white/80 lg:col-span-7" />
+            <div className="h-64 animate-pulse rounded-2xl bg-white/80 lg:col-span-5" />
+          </div>
+          <div className="h-56 animate-pulse rounded-2xl bg-white/80" />
+        </div>
+      ) : (
+        <>
 
       {/* 배포 대기 목록 + 배포 실행 패널 (관리자 전용; 검수자에게는 열람 전용 안내·대기 요약 노출) */}
       {isAdmin ? (
@@ -503,7 +535,7 @@ function PublicationsPageInner() {
                           {r.title}
                         </div>
                         <div className="tnum mt-0.5 text-[0.8125rem] text-[#475569]">
-                          {r.dept} · {formatDurationTimecode(r.durationSec)} · v{r.currentVersion}
+                          {r.dept} · {formatDurationTimecode(r.durationSec)} · {r.currentVersion}차본
                         </div>
                       </div>
                     </label>
@@ -542,7 +574,7 @@ function PublicationsPageInner() {
               <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#0F3D75]">
                 <span>선택된 배포 대상</span>
                 <span className="tnum rounded bg-white px-1.5 py-0.5 text-[#0F3D75] ring-1 ring-[#0F3D75]/15">
-                  v{activeTarget.currentVersion} · {activeTarget.aspectRatio ?? "16:9"}
+                  {activeTarget.currentVersion}차본 · {(activeTarget.aspectRatio ?? "16:9") === "9:16" ? "세로형" : "가로형"}
                 </span>
               </div>
               <div className="flex items-center gap-3">
@@ -832,8 +864,8 @@ function PublicationsPageInner() {
           </div>
         </div>
 
-        {/* 모바일 카드 뷰 (< md) */}
-        <div className="space-y-3 md:hidden">
+        {/* 모바일·태블릿 카드 뷰 (< lg: 터치 기기 44px 타깃 보호) */}
+        <div className="space-y-3 lg:hidden">
           {pagePubs.length === 0 ? (
             <div className="surface-panel space-y-2 p-10 text-center text-sm text-[#475569]">
               <div>
@@ -890,11 +922,13 @@ function PublicationsPageInner() {
                         href={`/shorts/${p.requestId}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        aria-label={`${p.requestTitle} 공개 페이지 열기`}
+                        aria-label={`${p.requestTitle} 공개 페이지 열기 (새 창)`}
                         className="inline-flex min-h-11 items-center gap-1 rounded-md border border-[#0F3D75]/25 bg-[#E8EFF8] px-3 font-semibold text-[#0F3D75]"
                       >
                         <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                        공개 페이지
+                        <span>공개 페이지</span>
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        <span className="sr-only"> (새 창 열림)</span>
                       </Link>
                     )}
                     {canDownloadMp4 && (
@@ -946,8 +980,8 @@ function PublicationsPageInner() {
           )}
         </div>
 
-        {/* 데스크톱·태블릿 테이블 뷰 (>= md, 768px에서도 가로 넘침·상태 절단 방지) */}
-        <div className="surface-panel hidden overflow-x-auto md:block">
+        {/* 데스크톱 테이블 뷰 (>= lg, 우측 고정 액션 열 적용) */}
+        <div className="surface-panel hidden overflow-x-auto lg:block">
           <table className="w-full border-collapse text-left text-sm">
             <caption className="sr-only">홈페이지 배포 이력</caption>
             <thead>
@@ -955,7 +989,7 @@ function PublicationsPageInner() {
                 <th scope="col" className="px-4 py-3.5 font-medium">
                   콘텐츠명
                 </th>
-                <th scope="col" className="hidden whitespace-nowrap px-4 py-3.5 font-medium lg:table-cell">
+                <th scope="col" className="whitespace-nowrap px-4 py-3.5 font-medium">
                   채널
                 </th>
                 <th scope="col" className="whitespace-nowrap px-3.5 py-3.5 font-medium">
@@ -964,7 +998,7 @@ function PublicationsPageInner() {
                 <th scope="col" className="whitespace-nowrap px-3.5 py-3.5 font-medium">
                   상태
                 </th>
-                <th scope="col" className="whitespace-nowrap px-4 py-3.5 text-right font-medium">
+                <th scope="col" className="sticky-action-col whitespace-nowrap bg-[#F8FAFC] px-4 py-3.5 text-right font-medium">
                   파일 · 링크 · 작업
                 </th>
               </tr>
@@ -1002,20 +1036,13 @@ function PublicationsPageInner() {
                       <td className="px-4 py-3.5">
                         <Link
                           href={`/requests/${p.requestId}/review`}
-                          className="inline-flex items-center gap-1.5 font-semibold text-[#0F172A] hover:text-[#0F3D75]"
+                          className="inline-flex items-center gap-1.5 font-semibold text-[#0F172A] hover:text-[#0F3D75] hover:underline"
                         >
-                          <span className="hover:underline">{p.requestTitle}</span>
-                          <ExternalLink
-                            aria-hidden="true"
-                            className="h-3.5 w-3.5 shrink-0 opacity-0 transition group-hover:opacity-70"
-                          />
+                          <span>{p.requestTitle}</span>
                         </Link>
-                        <div className="text-xs text-[#475569]">
-                          {p.dept}
-                          <span className="lg:hidden"> · 홈페이지</span>
-                        </div>
+                        <div className="text-xs text-[#475569]">{p.dept}</div>
                       </td>
-                      <td className="hidden whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569] lg:table-cell">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-[0.8125rem] text-[#475569]">
                         홈페이지
                       </td>
                       <td className="tnum whitespace-nowrap px-3.5 py-3.5 text-[0.8125rem] text-[#475569]">
@@ -1031,18 +1058,20 @@ function PublicationsPageInner() {
                           {st.label}
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-[0.8125rem]">
+                      <td className="sticky-action-col whitespace-nowrap bg-white px-4 py-3.5 text-right text-[0.8125rem] group-hover:bg-[#F8FAFC]">
                         <div className="inline-flex items-center gap-1.5">
                           {p.status === "PUBLISHED" && (
                             <Link
                               href={`/shorts/${p.requestId}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              aria-label={`${p.requestTitle} 공개 페이지 열기`}
+                              aria-label={`${p.requestTitle} 공개 페이지 열기 (새 창)`}
                               className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#0F3D75]/25 bg-[#E8EFF8] px-2.5 font-semibold text-[#0F3D75] hover:bg-[#DCE7F5]"
                             >
                               <Globe className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>공개 페이지</span>
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                              <span className="sr-only"> (새 창 열림)</span>
                             </Link>
                           )}
                           {canDownloadMp4 && (
@@ -1084,7 +1113,7 @@ function PublicationsPageInner() {
                               type="button"
                               aria-label={`${p.requestTitle} 예약 배포 취소`}
                               onClick={() => setPendingCancelPub(p)}
-                              className="cursor-pointer px-1 font-medium text-[#C81E1E] hover:underline"
+                              className="ml-1 inline-flex h-8 cursor-pointer items-center rounded-lg border border-red-200 bg-red-50/60 px-2.5 font-medium text-[#C81E1E] hover:bg-red-100/70"
                             >
                               예약 취소
                             </button>
@@ -1094,7 +1123,7 @@ function PublicationsPageInner() {
                               type="button"
                               aria-label={`${p.requestTitle} 게시 내리기`}
                               onClick={() => setPendingUnpublishPub(p)}
-                              className="cursor-pointer px-1 font-medium text-[#C81E1E] hover:underline"
+                              className="ml-1 inline-flex h-8 cursor-pointer items-center rounded-lg border border-red-200 bg-red-50/60 px-2.5 font-medium text-[#C81E1E] hover:bg-red-100/70"
                             >
                               게시 내리기
                             </button>
@@ -1123,22 +1152,35 @@ function PublicationsPageInner() {
             >
               이전
             </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
-              <button
-                key={p}
-                type="button"
-                aria-label={`${p}페이지`}
-                aria-current={p === safePage ? "page" : undefined}
-                onClick={() => updateParams({ page: String(p) })}
-                className={`min-h-11 min-w-11 cursor-pointer rounded-lg border px-3 font-semibold sm:h-9 sm:min-h-0 sm:min-w-9 ${
-                  p === safePage
-                    ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                    : "hairline-strong bg-white hover:bg-[#F8FAFC]"
-                }`}
-              >
-                {p}
-              </button>
-            ))}
+            {Array.from({ length: totalPages }, (_, i) => i + 1)
+              .filter((p) => p === 1 || p === totalPages || Math.abs(p - safePage) <= 1)
+              .reduce<(number | "ellipsis")[]>((acc, p, idx, arr) => {
+                if (idx > 0 && p - arr[idx - 1] > 1) acc.push("ellipsis");
+                acc.push(p);
+                return acc;
+              }, [])
+              .map((item, idx) =>
+                item === "ellipsis" ? (
+                  <span key={`e-${idx}`} className="px-1.5 text-[#475569]" aria-hidden="true">
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    aria-label={`${item}페이지`}
+                    aria-current={item === safePage ? "page" : undefined}
+                    onClick={() => updateParams({ page: String(item) })}
+                    className={`min-h-11 min-w-11 cursor-pointer rounded-lg border px-3 font-semibold sm:h-9 sm:min-h-0 sm:min-w-9 ${
+                      item === safePage
+                        ? "border-[#0F3D75] bg-[#0F3D75] text-white"
+                        : "hairline-strong bg-white hover:bg-[#F8FAFC]"
+                    }`}
+                  >
+                    {item}
+                  </button>
+                ),
+              )}
             <button
               type="button"
               disabled={safePage >= totalPages}
@@ -1150,6 +1192,8 @@ function PublicationsPageInner() {
           </nav>
         )}
       </section>
+      </>
+      )}
 
       <ConfirmDialog
         open={Boolean(pendingPublish)}
@@ -1187,6 +1231,7 @@ function PublicationsPageInner() {
       <ConfirmDialog
         open={Boolean(pendingCancelPub)}
         onClose={() => setPendingCancelPub(null)}
+        returnFocusSelector="#pub-search"
         title="예약 배포를 취소하시겠습니까?"
         message={`‘${pendingCancelPub?.requestTitle ?? ""}’의 예약 배포(${pendingCancelPub?.scheduledAt ?? ""})를 취소하고 배포 대기 상태로 되돌립니다.`}
         confirmLabel="예약 취소"
@@ -1200,6 +1245,7 @@ function PublicationsPageInner() {
       <ConfirmDialog
         open={Boolean(pendingUnpublishPub)}
         onClose={() => setPendingUnpublishPub(null)}
+        returnFocusSelector="#pub-search"
         title="홈페이지 공개 게시를 내리시겠습니까?"
         message={`‘${pendingUnpublishPub?.requestTitle ?? ""}’의 외부 공개 링크(/shorts/${pendingUnpublishPub?.requestId ?? ""}) 접근을 즉시 차단하고 배포 대기 상태로 되돌립니다.`}
         confirmLabel="게시 내리기"

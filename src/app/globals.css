@@ -40,24 +40,24 @@
  * - 행정 PC(1280px~QHD)에서 텍스트/여백 밀도를 자동 조절하고,
  *   헤더의 화면 크기 토글(작게/자동/크게) 및 layout.tsx 초기 스크립트와 연동됩니다.
  * ========================================================================== */
-/* PC 해상도(1024px~2560px) 유동 루트 스케일링 + 사용자 수동 화면 크기(작게/자동/크게) + 브라우저 기본 글꼴 크기 존중 */
+/* 기본(모바일·태블릿 ≤1023px)은 100%(16px)을 유지해 44px 터치 영역과 가독성을 보장합니다. */
 html {
   scroll-behavior: smooth;
-  font-size: clamp(90.625%, 0.32vw + 67.5%, 103.125%);
+  font-size: 100%;
 }
 
-/* 모바일 뷰포트에서는 브라우저 기본 글꼴 크기(100%)를 유지해 가독성을 확보합니다. */
-@media (max-width: 767px) {
+/* 데스크톱(≥1024px)에서만 해상도 대응 유동 스케일링 및 수동 '작게(compact)' 배율을 적용합니다. */
+@media (min-width: 1024px) {
   html {
-    font-size: 100%;
+    font-size: clamp(90.625%, 0.32vw + 67.5%, 103.125%);
+  }
+
+  html[data-ui-scale="compact"] {
+    font-size: 86%;
   }
 }
 
-/* 사용자가 헤더에서 '작게(compact)' 또는 '크게(large)' 배율을 선택한 경우 수동 고정 */
-html[data-ui-scale="compact"] {
-  font-size: 86%;
-}
-
+/* '크게(large)' 접근성 배율은 모든 기기에서 허용합니다. */
 html[data-ui-scale="large"] {
   font-size: 106.25%;
 }
@@ -272,6 +272,9 @@ select:focus-visible,
   .animate-pulse,
   .animate-spin {
     animation: none !important;
+  }
+  .surface-card-hover:hover {
+    transform: none !important;
   }
   .surface-card-hover,
   .surface-card-hover:hover,

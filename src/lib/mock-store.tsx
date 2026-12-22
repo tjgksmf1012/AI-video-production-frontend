@@ -1831,8 +1831,25 @@ interface AppStoreValue {
   dashboardSummary: DashboardSummaryResponse | null;
   /** 실서버 도메인 데이터 최초/강제 하이드레이션 진행 중 여부 */
   domainHydrating: boolean;
-  /** 요청 목록과 대시보드 조회가 모두 실패했을 때의 동기화 오류 플래그 */
+  /** 요청 목록 또는 대시보드 핵심 조회 실패 시의 동기화 오류 플래그 */
   domainSyncError: boolean;
+  /** 시스템 정책(`getPolicyApi`) 서버 로드 성공 여부 (실패 시 기본값 덮어쓰기 방지 가드) */
+  policyLoaded: boolean;
+  /** 도메인 슬라이스별 개별 로드 실패 여부 (관리자 설정/배포 관리 등에서 오류 재시도 배너 표출) */
+  domainErrors: Partial<
+    Record<
+      | "requests"
+      | "dashboard"
+      | "policy"
+      | "publications"
+      | "users"
+      | "schedules"
+      | "triggers"
+      | "audits"
+      | "presets",
+      boolean
+    >
+  >;
   dismissToast: () => void;
   showToast: (
     message: string,
@@ -2028,6 +2045,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummaryResponse | null>(null);
   const [domainHydrating, setDomainHydrating] = useState(!USE_MOCK_API);
   const [domainSyncError, setDomainSyncError] = useState(false);
+  const [policyLoaded, setPolicyLoaded] = useState(USE_MOCK_API);
+  const [domainErrors, setDomainErrors] = useState<AppStoreValue["domainErrors"]>({});
 
   // --- 비동기 콜백의 최신 값 참조 및 동시성·경쟁 조건(Race Condition) 제어용 Ref ---
   /** 비동기 콜백 내부에서 최신 요청 목록을 클로저 지연 없이 참조 */
@@ -2081,6 +2100,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const clearDomainState = useCallback(() => {
     setDashboardSummary(null);
     setDomainSyncError(false);
+    setPolicyLoaded(USE_MOCK_API);
+    setDomainErrors({});
     setRequests([]);
     setUsers([]);
     setSchedules([]);
@@ -2132,6 +2153,84 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         setDomainHydrating(true);
         setDomainSyncError(false);
 
+        const nextErrors: AppStoreValue["domainErrors"] = {};
+
+        // ADMIN은 10개 API를 단일 병렬 웨이브로 즉시 조회해 순차 워터폴(2-wave) 제거
+        if (user.role === "ADMIN") {
+          const [
+            reqRes,
+            notifRes,
+            schedRes,
+            policyRes,
+            dashRes,
+            presetsRes,
+            trigRes,
+            pubRes,
+            usersRes,
+            auditRes,
+          ] = await Promise.allSettled([
+            listRequestsApi({ size: 200 }),
+            listNotificationsApi(),
+            listSchedulesApi(),
+            getPolicyApi(),
+            getDashboardSummaryApi(),
+            listScenarioPresetsApi(),
+            listTriggersApi(),
+            listPublicationsApi(),
+            listUsersApi(),
+            listAuditLogsApi(),
+          ]);
+          if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
+
+          if (reqRes.status === "fulfilled") setRequests(reqRes.value);
+          else nextErrors.requests = true;
+
+          if (
+            notifRes.status === "fulfilled" &&
+            notifInFlightRef.current === 0 &&
+            notifMutationGenRef.current === notifGenAtStart
+          ) {
+            setNotifications(notifRes.value);
+          }
+
+          if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
+          else nextErrors.schedules = true;
+
+          if (policyRes.status === "fulfilled") {
+            setPolicy(policyRes.value);
+            setPolicyLoaded(true);
+          } else {
+            nextErrors.policy = true;
+          }
+
+          if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
+          else nextErrors.dashboard = true;
+
+          if (presetsRes.status === "fulfilled") setScenarioPresets(presetsRes.value);
+          else nextErrors.presets = true;
+
+          if (trigRes.status === "fulfilled") setTriggers(trigRes.value);
+          else nextErrors.triggers = true;
+
+          if (pubRes.status === "fulfilled") setPublications(pubRes.value);
+          else nextErrors.publications = true;
+
+          if (usersRes.status === "fulfilled") setUsers(usersRes.value);
+          else nextErrors.users = true;
+
+          if (auditRes.status === "fulfilled") setAudits(auditRes.value);
+          else nextErrors.audits = true;
+
+          setDomainErrors(nextErrors);
+          setDomainSyncError(reqRes.status === "rejected" || dashRes.status === "rejected");
+          setDomainHydrating(false);
+
+          if (reqRes.status === "fulfilled" && dashRes.status === "fulfilled") {
+            lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
+          }
+          return gen === hydrationGenRef.current && sessionGen === sessionGenRef.current;
+        }
+
         const baseTasks = [
           listRequestsApi({ size: 200 }),
           listNotificationsApi(),
@@ -2144,7 +2243,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         const [reqRes, notifRes, schedRes, policyRes, dashRes, presetsRes] =
           await Promise.allSettled(baseTasks);
         if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
+
         if (reqRes.status === "fulfilled") setRequests(reqRes.value);
+        else nextErrors.requests = true;
+
         if (
           notifRes.status === "fulfilled" &&
           notifInFlightRef.current === 0 &&
@@ -2152,50 +2254,52 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         ) {
           setNotifications(notifRes.value);
         }
+
         if (schedRes.status === "fulfilled") setSchedules(schedRes.value);
-        if (policyRes.status === "fulfilled") setPolicy(policyRes.value);
+        else nextErrors.schedules = true;
+
+        if (policyRes.status === "fulfilled") {
+          setPolicy(policyRes.value);
+          setPolicyLoaded(true);
+        } else {
+          nextErrors.policy = true;
+        }
+
         if (dashRes.status === "fulfilled") setDashboardSummary(dashRes.value);
+        else nextErrors.dashboard = true;
+
         if (presetsRes.status === "fulfilled") setScenarioPresets(presetsRes.value);
-        setDomainHydrating(false);
-        setDomainSyncError(reqRes.status === "rejected" && dashRes.status === "rejected");
+        else nextErrors.presets = true;
 
         // 핵심 목록·대시보드 조회가 모두 성공했을 때만 신선도 스탬프를 기록해 일시 장애 시 재시도가 막히지 않도록 보장
         if (reqRes.status === "fulfilled" && dashRes.status === "fulfilled") {
           lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
         }
 
-        // 역할별 추가 도메인 조회: ADMIN은 전체 관리 테이블, REVIEWER(검수권한 활성)는 배포 목록만, 그 외는 빈 배열로 격리
+        // REVIEWER(검수권한 활성)는 배포 목록까지 조회 완료한 뒤 domainHydrating을 내려 빈 화면 깜빡임 방지
         const resolvedPolicy = policyRes.status === "fulfilled" ? policyRes.value : INITIAL_POLICY;
         const canReadPublications =
-          user.role === "ADMIN" ||
-          (user.role === "REVIEWER" && hasRolePermission("REVIEWER", "reviewVideo", resolvedPolicy));
+          user.role === "REVIEWER" && hasRolePermission("REVIEWER", "reviewVideo", resolvedPolicy);
 
-        if (user.role === "ADMIN") {
-          const [trigRes, pubRes, usersRes, auditRes] = await Promise.allSettled([
-            listTriggersApi(),
-            listPublicationsApi(),
-            listUsersApi(),
-            listAuditLogsApi(),
-          ]);
+        setTriggers([]);
+        setUsers([]);
+        setAudits([]);
+
+        if (canReadPublications) {
+          const [pubRes] = await Promise.allSettled([listPublicationsApi()]);
           if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
-          if (trigRes.status === "fulfilled") setTriggers(trigRes.value);
-          if (pubRes.status === "fulfilled") setPublications(pubRes.value);
-          if (usersRes.status === "fulfilled") setUsers(usersRes.value);
-          if (auditRes.status === "fulfilled") setAudits(auditRes.value);
-        } else if (canReadPublications) {
-          setTriggers([]);
-          setUsers([]);
-          setAudits([]);
-          const pubRes = await Promise.allSettled([listPublicationsApi()]);
-          if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
-          if (pubRes[0].status === "fulfilled") setPublications(pubRes[0].value);
-          else setPublications([]);
+          if (pubRes.status === "fulfilled") {
+            setPublications(pubRes.value);
+          } else {
+            nextErrors.publications = true;
+          }
         } else {
-          setTriggers([]);
           setPublications([]);
-          setUsers([]);
-          setAudits([]);
         }
+
+        setDomainErrors(nextErrors);
+        setDomainSyncError(reqRes.status === "rejected" || dashRes.status === "rejected");
+        setDomainHydrating(false);
         return gen === hydrationGenRef.current && sessionGen === sessionGenRef.current;
       })();
 
@@ -2342,6 +2446,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         setPasswordHashes(saved.passwordHashes);
         setRequests(saved.requests);
         setSchedules(saved.schedules);
+        setScenarioPresets(saved.scenarioPresets);
         setTriggers(saved.triggers);
         setPublications(saved.publications);
         setNotifications(saved.notifications);
@@ -2819,8 +2924,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
 
     if (!USE_MOCK_API) {
-      await logoutApi().catch(() => {});
-      // logoutApi 대기 중 실행된 백그라운드 hydration이 clearDomainState 이후 상태를 복원하지 못하도록 세대 재증가 (v2.24)
+      // logoutApi가 동기적으로 토큰을 스냅샷·삭제한 직후 UI 상태를 0ms 즉시 비워 공용 PC 노출을 차단
+      const revokePromise = logoutApi().catch(() => {});
       sessionGenRef.current += 1;
       hydrationGenRef.current += 1;
       hydratingPromiseRef.current = null;
@@ -2828,6 +2933,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setCurrentUser(null);
       setSessionExpired(false);
       clearDomainState();
+      await revokePromise;
       return;
     }
 
@@ -3864,7 +3970,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       showToast(
         options?.subtitleStyle === "none"
           ? "자막 없는 영상으로 반영했습니다. (추가 비용 0원)"
-          : "수정된 자막만 다시 입혔습니다. (추가 비용 0원)",
+          : options?.autoAlignTiming
+            ? "음성 발화 구간에 맞춰 자막 싱크를 자동 정렬했습니다. (추가 비용 0원)"
+            : "수정된 자막만 다시 입혔습니다. (추가 비용 0원)",
         { type: "success" },
       );
       return true;
@@ -5279,6 +5387,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       dashboardSummary,
       domainHydrating,
       domainSyncError,
+      policyLoaded,
+      domainErrors,
       dismissToast,
       showToast,
       login,
@@ -5344,6 +5454,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       dashboardSummary,
       domainHydrating,
       domainSyncError,
+      policyLoaded,
+      domainErrors,
       dismissToast,
       showToast,
       login,

@@ -83,7 +83,7 @@ import type {
   PromptSlotStatus,
 } from "@/lib/api";
 import { resolveMediaUrl, sanitizeFileName, stripMediaSignatureQuery } from "@/lib/config";
-import { buildSmartProposals, canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
+import { canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import {
   addDays,
@@ -437,20 +437,10 @@ export function RequestStudio({
     return isMockMode ? { ...DEFAULT_MOCK_QA_SELECTED } : {};
   });
 
-  // --- 2-7. 3단계 3안 스토리보드 시안 상태 ---
-  const [proposals, setProposals] = useState<ProposalVariant[]>(() => {
-    if (existing?.proposals?.length) return existing.proposals;
-    return isMockMode
-      ? buildSmartProposals({
-          title: existing?.title ?? "",
-          dept,
-          purpose: existing?.purpose ?? "",
-          durationSec: existing?.durationSec ?? 30,
-          aspectRatio: existing?.aspectRatio ?? "16:9",
-          photos: existing?.photos,
-        })
-      : [];
-  });
+  // --- 2-7. 3단계 3안 스토리보드 시안 상태 (신규 작성 시 빈 배열로 초기화해 가짜 시안 누수 방지) ---
+  const [proposals, setProposals] = useState<ProposalVariant[]>(() =>
+    existing?.proposals?.length ? existing.proposals : [],
+  );
   const [selectedPropId, setSelectedPropId] = useState<string>(
     existing?.selectedProposalId ?? existing?.proposals?.[0]?.id ?? "prop-a",
   );
@@ -1377,7 +1367,8 @@ export function RequestStudio({
     setDept(p.dept);
     setPurpose(p.purpose);
     setDurationSec(p.durationSec);
-    if (scriptMode === "MANUAL" || !scriptText.trim()) {
+    // AI 모드에서는 이전 프리셋의 대본이 숨겨져 남지 않도록 항상 현재 프리셋 대본으로 동기화
+    if (scriptMode === "MANUAL" || scriptMode === "AI") {
       setScriptText(p.scriptText ?? "");
     }
     const addedOfficialPhotos = Boolean(p.autoOfficialPhotos && photos.length === 0);
@@ -1407,6 +1398,11 @@ export function RequestStudio({
       }
       return next;
     });
+    // 프리셋 전환 시 이전 주제의 2단계 AI 질문 대화가 섞이지 않도록 초기화
+    setInterviewTurns([]);
+    setCoachSlots([]);
+    setCoachReady(false);
+    setCoachMessage("");
     setActivePresetIdx(idx);
     setDirty(true);
     if (proposalsGenerated) setProposalsStale(true);
@@ -1419,22 +1415,24 @@ export function RequestStudio({
     );
   };
 
-  /** 시나리오 프리셋 클릭 핸들러: 이미 작성 중인 내용이 있으면 덮어쓰기 확인창을 먼저 표시 */
+  /** 시나리오 프리셋 클릭 핸들러: 사용자가 직접 수정한 내용이 있을 때만 덮어쓰기 확인창 표시 */
   const requestPreset = (idx: number) => {
     const p = activePresets[idx];
     if (!p) return;
     const hasTyped = Boolean(
       title.trim() || purpose.trim() || (scriptMode === "MANUAL" && scriptText.trim()),
     );
-    const matchesCurrentPreset =
-      activePresetIdx === idx &&
-      title === p.title &&
-      dept === p.dept &&
-      purpose === p.purpose &&
-      durationSec === p.durationSec &&
-      (scriptMode !== "MANUAL" || scriptText === (p.scriptText ?? ""));
+    const currentApplied = activePresetIdx !== null ? activePresets[activePresetIdx] : null;
+    const matchesActivePreset = Boolean(
+      currentApplied &&
+        title === currentApplied.title &&
+        dept === currentApplied.dept &&
+        purpose === currentApplied.purpose &&
+        durationSec === currentApplied.durationSec &&
+        (scriptMode !== "MANUAL" || scriptText === (currentApplied.scriptText ?? "")),
+    );
 
-    if (hasTyped && !matchesCurrentPreset) {
+    if (hasTyped && !matchesActivePreset) {
       setPendingPresetIdx(idx);
       return;
     }
@@ -1901,19 +1899,22 @@ export function RequestStudio({
   /** 3단계 최종 제작 요청 버튼 비활성화 조건과 툴팁·안내 문구(우선순위 순) */
   const step3SubmitBlocked =
     studioBusy ||
+    !activeProposal ||
     activeProposalOverLimit ||
     proposalSceneCountMismatch ||
     hasEmptyCut ||
     estOverCostLimit;
-  const step3SubmitDisabledReason = estOverCostLimit
-    ? `${existingAccumulatedCost > 0 ? "누적 " : ""}예상 제작 비용(${formatKrwApprox(estProjectedTotalCost)})이 요청당 상한(${formatKrwApprox(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`
-    : proposalSceneCountMismatch
-      ? `영상 길이가 ${durationSec}초(${cutCount}컷)로 변경되어 시안(현재 ${activeProposal?.scenes.length ?? 0}컷)을 다시 생성해야 합니다.`
-      : hasEmptyCut
-        ? `컷 ${emptyCutIndex + 1}의 대본이 비어 있습니다. 모든 컷의 대본을 입력해 주세요.`
-        : activeProposalOverLimit
-          ? `대본 합계(${activeProposalTotalChars}자)를 ${limits.hardMax}자 이하로 줄여주세요.`
-          : undefined;
+  const step3SubmitDisabledReason = !activeProposal
+    ? "먼저 3가지 대본 시안을 만들어 주세요."
+    : estOverCostLimit
+      ? `${existingAccumulatedCost > 0 ? "누적 " : ""}예상 제작 비용(${formatKrwApprox(estProjectedTotalCost)})이 요청당 상한(${formatKrwApprox(policy.costLimitUsd)})을 초과합니다. 화질이나 길이를 조정해 주세요.`
+      : proposalSceneCountMismatch
+        ? `영상 길이가 ${durationSec}초(${cutCount}장면)로 변경되어 시안(현재 ${activeProposal?.scenes.length ?? 0}장면)을 다시 생성해야 합니다.`
+        : hasEmptyCut
+          ? `${emptyCutIndex + 1}장면의 대본이 비어 있습니다. 모든 장면의 대본을 입력해 주세요.`
+          : activeProposalOverLimit
+            ? `대본 합계(${activeProposalTotalChars}자)를 ${limits.hardMax}자 이하로 줄여주세요.`
+            : undefined;
 
   // 1번 업로드/공용 사진 → 우측 실시간 프리뷰 배경 반영 (안전 스킴 정규화)
   const primaryPreviewPhoto = resolveMediaUrl(photos[0]?.dataUrl || photos[0]?.imageUrl);
@@ -2094,11 +2095,12 @@ export function RequestStudio({
       setSelectedPropId(cleanProposals[0].id);
       setProposalsGenerated(true);
       setProposalsStale(false);
+      setDirty(true);
       setOpenPromptScenes({});
       changeStep(3);
       const costText = formatKrwApprox(res.generationCostUsd ?? estProposalCost);
       showToast(
-        `${durationSec}초(5초×${cutCount}컷) 기준 ${cleanProposals.length}가지 시안을 만들었습니다. (${costText})`,
+        `${durationSec}초(5초×${cutCount}장면) 기준 ${cleanProposals.length}가지 시안을 만들었습니다. (${costText})`,
         { type: "success" },
       );
     } finally {
@@ -2428,12 +2430,13 @@ export function RequestStudio({
         if (!mountedRef.current) return;
       }
       const hasIncompatibleProposals = proposals.some((p) => p.scenes.length !== cutCount);
+      const validGeneratedProposals = proposalsGenerated && !hasIncompatibleProposals && proposals.length > 0;
       const saveAsProposalReady =
-        !hasIncompatibleProposals &&
-        proposals.length > 0 &&
+        validGeneratedProposals &&
         !proposalsStale &&
         (step === 3 || existing?.status === "PROPOSAL_READY");
       const sentPhotosSnapshot = photosRef.current;
+      const sentDocsSnapshot = documentsRef.current;
       const { merged: mergedClarify, hadPendingFreeText } = buildMergedClarifyAnswers();
       const res = await createOrUpdateRequest({
         id: draftRequestIdRef.current ?? draftRequestId,
@@ -2451,9 +2454,9 @@ export function RequestStudio({
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
         includeEndingCard,
         desiredPublishDate,
-        documents,
+        documents: sentDocsSnapshot,
         photos: sentPhotosSnapshot,
-        proposals: hasIncompatibleProposals ? [] : proposals,
+        proposals: validGeneratedProposals ? proposals : [],
         selectedProposalId: saveAsProposalReady ? selectedPropId : null,
         clarifyAnswers: sanitizeClarifyAnswersForApi(mergedClarify),
         selectedFacts: sanitizeSelectedFactsForApi(selectedFacts),
@@ -2579,7 +2582,7 @@ export function RequestStudio({
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
         includeEndingCard,
         desiredPublishDate,
-        documents,
+        documents: documentsRef.current,
         photos: photosRef.current,
         proposals,
         selectedProposalId: activeProposal.id,
@@ -2604,7 +2607,7 @@ export function RequestStudio({
       setDraftRequestId(res.item.id);
       clearAutoDraft();
       setDirty(false);
-      showToast(`${durationSec}초(${cutCount}컷) AI 영상 제작을 시작했습니다.`, {
+      showToast(`${durationSec}초(${cutCount}장면) AI 영상 제작을 시작했습니다.`, {
         type: "success",
       });
       navigatingAway = true;
@@ -3100,6 +3103,36 @@ export function RequestStudio({
           </div>
         )}
 
+        {/* 전 단계 공용 3안 시안 생성 진행 배너 + 생성 취소 버튼 (Step 1/2/3 어디서 호출해도 실시간 안내) */}
+        {generatingProposals && (
+          <div
+            role="status"
+            aria-busy="true"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-semibold text-[#0F3D75]"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="dot-pulse h-2 w-2 shrink-0 rounded-full bg-[#0F3D75]" aria-hidden="true" />
+              <span>
+                {proposalGenTick === 0
+                  ? "1/3 단계: 장면 구성을 설계하고 있습니다… (무료 · 잠시만 기다려 주세요)"
+                  : proposalGenTick === 1
+                    ? "2/3 단계: 3가지 홍보 대본을 작성하고 있습니다… (창을 닫지 말고 잠시만 기다려 주세요)"
+                    : "3/3 단계: 선택하신 학교 사진을 각 장면에 배치하고 있습니다… 거의 다 끝났습니다!"}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="tnum text-[#475569]">무료 (0원)</span>
+              <button
+                type="button"
+                onClick={() => proposalAbortRef.current?.abort()}
+                className="inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-sky-300 bg-white px-2.5 text-xs font-semibold text-[#0F3D75] hover:bg-sky-100/70"
+              >
+                생성 취소
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* ========================================================================
             9. STEP 1 JSX: 좌측 입력 캔버스(프리셋·기본정보·대본·문서·사진) + 우측 스티키 미리보기·속성
            ======================================================================== */}
@@ -3114,8 +3147,8 @@ export function RequestStudio({
                     <span className="text-xs font-semibold text-[#334155]">
                       시나리오 프리셋으로 빠르게 채우기
                     </span>
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-[#64748B]">
-                      선택 · 글/톤만 입력
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
+                      선택 · 제목·내용·길이 자동 채움
                     </span>
                   </div>
                   {currentUser?.role === "ADMIN" && (
@@ -3304,14 +3337,21 @@ export function RequestStudio({
                   {scriptMode === "MANUAL" && (
                     <span
                       className={`tnum text-[13px] font-semibold ${
-                        charLen > limits.hardMax
-                          ? "text-[#C81E1E]"
-                          : charLen >= limits.recommendedMin
-                            ? "text-[#157347]"
-                            : "text-[#B45309]"
+                        charLen === 0
+                          ? "text-[#475569]"
+                          : charLen > limits.hardMax
+                            ? "text-[#C81E1E]"
+                            : charLen > limits.recommendedMax
+                              ? "text-[#B45309]"
+                              : charLen >= limits.recommendedMin
+                                ? "text-[#157347]"
+                                : "text-[#B45309]"
                       }`}
                     >
                       {charLen}/{limits.hardMax}자 (공백 제외) · 약 {estSec}초
+                      {charLen > limits.recommendedMax && charLen <= limits.hardMax
+                        ? " · 다소 빠름"
+                        : ""}
                     </span>
                   )}
                 </div>
@@ -3332,7 +3372,7 @@ export function RequestStudio({
                         setScriptText(e.target.value);
                         markDirty();
                       }}
-                      placeholder={`${durationSec}초 기준 공백 제외 권장 ${limits.recommendedMin}~${limits.recommendedMax}자 (컷당 16~20자) · 입력한 대본이 3단계 시안에 바로 반영됩니다`}
+                      placeholder={`${durationSec}초 기준 공백 제외 권장 ${limits.recommendedMin}~${limits.recommendedMax}자 (장면당 16~20자) · 입력한 대본이 3단계 시안에 바로 반영됩니다`}
                       className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-4 text-[15px] leading-relaxed placeholder:text-[#64748B] focus:border-[#0F3D75] focus:bg-white"
                     />
                     <div className="relative h-1 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
@@ -3341,11 +3381,15 @@ export function RequestStudio({
                         style={{
                           width: `${Math.min(100, Math.round((charLen / limits.hardMax) * 100))}%`,
                           backgroundColor:
-                            charLen > limits.hardMax
-                              ? "#C81E1E"
-                              : charLen >= limits.recommendedMin
-                                ? "#157347"
-                                : "#B45309",
+                            charLen === 0
+                              ? "#94A3B8"
+                              : charLen > limits.hardMax
+                                ? "#C81E1E"
+                                : charLen > limits.recommendedMax
+                                  ? "#B45309"
+                                  : charLen >= limits.recommendedMin
+                                    ? "#157347"
+                                    : "#B45309",
                         }}
                       />
                     </div>
@@ -3783,8 +3827,8 @@ export function RequestStudio({
               </div>
             </div>
 
-            {/* 9-2. 우측 스티키 실시간 미리보기 및 영상 속성·비용 패널 (4/12 칼럼) */}
-            <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-4 lg:self-start">
+            {/* 9-2. 우측 스티키 실시간 미리보기 및 영상 속성·비용 패널 (4/12 칼럼 · 768~900px 행정 PC 스크롤 대응) */}
+            <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-4 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
               {/* 실시간 프레임 미리보기 (본편 16:9·9:16 + 대표 사진 + AI 표기 + 자막 / 공식 엔딩카드 전환) */}
               <div className="space-y-2">
                 {previewMode === "ending" ? (
@@ -4274,6 +4318,12 @@ export function RequestStudio({
                     </span>
                   </div>
                   <div className="space-y-0.5 text-xs text-[#475569]">
+                    {existingAccumulatedCost > 0 && (
+                      <div className="tnum flex justify-between">
+                        <span>기존 누적 제작비</span>
+                        <span>{formatKrwApprox(existingAccumulatedCost)}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <span>지금 단계 (AI 질문 · 3안 시안 비교)</span>
                       <strong className="font-semibold text-[#157347]">무료 (0원)</strong>
@@ -4288,11 +4338,14 @@ export function RequestStudio({
                       1건 최대 한도({formatKrwApprox(policy.costLimitUsd)}) 초과 — 화질 또는 길이를 낮춰 주세요.
                     </p>
                   )}
-                  {!estOverCostLimit && resolution === "1080p" && policy.costLimitUsd < 15 && (
-                    <p className="text-xs leading-snug text-[#475569]">
-                      참고: 고화질 30초 제작 후 전체 2차 수정까지 쓰려면 시스템 설정의 건당 한도를 약 21,000원 이상으로 두는 것을 권장합니다.
-                    </p>
-                  )}
+                  {!estOverCostLimit &&
+                    currentUser?.role === "ADMIN" &&
+                    resolution === "1080p" &&
+                    policy.costLimitUsd < 15 && (
+                      <p className="text-xs leading-snug text-[#475569]">
+                        참고: 고화질 30초 제작 후 전체 재수정까지 쓰려면 시스템 설정의 건당 한도를 약 21,000원 이상으로 두는 것을 권장합니다.
+                      </p>
+                    )}
                 </div>
               </div>
             </div>
@@ -4637,7 +4690,7 @@ export function RequestStudio({
                               aria-label={`${displayName} 역할 선택`}
                               compact
                               wrapperClassName="w-full"
-                              disabled={generatingProposals}
+                              disabled={studioBusy}
                               value={p.sceneTag ?? "CAMPUS_AERIAL"}
                               onChange={(e) =>
                                 updatePhotoMeta(p.id, {
@@ -4654,14 +4707,14 @@ export function RequestStudio({
                             <input
                               type="text"
                               maxLength={300}
-                              disabled={generatingProposals}
+                              disabled={studioBusy}
                               aria-label={`${displayName} 설명 입력`}
                               value={p.description ?? ""}
                               onChange={(e) =>
                                 updatePhotoMeta(p.id, { description: e.target.value })
                               }
                               placeholder="이 사진의 장소·분위기 설명 입력"
-                              className="h-8 w-full rounded-md border hairline bg-white px-2 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0F3D75] disabled:opacity-55"
+                              className="h-11 w-full rounded-md border hairline bg-white px-2 text-xs text-[#0F172A] placeholder:text-[#475569] focus:border-[#0F3D75] disabled:opacity-55 sm:h-8"
                             />
                           </div>
                         </div>
@@ -4681,6 +4734,9 @@ export function RequestStudio({
                 </div>
                 <div
                   ref={coachChatLogRef}
+                  role="log"
+                  aria-live="polite"
+                  aria-label="AI 기획 도우미 대화 기록"
                   className="max-h-52 space-y-2 overflow-y-auto pr-1 text-[13px]"
                 >
                   {interviewTurns.length > 0 ? (
@@ -4926,27 +4982,6 @@ export function RequestStudio({
               )}
             </div>
 
-            {/* Stepped Proposal Generation Progress Banner (Prevents Abandonment During 40-60s Local LLM Run) */}
-            {generatingProposals && (
-              <div
-                role="status"
-                aria-busy="true"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-semibold text-[#0F3D75]"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="dot-pulse h-2 w-2 rounded-full bg-[#0F3D75]" aria-hidden="true" />
-                  <span>
-                    {proposalGenTick === 0
-                      ? "1/3 단계: 장면 구성을 설계하고 있습니다… (약 40~60초 소요 · 무료)"
-                      : proposalGenTick === 1
-                        ? "2/3 단계: 3가지 홍보 대본을 작성하고 있습니다… (창을 닫지 말고 잠시만 기다려 주세요)"
-                        : "3/3 단계: 선택하신 학교 사진을 각 장면에 배치하고 있습니다… 거의 다 끝났습니다!"}
-                  </span>
-                </div>
-                <span className="tnum text-[#475569]">무료 (0원)</span>
-              </div>
-            )}
-
             {/* Collapsed Expert-Only Prompt Preview (Hidden by Default for Non-Developers) */}
             {refinedPromptPreview && (
               <details className="surface-panel overflow-hidden border hairline text-xs">
@@ -5045,7 +5080,11 @@ export function RequestStudio({
             </div>
 
             {(proposalsStale || proposalSceneCountMismatch) && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900">
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900"
+              >
                 <span>
                   1·2단계 입력(영상 길이 {durationSec}초 → 5초×{cutCount}장면 등)이 변경되었습니다. 새
                   설정에 맞춰 시안을 다시 생성할 수 있습니다.
@@ -5054,7 +5093,7 @@ export function RequestStudio({
                   type="button"
                   disabled={studioBusy}
                   onClick={goGenerateProposals}
-                  className="h-9 cursor-pointer rounded-lg bg-[#0F3D75] px-4 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50"
+                  className="min-h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-4 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50 sm:h-9 sm:min-h-0"
                 >
                   {generatingProposals ? "생성 중…" : "시안 새로 만들기"}
                 </button>
@@ -5078,6 +5117,7 @@ export function RequestStudio({
                     }}
                     role="radio"
                     aria-checked={selected}
+                    aria-labelledby={`prop-title-${pr.id}`}
                     tabIndex={selected ? 0 : -1}
                     onClick={() => {
                       if (pr.id !== selectedPropId) {
@@ -5093,7 +5133,10 @@ export function RequestStudio({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <div
+                        id={`prop-title-${pr.id}`}
+                        className="flex min-w-0 flex-wrap items-center gap-1.5"
+                      >
                         <span className="rounded bg-[#0F3D75]/10 px-2 py-0.5 text-xs font-bold text-[#0F3D75]">
                           {pr.code}안
                         </span>
@@ -5533,23 +5576,36 @@ export function RequestStudio({
         )}
         {step === 3 && (
           <div className="space-y-1.5">
-            {step3SubmitDisabledReason && !studioBusy && (
-              <p role="status" className="text-center text-xs font-semibold text-[#C81E1E]">
-                {step3SubmitDisabledReason}
-              </p>
+            {!activeProposal ? (
+              <button
+                type="button"
+                disabled={studioBusy || estOverCostLimit}
+                onClick={goGenerateProposals}
+                className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {generatingProposals ? "시안 생성 중…" : "3가지 대본 시안 만들기 (무료)"}
+              </button>
+            ) : (
+              <>
+                {step3SubmitDisabledReason && !studioBusy && (
+                  <p role="status" className="text-center text-xs font-semibold text-[#C81E1E]">
+                    {step3SubmitDisabledReason}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={step3SubmitBlocked}
+                  title={step3SubmitDisabledReason}
+                  onClick={() => {
+                    if (!validateStep1() || step3SubmitBlocked) return;
+                    setFinalSubmitConfirmOpen(true);
+                  }}
+                  className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {submitting ? "요청 중…" : `영상 제작 요청 (예상 ${formatKrwApprox(estVideoCost)})`}
+                </button>
+              </>
             )}
-            <button
-              type="button"
-              disabled={step3SubmitBlocked}
-              title={step3SubmitDisabledReason}
-              onClick={() => {
-                if (!validateStep1() || step3SubmitBlocked) return;
-                setFinalSubmitConfirmOpen(true);
-              }}
-              className="h-11 w-full cursor-pointer rounded-lg bg-[#0F3D75] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {submitting ? "요청 중…" : `영상 제작 요청 (예상 ${formatKrwApprox(estVideoCost)})`}
-            </button>
           </div>
         )}
       </div>
@@ -5636,7 +5692,9 @@ export function RequestStudio({
         title="AI 홍보영상 제작을 시작할까요?"
         message={[
           `• 선택 시안: ${activeProposal?.code ?? "A"}안 · ${durationSec}초 (${resolution} · ${aspectRatio === "9:16" ? "세로형" : "가로형"})`,
-          `• 예상 제작비: ${formatKrwApprox(estVideoCost)} (공식 엔딩카드 ${includeEndingCard ? "포함 · 무료" : "미포함"})`,
+          existingAccumulatedCost > 0
+            ? `• 예상 제작비: 이번 추가 ${formatKrwApprox(estVideoCost)} (기존 누적 포함 총 ${formatKrwApprox(estProjectedTotalCost)} · 공식 엔딩카드 ${includeEndingCard ? "포함 · 무료" : "미포함"})`
+            : `• 예상 제작비: ${formatKrwApprox(estVideoCost)} (공식 엔딩카드 ${includeEndingCard ? "포함 · 무료" : "미포함"})`,
           `• 소요 시간: ${durationSec <= 15 ? "약 2~3분" : durationSec <= 20 ? "약 3~4분" : "약 4~6분"} 걸리며, 진행 화면을 닫아도 서버에서 안전하게 제작됩니다.`,
           "• 대외 공개 안내: 완성되더라도 학교 홈페이지에 바로 올라가지 않으며, 검수 승인 과정을 거칩니다.",
         ].join("\n")}
@@ -5651,7 +5709,7 @@ export function RequestStudio({
       <Modal
         open={Boolean(lightboxPhoto)}
         onClose={() => setLightboxPhoto(null)}
-        title={lightboxPhoto?.name ?? "사진 미리보기"}
+        title={lightboxPhoto ? cleanPhotoDisplayName(lightboxPhoto.name) : "사진 미리보기"}
         maxWidthClass="max-w-lg"
       >
         {lightboxPhoto && (

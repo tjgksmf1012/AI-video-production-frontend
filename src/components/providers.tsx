@@ -10,9 +10,15 @@
 
 import type { ReactNode } from "react";
 
+import { ToastViewport } from "@/components/ui/toast-viewport";
 import { AppStoreProvider } from "@/lib/mock-store";
 
-/** 루트 레이아웃 하위 전체 트리에 앱 전역 스토어를 제공합니다. */
+/** 루트 레이아웃 하위 전체 트리에 앱 전역 스토어와 단일 전역 토스트 뷰포트를 제공합니다. */
 export function Providers({ children }: { children: ReactNode }) {
-  return <AppStoreProvider>{children}</AppStoreProvider>;
+  return (
+    <AppStoreProvider>
+      {children}
+      <ToastViewport />
+    </AppStoreProvider>
+  );
 }

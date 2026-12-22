@@ -33,6 +33,7 @@ import {
   CalendarClock,
   Copy,
   Download,
+  Plus,
   Search,
   Trash2,
   X,
@@ -48,12 +49,7 @@ import { Select } from "@/components/ui/select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import { canDeleteRequest, canEditRequest, canViewRequest, useAppStore } from "@/lib/mock-store";
 import { downloadCsv } from "@/lib/utils/csv";
-import {
-  formatDurationTimecode,
-  formatKrwApprox,
-  formatUsd,
-  usdToKrwRounded,
-} from "@/lib/utils/date";
+import { formatKrwApprox, usdToKrwRounded } from "@/lib/utils/date";
 import {
   classifyRequestGroup,
   defaultSortDirectionFor,
@@ -205,6 +201,7 @@ function RequestsPageInner() {
     ids: number[];
   }>({ scopeKey: selectionScopeKey, ids: [] });
   const [bulkDeleteTargets, setBulkDeleteTargets] = useState<typeof requests | null>(null);
+  const [pendingCancelItem, setPendingCancelItem] = useState<(typeof requests)[number] | null>(null);
   const [cancelingIds, setCancelingIds] = useState<Set<number>>(() => new Set());
   // 연속 클릭으로 동일 QUEUED 요청에 취소 API가 중복 전송되는 것을 동기 ref로 차단
   const cancelingIdsRef = useRef<Set<number>>(new Set());
@@ -284,19 +281,21 @@ function RequestsPageInner() {
     return rows;
   }, [requests, currentUser, policy, deptFilter, debouncedQuery]);
 
-  // 6개 빠른 단계 칩 배지 건수 집계 (학과·검색 조건이 반영된 baseScopedRows 기준)
+  // 빠른 단계 칩 배지 건수 집계 (학과·검색 조건이 반영된 baseScopedRows 기준, 실패 항목 포함)
   const stageCounts = useMemo(() => {
     let drafting = 0;
     let generating = 0;
     let reviewPending = 0;
     let publishWait = 0;
     let published = 0;
+    let failed = 0;
     for (const r of baseScopedRows) {
       if (classifyRequestGroup(r.status) === "drafting") drafting++;
       if (r.status === "QUEUED" || r.status === "GENERATING") generating++;
       if (r.status === "REVIEW_PENDING") reviewPending++;
       if (r.status === "PUBLISH_PENDING" || r.status === "PUBLISH_SCHEDULED") publishWait++;
       if (r.status === "PUBLISHED") published++;
+      if (r.status === "FAILED") failed++;
     }
     return {
       all: baseScopedRows.length,
@@ -305,6 +304,7 @@ function RequestsPageInner() {
       reviewPending,
       publishWait,
       published,
+      failed,
     };
   }, [baseScopedRows]);
 
@@ -475,6 +475,7 @@ function RequestsPageInner() {
       count: number;
       active: boolean;
       highlightAmber?: boolean;
+      highlightDanger?: boolean;
       desc: string;
       onClick: () => void;
     }[] = [
@@ -491,7 +492,7 @@ function RequestsPageInner() {
         label: "작성·수정 중",
         count: stageCounts.drafting,
         active: groupTab === "drafting" && statusFilter === "ALL",
-        desc: "임시저장 · 시안 선택 · 반려 항목",
+        desc: "임시저장 · 시안 선택 · 수정 요청 항목",
         onClick: () => updateParams({ group: "drafting", status: null, page: "1" }),
       },
       {
@@ -528,16 +529,31 @@ function RequestsPageInner() {
         onClick: () => updateParams({ group: null, status: "PUBLISHED", page: "1" }),
       },
     ];
+    if (stageCounts.failed > 0 || statusFilter === "FAILED") {
+      items.push({
+        key: "FAILED",
+        label: "실패 · 주의",
+        count: stageCounts.failed,
+        active: statusFilter === "FAILED" && groupTab === "all",
+        highlightDanger: stageCounts.failed > 0,
+        desc: "생성 실패로 확인 또는 재시도가 필요한 항목",
+        onClick: () => updateParams({ group: null, status: "FAILED", page: "1" }),
+      });
+    }
     return items;
   }, [stageCounts, groupTab, statusFilter, canReviewVideo, updateParams]);
 
   return (
     <div className="space-y-6">
-      {/* 상단 페이지 헤더: 제목·필터 일치 건수·관리자 일정 예약 바로가기·CSV 내려받기 */}
+      {/* 상단 페이지 헤더: 제목·필터 일치 건수·새 영상·관리자 일정 예약 바로가기·CSV 내려받기 */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
         <div className="flex flex-wrap items-baseline gap-3">
           <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">제작 현황</h1>
-          <span className="tnum text-sm font-medium text-[#475569]">
+          <span
+            aria-live="polite"
+            role="status"
+            className="tnum text-sm font-medium text-[#475569]"
+          >
             {hasFilters
               ? `조건 일치 ${filtered.length}건 / 전체 ${stageCounts.all}건`
               : `전체 ${stageCounts.all}건`}
@@ -545,6 +561,15 @@ function RequestsPageInner() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canCreateRequest && (
+            <Link
+              href="/requests/new"
+              className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F3D75] px-3.5 text-sm font-semibold text-white shadow-xs hover:bg-[#0A2E5C] sm:h-10 sm:min-h-0"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>새 영상 만들기</span>
+            </Link>
+          )}
           {currentUser?.role === "ADMIN" && (
             <Link
               href="/admin/settings?tab=schedules"
@@ -583,10 +608,14 @@ function RequestsPageInner() {
                 onClick={chip.onClick}
                 className={`tnum inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[0.8125rem] font-semibold transition sm:h-9 sm:min-h-0 ${
                   chip.active
-                    ? "bg-[#0F3D75] text-white shadow-2xs"
-                    : chip.highlightAmber
-                      ? "bg-amber-50 text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100/80"
-                      : "bg-transparent text-[#334155] hover:bg-white hover:text-[#0F172A]"
+                    ? chip.highlightDanger
+                      ? "bg-[#C81E1E] text-white shadow-2xs"
+                      : "bg-[#0F3D75] text-white shadow-2xs"
+                    : chip.highlightDanger
+                      ? "bg-red-50 text-[#991B1B] ring-1 ring-red-200 hover:bg-red-100/80"
+                      : chip.highlightAmber
+                        ? "bg-amber-50 text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100/80"
+                        : "bg-transparent text-[#334155] hover:bg-white hover:text-[#0F172A]"
                 }`}
               >
                 <span>{chip.label}</span>
@@ -594,9 +623,11 @@ function RequestsPageInner() {
                   className={`rounded-full px-1.5 py-0.5 text-xs font-bold ${
                     chip.active
                       ? "bg-white/20 text-white"
-                      : chip.highlightAmber
-                        ? "bg-amber-200/80 text-amber-950"
-                        : "bg-slate-200/80 text-[#475569]"
+                      : chip.highlightDanger
+                        ? "bg-red-200/80 text-[#7F1D1D]"
+                        : chip.highlightAmber
+                          ? "bg-amber-200/80 text-amber-950"
+                          : "bg-slate-200/80 text-[#475569]"
                   }`}
                 >
                   {chip.count}
@@ -886,12 +917,37 @@ function RequestsPageInner() {
           )}
 
           {pageItems.length === 0 ? (
-            <div className="surface-panel p-10 text-center text-sm text-[#475569]">
-              조건에 맞는 요청이 없습니다.
+            <div className="surface-panel space-y-3 p-10 text-center text-sm text-[#475569]">
+              <div>
+                {hasFilters ? "조건에 맞는 요청이 없습니다." : "아직 등록된 영상 요청이 없습니다."}
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {hasFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border hairline-strong bg-white px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#F8FAFC]"
+                  >
+                    필터 초기화
+                  </button>
+                )}
+                {canCreateRequest && (
+                  <Link
+                    href="/requests/new"
+                    className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-[#0F3D75] px-4 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    새 영상 만들기
+                  </Link>
+                )}
+              </div>
             </div>
           ) : (
             pageItems.map((r) => {
               const deletable = canDeleteRequest(r, currentUser, policy);
+              const doneSteps = Array.isArray(r.steps)
+                ? r.steps.filter((s) => s.status === "DONE").length
+                : 0;
               return (
                 <div key={r.id} className="surface-panel space-y-2.5 p-3.5 sm:p-4">
                   <div className="flex items-center justify-between gap-2">
@@ -913,9 +969,12 @@ function RequestsPageInner() {
                           />
                         </label>
                       )}
-                      <span className="tnum text-xs font-semibold text-[#64748B]">#{r.id}</span>
+                      <span className="tnum text-xs font-semibold text-[#475569]">#{r.id}</span>
                     </div>
-                    <StatusBadge status={r.status} />
+                    <StatusBadge
+                      status={r.status}
+                      extra={r.status === "GENERATING" ? `${doneSteps}/5` : undefined}
+                    />
                   </div>
 
                   <Link
@@ -938,23 +997,21 @@ function RequestsPageInner() {
                       </div>
                       <div className="mt-1 truncate text-xs text-[#475569]">
                         {r.dept} · {r.requesterName}
+                        {r.desiredPublishDate ? ` · 희망 ${r.desiredPublishDate}` : ""}
                       </div>
                     </div>
                   </Link>
 
                   <div className="tnum flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5 text-xs text-[#475569]">
                     <span>
-                      {formatDurationTimecode(r.durationSec)} · {r.aspectRatio ?? "16:9"} · v
-                      {r.currentVersion} ·{" "}
+                      {r.durationSec}초 · {r.aspectRatio === "9:16" ? "세로형" : "가로형"} ·{" "}
+                      {r.currentVersion}차본 ·{" "}
                       {r.totalCostUsd <= 0 ? (
                         <span className="font-medium text-[#475569]">미산정</span>
                       ) : (
-                        <>
-                          <strong className="text-[#111827]">
-                            {formatKrwApprox(r.totalCostUsd)}
-                          </strong>{" "}
-                          <span className="text-[#475569]">({formatUsd(r.totalCostUsd)})</span>
-                        </>
+                        <strong className="text-[#111827]">
+                          {formatKrwApprox(r.totalCostUsd)}
+                        </strong>
                       )}
                     </span>
                     <div className="flex items-center gap-3">
@@ -983,7 +1040,7 @@ function RequestsPageInner() {
                             type="button"
                             disabled={cancelingIds.has(r.id)}
                             aria-label={`${r.title} 대기 취소`}
-                            onClick={() => void handleCancelQueued(r.id)}
+                            onClick={() => setPendingCancelItem(r)}
                             className="inline-flex min-h-[44px] cursor-pointer items-center font-semibold text-[#C81E1E] disabled:opacity-45 sm:min-h-[32px]"
                           >
                             {cancelingIds.has(r.id) ? "취소 중…" : "취소"}
@@ -1155,7 +1212,7 @@ function RequestsPageInner() {
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-start gap-1.5">
-                              <span className="tnum shrink-0 pt-0.5 text-xs font-bold text-[#64748B]">
+                              <span className="tnum shrink-0 pt-0.5 text-xs font-bold text-[#475569]">
                                 #{r.id}
                               </span>
                               <span className="line-clamp-2 leading-snug hover:underline">
@@ -1165,6 +1222,9 @@ function RequestsPageInner() {
                             <div className="tnum mt-0.5 text-xs font-normal text-[#475569]">
                               {r.durationSec}초 · {r.aspectRatio === "9:16" ? "세로형" : "가로형"} ·{" "}
                               {r.currentVersion}차본
+                              {r.desiredPublishDate && (
+                                <span className="xl:hidden"> · 희망 {r.desiredPublishDate}</span>
+                              )}
                             </div>
                           </div>
                         </Link>
@@ -1173,7 +1233,14 @@ function RequestsPageInner() {
                         {r.dept} · {r.requesterName}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5">
-                        <StatusBadge status={r.status} />
+                        <StatusBadge
+                          status={r.status}
+                          extra={
+                            r.status === "GENERATING" && Array.isArray(r.steps)
+                              ? `${r.steps.filter((s) => s.status === "DONE").length}/5`
+                              : undefined
+                          }
+                        />
                       </td>
                       <td className="tnum hidden whitespace-nowrap px-4 py-3.5 text-right lg:table-cell">
                         {costPending ? (
@@ -1221,7 +1288,7 @@ function RequestsPageInner() {
                                 type="button"
                                 disabled={cancelingIds.has(r.id)}
                                 aria-label={`${r.title} 대기 취소`}
-                                onClick={() => void handleCancelQueued(r.id)}
+                                onClick={() => setPendingCancelItem(r)}
                                 className="inline-flex h-8 cursor-pointer items-center rounded-md px-2 font-medium text-[#C81E1E] hover:bg-red-50 disabled:opacity-45"
                               >
                                 {cancelingIds.has(r.id) ? "취소 중…" : "취소"}
@@ -1251,22 +1318,35 @@ function RequestsPageInner() {
             >
               이전
             </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
-              <button
-                key={p}
-                type="button"
-                aria-label={`${p}페이지`}
-                aria-current={p === safePage ? "page" : undefined}
-                onClick={() => updateParams({ page: String(p) })}
-                className={`min-h-11 min-w-11 cursor-pointer rounded-lg border px-3 font-semibold sm:h-9 sm:min-h-0 sm:min-w-9 ${
-                  p === safePage
-                    ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                    : "hairline-strong bg-white text-[#111827] hover:bg-[#F8FAFC]"
-                }`}
-              >
-                {p}
-              </button>
-            ))}
+            {Array.from({ length: totalPages }, (_, i) => i + 1)
+              .filter((p) => p === 1 || p === totalPages || Math.abs(p - safePage) <= 1)
+              .reduce<(number | "ellipsis")[]>((acc, p, idx, arr) => {
+                if (idx > 0 && p - arr[idx - 1] > 1) acc.push("ellipsis");
+                acc.push(p);
+                return acc;
+              }, [])
+              .map((item, idx) =>
+                item === "ellipsis" ? (
+                  <span key={`e-${idx}`} className="px-1.5 text-[#475569]" aria-hidden="true">
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    aria-label={`${item}페이지`}
+                    aria-current={item === safePage ? "page" : undefined}
+                    onClick={() => updateParams({ page: String(item) })}
+                    className={`min-h-11 min-w-11 cursor-pointer rounded-lg border px-3 font-semibold sm:h-9 sm:min-h-0 sm:min-w-9 ${
+                      item === safePage
+                        ? "border-[#0F3D75] bg-[#0F3D75] text-white"
+                        : "hairline-strong bg-white text-[#111827] hover:bg-[#F8FAFC]"
+                    }`}
+                  >
+                    {item}
+                  </button>
+                ),
+              )}
             <button
               type="button"
               disabled={safePage >= totalPages}
@@ -1278,6 +1358,26 @@ function RequestsPageInner() {
           </nav>
         )}
       </div>
+
+      {/* 대기열(QUEUED) 취소 2차 확인 모달 */}
+      <ConfirmDialog
+        open={Boolean(pendingCancelItem)}
+        onClose={() => setPendingCancelItem(null)}
+        returnFocusSelector="#req-search"
+        title="대기 중인 영상 제작을 취소하시겠습니까?"
+        message={
+          isMockMode
+            ? `‘${pendingCancelItem?.title ?? ""}’ 제작 대기를 취소합니다. 취소 직후 상단 알림에서 되돌릴 수 있습니다.`
+            : `‘${pendingCancelItem?.title ?? ""}’ 제작 대기를 취소합니다. 취소된 요청은 되돌릴 수 없으며, 필요 시 복제해 다시 요청해야 합니다.`
+        }
+        confirmLabel="대기 취소"
+        danger
+        onConfirm={async () => {
+          const target = pendingCancelItem;
+          setPendingCancelItem(null);
+          if (target) await handleCancelQueued(target.id);
+        }}
+      />
 
       {/* 선택 항목 일괄 삭제 2차 확인 모달 */}
       <ConfirmDialog
