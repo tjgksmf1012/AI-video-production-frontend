@@ -1703,7 +1703,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 className={`relative overflow-hidden ${
                   aspectCode === "9:16"
                     ? "mx-auto aspect-[9/16] h-[420px] max-h-[54dvh] w-auto sm:h-[460px] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-h-full"
-                    : "mx-auto aspect-video w-full lg:max-h-[48dvh] lg:w-auto lg:max-w-full group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-h-full group-[:fullscreen]/player:w-full"
+                    : "mx-auto aspect-video w-full lg:max-w-[min(100%,calc(48dvh*16/9))] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-w-full group-[:fullscreen]/player:w-full"
                 }`}
                 style={{
                   background: `linear-gradient(135deg, ${req.thumbColor} 0%, #0A0F18 75%)`,
@@ -2326,11 +2326,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        document
-                          .getElementById("review-decision-box")
-                          ?.scrollIntoView({ behavior: "smooth", block: "center" })
-                      }
+                      onClick={() => {
+                        const el = document.getElementById("review-decision-box");
+                        if (!el) return;
+                        const rect = el.getBoundingClientRect();
+                        const targetY = Math.max(0, window.scrollY + rect.top - 96);
+                        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                        window.scrollTo({ top: targetY, behavior: reduced ? "auto" : "smooth" });
+                        commentTextareaRef.current?.focus({ preventScroll: true });
+                      }}
                       className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border hairline-strong bg-white px-2.5 py-2 sm:py-1.5 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/5"
                     >
                       <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

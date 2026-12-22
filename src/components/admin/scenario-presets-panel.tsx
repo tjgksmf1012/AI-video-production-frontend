@@ -519,7 +519,7 @@ export function ScenarioPresetsPanel({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-5 rounded-xl border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-xs">
+          <div className="mb-1 flex flex-wrap items-center gap-5 rounded-xl border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-xs">
             <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-medium text-[#1E293B] sm:min-h-0">
               <input
                 type="checkbox"

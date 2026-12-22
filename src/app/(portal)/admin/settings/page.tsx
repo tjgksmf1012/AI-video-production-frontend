@@ -1530,9 +1530,16 @@ function AdminSettingsInner() {
         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-white px-3.5 py-2.5 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:gap-2.5 sm:px-4 sm:py-3"
       >
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 font-bold text-[#0F172A]">
+          <span
+            title={
+              runtimeStatus?.appVersion
+                ? `포털 ${PORTAL_META.version} · 백엔드 API ${runtimeStatus.appVersion}`
+                : `포털 ${PORTAL_META.version}`
+            }
+            className="inline-flex items-center gap-1.5 font-bold text-[#0F172A]"
+          >
             <Server className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
-            {runtimeStatus?.appVersion ?? PORTAL_META.version}
+            {PORTAL_META.version}
           </span>
           <span className="hidden text-slate-300 sm:inline" aria-hidden="true">|</span>
           {runtimeStatus ? (
@@ -1569,7 +1576,10 @@ function AdminSettingsInner() {
                   : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
             }`}
           >
-            월 예산 {rawBudgetPct}% ({formatKrwApprox(totalSpent)} / {formatKrwApprox(policy.monthlyBudgetUsd)})
+            <span>월 예산 {rawBudgetPct}%</span>
+            <span className="hidden sm:inline">
+              ({formatKrwApprox(totalSpent)} / {formatKrwApprox(policy.monthlyBudgetUsd)})
+            </span>
           </button>
           {!isMockMode && klingQuota && klingQuota.state === "OK" && (
             <button

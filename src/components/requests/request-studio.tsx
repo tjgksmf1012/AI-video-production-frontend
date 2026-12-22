@@ -3997,7 +3997,7 @@ export function RequestStudio({
               {/* Properties Panel (3 깔끔한 그룹 + 하단 예상 제작비 고정) */}
               <div className="surface-panel divide-y divide-hairline p-3.5 text-sm sm:p-4">
                 {/* GROUP 1: 영상 규격 (길이 슬라이더 · 화질 · 비율) */}
-                <div className="space-y-3 pb-3">
+                <div className="space-y-2.5 pb-2.5">
                   <DurationSlider
                     value={durationSec}
                     disabled={studioBusy}
@@ -4069,7 +4069,7 @@ export function RequestStudio({
                 </div>
 
                 {/* GROUP 2: 소리 · 자막 (3줄 동일 폭 드롭다운 정렬) */}
-                <div className="space-y-3 py-4">
+                <div className="space-y-2.5 py-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label
                       htmlFor="studio-bgm"
@@ -4079,6 +4079,7 @@ export function RequestStudio({
                     </label>
                     <Select
                       id="studio-bgm"
+                      aria-label="배경음악"
                       compact
                       wrapperClassName="min-w-0 flex-1 sm:w-48 sm:flex-none"
                       value={bgmPreset}
@@ -4116,6 +4117,7 @@ export function RequestStudio({
                     <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:w-48 sm:flex-none">
                       <Select
                         id="studio-voice"
+                        aria-label="목소리"
                         compact
                         wrapperClassName="min-w-0 flex-1"
                         value={ttsVoice}
@@ -4174,7 +4176,7 @@ export function RequestStudio({
                 </div>
 
                 {/* GROUP 3: 배포 · 부가 옵션 (제어형 접이식 — 검증 오류 시 자동 펼침) */}
-                <div className="py-2.5">
+                <div className="py-2">
                   <button
                     type="button"
                     aria-expanded={advancedOptionsOpen}
@@ -4306,7 +4308,7 @@ export function RequestStudio({
                 </div>
 
                 {/* KRW-First Cost Breakdown (무료/유료 경계 명확화 · 768px 노트북에서도 하단 고정 노출) */}
-                <div className="space-y-1.5 pt-3 lg:sticky lg:bottom-0 lg:z-10 lg:-mx-4 lg:-mb-4 lg:rounded-b-2xl lg:border-t lg:border-slate-200/80 lg:bg-white/95 lg:px-4 lg:py-3 lg:backdrop-blur-xs">
+                <div className="space-y-1 pt-2.5 lg:sticky lg:bottom-0 lg:z-10 lg:-mx-4 lg:-mb-4 lg:rounded-b-2xl lg:border-t lg:border-slate-200/80 lg:bg-white/95 lg:px-4 lg:py-2.5 lg:backdrop-blur-xs">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[13px] font-semibold text-[#334155]">
