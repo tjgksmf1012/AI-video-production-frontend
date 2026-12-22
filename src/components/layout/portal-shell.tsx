@@ -140,7 +140,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const [curPw, setCurPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
-  const [showPw, setShowPw] = useState(false);
+  const [showCurPw, setShowCurPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwSubmitting, setPwSubmitting] = useState(false);
   const pwSubmittingRef = useRef(false);
@@ -246,7 +248,9 @@ export function PortalShell({ children }: { children: ReactNode }) {
     setCurPw("");
     setNewPw("");
     setConfirmPw("");
-    setShowPw(false);
+    setShowCurPw(false);
+    setShowNewPw(false);
+    setShowConfirmPw(false);
     setPwError(null);
   };
 
@@ -988,7 +992,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
             <div className="relative">
               <input
                 id="pw-current"
-                type={showPw ? "text" : "password"}
+                type={showCurPw ? "text" : "password"}
+                autoComplete="current-password"
                 required
                 aria-required="true"
                 maxLength={100}
@@ -1000,16 +1005,16 @@ export function PortalShell({ children }: { children: ReactNode }) {
                   if (pwError) setPwError(null);
                 }}
                 placeholder="현재 비밀번호 입력"
-                className="h-10 w-full rounded-lg border hairline-strong pr-10 pl-3.5 focus:border-[#0F3D75]"
+                className="min-h-11 w-full rounded-lg border hairline-strong pr-11 pl-3.5 focus:border-[#0F3D75] sm:h-10 sm:min-h-0"
               />
               <button
                 type="button"
-                aria-label={showPw ? "입력한 비밀번호 숨기기" : "입력한 비밀번호 보기"}
-                aria-pressed={showPw}
-                onClick={() => setShowPw((v) => !v)}
+                aria-label={showCurPw ? "현재 비밀번호 숨기기" : "현재 비밀번호 보기"}
+                aria-pressed={showCurPw}
+                onClick={() => setShowCurPw((v) => !v)}
                 className="absolute top-1/2 right-1 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:text-[#0F172A]"
               >
-                {showPw ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                {showCurPw ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
               </button>
             </div>
           </div>
@@ -1020,23 +1025,35 @@ export function PortalShell({ children }: { children: ReactNode }) {
             >
               새 비밀번호
             </label>
-            <input
-              id="pw-new"
-              type={showPw ? "text" : "password"}
-              required
-              aria-required="true"
-              minLength={8}
-              maxLength={72}
-              aria-invalid={Boolean(pwError)}
-              aria-describedby={pwError ? "pw-form-error" : undefined}
-              value={newPw}
-              onChange={(e) => {
-                setNewPw(e.target.value);
-                if (pwError) setPwError(null);
-              }}
-              placeholder="영문 + 숫자·특수문자 8자 이상 (공백 제외)"
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
-            />
+            <div className="relative">
+              <input
+                id="pw-new"
+                type={showNewPw ? "text" : "password"}
+                autoComplete="new-password"
+                required
+                aria-required="true"
+                minLength={8}
+                maxLength={72}
+                aria-invalid={Boolean(pwError)}
+                aria-describedby={pwError ? "pw-form-error" : undefined}
+                value={newPw}
+                onChange={(e) => {
+                  setNewPw(e.target.value);
+                  if (pwError) setPwError(null);
+                }}
+                placeholder="영문 + 숫자·특수문자 8자 이상 (공백 제외)"
+                className="min-h-11 w-full rounded-lg border hairline-strong pr-11 pl-3.5 focus:border-[#0F3D75] sm:h-10 sm:min-h-0"
+              />
+              <button
+                type="button"
+                aria-label={showNewPw ? "새 비밀번호 숨기기" : "새 비밀번호 보기"}
+                aria-pressed={showNewPw}
+                onClick={() => setShowNewPw((v) => !v)}
+                className="absolute top-1/2 right-1 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:text-[#0F172A]"
+              >
+                {showNewPw ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+              </button>
+            </div>
           </div>
           <div>
             <label
@@ -1045,23 +1062,35 @@ export function PortalShell({ children }: { children: ReactNode }) {
             >
               새 비밀번호 확인
             </label>
-            <input
-              id="pw-confirm"
-              type={showPw ? "text" : "password"}
-              required
-              aria-required="true"
-              minLength={8}
-              maxLength={72}
-              aria-invalid={Boolean(pwError)}
-              aria-describedby={pwError ? "pw-form-error" : undefined}
-              value={confirmPw}
-              onChange={(e) => {
-                setConfirmPw(e.target.value);
-                if (pwError) setPwError(null);
-              }}
-              placeholder="새 비밀번호 다시 입력"
-              className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75]"
-            />
+            <div className="relative">
+              <input
+                id="pw-confirm"
+                type={showConfirmPw ? "text" : "password"}
+                autoComplete="new-password"
+                required
+                aria-required="true"
+                minLength={8}
+                maxLength={72}
+                aria-invalid={Boolean(pwError)}
+                aria-describedby={pwError ? "pw-form-error" : undefined}
+                value={confirmPw}
+                onChange={(e) => {
+                  setConfirmPw(e.target.value);
+                  if (pwError) setPwError(null);
+                }}
+                placeholder="새 비밀번호 다시 입력"
+                className="min-h-11 w-full rounded-lg border hairline-strong pr-11 pl-3.5 focus:border-[#0F3D75] sm:h-10 sm:min-h-0"
+              />
+              <button
+                type="button"
+                aria-label={showConfirmPw ? "새 비밀번호 확인 숨기기" : "새 비밀번호 확인 보기"}
+                aria-pressed={showConfirmPw}
+                onClick={() => setShowConfirmPw((v) => !v)}
+                className="absolute top-1/2 right-1 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#475569] hover:text-[#0F172A]"
+              >
+                {showConfirmPw ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+              </button>
+            </div>
           </div>
 
           {pwError && (
@@ -1136,6 +1165,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
             <input
               id="relogin-pw"
               type="password"
+              autoComplete="current-password"
               required
               aria-required="true"
               maxLength={100}

@@ -50,6 +50,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Circle,
   ExternalLink,
   FileText,
@@ -2751,9 +2752,10 @@ export function RequestStudio({
             <span
               role="status"
               aria-live="polite"
+              title="브라우저에 자동 백업됨 (서버에 저장하려면 '임시저장' 클릭)"
               className="tnum hidden text-xs text-[#64748B] xl:inline"
             >
-              {autoSavedAt ? `자동 저장됨 · ${autoSavedAt}` : ""}
+              {autoSavedAt ? `임시 백업 · ${autoSavedAt}` : ""}
             </span>
             <button
               type="button"
@@ -3143,12 +3145,15 @@ export function RequestStudio({
               {/* 9-1-1. 시나리오 프리셋 빠른 채우기 (스토리·대화 / 학과·입시 / 기타 그룹 분리) */}
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold text-[#334155]">
                       시나리오 프리셋으로 빠르게 채우기
                     </span>
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
-                      선택 · 제목·내용·길이 자동 채움
+                    <span
+                      title="선택 시 제목·내용·길이를 자동으로 채웁니다"
+                      className="whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-[#475569]"
+                    >
+                      선택 · 자동 채움
                     </span>
                   </div>
                   {currentUser?.role === "ADMIN" && (
@@ -3253,6 +3258,7 @@ export function RequestStudio({
                     </label>
                     <Select
                       id="studio-dept"
+                      aria-label="학과 · 부서"
                       value={dept}
                       onChange={(e) => {
                         setDept(e.target.value);
@@ -3397,14 +3403,21 @@ export function RequestStudio({
                       <span>
                         공백 제외 권장 {limits.recommendedMin}~{limits.recommendedMax}자 (초당 4.2자)
                       </span>
-                      <span>최대 {limits.hardMax}자</span>
+                      <span className={charLen > limits.hardMax ? "font-semibold text-[#C81E1E]" : ""}>
+                        최대 {limits.hardMax}자
+                      </span>
                     </div>
+                    {charLen > limits.hardMax && (
+                      <p role="alert" className="text-xs font-medium text-[#C81E1E]">
+                        최대 {limits.hardMax}자를 {charLen - limits.hardMax}자 초과했습니다. 대본을 조금 줄이거나 영상 길이를 늘려 주세요.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* 9-1-4. 참고 문서(최대 3건) 및 학교 사진(최대 6장) 드래그앤드롭 첨부 영역 */}
-              <div className="grid grid-cols-1 gap-7 border-t hairline pt-6 sm:grid-cols-2">
+              {/* 9-1-4. 참고 문서(최대 3건) 및 학교 사진(최대 6장) 드래그앤드롭 첨부 영역 (풀폭 스택 배치) */}
+              <div className="space-y-6 border-t hairline pt-6">
                 {/* 참고 문서 영역 (모집요강·학과 안내서 업로드 및 핵심 팩트 자동 추출) */}
                 <div
                   onDragOver={(e) => {
@@ -3418,7 +3431,7 @@ export function RequestStudio({
                     docDragging ? "bg-[#0F3D75]/[0.05] p-2.5 ring-2 ring-[#0F3D75]/40" : ""
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <FileText className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
                       <span className="text-[15px] font-bold text-[#111827]">참고 문서</span>
@@ -3428,15 +3441,6 @@ export function RequestStudio({
                         text="모집요강·학과 안내서를 끌어다 놓거나 올리면 날짜·장학금·전형비율을 자동 추출해 대본에 반영합니다. (PDF·DOCX·HWP·HWPX·TXT, 15MB 이하)"
                       />
                     </div>
-                    <button
-                      type="button"
-                      disabled={uploadingDoc || deletingDocId !== null || documents.length >= 3 || studioBusy}
-                      onClick={() => docInputRef.current?.click()}
-                      className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 px-2 sm:px-0 text-[13px] font-semibold text-[#0F3D75] hover:underline disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>추가</span>
-                    </button>
                     <input
                       ref={docInputRef}
                       type="file"
@@ -3527,7 +3531,7 @@ export function RequestStudio({
                         disabled={uploadingDoc || deletingDocId !== null || studioBusy}
                         aria-busy={uploadingDoc || deletingDocId !== null}
                         onClick={() => docInputRef.current?.click()}
-                        className={`w-full cursor-pointer rounded-lg border border-dashed py-5 text-[13px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                        className={`w-full cursor-pointer rounded-lg border border-dashed py-3.5 text-[13px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
                           docDragging
                             ? "border-[#0F3D75] bg-white text-[#0F3D75]"
                             : "hairline-strong text-[#4B5563] hover:bg-[#F8FAFC]"
@@ -3556,7 +3560,7 @@ export function RequestStudio({
                     photoDragging ? "bg-[#0F3D75]/[0.05] p-2.5 ring-2 ring-[#0F3D75]/40" : ""
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <ImageIcon className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
                       <span className="text-[15px] font-bold text-[#111827]">사진</span>
@@ -3566,23 +3570,7 @@ export function RequestStudio({
                         text="실제 캠퍼스·실습실 사진을 최대 6장 선택할 수 있습니다. 1번 사진은 우측 미리보기에 바로 반영됩니다."
                       />
                     </div>
-                  </div>
-
-                  {/* 초상권 동의 확인 및 보안 저장 안내 */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs">
-                    <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[#0F172A]">
-                      <input
-                        type="checkbox"
-                        checked={photoConsentConfirmed}
-                        onChange={(e) => {
-                          setPhotoConsentConfirmed(e.target.checked);
-                          if (e.target.checked) setFileError(null);
-                        }}
-                        className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-[#0F3D75]"
-                      />
-                      <span>내 PC 사진 업로드 시 초상권·사용 동의 확인 (공식 사진함은 사전 검증 완료)</span>
-                    </label>
-                    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
                       <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                       위치정보 자동 삭제 · 교내 보안 저장
                     </span>
@@ -3596,21 +3584,23 @@ export function RequestStudio({
                     에 자동으로 반영됩니다.
                   </p>
 
-                  <div className="space-y-2.5">
+                  <div className="space-y-3">
+                    {photos.length > 0 && (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {photos.map((p, idx) => {
                       const imgSrc = resolveMediaUrl(p.dataUrl || p.imageUrl);
                       const displayName = cleanPhotoDisplayName(p.name);
                       return (
                         <div
                           key={p.id}
-                          className="surface-inset space-y-2 rounded-xl border hairline p-2.5"
+                          className="surface-inset space-y-2 rounded-xl border hairline p-3"
                         >
                           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start">
                             <button
                               type="button"
                               onClick={() => setLightboxPhoto(p)}
                               aria-label={`${displayName} 크게 보기`}
-                              className="relative aspect-video w-full shrink-0 cursor-pointer overflow-hidden rounded-lg border hairline sm:w-24"
+                              className="relative aspect-video w-full shrink-0 cursor-pointer overflow-hidden rounded-lg border hairline sm:w-28"
                               style={{ backgroundColor: p.color }}
                             >
                               {imgSrc ? (
@@ -3652,7 +3642,8 @@ export function RequestStudio({
                                       aria-label={`${displayName} 앞으로 이동`}
                                       className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-45 sm:h-7 sm:w-7"
                                     >
-                                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <ChevronUp className="h-3.5 w-3.5 sm:hidden" aria-hidden="true" />
+                                      <ChevronLeft className="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
                                     </button>
                                   )}
                                   {idx < photos.length - 1 && (
@@ -3663,7 +3654,8 @@ export function RequestStudio({
                                       aria-label={`${displayName} 뒤로 이동`}
                                       className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded border hairline bg-white text-[#475569] hover:border-[#0F3D75] hover:text-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-45 sm:h-7 sm:w-7"
                                     >
-                                      <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <ChevronDown className="h-3.5 w-3.5 sm:hidden" aria-hidden="true" />
+                                      <ChevronRight className="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
                                     </button>
                                   )}
                                   <button
@@ -3684,6 +3676,7 @@ export function RequestStudio({
                                 </label>
                                 <Select
                                   id={`photo-tag-${p.id}`}
+                                  aria-label={`${displayName} 장면 역할`}
                                   compact
                                   wrapperClassName="w-full max-w-[11rem] min-w-0"
                                   value={p.sceneTag ?? "CAMPUS_AERIAL"}
@@ -3720,14 +3713,31 @@ export function RequestStudio({
                                 updatePhotoMeta(p.id, { description: e.target.value })
                               }
                               placeholder="사진 설명 (예: 예지관 2211호 IoT 실습실, 학생 실습 분위기)"
-                              className="h-8 w-full rounded-md border hairline bg-white px-2.5 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0F3D75]"
+                              className="h-9 w-full rounded-md border hairline bg-white px-2.5 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0F3D75] sm:h-8"
                             />
                           </div>
                         </div>
                       );
                     })}
+                      </div>
+                    )}
                     {photos.length < 6 && (
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
+                        {/* 초상권 동의 확인 — 내 PC 사진 올리기 버튼 바로 위에 인접 배치 */}
+                        <div className="rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs">
+                          <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 font-medium text-[#0F172A] sm:min-h-0">
+                            <input
+                              type="checkbox"
+                              checked={photoConsentConfirmed}
+                              onChange={(e) => {
+                                setPhotoConsentConfirmed(e.target.checked);
+                                if (e.target.checked) setFileError(null);
+                              }}
+                              className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 accent-[#0F3D75]"
+                            />
+                            <span>내 PC 사진 업로드 시 초상권·사용 동의 확인 (공식 사진함은 사전 검증 완료)</span>
+                          </label>
+                        </div>
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           <button
                             id="campus-photo-lib-btn"
@@ -3827,8 +3837,8 @@ export function RequestStudio({
               </div>
             </div>
 
-            {/* 9-2. 우측 스티키 실시간 미리보기 및 영상 속성·비용 패널 (4/12 칼럼 · 768~900px 행정 PC 스크롤 대응) */}
-            <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-4 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
+            {/* 9-2. 우측 스티키 실시간 미리보기 및 영상 속성·비용 패널 (4/12 칼럼 · 768~900px 행정 PC 스크롤 + 예상 제작비 하단 고정) */}
+            <div className="space-y-3 lg:sticky lg:top-[4.5rem] lg:col-span-4 lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
               {/* 실시간 프레임 미리보기 (본편 16:9·9:16 + 대표 사진 + AI 표기 + 자막 / 공식 엔딩카드 전환) */}
               <div className="space-y-2">
                 {previewMode === "ending" ? (
@@ -3984,10 +3994,10 @@ export function RequestStudio({
                 )}
               </div>
 
-              {/* Properties Panel (3 깔끔한 그룹 + 시각적 소음 제거) */}
-              <div className="surface-panel divide-y divide-hairline p-4 text-sm sm:p-5">
+              {/* Properties Panel (3 깔끔한 그룹 + 하단 예상 제작비 고정) */}
+              <div className="surface-panel divide-y divide-hairline p-3.5 text-sm sm:p-4">
                 {/* GROUP 1: 영상 규격 (길이 슬라이더 · 화질 · 비율) */}
-                <div className="space-y-3.5 pb-4">
+                <div className="space-y-3 pb-3">
                   <DurationSlider
                     value={durationSec}
                     disabled={studioBusy}
@@ -4164,7 +4174,7 @@ export function RequestStudio({
                 </div>
 
                 {/* GROUP 3: 배포 · 부가 옵션 (제어형 접이식 — 검증 오류 시 자동 펼침) */}
-                <div className="py-3">
+                <div className="py-2.5">
                   <button
                     type="button"
                     aria-expanded={advancedOptionsOpen}
@@ -4295,8 +4305,8 @@ export function RequestStudio({
                   )}
                 </div>
 
-                {/* KRW-First Cost Breakdown (무료/유료 경계 명확화) */}
-                <div className="space-y-1.5 pt-3.5">
+                {/* KRW-First Cost Breakdown (무료/유료 경계 명확화 · 768px 노트북에서도 하단 고정 노출) */}
+                <div className="space-y-1.5 pt-3 lg:sticky lg:bottom-0 lg:z-10 lg:-mx-4 lg:-mb-4 lg:rounded-b-2xl lg:border-t lg:border-slate-200/80 lg:bg-white/95 lg:px-4 lg:py-3 lg:backdrop-blur-xs">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[13px] font-semibold text-[#334155]">

@@ -38,6 +38,7 @@
  */
 
 import {
+  ArrowDown,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -51,6 +52,7 @@ import {
   Pencil,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Volume2,
   VolumeX,
@@ -519,6 +521,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [regenPlan, setRegenPlan] = useState<"planA" | "planB">("planA");
   const [showAdvancedRegen, setShowAdvancedRegen] = useState(false);
   const [showVersionDiffs, setShowVersionDiffs] = useState(true);
+  // 장면별 시작/종료 초·화자 미세 편집 입력창 토글 (기본 접힘으로 우측 패널 스크롤 부담 절감)
+  const [showSubtitleMeta, setShowSubtitleMeta] = useState(false);
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
   // 방안 A(5초 장면 교체): 선택된 컷 번호 목록 및 컷별 수정 지시 프롬프트
   const [selectedCutNos, setSelectedCutNos] = useState<number[]>([]);
@@ -1609,7 +1613,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#475569]">
             <span className="tnum rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-[#334155]">
-              {resCode} · {req.durationSec}초 · {aspectCode === "9:16" ? "세로형" : "가로형"}
+              {resCode} · {req.durationSec}초
+              {hasRealVideoLoaded && totalSec > req.durationSec + 1
+                ? ` (실제 ${Math.round(totalSec)}초)`
+                : ""}{" "}
+              · {aspectCode === "9:16" ? "세로형" : "가로형"}
             </span>
             {showWatermarkOverlay && (
               <span className="rounded-md bg-sky-50 px-2 py-0.5 font-semibold text-[#0F3D75]">
@@ -1680,8 +1688,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
       {/* 9-3. 메인 2단 스플릿 워크스페이스 (좌 7/12: Sticky 시네마 플레이어 · 버전 비교 / 우 5/12: 자막·재생성 2탭 · 검수 결정) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* 좌측 영역: 스크롤 시 화면 상단에 고정되는 다크 시네마 플레이어 및 버전/요청 컨텍스트 카드 */}
-        <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-7 lg:self-start">
+        {/* 좌측 영역: 스크롤 시 화면 상단 고정 + 뷰포트 높이 상한(`calc(100dvh-5.5rem)`)으로 헤더 뒤 영상 잘림 원천 방지 */}
+        <div className="space-y-3 lg:sticky lg:top-[4.5rem] lg:col-span-7 lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
           <div
             ref={playerContainerRef}
             data-surface="dark"
@@ -1694,8 +1702,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               <div
                 className={`relative overflow-hidden ${
                   aspectCode === "9:16"
-                    ? "mx-auto aspect-[9/16] h-[440px] max-h-[60vh] w-auto sm:h-[490px] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-h-full"
-                    : "aspect-video w-full group-[:fullscreen]/player:h-full group-[:fullscreen]/player:w-full"
+                    ? "mx-auto aspect-[9/16] h-[420px] max-h-[54dvh] w-auto sm:h-[460px] group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-h-full"
+                    : "mx-auto aspect-video w-full lg:max-h-[48dvh] lg:w-auto lg:max-w-full group-[:fullscreen]/player:h-full group-[:fullscreen]/player:max-h-full group-[:fullscreen]/player:w-full"
                 }`}
                 style={{
                   background: `linear-gradient(135deg, ${req.thumbColor} 0%, #0A0F18 75%)`,
@@ -2044,7 +2052,9 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     </span>
                     <span className="text-[#334155]">
                       {snap.proposalName
-                        ? `${snap.proposalCode ? `${snap.proposalCode}안 · ` : ""}${snap.proposalName}`
+                        ? snap.proposalCode && !snap.proposalName.startsWith(`${snap.proposalCode}안`)
+                          ? `${snap.proposalCode}안 · ${snap.proposalName}`
+                          : snap.proposalName
                         : `${snapScenes.length}개 장면 구성`}
                     </span>
                     {changedSceneCount > 0 && prevVersionObj && (
@@ -2099,7 +2109,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
                               <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0F172A]">
                                 <span className="tnum rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[11px] text-[#0F3D75]">
-                                  {sc.sceneNo}컷
+                                  {sc.sceneNo}장면
                                 </span>
                                 {sc.timeRangeLabel && (
                                   <span className="tnum text-[11px] text-[#64748B]">
@@ -2176,7 +2186,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             >
               <span>
                 요청 정보 · {req.dept} {req.requesterName} · {req.durationSec}초 (5초×
-                {totalCutCount}컷 · {resCode} · {aspectCode})
+                {totalCutCount}장면 · {resCode} · {aspectCode})
               </span>
               {infoOpen ? (
                 <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -2299,27 +2309,55 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                   />
                 </div>
                 {canPerformReviewActions && (
-                  <button
-                    type="button"
-                    disabled={!cuesDirty || Boolean(subtitleValidationError) || anyReviewActionBusy}
-                    title={
-                      !cuesDirty
-                        ? "자막·스타일·엔딩카드를 변경하면 활성화됩니다."
-                        : undefined
-                    }
-                    onClick={() => void handleSaveSubtitles(false)}
-                    className={`inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-3 py-2 sm:py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed ${
-                      cuesDirty
-                        ? "bg-[#157347] text-white hover:opacity-90 disabled:opacity-45"
-                        : "border hairline bg-slate-50 text-[#64748B]"
-                    }`}
-                  >
-                    {savingSubtitles
-                      ? "반영 중…"
-                      : effectiveSubtitleStyle === "none" && cuesDirty
-                        ? "자막 없는 영상으로 적용 (무료)"
-                        : "변경사항 무료 적용 (0원)"}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-pressed={showSubtitleMeta}
+                      onClick={() => setShowSubtitleMeta((v) => !v)}
+                      title="장면별 시작·종료 시점과 화자 이름 입력창을 펼치거나 접습니다."
+                      className={`inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-2 sm:py-1.5 text-xs font-semibold transition ${
+                        showSubtitleMeta
+                          ? "border-[#0F3D75] bg-[#0F3D75]/10 text-[#0F3D75]"
+                          : "hairline-strong bg-white text-[#475569] hover:border-[#0F3D75]/50 hover:text-[#0F172A]"
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>시간·화자</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        document
+                          .getElementById("review-decision-box")
+                          ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                      }
+                      className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border hairline-strong bg-white px-2.5 py-2 sm:py-1.5 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/5"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>결재</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!cuesDirty || Boolean(subtitleValidationError) || anyReviewActionBusy}
+                      title={
+                        !cuesDirty
+                          ? "자막·스타일·엔딩카드를 변경하면 활성화됩니다."
+                          : undefined
+                      }
+                      onClick={() => void handleSaveSubtitles(false)}
+                      className={`inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-3 py-2 sm:py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed ${
+                        cuesDirty
+                          ? "bg-[#157347] text-white hover:opacity-90 disabled:opacity-45"
+                          : "border hairline bg-slate-50 text-[#64748B]"
+                      }`}
+                    >
+                      {savingSubtitles
+                        ? "반영 중…"
+                        : effectiveSubtitleStyle === "none" && cuesDirty
+                          ? "자막 없는 영상으로 적용 (무료)"
+                          : "변경사항 무료 적용 (0원)"}
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -2425,11 +2463,16 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </div>
               )}
 
-              {/* 장면별 자막 편집 카드 목록 (시점 점프 · 시작/종료 초 · 화자 · 자막 텍스트 · 권장 글자 수 경고 · 직전 버전 Diff) */}
+              {/* 장면별 자막 편집 카드 목록 (시점 점프 · 선택 시 시간/화자 미세 편집 · 자막 텍스트 · 권장 글자 수 경고 · 직전 버전 Diff) */}
               <div className="space-y-2">
                 {activeCues.map((c, idx) => {
                   const isActive = idx === activeCueIdx;
                   const editable = canPerformReviewActions;
+                  const hasTimingOrSpeakerError = Boolean(
+                    subtitleValidationError &&
+                      /시작 시점|종료 시점|화자|앞 장면|초 이내/.test(subtitleValidationError),
+                  );
+                  const showMetaInputs = editable && (showSubtitleMeta || hasTimingOrSpeakerError);
                   const diffInfo = cueDiffs[idx];
                   // 화면 비율별 2줄 가독성 안전 글자 수 기준 (세로형 9:16은 가로 폭이 좁아 더 보수적 기준 적용)
                   const recommendedLineChars = aspectCode === "9:16" ? 28 : 34;
@@ -2468,12 +2511,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                           >
                             <Clock className="h-3 w-3" aria-hidden="true" />
                             <span>
-                              {editable
+                              {showMetaInputs
                                 ? `${idx + 1}장면`
                                 : `${idx + 1}장면 · ${c.startSec.toFixed(1)}~${displayEndSec.toFixed(1)}초`}
                             </span>
                           </button>
-                          {editable && (
+                          {showMetaInputs && (
                             <div className="tnum inline-flex items-center gap-1 text-xs text-[#475569]">
                               <input
                                 type="number"
@@ -2547,7 +2590,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                               <span>초</span>
                             </div>
                           )}
-                          {editable ? (
+                          {showMetaInputs ? (
                             <input
                               type="text"
                               maxLength={30}
@@ -2778,7 +2821,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     방안 B · 전체 {latestVersionNum + 1}차본 개편
                   </div>
                   <p className="mt-0.5 text-xs text-[#475569]">
-                    주인공 얼굴 유지 + 전체 복장·분위기 일괄 수정
+                    전체 분위기 · 대본 · 연출 일괄 개편
                   </p>
                 </button>
               </div>
@@ -2963,7 +3006,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     {selectedCutNos.length > 0 && (
                       <span className="tnum shrink-0">
                         {selectedCutsOverBudget
-                          ? "한도 초과"
+                          ? `${formatKrwApprox(selectedCutsCost)} · 한도 초과`
                           : `예상 ${formatKrwApprox(selectedCutsCost)}`}
                       </span>
                     )}
@@ -3000,7 +3043,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       onChange={(e) => setKeepProtagonist(e.target.checked)}
                       className="h-4 w-4 accent-[#157347]"
                     />
-                    <span>기존 영상의 주인공 얼굴·복장 자동 유지</span>
+                    <span>
+                      기존 영상의 주인공 얼굴·기본 인상 유지{" "}
+                      <span className="font-normal text-[#475569]">(복장 변경 지시 시 복장만 교체)</span>
+                    </span>
                   </label>
                   <button
                     type="button"
@@ -3027,7 +3073,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     </span>
                     <span className="tnum shrink-0">
                       {videoRegenOverBudget
-                        ? "한도 초과"
+                        ? `${formatKrwApprox(videoRegenCost)} · 한도 초과`
                         : `예상 ${formatKrwApprox(videoRegenCost)}`}
                     </span>
                   </button>
@@ -3072,7 +3118,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                             <span>{opt.label}</span>
                             <span className="tnum shrink-0 font-semibold text-[#0F3D75]">
                               {overBudget
-                                ? "한도 초과"
+                                ? `${formatKrwApprox(opt.cost)} · 한도 초과`
                                 : opt.cost === 0
                                   ? "무료"
                                   : `예상 ${formatKrwApprox(opt.cost)}`}
@@ -3088,7 +3134,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
           {/* 하단 검수 의사결정 영역 — 검수 가능 시 승인/반려 폼(재생성 탭과 상호 배타), 그 외 상태·역할은 읽기 전용 자산 액션 표시 */}
           {canReview ? (
-            <div className="space-y-3.5 border-t hairline pt-5 text-sm">
+            <div id="review-decision-box" className="scroll-mt-24 space-y-3.5 border-t hairline pt-5 text-sm">
               <div>
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <label

@@ -484,6 +484,7 @@ export function AutoTriggersPanel() {
             </label>
             <Select
               id="trig-schedule"
+              aria-label="기준 입시일정"
               wrapperClassName="w-full"
               value={trigScheduleId}
               aria-invalid={Boolean(trigError && !schedules.some((s) => s.id === trigScheduleId))}
@@ -568,6 +569,7 @@ export function AutoTriggersPanel() {
               </label>
               <Select
                 id="trig-dur"
+                aria-label="길이"
                 wrapperClassName="w-full"
                 value={trigDur}
                 onChange={(e) => setTrigDur(Number(e.target.value) as VideoDurationSec)}
@@ -588,6 +590,7 @@ export function AutoTriggersPanel() {
               </label>
               <Select
                 id="trig-voice"
+                aria-label="목소리"
                 wrapperClassName="w-full"
                 value={trigVoice}
                 onChange={(e) => setTrigVoice(e.target.value)}

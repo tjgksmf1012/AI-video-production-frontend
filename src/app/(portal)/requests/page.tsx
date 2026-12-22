@@ -266,9 +266,15 @@ function RequestsPageInner() {
     return () => window.clearTimeout(timer);
   }, [searchInput, urlQuery, updateParams]);
 
+  // 0차 필터링(열람 권한만 반영): 검색·학과 필터를 걸더라도 헤더의 '전체 N건' 모수가 흔들리지 않도록 보존한다
+  const allVisibleRequests = useMemo(
+    () => requests.filter((r) => canViewRequest(r, currentUser, policy)),
+    [requests, currentUser, policy],
+  );
+
   // 1차 필터링(권한 + 학과 + 검색어): 6개 빠른 단계 칩의 카운트 기준 집합으로 재사용한다
   const baseScopedRows = useMemo(() => {
-    let rows = requests.filter((r) => canViewRequest(r, currentUser, policy));
+    let rows = allVisibleRequests;
     if (deptFilter !== "ALL") {
       rows = rows.filter((r) => r.dept === deptFilter);
     }
@@ -279,7 +285,7 @@ function RequestsPageInner() {
       );
     }
     return rows;
-  }, [requests, currentUser, policy, deptFilter, debouncedQuery]);
+  }, [allVisibleRequests, deptFilter, debouncedQuery]);
 
   // 빠른 단계 칩 배지 건수 집계 (학과·검색 조건이 반영된 baseScopedRows 기준, 실패 항목 포함)
   const stageCounts = useMemo(() => {
@@ -381,8 +387,9 @@ function RequestsPageInner() {
 
   const canCreateRequest = hasRolePermission(currentUser?.role, "createRequest", policy);
   const canReviewVideo = hasRolePermission(currentUser?.role, "reviewVideo", policy);
-  const canSelectAny = canCreateRequest;
   const deletableOnPage = pageItems.filter((r) => canDeleteRequest(r, currentUser, policy));
+  // 삭제 가능한 항목이 현재 페이지에 1건 이상 있을 때만 선택 체크박스 열을 노출해 비활성 체크박스 난립을 방지한다
+  const canSelectAny = canCreateRequest && deletableOnPage.length > 0;
   const allDeletableSelected =
     deletableOnPage.length > 0 && deletableOnPage.every((r) => selectedIds.has(r.id));
 
@@ -555,8 +562,8 @@ function RequestsPageInner() {
             className="tnum text-sm font-medium text-[#475569]"
           >
             {hasFilters
-              ? `조건 일치 ${filtered.length}건 / 전체 ${stageCounts.all}건`
-              : `전체 ${stageCounts.all}건`}
+              ? `조건 일치 ${filtered.length}건 / 전체 ${allVisibleRequests.length}건`
+              : `전체 ${allVisibleRequests.length}건`}
           </span>
         </div>
 

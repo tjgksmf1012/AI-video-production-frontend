@@ -46,7 +46,7 @@ export function ScrollToTopButton({
       aria-label="맨 위로 이동"
       title="맨 위로"
       className={cn(
-        "fixed right-6 z-30 hidden h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[#0F172A] text-white shadow-lg transition hover:bg-[#0F3D75] md:flex",
+        "fixed right-6 z-30 hidden h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[#0F172A] text-white shadow-lg transition hover:bg-[#0F3D75] md:flex [@media(orientation:landscape)_and_(max-height:500px)]:hidden",
         offsetBottomClass,
       )}
     >

@@ -330,7 +330,7 @@ export function ScenarioPresetsPanel({
         returnFocusSelector={returnFocus}
         maxWidthClass="max-w-2xl"
       >
-        <form onSubmit={handleSubmit} noValidate className="space-y-4 text-sm">
+        <form onSubmit={handleSubmit} noValidate className="space-y-3 text-sm">
           {formError && (
             <div
               role="alert"
@@ -364,6 +364,7 @@ export function ScenarioPresetsPanel({
               </label>
               <Select
                 id="preset-category"
+                aria-label="분류"
                 value={form.category}
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, category: e.target.value as ScenarioPresetCategory }))
@@ -383,6 +384,7 @@ export function ScenarioPresetsPanel({
               </label>
               <Select
                 id="preset-dept"
+                aria-label="담당 학과·부서"
                 value={form.dept}
                 onChange={(e) => setForm((prev) => ({ ...prev, dept: e.target.value }))}
               >
@@ -404,6 +406,7 @@ export function ScenarioPresetsPanel({
                 </label>
                 <Select
                   id="preset-duration"
+                  aria-label="영상 길이"
                   value={String(form.durationSec)}
                   onChange={(e) =>
                     setForm((prev) => ({
@@ -460,7 +463,7 @@ export function ScenarioPresetsPanel({
             </label>
             <textarea
               id="preset-purpose"
-              rows={4}
+              rows={3}
               maxLength={2000}
               required
               value={form.purpose}
@@ -476,7 +479,7 @@ export function ScenarioPresetsPanel({
             </label>
             <textarea
               id="preset-script"
-              rows={3}
+              rows={2}
               maxLength={2000}
               value={form.scriptText}
               onChange={(e) => setForm((prev) => ({ ...prev, scriptText: e.target.value }))}
@@ -539,7 +542,7 @@ export function ScenarioPresetsPanel({
             </label>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-2 flex justify-end gap-2 border-t hairline bg-white/95 px-6 py-3 backdrop-blur-xs [@media(orientation:landscape)_and_(max-height:500px)]:-mx-4 [@media(orientation:landscape)_and_(max-height:500px)]:-mb-4 [@media(orientation:landscape)_and_(max-height:500px)]:px-4">
             <button
               type="button"
               disabled={submitting}

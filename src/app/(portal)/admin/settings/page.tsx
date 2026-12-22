@@ -370,7 +370,18 @@ function RolePermissionMatrixCard({
 // ==========================================================================
 
 /** S08 시스템 설정 상단 탭 식별자 (`?tab=` 쿼리 파라미터 값과 1:1 매핑). */
-type SettingsTab = "users" | "schedules" | "presets" | "policy";
+type SettingsTab = "users" | "schedules" | "presets" | "policy" | "diagnostics";
+
+/** 감사 로그 대상 문자열에 포함된 `([11, 12])` 형태 배열 표기를 사람 친화적 `(#11, #12)`로 정리한다. */
+function formatAuditTargetLabel(raw: string): string {
+  return raw.replace(/\(\[(\d+(?:,\s*\d+)*)\]\)/g, (_, ids: string) => {
+    const formatted = ids
+      .split(",")
+      .map((s) => `#${s.trim()}`)
+      .join(", ");
+    return `(${formatted})`;
+  });
+}
 
 /** 감사 로그(변경 이력) 카테고리 필터 식별자. */
 type AuditCategory = "ALL" | "USER" | "SCHEDULE" | "POLICY" | "WORKFLOW";
@@ -765,10 +776,13 @@ function AdminSettingsInner() {
     void refreshServerData();
   }, [isMockMode, currentUserId, currentUserRole, refreshServerData]);
 
-  // URL 쿼리(?tab=schedules|presets|policy)에서 활성 탭을 파싱하며, 미지정·잘못된 값은 기본 'users' 탭으로 폴백
+  // URL 쿼리(?tab=schedules|presets|policy|diagnostics)에서 활성 탭을 파싱하며, 미지정·잘못된 값은 기본 'users' 탭으로 폴백
   const tabParam = searchParams.get("tab");
   const tab: SettingsTab =
-    tabParam === "schedules" || tabParam === "presets" || tabParam === "policy"
+    tabParam === "schedules" ||
+    tabParam === "presets" ||
+    tabParam === "policy" ||
+    tabParam === "diagnostics"
       ? tabParam
       : "users";
 
@@ -781,6 +795,7 @@ function AdminSettingsInner() {
     schedules: null,
     presets: null,
     policy: null,
+    diagnostics: null,
   });
   const [unlockingUserIds, setUnlockingUserIds] = useState<Set<number>>(() => new Set());
   const [policyDirty, setPolicyDirty] = useState(false);
@@ -994,7 +1009,7 @@ function AdminSettingsInner() {
   };
 
   /** WAI-ARIA / KWCAG 탭 목록 표준 키보드 탐색(좌/우 화살표 순환, Home/End 끝점 이동). */
-  const tabOrder: SettingsTab[] = ["users", "schedules", "presets", "policy"];
+  const tabOrder: SettingsTab[] = ["users", "schedules", "presets", "policy", "diagnostics"];
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, current: SettingsTab) => {
     const idx = tabOrder.indexOf(current);
     if (e.key === "ArrowRight") {
@@ -1512,7 +1527,7 @@ function AdminSettingsInner() {
       {/* 상단 실시간 운영 요약 배너 (앱 버전 · AI 실행 모드 · 월 예산 집행률 · Kling 쿼터 · 자막 정렬 · 긴급 바로가기) */}
       <section
         aria-label="실시간 운영 요약"
-        className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border hairline bg-white px-4 py-3 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-white px-3.5 py-2.5 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:gap-2.5 sm:px-4 sm:py-3"
       >
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 font-bold text-[#0F172A]">
@@ -1559,7 +1574,7 @@ function AdminSettingsInner() {
           {!isMockMode && klingQuota && klingQuota.state === "OK" && (
             <button
               type="button"
-              onClick={() => setTab("policy")}
+              onClick={() => setTab("diagnostics")}
               className={`tnum inline-flex min-h-11 cursor-pointer items-center rounded-full px-3 py-1 font-semibold sm:min-h-0 sm:px-2.5 sm:py-0.5 ${
                 topQuotaDisplay.tone === "warn"
                   ? "bg-amber-50 text-[#92400E]"
@@ -1585,7 +1600,7 @@ function AdminSettingsInner() {
               alignMode === "ffmpeg-silencedetect";
             return (
               <span
-                className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
+                className={`hidden items-center rounded-full px-2 py-0.5 font-medium sm:inline-flex ${
                   isSmartAlign
                     ? "bg-emerald-50 text-[#157347]"
                     : "bg-slate-100 text-[#475569]"
@@ -1641,6 +1656,7 @@ function AdminSettingsInner() {
                 { id: "schedules", label: `입시 일정 · 예약 (${schedules.length})` },
                 { id: "presets", label: `시나리오 프리셋 (${scenarioPresets.length})` },
                 { id: "policy", label: "비용 · 정책 · 권한" },
+                { id: "diagnostics", label: "진단 · 이력" },
               ] as const
             ).map((t) => {
               const selected = tab === t.id;
@@ -1720,6 +1736,7 @@ function AdminSettingsInner() {
                 </label>
                 <Select
                   id="user-role-filter"
+                  aria-label="역할 필터"
                   compact
                   wrapperClassName="w-full"
                   value={userRoleFilter}
@@ -2157,11 +2174,28 @@ function AdminSettingsInner() {
               sortedSchedules.map((sc) => {
                 const linkedActive = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
                 const linkedTotal = triggers.filter((t) => t.scheduleId === sc.id).length;
+                const isPast = sc.baseDate < todayKst;
                 return (
-                  <div key={sc.id} className="surface-panel space-y-2.5 p-4 text-sm">
+                  <div
+                    key={sc.id}
+                    className={`surface-panel space-y-2.5 p-4 text-sm ${isPast ? "opacity-75" : ""}`}
+                  >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="font-semibold text-[#0F172A]">{sc.name}</div>
-                      <span className="tnum shrink-0 rounded bg-[#EEF2F6] px-2 py-0.5 text-xs font-semibold text-[#0F3D75]">
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0F172A]">
+                        <span>{sc.name}</span>
+                        {isPast && (
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-[#64748B]">
+                            종료됨
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`tnum shrink-0 rounded px-2 py-0.5 text-xs font-semibold ${
+                          isPast
+                            ? "bg-slate-100 text-[#64748B]"
+                            : "bg-[#EEF2F6] text-[#0F3D75]"
+                        }`}
+                      >
                         {sc.baseDate}
                       </span>
                     </div>
@@ -2243,10 +2277,27 @@ function AdminSettingsInner() {
                   sortedSchedules.map((sc) => {
                   const linkedActive = triggers.filter((t) => t.scheduleId === sc.id && t.active).length;
                   const linkedTotal = triggers.filter((t) => t.scheduleId === sc.id).length;
+                  const isPast = sc.baseDate < todayKst;
                   return (
-                    <tr key={sc.id} className="group hover:bg-[#F8FAFC]">
-                      <td className="px-4 py-3.5 font-semibold text-[#0F172A]">{sc.name}</td>
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
+                    <tr
+                      key={sc.id}
+                      className={`group hover:bg-[#F8FAFC] ${isPast ? "bg-slate-50/40" : ""}`}
+                    >
+                      <td className="px-4 py-3.5 font-semibold text-[#0F172A]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={isPast ? "text-[#475569]" : ""}>{sc.name}</span>
+                          {isPast && (
+                            <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[11px] font-semibold text-[#64748B]">
+                              종료됨
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td
+                        className={`tnum whitespace-nowrap px-4 py-3.5 text-[13px] ${
+                          isPast ? "text-[#64748B]" : "text-[#475569]"
+                        }`}
+                      >
                         {sc.baseDate}
                       </td>
                       <td className="tnum whitespace-nowrap px-4 py-3.5 text-[13px] text-[#475569]">
@@ -2314,7 +2365,7 @@ function AdminSettingsInner() {
         </div>
       )}
 
-      {/* ==================== TAB 4: 비용 · 정책 · 권한 · 런타임 진단 · 감사 로그 ==================== */}
+      {/* ==================== TAB 4: 비용 · 정책 · 권한 ==================== */}
       {tab === "policy" && (
         <div
           id="settings-panel-policy"
@@ -2477,7 +2528,17 @@ function AdminSettingsInner() {
               )}
             </div>
           </div>
+        </div>
+      )}
 
+      {/* ==================== TAB 5: 서버 진단 · 변경 이력 ==================== */}
+      {tab === "diagnostics" && (
+        <div
+          id="settings-panel-diagnostics"
+          role="tabpanel"
+          aria-labelledby="settings-tab-diagnostics"
+          className="space-y-6"
+        >
           {/* 풀폭 AI · 서버 런타임 진단 카드 (부모가 이미 조회한 초기 상태를 넘겨 중복 호출 방지) */}
           <SystemRuntimeCard
             isMockMode={isMockMode}
@@ -2532,6 +2593,7 @@ function AdminSettingsInner() {
                 </label>
                 <Select
                   id="audit-category"
+                  aria-label="변경 이력 분류 필터"
                   compact
                   wrapperClassName="w-full"
                   value={auditCategory}
@@ -2557,7 +2619,7 @@ function AdminSettingsInner() {
                   <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                     <div className="min-w-0">
                       <span className="font-semibold text-[#0F172A]">{a.action}</span>
-                      <span className="ml-1.5 text-[#475569]">· {a.target}</span>
+                      <span className="ml-1.5 text-[#475569]">· {formatAuditTargetLabel(a.target)}</span>
                     </div>
                     <span className="tnum shrink-0 text-xs text-[#64748B]">
                       {a.actor} · {a.createdAt}
@@ -2651,6 +2713,7 @@ function AdminSettingsInner() {
             </label>
             <Select
               id="u-dept"
+              aria-label="소속 학과 · 부서"
               wrapperClassName="w-full"
               value={uDept}
               onChange={(e) => setUDept(e.target.value)}
@@ -2686,6 +2749,11 @@ function AdminSettingsInner() {
               placeholder="name@cnsu.ac.kr"
               className="h-10 w-full rounded-lg border hairline-strong px-3.5 focus:border-[#0F3D75] disabled:bg-[#F8FAFC] disabled:text-[#4B5563]"
             />
+            {editingUser && (
+              <p className="mt-1 text-xs text-[#64748B]">
+                계정 식별용 교내 이메일은 생성 후 변경할 수 없습니다.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="u-role" className="mb-1.5 block text-[13px] font-semibold text-[#4B5563]">
@@ -2693,6 +2761,7 @@ function AdminSettingsInner() {
             </label>
             <Select
               id="u-role"
+              aria-label="역할"
               wrapperClassName="w-full"
               disabled={isRoleLocked}
               aria-invalid={Boolean(userError && userErrorField === "role")}

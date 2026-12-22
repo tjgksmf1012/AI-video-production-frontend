@@ -22,7 +22,12 @@ import { Modal } from "@/components/ui/modal";
 import { canViewRequest, useAppStore } from "@/lib/mock-store";
 import { canNavigateTo } from "@/lib/utils/nav-guard";
 import { hasRolePermission } from "@/lib/utils/permissions";
-import type { ContentRequestItem, SystemPolicy, UserRole } from "@/types/domain";
+import {
+  REQUEST_STATUS_META,
+  type ContentRequestItem,
+  type SystemPolicy,
+  type UserRole,
+} from "@/types/domain";
 
 // ============================================================================
 // 1. 요청 상태·권한 기반 지능형 경로 계산
@@ -205,15 +210,18 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     );
   }, [currentUser, policy, query, scopedRequests]);
 
-  // 요청번호(#포함/미포함), 제목, 학과, 요청자명 기준 부분 일치 검색 (미입력 시 최신 수정순 5건, 검색 시 최대 6건)
+  // 요청번호(#포함/미포함), 제목, 학과, 요청자명, 상태명 기준 부분 일치 검색 (미입력 시 최신 수정순 5건, 검색 시 최대 6건)
   const matchedRequests = useMemo<PaletteEntry[]>(() => {
     const q = query.trim().toLowerCase();
     const sorted = [...scopedRequests].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const list = q
       ? sorted
-          .filter((r) =>
-            `#${r.id} ${r.id} ${r.title} ${r.dept} ${r.requesterName}`.toLowerCase().includes(q),
-          )
+          .filter((r) => {
+            const statusLabel = REQUEST_STATUS_META[r.status]?.label ?? "";
+            return `#${r.id} ${r.id} ${r.title} ${r.dept} ${r.requesterName} ${statusLabel}`
+              .toLowerCase()
+              .includes(q);
+          })
           .slice(0, 6)
       : sorted.slice(0, 5);
 

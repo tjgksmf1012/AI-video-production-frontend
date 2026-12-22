@@ -113,9 +113,13 @@ function PublicationsPageInner() {
     void refreshServerData();
   }, [isMockMode, currentUserId, canViewPublications, refreshServerData]);
 
-  // 검수 승인되어 홈페이지 게시를 기다리는 요청 목록(PUBLISH_PENDING)
+  // 검수 승인되어 홈페이지 게시를 기다리는 요청 목록(PUBLISH_PENDING) 및 검수 대기 건수
   const pendingList = useMemo(
     () => requests.filter((r) => r.status === "PUBLISH_PENDING"),
+    [requests],
+  );
+  const reviewPendingCount = useMemo(
+    () => requests.filter((r) => r.status === "REVIEW_PENDING").length,
     [requests],
   );
 
@@ -493,14 +497,29 @@ function PublicationsPageInner() {
 
       {/* 배포 대기 목록 + 배포 실행 패널 (관리자 전용; 검수자에게는 열람 전용 안내·대기 요약 노출) */}
       {isAdmin ? (
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        <section className="surface-panel p-6 lg:col-span-7">
+      <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
+        <section className="surface-panel flex flex-col p-6 lg:col-span-7">
           <div className="mb-4 flex items-center justify-between text-base">
             <h2 className="font-bold text-[#111827]">배포 대기 ({pendingList.length})</h2>
           </div>
           {pendingList.length === 0 ? (
-            <div className="py-10 text-center text-sm text-[#475569]">
-              승인되어 배포 대기 중인 영상이 없습니다.
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center text-sm text-[#475569]">
+              <p>승인되어 배포 대기 중인 영상이 없습니다.</p>
+              {reviewPendingCount > 0 ? (
+                <Link
+                  href="/requests?status=REVIEW_PENDING"
+                  className="inline-flex min-h-11 items-center rounded-lg border border-[#0F3D75]/25 bg-[#0F3D75]/[0.05] px-4 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/10 sm:h-9 sm:min-h-0"
+                >
+                  검수 대기 {reviewPendingCount}건 확인하기 →
+                </Link>
+              ) : (
+                <Link
+                  href="/requests"
+                  className="text-xs font-semibold text-[#0F3D75] hover:underline"
+                >
+                  제작 현황 보기 →
+                </Link>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-hairline text-sm">
@@ -606,12 +625,18 @@ function PublicationsPageInner() {
             </div>
           ) : (
             <div className="surface-inset px-3.5 py-3 text-xs text-[#475569]">
-              좌측 배포 대기 목록에서 게시할 영상을 선택해 주세요.
+              배포 대기 목록에서 배포할 영상을 선택해 주세요.
             </div>
           )}
 
           <div className="space-y-2">
-            <div className="text-[0.8125rem] font-semibold text-[#334155]">채널</div>
+            <div className="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-[#334155]">
+              <span>배포 채널</span>
+              <InfoTip
+                label="외부 SNS 채널 안내"
+                text="대학 홈페이지 URL이 기본 발행됩니다. YouTube·Instagram 등 외부 SNS 게시가 필요하면 MP4 파일을 내려받아 업로드해 주세요."
+              />
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border hairline-strong bg-[#F8FAFC] px-3.5 py-2.5">
               <span className="flex items-center gap-2 whitespace-nowrap font-semibold text-[#0F172A]">
                 <Globe className="h-4 w-4 shrink-0 text-[#0F3D75]" aria-hidden="true" />
@@ -620,10 +645,6 @@ function PublicationsPageInner() {
               <span className="shrink-0 whitespace-nowrap rounded-full bg-[#E7F5EE] px-2.5 py-0.5 text-xs font-bold text-[#065F46]">
                 기본 연동 · 활성
               </span>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg border hairline px-3.5 py-2.5 text-[#475569]">
-              <span>YouTube · Instagram</span>
-              <span className="text-xs">추후 연동 예정 (MP4 저장 후 업로드)</span>
             </div>
           </div>
 
