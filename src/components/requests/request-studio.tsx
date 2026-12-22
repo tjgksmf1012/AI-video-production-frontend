@@ -1452,18 +1452,39 @@ export function RequestStudio({
     if (scriptMode === "MANUAL" || scriptMode === "AI") {
       setScriptText(p.scriptText ?? "");
     }
-    const addedOfficialPhotos = Boolean(p.autoOfficialPhotos && photos.length === 0);
-    if (addedOfficialPhotos) {
-      const officialItems = CAMPUS_PHOTO_LIBRARY.filter((item) => item.official).map((item, i) => ({
-        id: `ph-preset-${Date.now()}-${i}`,
-        name: item.name,
-        color: item.color,
-        imageUrl: item.imageUrl,
-        role: "I2V_REF" as RequestPhoto["role"],
-        sceneTag: item.sceneTag,
-        description: item.description,
-      }));
-      setPhotos(officialItems);
+    const presetPhotos = p.photos ?? [];
+    const canReplacePhotos =
+      photos.length === 0 || photos.every((ph) => ph.id.startsWith("ph-preset-"));
+    let loadedPhotoCount = 0;
+    if (canReplacePhotos) {
+      if (presetPhotos.length > 0) {
+        const mapped = presetPhotos.slice(0, 6).map((item, i) => ({
+          id: `ph-preset-${Date.now()}-${i}`,
+          name: item.name,
+          color: item.color || "#1B365D",
+          imageUrl: item.imageUrl,
+          role: "I2V_REF" as RequestPhoto["role"],
+          sceneTag: item.sceneTag,
+          description: item.description,
+        }));
+        setPhotos(mapped);
+        loadedPhotoCount = mapped.length;
+      } else if (p.autoOfficialPhotos) {
+        const officialItems = CAMPUS_PHOTO_LIBRARY.filter((item) => item.official).map((item, i) => ({
+          id: `ph-preset-${Date.now()}-${i}`,
+          name: item.name,
+          color: item.color,
+          imageUrl: item.imageUrl,
+          role: "I2V_REF" as RequestPhoto["role"],
+          sceneTag: item.sceneTag,
+          description: item.description,
+        }));
+        setPhotos(officialItems);
+        loadedPhotoCount = officialItems.length;
+      } else if (photos.length > 0) {
+        // 직전 프리셋에서 자동으로 채워졌던 사진만 비우고, 사용자가 직접 올린 사진은 유지
+        setPhotos([]);
+      }
     }
     setQaSelected((prev) => {
       const next = { ...prev };
@@ -1489,9 +1510,11 @@ export function RequestStudio({
     if (proposalsGenerated) setProposalsStale(true);
     setValidationError(null);
     showToast(
-      addedOfficialPhotos
-        ? `‘${p.label}’ 템플릿과 충남도립대 공식 사진 4장을 불러왔습니다.`
-        : `‘${p.label}’ 템플릿을 불러왔습니다.`,
+      loadedPhotoCount > 0
+        ? `‘${p.label}’ 템플릿과 맞춤 사진 ${loadedPhotoCount}장을 불러왔습니다.`
+        : presetPhotos.length > 0 && !canReplacePhotos
+          ? `‘${p.label}’ 템플릿을 불러왔습니다. (직접 올린 사진 유지)`
+          : `‘${p.label}’ 템플릿을 불러왔습니다.`,
       { type: "success" },
     );
   };
@@ -3289,7 +3312,12 @@ export function RequestStudio({
                                       : "hairline-strong bg-[#F8FAFC] text-[#1E293B] hover:border-[#0F3D75] hover:bg-white hover:text-[#0F3D75]"
                                   }`}
                                 >
-                                  {p.label}
+                                  <span>{p.label}</span>
+                                  {(p.photos?.length ?? 0) > 0 && (
+                                    <span className="tnum ml-1.5 rounded bg-white/80 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75] ring-1 ring-[#0F3D75]/15">
+                                      {`사진 ${p.photos!.length}`}
+                                    </span>
+                                  )}
                                 </button>
                               );
                             })}
@@ -4135,30 +4163,43 @@ export function RequestStudio({
 
                 {/* GROUP 2: 소리 · 자막 (3줄 동일 폭 드롭다운 정렬) */}
                 <div className="space-y-2.5 py-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label
-                      htmlFor="studio-bgm"
-                      className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
-                    >
-                      배경음악
-                    </label>
-                    <Select
-                      id="studio-bgm"
-                      aria-label="배경음악"
-                      compact
-                      wrapperClassName="min-w-0 flex-1 sm:w-48 sm:flex-none"
-                      value={bgmPreset}
-                      onChange={(e) => {
-                        setBgmPreset(e.target.value as BgmPresetCode);
-                        markDirty(false);
-                      }}
-                    >
-                      {BGM_PRESETS.map((b) => (
-                        <option key={b.code} value={b.code}>
-                          {b.label}
-                        </option>
-                      ))}
-                    </Select>
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <label
+                          htmlFor="studio-bgm"
+                          className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
+                        >
+                          배경음악
+                        </label>
+                        <InfoTip
+                          label="AI 맞춤 배경음악 안내"
+                          text="선택한 분위기(밝은 캠퍼스 등)는 유지하면서, 입력한 제목·프롬프트·시나리오에 어울리는 새 연주곡을 로컬 GPU AI가 매번 맞춤 작곡합니다. (추가 비용 0원)"
+                        />
+                      </div>
+                      <Select
+                        id="studio-bgm"
+                        aria-label="배경음악"
+                        compact
+                        wrapperClassName="min-w-0 flex-1 sm:w-48 sm:flex-none"
+                        value={bgmPreset}
+                        onChange={(e) => {
+                          setBgmPreset(e.target.value as BgmPresetCode);
+                          markDirty(false);
+                        }}
+                      >
+                        {BGM_PRESETS.map((b) => (
+                          <option key={b.code} value={b.code}>
+                            {b.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    {bgmPreset !== "none" && (
+                      <p className="text-[0.6875rem] text-[#64748B]">
+                        선택한 분위기 안에서 프롬프트·시나리오에 어울리는 새 연주곡을 AI가 매번 작곡합니다 (무료).
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">

@@ -508,14 +508,25 @@ export function SystemRuntimeCard({
                 })()}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <span className="text-[#475569]">BGM 프리셋 오디오</span>
-                <span
-                  className={`tnum font-semibold ${
-                    status.storage.bgmReadyCount >= 3 ? "text-[#157347]" : "text-[#B45309]"
-                  }`}
-                >
-                  {status.storage.bgmReadyCount} / 3 준비됨
-                </span>
+                <span className="text-[#475569]">AI 맞춤 배경음악</span>
+                {(() => {
+                  const bgmMode = status.storage.bgmGenerationMode;
+                  if (bgmMode === "musicgen-gpu" || status.storage.bgmAiReady) {
+                    return <StatusPill ok={true} okLabel="MusicGen GPU 작곡" failLabel="미연결" />;
+                  }
+                  if (bgmMode === "custom-dir") {
+                    return <StatusPill ok={true} okLabel="커스텀 음원 연동" failLabel="미연결" />;
+                  }
+                  return (
+                    <span
+                      className={`tnum font-semibold ${
+                        status.storage.bgmReadyCount >= 3 ? "text-[#157347]" : "text-[#B45309]"
+                      }`}
+                    >
+                      변주 생성 · {status.storage.bgmReadyCount} / 3 준비됨
+                    </span>
+                  );
+                })()}
               </div>
               {status.ffmpeg.version && (
                 <details className="border-t hairline pt-1.5 text-[0.6875rem] text-[#64748B]">

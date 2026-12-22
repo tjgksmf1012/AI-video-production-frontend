@@ -6,22 +6,37 @@
  * - 관리자 설정(`/admin/settings`)의 '시나리오 프리셋' 탭에서 렌더링된다.
  * - '새 영상 만들기' 스튜디오 상단에 노출되는 학과·스토리·대화형 추천 템플릿을
  *   관리자가 추가·수정·정렬 순서 조정·스튜디오 표시/숨김 토글·영구 삭제할 수 있다.
- * - 데이터 연동: 부모 설정 페이지가 `useAppStore`의 API 액션(`addScenarioPreset`,
- *   `updateScenarioPreset`, `deleteScenarioPreset`)을 `onAdd`/`onUpdate`/`onDelete` 콜백으로 주입한다.
+ * - V11: 프리셋마다 개별 맞춤 사진(공식 캠퍼스 사진 선택 + 내 PC 직접 업로드, 최대 6장)을
+ *   장면 역할·설명·순서와 함께 지정할 수 있다.
  */
 
-import { Pencil, Plus, Trash2 } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ImagePlus,
+  Images,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import type { ScenarioPresetPayload } from "@/lib/api";
+import { resolveMediaUrl } from "@/lib/config";
 import {
+  CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
+  PHOTO_SCENE_TAGS,
   SCENARIO_PRESET_CATEGORIES,
+  type PhotoSceneTag,
   type ScenarioPreset,
   type ScenarioPresetCategory,
+  type ScenarioPresetPhoto,
   type VideoDurationSec,
 } from "@/types/domain";
 
@@ -29,7 +44,6 @@ import {
 // 1. 카테고리 라벨 매핑 & 신규 프리셋 기본 폼 상태
 // ============================================================================
 
-/** 프리셋 분류 코드별 카드 배지 표시용 한글 라벨 */
 const CATEGORY_LABEL: Record<ScenarioPresetCategory, string> = {
   STORY: "스토리·대화형",
   ADMISSION: "입시·장학 안내",
@@ -37,7 +51,10 @@ const CATEGORY_LABEL: Record<ScenarioPresetCategory, string> = {
   CUSTOM: "사용자 지정",
 };
 
-/** '프리셋 추가' 모달을 열 때 사용하는 기본 입력값 */
+const MAX_PRESET_PHOTOS = 6;
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
+
 const EMPTY_FORM: ScenarioPresetPayload = {
   label: "",
   category: "STORY",
@@ -49,6 +66,7 @@ const EMPTY_FORM: ScenarioPresetPayload = {
   voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
   charPreset: "대학생(여) · 캐주얼 사복/과잠",
   autoOfficialPhotos: false,
+  photos: [],
   sortOrder: 100,
   active: true,
 };
@@ -57,52 +75,53 @@ const EMPTY_FORM: ScenarioPresetPayload = {
 // 2. 시나리오 프리셋 관리 패널 메인 컴포넌트
 // ============================================================================
 
-/**
- * 스튜디오용 시나리오 프리셋 목록과 CRUD 모달을 제공하는 관리자 패널
- *
- * @param presets 현재 등록된 전체 시나리오 프리셋 목록 (숨김 항목 포함)
- * @param onAdd 신규 프리셋 생성 콜백 (성공 시 `true` 반환)
- * @param onUpdate 기존 프리셋 수정 및 활성 토글 콜백 (성공 시 `true` 반환)
- * @param onDelete 프리셋 영구 삭제 콜백
- */
 export function ScenarioPresetsPanel({
   presets,
   onAdd,
   onUpdate,
   onDelete,
+  onUploadPhoto,
 }: {
   presets: ScenarioPreset[];
   onAdd: (payload: ScenarioPresetPayload) => Promise<boolean>;
   onUpdate: (id: number, payload: ScenarioPresetPayload) => Promise<boolean>;
   onDelete: (id: number) => Promise<boolean>;
+  onUploadPhoto?: (
+    file: File,
+    portraitConsentConfirmed?: boolean,
+  ) => Promise<{ ok: true; publicUrl: string } | { ok: false; error: string }>;
 }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ScenarioPreset | null>(null);
   const [form, setForm] = useState<ScenarioPresetPayload>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ScenarioPreset | null>(null);
-  // 모달을 닫을 때 원래 눌렀던 추가/수정 버튼으로 키보드 포커스를 복원하기 위한 CSS 셀렉터
   const [returnFocus, setReturnFocus] = useState<string | undefined>("#add-preset-btn");
-  // 빠른 연타 제출로 인한 중복 생성/수정 요청 차단용 동기 가드
   const submittingRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const formPhotos: ScenarioPresetPhoto[] = form.photos ?? [];
 
   // ============================================================================
-  // 3. 모달 열기 · 저장 · 스튜디오 노출 토글 핸들러
+  // 3. 모달 열기 · 사진 추가/업로드/순서 변경 · 저장 · 활성 토글 핸들러
   // ============================================================================
 
-  /** 신규 프리셋 생성 모달을 연다. 정렬 순서는 기존 최댓값 + 10으로 자동 제안해 중간 삽입 여지를 남긴다. */
   const openCreate = () => {
     setEditing(null);
     const maxSort = presets.reduce((m, p) => Math.max(m, p.sortOrder), 0);
-    setForm({ ...EMPTY_FORM, sortOrder: Math.min(9999, maxSort + 10) });
+    setForm({ ...EMPTY_FORM, photos: [], sortOrder: Math.min(9999, maxSort + 10) });
     setFormError(null);
+    setPhotoError(null);
+    setLibraryOpen(false);
     setReturnFocus("#add-preset-btn");
     setModalOpen(true);
   };
 
-  /** 기존 프리셋 값을 폼에 채워 수정 모달을 연다. */
   const openEdit = (p: ScenarioPreset, selector?: string) => {
     setEditing(p);
     setForm({
@@ -115,19 +134,129 @@ export function ScenarioPresetsPanel({
       scriptText: p.scriptText ?? "",
       voicePreset: p.voicePreset ?? "",
       charPreset: p.charPreset ?? "",
-      autoOfficialPhotos: p.autoOfficialPhotos,
+      autoOfficialPhotos: false,
+      photos: (p.photos ?? []).map((ph) => ({ ...ph })),
       sortOrder: p.sortOrder,
       active: p.active,
     });
     setFormError(null);
+    setPhotoError(null);
+    setLibraryOpen(false);
     setReturnFocus(selector);
     setModalOpen(true);
   };
 
-  /** 입력값 트림·필수 항목 검증 후 프리셋 생성 또는 수정을 요청한다. */
+  /** 공식 캠퍼스 사진함 항목 토글 (선택 시 추가, 재클릭 시 제거) */
+  const toggleLibraryPhoto = (item: (typeof CAMPUS_PHOTO_LIBRARY)[number]) => {
+    setPhotoError(null);
+    setForm((prev) => {
+      const current = prev.photos ?? [];
+      const exists = current.some((ph) => ph.imageUrl === item.imageUrl);
+      if (exists) {
+        return { ...prev, photos: current.filter((ph) => ph.imageUrl !== item.imageUrl) };
+      }
+      if (current.length >= MAX_PRESET_PHOTOS) {
+        setPhotoError(`프리셋 사진은 최대 ${MAX_PRESET_PHOTOS}장까지 등록할 수 있습니다.`);
+        return prev;
+      }
+      return {
+        ...prev,
+        photos: [
+          ...current,
+          {
+            name: item.name,
+            imageUrl: item.imageUrl,
+            sceneTag: item.sceneTag,
+            description: item.description,
+            color: item.color,
+          },
+        ],
+      };
+    });
+  };
+
+  /** 관리자 PC에서 학과·현장 사진을 직접 업로드해 이 프리셋에 첨부 */
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0 || !onUploadPhoto) return;
+    setPhotoError(null);
+
+    const remaining = MAX_PRESET_PHOTOS - formPhotos.length;
+    if (remaining <= 0) {
+      setPhotoError(`프리셋 사진은 최대 ${MAX_PRESET_PHOTOS}장까지 등록할 수 있습니다.`);
+      return;
+    }
+
+    const targets = files.slice(0, remaining);
+    if (files.length > remaining) {
+      setPhotoError(`최대 ${MAX_PRESET_PHOTOS}장 한도로 앞의 ${remaining}장만 업로드합니다.`);
+    }
+
+    setUploadingPhoto(true);
+    try {
+      const uploaded: ScenarioPresetPhoto[] = [];
+      for (const file of targets) {
+        if (!ALLOWED_IMAGE_MIME.has(file.type)) {
+          setPhotoError(`‘${file.name}’은(는) JPG·PNG·WebP 이미지만 업로드할 수 있습니다.`);
+          continue;
+        }
+        if (file.size > MAX_UPLOAD_BYTES) {
+          setPhotoError(`‘${file.name}’은(는) 10MB 이하 파일만 업로드할 수 있습니다.`);
+          continue;
+        }
+        const res = await onUploadPhoto(file, true);
+        if (!res.ok) {
+          setPhotoError(res.error || `‘${file.name}’ 업로드에 실패했습니다.`);
+          continue;
+        }
+        uploaded.push({
+          name: file.name.slice(0, 120),
+          imageUrl: res.publicUrl,
+          sceneTag: "CLASSROOM_LAB",
+          description: "",
+          color: "#1B365D",
+        });
+      }
+      if (uploaded.length > 0) {
+        setForm((prev) => ({
+          ...prev,
+          photos: [...(prev.photos ?? []), ...uploaded].slice(0, MAX_PRESET_PHOTOS),
+        }));
+      }
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const updatePhotoAt = (idx: number, patch: Partial<ScenarioPresetPhoto>) => {
+    setForm((prev) => ({
+      ...prev,
+      photos: (prev.photos ?? []).map((ph, i) => (i === idx ? { ...ph, ...patch } : ph)),
+    }));
+  };
+
+  const movePhoto = (idx: number, delta: -1 | 1) => {
+    setForm((prev) => {
+      const list = [...(prev.photos ?? [])];
+      const target = idx + delta;
+      if (target < 0 || target >= list.length) return prev;
+      [list[idx], list[target]] = [list[target], list[idx]];
+      return { ...prev, photos: list };
+    });
+  };
+
+  const removePhotoAt = (idx: number) => {
+    setPhotoError(null);
+    setForm((prev) => ({
+      ...prev,
+      photos: (prev.photos ?? []).filter((_, i) => i !== idx),
+    }));
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submittingRef.current) return;
+    if (submittingRef.current || uploadingPhoto) return;
     setFormError(null);
 
     const payload: ScenarioPresetPayload = {
@@ -139,6 +268,14 @@ export function ScenarioPresetsPanel({
       scriptText: form.scriptText.trim(),
       voicePreset: form.voicePreset?.trim() || null,
       charPreset: form.charPreset?.trim() || null,
+      autoOfficialPhotos: false,
+      photos: (form.photos ?? []).map((ph) => ({
+        name: ph.name.trim().slice(0, 120) || "campus-photo.jpg",
+        imageUrl: ph.imageUrl.trim(),
+        sceneTag: ph.sceneTag,
+        description: (ph.description ?? "").trim().slice(0, 240),
+        color: ph.color || "#1B365D",
+      })),
       sortOrder: Math.max(0, Math.min(9999, Math.round(Number(form.sortOrder) || 0))),
     };
 
@@ -172,7 +309,6 @@ export function ScenarioPresetsPanel({
     }
   };
 
-  /** 프리셋의 스튜디오 노출 여부(`active`)만 반전해 즉시 저장한다. */
   const handleToggleActive = async (p: ScenarioPreset) => {
     if (togglingId !== null) return;
     setTogglingId(p.id);
@@ -188,6 +324,7 @@ export function ScenarioPresetsPanel({
         voicePreset: p.voicePreset ?? null,
         charPreset: p.charPreset ?? null,
         autoOfficialPhotos: p.autoOfficialPhotos,
+        photos: p.photos ?? [],
         sortOrder: p.sortOrder,
         active: !p.active,
       });
@@ -196,7 +333,6 @@ export function ScenarioPresetsPanel({
     }
   };
 
-  // 스튜디오 표시 순서와 동일하게 sortOrder 오름차순 → id 오름차순으로 정렬
   const sorted = [...presets].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
 
   // ============================================================================
@@ -205,12 +341,11 @@ export function ScenarioPresetsPanel({
 
   return (
     <div className="space-y-4">
-      {/* 상단 안내 헤더 및 '프리셋 추가' 버튼 */}
       <div className="surface-panel flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="space-y-0.5">
           <h2 className="text-base font-bold text-[#0F172A]">시나리오 프리셋 관리</h2>
           <p className="text-xs text-[#475569]">
-            새 영상 만들기 화면에 표시되는 학과·스토리·대화형 시나리오 템플릿을 추가·수정하거나 숨길 수 있습니다.
+            새 영상 만들기 화면에 표시되는 학과·스토리 템플릿과 프리셋별 맞춤 사진을 추가·수정할 수 있습니다.
           </p>
         </div>
         <button
@@ -224,118 +359,156 @@ export function ScenarioPresetsPanel({
         </button>
       </div>
 
-      {/* 프리셋 목록 (빈 상태 안내 또는 2열 반응형 카드 그리드) */}
       {sorted.length === 0 ? (
         <div className="surface-panel p-10 text-center text-sm text-[#475569]">
           등록된 시나리오 프리셋이 없습니다. 우측 상단의 &lsquo;프리셋 추가&rsquo; 버튼으로 새 프리셋을 만들어 보세요.
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {sorted.map((p) => (
-            <div
-              key={p.id}
-              className={`surface-panel flex flex-col justify-between gap-3 p-4 transition ${
-                p.active ? "" : "opacity-65"
-              }`}
-            >
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-full bg-[#E8EFF8] px-2 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
-                        {CATEGORY_LABEL[p.category] ?? p.category}
-                      </span>
-                      <span className="tnum rounded-full bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#334155]">
-                        {`${p.durationSec}초`}
-                      </span>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-medium text-[#475569]">
-                        {p.dept}
-                      </span>
-                      {p.autoOfficialPhotos && (
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#157347]">
-                          공식 사진 4장 자동
+          {sorted.map((p) => {
+            const presetPhotos = p.photos ?? [];
+            return (
+              <div
+                key={p.id}
+                className={`surface-panel flex flex-col justify-between gap-3 p-4 transition ${
+                  p.active ? "" : "opacity-65"
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full bg-[#E8EFF8] px-2 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
+                          {CATEGORY_LABEL[p.category] ?? p.category}
                         </span>
-                      )}
-                      {!p.active && (
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#92400E]">
-                          스튜디오 숨김
+                        <span className="tnum rounded-full bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#334155]">
+                          {`${p.durationSec}초`}
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-medium text-[#475569]">
+                          {p.dept}
+                        </span>
+                        {presetPhotos.length > 0 ? (
+                          <span className="tnum rounded-full bg-emerald-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#157347]">
+                            {`맞춤 사진 ${presetPhotos.length}장`}
+                          </span>
+                        ) : p.autoOfficialPhotos ? (
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#157347]">
+                            공식 사진 자동
+                          </span>
+                        ) : null}
+                        {!p.active && (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#92400E]">
+                            스튜디오 숨김
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-sm font-bold text-[#0F172A]">{p.label}</h3>
+                    </div>
+                    <span className="tnum shrink-0 text-[0.6875rem] text-[#475569]">
+                      {`순서 ${p.sortOrder}`}
+                    </span>
+                  </div>
+
+                  <div className="text-xs font-semibold text-[#1E293B]">{p.title}</div>
+                  <p className="line-clamp-3 whitespace-pre-line text-xs leading-relaxed text-[#475569]">
+                    {p.purpose}
+                  </p>
+
+                  {/* 프리셋에 연결된 맞춤 사진 미리보기 스트립 */}
+                  {presetPhotos.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {presetPhotos.slice(0, 4).map((ph, idx) => {
+                        const src = resolveMediaUrl(ph.imageUrl);
+                        return (
+                          <div
+                            key={`${ph.imageUrl}-${idx}`}
+                            title={`${ph.name}${ph.description ? ` — ${ph.description}` : ""}`}
+                            className="h-9 w-14 overflow-hidden rounded-md border hairline bg-[#0B0F17]"
+                          >
+                            {src && (
+                              /* eslint-disable-next-line @next/next/no-img-element */
+                              <img
+                                src={src}
+                                alt={ph.name}
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                      {presetPhotos.length > 4 && (
+                        <span className="tnum rounded-md bg-[#F1F5F9] px-2 py-1 text-[0.6875rem] font-semibold text-[#475569]">
+                          +{presetPhotos.length - 4}
                         </span>
                       )}
                     </div>
-                    <h3 className="text-sm font-bold text-[#0F172A]">{p.label}</h3>
-                  </div>
-                  <span className="tnum shrink-0 text-[0.6875rem] text-[#475569]">
-                    {`순서 ${p.sortOrder}`}
-                  </span>
+                  )}
+
+                  {(p.voicePreset || p.charPreset) && (
+                    <div className="flex flex-wrap gap-1.5 text-[0.6875rem] text-[#475569]">
+                      {p.voicePreset && (
+                        <span className="rounded bg-[#F8FAFC] px-2 py-0.5 ring-1 ring-slate-200">
+                          화자: {p.voicePreset}
+                        </span>
+                      )}
+                      {p.charPreset && (
+                        <span className="rounded bg-[#F8FAFC] px-2 py-0.5 ring-1 ring-slate-200">
+                          인물: {p.charPreset}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="text-xs font-semibold text-[#1E293B]">{p.title}</div>
-                <p className="line-clamp-3 whitespace-pre-line text-xs leading-relaxed text-[#475569]">
-                  {p.purpose}
-                </p>
-                {(p.voicePreset || p.charPreset) && (
-                  <div className="flex flex-wrap gap-1.5 text-[0.6875rem] text-[#475569]">
-                    {p.voicePreset && (
-                      <span className="rounded bg-[#F8FAFC] px-2 py-0.5 ring-1 ring-slate-200">
-                        화자: {p.voicePreset}
-                      </span>
-                    )}
-                    {p.charPreset && (
-                      <span className="rounded bg-[#F8FAFC] px-2 py-0.5 ring-1 ring-slate-200">
-                        인물: {p.charPreset}
-                      </span>
-                    )}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5 text-xs">
+                  <button
+                    type="button"
+                    disabled={togglingId === p.id}
+                    aria-pressed={p.active}
+                    aria-label={`${p.label} ${p.active ? "스튜디오 숨기기" : "스튜디오에 표시"}`}
+                    onClick={() => void handleToggleActive(p)}
+                    className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border hairline-strong bg-white px-3 py-1.5 font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-50 sm:min-h-8"
+                  >
+                    {p.active ? "스튜디오 숨기기" : "스튜디오에 표시"}
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      id={`edit-preset-${p.id}`}
+                      type="button"
+                      aria-label={`${p.label} 프리셋 수정`}
+                      onClick={() => openEdit(p, `#edit-preset-${p.id}`)}
+                      className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-3 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#F8FAFC] sm:min-h-8"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      수정
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`${p.label} 프리셋 삭제`}
+                      onClick={() => setPendingDelete(p)}
+                      className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 font-semibold text-[#B91C1C] hover:bg-red-50 sm:min-h-8"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      삭제
+                    </button>
                   </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5 text-xs">
-                <button
-                  type="button"
-                  disabled={togglingId === p.id}
-                  aria-pressed={p.active}
-                  aria-label={`${p.label} ${p.active ? "스튜디오 숨기기" : "스튜디오에 표시"}`}
-                  onClick={() => void handleToggleActive(p)}
-                  className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border hairline-strong bg-white px-3 py-1.5 font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-50 sm:min-h-8"
-                >
-                  {p.active ? "스튜디오 숨기기" : "스튜디오에 표시"}
-                </button>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    id={`edit-preset-${p.id}`}
-                    type="button"
-                    aria-label={`${p.label} 프리셋 수정`}
-                    onClick={() => openEdit(p, `#edit-preset-${p.id}`)}
-                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border hairline-strong bg-white px-3 py-1.5 font-semibold text-[#0F3D75] hover:bg-[#F8FAFC] sm:min-h-8"
-                  >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    수정
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`${p.label} 프리셋 삭제`}
-                    onClick={() => setPendingDelete(p)}
-                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 font-semibold text-[#B91C1C] hover:bg-red-50 sm:min-h-8"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    삭제
-                  </button>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {/* 시나리오 프리셋 추가 / 수정 모달 */}
       <Modal
         open={modalOpen}
-        preventClose={submitting}
+        preventClose={submitting || uploadingPhoto}
         onClose={() => {
-          if (!submitting) setModalOpen(false);
+          if (!submitting && !uploadingPhoto) setModalOpen(false);
         }}
         title={editing ? "시나리오 프리셋 수정" : "새 시나리오 프리셋 추가"}
-        description="스튜디오에서 클릭 한 번으로 불러올 제목·기획 의도·대본·화자 설정을 지정합니다."
+        description="스튜디오에서 클릭 한 번으로 불러올 제목·시나리오·대본·화자 및 프리셋별 맞춤 사진을 지정합니다."
         returnFocusSelector={returnFocus}
         maxWidthClass="max-w-2xl"
       >
@@ -547,18 +720,194 @@ export function ScenarioPresetsPanel({
             </div>
           </div>
 
+          {/* V11: 프리셋별 맞춤 참조 사진 (공식 사진 선택 + 내 PC 직접 업로드, 최대 6장) */}
+          <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-[#0F172A]">
+                  프리셋 맞춤 사진 <span className="tnum font-semibold text-[#0F3D75]">({formPhotos.length} / {MAX_PRESET_PHOTOS}장)</span>
+                </div>
+                <p className="text-[0.6875rem] text-[#475569]">
+                  이 프리셋에 어울리는 학과·캠퍼스 사진만 골라 넣을 수 있습니다. 비워두면 글·시나리오만 채워집니다.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onUploadPhoto && (
+                  <>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      multiple
+                      className="hidden"
+                      onChange={handleFileChange}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingPhoto || formPhotos.length >= MAX_PRESET_PHOTOS}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white hover:bg-[#0A2E5C] disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:min-h-0"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{uploadingPhoto ? "업로드 중…" : "내 PC 사진 업로드"}</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  aria-expanded={libraryOpen}
+                  onClick={() => setLibraryOpen((v) => !v)}
+                  className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#EEF2F6] sm:h-8 sm:min-h-0"
+                >
+                  <Images className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+                  <span>{libraryOpen ? "공식 사진함 닫기" : "공식 사진 고르기"}</span>
+                </button>
+              </div>
+            </div>
+
+            {photoError && (
+              <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-[#92400E]">
+                {photoError}
+              </div>
+            )}
+
+            {/* 공식 캠퍼스 사진함 빠른 선택 그리드 */}
+            {libraryOpen && (
+              <div className="grid grid-cols-2 gap-2 rounded-lg border hairline bg-white p-2.5 sm:grid-cols-3">
+                {CAMPUS_PHOTO_LIBRARY.map((item) => {
+                  const selected = formPhotos.some((ph) => ph.imageUrl === item.imageUrl);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleLibraryPhoto(item)}
+                      className={`group relative cursor-pointer overflow-hidden rounded-lg border text-left transition ${
+                        selected
+                          ? "border-[#0F3D75] ring-2 ring-[#0F3D75]/25"
+                          : "hairline hover:border-[#0F3D75]/60"
+                      }`}
+                    >
+                      <div className="relative h-20 w-full bg-[#0B0F17]">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                        {selected && (
+                          <span className="absolute top-1.5 right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#0F3D75] text-white shadow-xs">
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-1.5">
+                        <div className="line-clamp-1 text-[0.6875rem] font-semibold text-[#0F172A]">
+                          {item.name.replace(/\.(jpg|jpeg|png|webp)$/i, "")}
+                        </div>
+                        <div className="text-[0.625rem] text-[#64748B]">{item.category}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* 첨부된 프리셋 사진 목록 (장면 역할 · 설명 · 순서 · 삭제) */}
+            {formPhotos.length > 0 && (
+              <div className="space-y-2">
+                {formPhotos.map((ph, idx) => {
+                  const previewSrc = resolveMediaUrl(ph.imageUrl);
+                  return (
+                    <div
+                      key={`${ph.imageUrl}-${idx}`}
+                      className="flex flex-col gap-2 rounded-lg border hairline bg-white p-2.5 sm:flex-row sm:items-center"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div className="h-12 w-16 shrink-0 overflow-hidden rounded-md border hairline bg-[#0B0F17]">
+                          {previewSrc && (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={previewSrc}
+                              alt={ph.name}
+                              className="h-full w-full object-cover"
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 sm:hidden">
+                          <div className="truncate text-xs font-semibold text-[#0F172A]">{ph.name}</div>
+                        </div>
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="hidden truncate text-xs font-semibold text-[#0F172A] sm:block">
+                          {ph.name}
+                        </div>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-12">
+                          <Select
+                            aria-label={`${ph.name} 장면 역할`}
+                            compact
+                            wrapperClassName="sm:col-span-5"
+                            value={ph.sceneTag}
+                            onChange={(e) =>
+                              updatePhotoAt(idx, { sceneTag: e.target.value as PhotoSceneTag })
+                            }
+                          >
+                            {PHOTO_SCENE_TAGS.map((t) => (
+                              <option key={t.code} value={t.code}>
+                                {t.label}
+                              </option>
+                            ))}
+                          </Select>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            aria-label={`${ph.name} 설명`}
+                            value={ph.description ?? ""}
+                            onChange={(e) => updatePhotoAt(idx, { description: e.target.value })}
+                            placeholder="AI에게 알려줄 사진 한 줄 설명 (선택)"
+                            className="h-9 rounded-lg border hairline-strong bg-white px-2.5 text-xs focus:border-[#0F3D75] sm:col-span-7"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          aria-label={`${ph.name} 위로 이동`}
+                          onClick={() => movePhoto(idx, -1)}
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border hairline text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-35"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === formPhotos.length - 1}
+                          aria-label={`${ph.name} 아래로 이동`}
+                          onClick={() => movePhoto(idx, 1)}
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border hairline text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-35"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${ph.name} 삭제`}
+                          onClick={() => removePhotoAt(idx)}
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-red-200 text-[#B91C1C] hover:bg-red-50"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <div className="mb-1 flex flex-wrap items-center gap-5 rounded-xl border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-xs">
-            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-medium text-[#1E293B] sm:min-h-0">
-              <input
-                type="checkbox"
-                checked={form.autoOfficialPhotos}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, autoOfficialPhotos: e.target.checked }))
-                }
-                className="h-4 w-4 accent-[#0F3D75]"
-              />
-              <span>충남도립대 공식 캠퍼스·실습실 사진 4장 자동 첨부</span>
-            </label>
             <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-medium text-[#1E293B] sm:min-h-0">
               <input
                 type="checkbox"
@@ -573,7 +922,7 @@ export function ScenarioPresetsPanel({
           <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-2 flex justify-end gap-2 border-t hairline bg-white/95 px-6 py-3 backdrop-blur-xs [@media(orientation:landscape)_and_(max-height:500px)]:-mx-4 [@media(orientation:landscape)_and_(max-height:500px)]:-mb-4 [@media(orientation:landscape)_and_(max-height:500px)]:px-4">
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || uploadingPhoto}
               onClick={() => setModalOpen(false)}
               className="min-h-11 cursor-pointer rounded-lg border hairline-strong bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#F8FAFC] sm:h-10 sm:min-h-0"
             >
@@ -581,7 +930,7 @@ export function ScenarioPresetsPanel({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || uploadingPhoto}
               className="min-h-11 cursor-pointer rounded-lg bg-[#0F3D75] px-5 text-sm font-semibold text-white hover:bg-[#0A2E5C] disabled:opacity-50 sm:h-10 sm:min-h-0"
             >
               {submitting ? "저장 중…" : editing ? "변경사항 저장" : "프리셋 등록"}

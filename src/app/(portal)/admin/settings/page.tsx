@@ -760,6 +760,7 @@ function AdminSettingsInner() {
     addScenarioPreset,
     updateScenarioPreset,
     deleteScenarioPreset,
+    uploadPhoto,
     updatePolicy,
   } = useAppActions();
   const { showToast } = useToast();
@@ -2364,6 +2365,7 @@ function AdminSettingsInner() {
             onAdd={addScenarioPreset}
             onUpdate={updateScenarioPreset}
             onDelete={deleteScenarioPreset}
+            onUploadPhoto={uploadPhoto}
           />
         </div>
       )}

@@ -170,15 +170,15 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
   });
 
   // 프론트엔드 예상 제작 비용 계산이 백엔드 Java `BigDecimal HALF_UP` 반올림 결과와 정확히 일치하고
-  // 포털 메타 버전이 v2.41으로 동기화되어 있는지 검증한다.
-  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.41 version", () => {
+  // 포털 메타 버전이 v2.42으로 동기화되어 있는지 검증한다.
+  it("matches backend BigDecimal HALF_UP clip cost rounding and v2.42 version", () => {
     expect(calcVideoClipsCostUsd(10, "720p")).toBe(1.57);
     expect(calcVideoClipsCostUsd(15, "720p")).toBe(2.36);
     expect(calcVideoClipsCostUsd(15, "1080p")).toBe(3.53);
     expect(calcVideoClipsCostUsd(25, "720p")).toBe(3.93);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v2.41");
+    expect(PORTAL_META.version).toBe("v2.42");
   });
 
   // v2.33 동적 5초 컷 수 계산 검증: 10초는 2컷, 25초는 5컷으로 로컬 프롬프트 코치의 formatAndBgm 슬롯에 반영되어야 한다.
@@ -201,11 +201,20 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(coach25.slots?.find((s) => s.key === "formatAndBgm")?.value).toContain("25초(5초×5컷)");
   });
 
-  // v2.32 정책 검증: 기본 시나리오 프리셋 7종 모두 활성 상태이며 공식 캠퍼스 사진 자동 첨부(`autoOfficialPhotos`)가
-  // 기본 꺼짐(false)으로 유지되어 의도치 않은 사진 혼입을 방지하는지 확인한다.
-  it("keeps official photo auto-attach OFF on all 7 default scenario presets (v2.32)", () => {
+  // v2.42 V11 정책 검증: 기본 시나리오 프리셋 7종은 레거시 일괄 autoOfficialPhotos=false를 유지하면서
+  // 각 프리셋 성격에 맞는 개별 맞춤 사진만 보유하고(비컴공 프리셋에 컴공 실습실 사진 혼입 금지) 있어야 한다.
+  it("keeps tailored per-preset photos without leaking CS lab photos into non-CS presets (v2.42)", () => {
     expect(DEFAULT_SCENARIO_PRESETS).toHaveLength(7);
     expect(DEFAULT_SCENARIO_PRESETS.every((p) => !p.autoOfficialPhotos && p.active)).toBe(true);
+    const nonCs = DEFAULT_SCENARIO_PRESETS.filter(
+      (p) => p.code === "admission-early-scholarship" || p.code === "dept-public-police-admin",
+    );
+    for (const p of nonCs) {
+      expect(p.photos?.length ?? 0).toBeGreaterThanOrEqual(1);
+      expect(p.photos?.some((ph) => ph.imageUrl.includes("game-lab") || ph.imageUrl.includes("iot-lab"))).toBe(false);
+    }
+    const cs = DEFAULT_SCENARIO_PRESETS.find((p) => p.code === "dept-computer-engineering");
+    expect(cs?.photos?.some((ph) => ph.imageUrl.includes("iot-lab"))).toBe(true);
   });
 
   // v2.28 방어 검증: NaN·음수 길이·미지원 해상도("4K")나 null/undefined 대본이 들어와도 예외 없이 안전하게 계산/폴백하는지 검증한다.
@@ -375,8 +384,8 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
 
   // `uploadToPresignedUrl` 업로드 실패 시 로컬 스토리지 백엔드의 구조화된 JSON 에러는 원문 코드·메시지를
   // 그대로 노출하고, S3/MinIO의 XML 에러는 사용자 친화적 기본 메시지로 폴백하는지 검증한다.
-  it("exposes v2.41 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
-    expect(PORTAL_META.version).toBe("v2.41");
+  it("exposes v2.42 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
+    expect(PORTAL_META.version).toBe("v2.42");
 
     const file = new File([new Uint8Array([1, 2, 3])], "fake.png", { type: "image/png" });
 

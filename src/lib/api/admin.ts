@@ -33,6 +33,7 @@ import type {
   NotificationItem,
   ScenarioPreset,
   ScenarioPresetCategory,
+  ScenarioPresetPhoto,
   SystemPolicy,
   UserStatus,
   UserSummary,
@@ -173,8 +174,10 @@ export interface ScenarioPresetPayload {
   voicePreset?: string | null;
   /** AI 프롬프트 인터뷰에 전달할 권장 등장인물·복장 힌트 */
   charPreset?: string | null;
-  /** 프리셋 선택 시 대학 공식 캠퍼스 사진을 자동 첨부할지 여부 */
+  /** 프리셋 선택 시 대학 공식 캠퍼스 사진을 자동 첨부할지 여부 (하위 호환용) */
   autoOfficialPhotos: boolean;
+  /** 프리셋별 맞춤 참조 사진 목록 (최대 6장, V11) */
+  photos?: ScenarioPresetPhoto[];
   /** 화면 노출 정렬 순서(오름차순) */
   sortOrder: number;
   /** S03 스마트 제작 화면 노출 활성화 여부 */

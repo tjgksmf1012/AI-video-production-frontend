@@ -735,7 +735,16 @@ export const SCENARIO_PRESET_CATEGORIES: { code: ScenarioPresetCategory; label: 
   { code: "CUSTOM", label: "사용자 지정" },
 ];
 
-/** DB V9 `scenario_presets` 테이블과 매핑되는 원클릭 시나리오 프리셋 엔티티 */
+/** DB V11 `scenario_presets.preset_photos_json` 개별 맞춤 참조 사진 모델 */
+export interface ScenarioPresetPhoto {
+  name: string;
+  imageUrl: string;
+  sceneTag: PhotoSceneTag;
+  description: string;
+  color?: string;
+}
+
+/** DB V9/V11 `scenario_presets` 테이블과 매핑되는 원클릭 시나리오 프리셋 엔티티 */
 export interface ScenarioPreset {
   id: number;
   code: string;
@@ -749,10 +758,41 @@ export interface ScenarioPreset {
   voicePreset?: string | null;
   charPreset?: string | null;
   autoOfficialPhotos: boolean;
+  /** 프리셋별로 지정된 맞춤 참조 사진 목록(최대 6장, V11) */
+  photos?: ScenarioPresetPhoto[];
   sortOrder: number;
   active: boolean;
   updatedAt?: string;
 }
+
+const PRESET_PHOTO_SUMMER: ScenarioPresetPhoto = {
+  name: CAMPUS_PHOTO_LIBRARY[0].name,
+  imageUrl: CAMPUS_PHOTO_LIBRARY[0].imageUrl,
+  sceneTag: CAMPUS_PHOTO_LIBRARY[0].sceneTag,
+  description: CAMPUS_PHOTO_LIBRARY[0].description,
+  color: CAMPUS_PHOTO_LIBRARY[0].color,
+};
+const PRESET_PHOTO_SPRING: ScenarioPresetPhoto = {
+  name: CAMPUS_PHOTO_LIBRARY[1].name,
+  imageUrl: CAMPUS_PHOTO_LIBRARY[1].imageUrl,
+  sceneTag: CAMPUS_PHOTO_LIBRARY[1].sceneTag,
+  description: CAMPUS_PHOTO_LIBRARY[1].description,
+  color: CAMPUS_PHOTO_LIBRARY[1].color,
+};
+const PRESET_PHOTO_GAME_LAB: ScenarioPresetPhoto = {
+  name: CAMPUS_PHOTO_LIBRARY[2].name,
+  imageUrl: CAMPUS_PHOTO_LIBRARY[2].imageUrl,
+  sceneTag: CAMPUS_PHOTO_LIBRARY[2].sceneTag,
+  description: CAMPUS_PHOTO_LIBRARY[2].description,
+  color: CAMPUS_PHOTO_LIBRARY[2].color,
+};
+const PRESET_PHOTO_IOT_LAB: ScenarioPresetPhoto = {
+  name: CAMPUS_PHOTO_LIBRARY[3].name,
+  imageUrl: CAMPUS_PHOTO_LIBRARY[3].imageUrl,
+  sceneTag: CAMPUS_PHOTO_LIBRARY[3].sceneTag,
+  description: CAMPUS_PHOTO_LIBRARY[3].description,
+  color: CAMPUS_PHOTO_LIBRARY[3].color,
+};
 
 /**
  * 백엔드 프리셋 API가 아직 초기화되지 않았거나 목업 모드일 때 사용하는 기본 시나리오 프리셋 7종.
@@ -773,6 +813,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
     autoOfficialPhotos: false,
+    photos: [PRESET_PHOTO_SUMMER, PRESET_PHOTO_SPRING],
     sortOrder: 10,
     active: true,
   },
@@ -790,6 +831,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
     autoOfficialPhotos: false,
+    photos: [PRESET_PHOTO_SUMMER, PRESET_PHOTO_GAME_LAB, PRESET_PHOTO_IOT_LAB],
     sortOrder: 20,
     active: true,
   },
@@ -807,6 +849,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(남) · 단정한 사복/과잠",
     autoOfficialPhotos: false,
+    photos: [PRESET_PHOTO_SUMMER, PRESET_PHOTO_SPRING],
     sortOrder: 30,
     active: true,
   },
@@ -824,6 +867,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
     autoOfficialPhotos: false,
+    photos: [PRESET_PHOTO_SPRING],
     sortOrder: 40,
     active: true,
   },
@@ -842,6 +886,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
     autoOfficialPhotos: false,
+    photos: [PRESET_PHOTO_SUMMER, PRESET_PHOTO_GAME_LAB, PRESET_PHOTO_IOT_LAB],
     sortOrder: 50,
     active: true,
   },
@@ -860,6 +905,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
     voicePreset: "1컷 전경 무음 + 본론 1인 독백 직접 말하기 (밝고 경쾌한 톤)",
     charPreset: "대학생(여) · 캐주얼 사복/과잠",
     autoOfficialPhotos: false,
+    photos: [PRESET_PHOTO_SUMMER, PRESET_PHOTO_GAME_LAB, PRESET_PHOTO_IOT_LAB],
     sortOrder: 60,
     active: true,
   },
@@ -878,6 +924,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
     voicePreset: "2인 대화 · 수험생 질문 ↔ 선배 친근한 안내 톤",
     charPreset: "수험생+선배 2인 대화 · 캐주얼 사복/과잠",
     autoOfficialPhotos: false,
+    photos: [PRESET_PHOTO_SUMMER, PRESET_PHOTO_GAME_LAB, PRESET_PHOTO_IOT_LAB],
     sortOrder: 70,
     active: true,
   },

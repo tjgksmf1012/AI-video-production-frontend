@@ -425,6 +425,10 @@ export interface SystemRuntimeStatus {
     uploadsBytes: number;
     /** 사용 가능한 내장 BGM 프리셋 파일 수 */
     bgmReadyCount: number;
+    /** 활성 BGM 생성 방식 (`musicgen-gpu` | `custom-dir` | `procedural`) */
+    bgmGenerationMode?: string;
+    /** 로컬 GPU MusicGen 사이드카 준비 완료 여부 */
+    bgmAiReady?: boolean;
   };
   scheduler: {
     enabled: boolean;

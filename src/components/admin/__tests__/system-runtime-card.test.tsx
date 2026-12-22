@@ -193,16 +193,16 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     expect(refreshBtn.disabled).toBe(false);
     expect(screen.queryByText(/0 B \(100%\)/)).toBeNull();
 
-    const bgmLabel = screen.getByText("1 / 3 준비됨");
+    const bgmLabel = screen.getByText("변주 생성 · 1 / 3 준비됨");
     expect(bgmLabel.className).toContain("text-[#B45309]");
 
     // 수동 새로고침 시 상태가 깔끔하게 갱신되며 v2.13 Ollama 로컬 GPU + Kling 네이티브 음성 행이 표시되는지 확인
     getAdminSystemStatusApiMock.mockResolvedValueOnce(makeStatus({ appVersion: "v2.13" }));
     fireEvent.click(refreshBtn);
     await waitFor(() => {
-      expect(screen.getByText("3 / 3 준비됨")).toBeTruthy();
+      expect(screen.getByText("변주 생성 · 3 / 3 준비됨")).toBeTruthy();
     });
-    expect(screen.getByText("3 / 3 준비됨").className).toContain("text-[#157347]");
+    expect(screen.getByText("변주 생성 · 3 / 3 준비됨").className).toContain("text-[#157347]");
     expect(screen.getByText(/로컬 GPU/)).toBeTruthy();
     expect(screen.getByText("Kling 네이티브 통합")).toBeTruthy();
     expect(screen.getByText("연속 멀티샷 (최대 30초)")).toBeTruthy();
@@ -300,6 +300,31 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
     render(<SystemRuntimeCard isMockMode={false} />);
     await waitFor(() => {
       expect(screen.getByText("균등 분배 폴백")).toBeTruthy();
+    });
+  });
+
+  // v2.42 회귀 검증: MusicGen GPU 사이드카가 활성화되면 "MusicGen GPU 작곡" 배지를 표시한다.
+  it("renders MusicGen GPU BGM status pill when bgmGenerationMode is musicgen-gpu (v2.42)", async () => {
+    getAdminSystemStatusApiMock.mockResolvedValueOnce(
+      makeStatus({
+        appVersion: "v2.36",
+        storage: {
+          backend: "local",
+          location: "./uploads",
+          totalBytes: 1_000_000_000,
+          usableBytes: 800_000_000,
+          uploadsBytes: 10_000_000,
+          bgmReadyCount: 3,
+          bgmGenerationMode: "musicgen-gpu",
+          bgmAiReady: true,
+        },
+      }),
+    );
+
+    render(<SystemRuntimeCard isMockMode={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("MusicGen GPU 작곡")).toBeTruthy();
+      expect(screen.getByText(/API v2\.36/)).toBeTruthy();
     });
   });
 });
