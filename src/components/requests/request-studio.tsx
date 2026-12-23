@@ -4274,8 +4274,25 @@ export function RequestStudio({
                     <p className="text-[0.6875rem] text-[#64748B]">
                       {bgmPreset === "none"
                         ? "기본값: Kling이 한국어 음성·배경음을 직접 자연스럽게 생성합니다."
-                        : "분위기에 맞춰 매 영상 새 AI 연주곡을 작곡합니다 (무료)."}
+                        : "분위기에 맞춰 매 영상 새 AI 연주곡을 작곡하고 대사 구간에서 자동 덕킹(볼륨 조절)합니다 (무료)."}
                     </p>
+                    {tvcfTemplate !== "none" && bgmPreset === "none" && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[0.6875rem] text-indigo-950">
+                        <span>
+                          TVCF 모션에는 AI 자동 덕킹 배경음악을 얹으면 방송 광고 에너지가 훨씬 살아납니다 (무료).
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBgmPreset("trendy_beat");
+                            markDirty(false);
+                          }}
+                          className="shrink-0 cursor-pointer rounded-md bg-indigo-600 px-2 py-0.5 font-semibold text-white hover:bg-indigo-700"
+                        >
+                          경쾌한 숏폼 음악 적용
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">

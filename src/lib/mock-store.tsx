@@ -118,6 +118,7 @@ import {
   markIntentionalLogout,
   markNotificationReadApi,
   recomposeMotionApi,
+  runVersionQaApi,
   requestPartialRegenApi,
   requestPasswordResetApi,
   resetLocalSessionState,
@@ -1886,6 +1887,7 @@ interface AppStoreValue {
     version: number,
     payload: RecomposeMotionPayload,
   ) => Promise<boolean>;
+  runVersionQaLightweight: (id: number, version: number) => Promise<boolean>;
   submitReview: (
     id: number,
     decision: "APPROVED" | "REJECTED",
@@ -4465,6 +4467,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 ...r,
                 tvcfTemplate: payload.tvcfTemplate,
                 subtitleStyle: payload.subtitleStyle ?? r.subtitleStyle,
+                bgmPreset:
+                  payload.bgmPreset && payload.bgmPreset !== "none"
+                    ? payload.bgmPreset
+                    : r.bgmPreset,
                 motionSpec: payload.motionSpec ?? r.motionSpec,
                 includeEndingCard:
                   typeof payload.includeEndingCard === "boolean"
@@ -4480,6 +4486,37 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       return true;
     },
     [currentUser, policy, appendAudit, showToast, upsertRequestInState],
+  );
+
+  /**
+   * 검수실 $0 온디맨드 AI 음성(Whisper/scdet) + 화면(RTX 4090 qwen2.5vl:7b) 정밀 품질 검수 실행.
+   */
+  const runVersionQaLightweight = useCallback(
+    async (id: number, version: number) => {
+      if (!hasRolePermission(currentUser?.role, "reviewVideo", policy)) {
+        showToast("현재 역할에는 AI 품질 검수 권한이 없습니다.", { type: "warning" });
+        return false;
+      }
+      if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
+        try {
+          const updated = await runVersionQaApi(id, version);
+          if (sessionGenRef.current !== genAtStart) return false;
+          if (updated) {
+            upsertRequestInState(updated);
+          }
+          showToast("AI 음성·화면 정밀 검수(0원)가 완료되었습니다.", { type: "success" });
+          return true;
+        } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
+          showToast(extractErrorMessage(err, "AI 정밀 검수에 실패했습니다."), { type: "error" });
+          return false;
+        }
+      }
+      showToast("시연 모드에서는 AI 정밀 검수가 자동으로 완료 처리됩니다.", { type: "success" });
+      return true;
+    },
+    [currentUser, policy, showToast, upsertRequestInState],
   );
 
   // ============================================================================
@@ -5195,6 +5232,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     retryFailedJob,
     updateSubtitlesLightweight,
     recomposeMotionLightweight,
+    runVersionQaLightweight,
     submitReview,
     requestPartialRegen,
     resolveVideoDownloadUrl,
@@ -5250,6 +5288,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         latestActionsRef.current.updateSubtitlesLightweight(...args),
       recomposeMotionLightweight: (...args) =>
         latestActionsRef.current.recomposeMotionLightweight(...args),
+      runVersionQaLightweight: (...args) =>
+        latestActionsRef.current.runVersionQaLightweight(...args),
       submitReview: (...args) => latestActionsRef.current.submitReview(...args),
       requestPartialRegen: (...args) => latestActionsRef.current.requestPartialRegen(...args),
       resolveVideoDownloadUrl: (...args) =>

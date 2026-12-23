@@ -699,7 +699,18 @@ export interface VideoVersionPlanSnapshot {
   scenes?: VideoVersionPlanSnapshotScene[];
 }
 
-/** V14 Post-Kling 자동 음성·발음·시각컷 품질 진단 리포트 ($0 RTX 4090 Whisper/scdet) */
+/** V14+ 로컬 RTX 4090 멀티모달 Vision QA 리포트 (qwen2.5vl:7b · $0) */
+export interface VisualQaReport {
+  model?: string;
+  visualScore?: number;
+  severity?: "OK" | "WARN" | "CRITICAL";
+  summary?: string;
+  issues?: string[];
+  sceneDescriptions?: string[];
+  sampledTimestamps?: number[];
+}
+
+/** V14 Post-Kling 자동 음성·발음·시각컷·화면 품질 진단 리포트 ($0 RTX 4090 Whisper/scdet/qwen2.5vl) */
 export interface SpeechQaReport {
   severity?: "OK" | "WARN" | "CRITICAL";
   method?: string;
@@ -712,6 +723,7 @@ export interface SpeechQaReport {
   visualCutBoundaries?: number[];
   warnings?: string[];
   transcript?: string;
+  visualQa?: VisualQaReport | null;
 }
 
 /** 완성 또는 부분 재생성으로 누적 관리되는 영상 버전 엔티티 (`v1`, `v2`, ...) */

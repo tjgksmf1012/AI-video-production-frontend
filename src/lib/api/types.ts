@@ -311,7 +311,7 @@ export interface PartialRegenPayload {
   keepProtagonist?: boolean;
 }
 
-/** S06 검수실 $0 TVCF 모션그래픽·자막·SFX 즉시 재합성 요청 본문 (`POST /requests/{id}/versions/{version}/recompose-motion`) */
+/** S06 검수실 $0 TVCF 모션그래픽·자막·SFX·AI덕킹BGM 즉시 재합성 요청 본문 (`POST /requests/{id}/versions/{version}/recompose-motion`) */
 export interface RecomposeMotionPayload {
   tvcfTemplate?: TvcfTemplateCode;
   motionSpec?: TvcfMotionSpec;
@@ -319,6 +319,7 @@ export interface RecomposeMotionPayload {
   sfxEnabled?: boolean;
   includeEndingCard?: boolean;
   refreshMatte?: boolean;
+  bgmPreset?: BgmPresetCode;
 }
 
 /** 최종 MP4 파일 서명 다운로드 URL 응답 */

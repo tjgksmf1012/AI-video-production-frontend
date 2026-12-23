@@ -446,6 +446,23 @@ export async function recomposeMotionApi(
   return item ? normalizeRequestItem(item) : undefined;
 }
 
+/**
+ * S06 검수실 $0 온디맨드 AI 음성(Whisper/scdet) + 화면(RTX 4090 qwen2.5vl:7b) 정밀 품질 검수 (`POST /api/v1/requests/{id}/versions/{version}/run-qa`).
+ */
+export async function runVersionQaApi(
+  id: number,
+  version: number,
+): Promise<ContentRequestItem | void> {
+  const item = await apiFetch<ContentRequestItem | void>(
+    `/requests/${id}/versions/${version}/run-qa`,
+    {
+      method: "POST",
+      timeoutMs: 180_000,
+    },
+  );
+  return item ? normalizeRequestItem(item) : undefined;
+}
+
 /** 검수자 최종 승인(`APPROVED` → 배포 대기) 또는 반려(`REJECTED` → 수정 요청) 제출 (`POST /api/v1/requests/{id}/review`) */
 export async function submitReviewApi(
   id: number,
