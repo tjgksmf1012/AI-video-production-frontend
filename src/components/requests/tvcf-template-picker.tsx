@@ -36,7 +36,7 @@ export function TvcfTemplatePicker({
           검수실서 $0 무료 즉시 변경 가능
         </span>
       </div>
-      <div className={cn("grid gap-2", compact ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1")}>
+      <div className={cn("grid gap-1.5", compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2")}>
         {TVCF_TEMPLATES.map((tpl) => {
           const active = value === tpl.code;
           return (
@@ -46,7 +46,8 @@ export function TvcfTemplatePicker({
               disabled={disabled}
               onClick={() => onChange(tpl.code)}
               className={cn(
-                "flex cursor-pointer items-center gap-3 rounded-xl border p-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50",
+                "flex cursor-pointer items-center gap-2.5 rounded-xl border text-left transition disabled:cursor-not-allowed disabled:opacity-50",
+                compact ? "p-2" : "p-2.5",
                 active
                   ? "border-[#0F3D75] bg-[#EFF4FA]/70 ring-1 ring-[#0F3D75]/25"
                   : "border-slate-200 bg-white hover:border-slate-300 hover:bg-[#F8FAFC]",
@@ -55,7 +56,10 @@ export function TvcfTemplatePicker({
               {/* 미니 WYSIWYG 비주얼 썸네일 */}
               <div
                 aria-hidden="true"
-                className="relative flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#0B0F17] text-center"
+                className={cn(
+                  "relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#0B0F17] text-center",
+                  compact ? "h-10 w-16" : "h-12 w-20",
+                )}
               >
                 {tpl.code === "neon_pop" && (
                   <div className="-rotate-6 leading-none">

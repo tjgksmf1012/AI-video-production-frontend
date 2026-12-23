@@ -414,11 +414,14 @@ export function RequestStudio({
       sceneTag: p.sceneTag ?? inferDefaultSceneTag(p.name),
     })),
   );
-  /** 기존 요청에 공식 샘플(`/samples/`) 외 사용자 업로드 사진이 이미 있으면 초상권 동의를 기체크 상태로 초기화 */
+  /** 기존 요청에 공식 사진(`/samples/`, `/api/v1/campus-photos/`) 외 사용자 업로드 사진이 이미 있으면 초상권 동의를 기체크 상태로 초기화 */
   const [photoConsentConfirmed, setPhotoConsentConfirmed] = useState(
     Boolean(
       existing?.photos?.some(
-        (p) => Boolean(p.imageUrl) && !p.imageUrl?.startsWith("/samples/"),
+        (p) =>
+          Boolean(p.imageUrl) &&
+          !p.imageUrl?.startsWith("/samples/") &&
+          !p.imageUrl?.startsWith("/api/v1/campus-photos/"),
       ),
     ),
   );
@@ -768,13 +771,17 @@ export function RequestStudio({
         ...dupSelectedFacts,
       ]);
       setDocuments(src.documents.map((d) => ({ ...d, facts: [...d.facts] })));
-      // 일반 교직원이 타인 요청을 복제할 때는 공식 샘플 사진(`/samples/`)만 승계하고 개인 업로드 사진은 제외
+      // 일반 교직원이 타인 요청을 복제할 때는 공식 사진(`/samples/`, `/api/v1/campus-photos/`)만 승계하고 개인 업로드 사진은 제외
       const isCrossUserNonAdmin =
         currentUser.role !== "ADMIN" && src.requesterId !== currentUser.id;
       const clonedPhotos = src.photos
         .filter((p) => {
           if (!isCrossUserNonAdmin) return true;
-          return !p.imageUrl || p.imageUrl.startsWith("/samples/");
+          return (
+            !p.imageUrl ||
+            p.imageUrl.startsWith("/samples/") ||
+            p.imageUrl.startsWith("/api/v1/campus-photos/")
+          );
         })
         .map((p) => ({
           ...p,

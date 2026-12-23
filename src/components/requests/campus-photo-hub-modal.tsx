@@ -175,8 +175,13 @@ export function CampusPhotoHubModal({
                   key={tab.id}
                   type="button"
                   onClick={() => {
+                    if (tab.id === "DEPARTMENT") {
+                      const matched = deptCounts.find((d) => d.name === activeDept && d.count > 0);
+                      setDeptSlug(matched ? matched.slug : "");
+                    } else {
+                      setDeptSlug("");
+                    }
                     setScope(tab.id);
-                    if (tab.id !== "DEPARTMENT") setDeptSlug("");
                   }}
                   className={cn(
                     "cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition",
