@@ -33,9 +33,7 @@ import {
   Copy,
   FastForward,
   Loader2,
-  Play,
   RefreshCw,
-  Square,
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
@@ -54,12 +52,10 @@ import {
   useAuthPolicy,
   useRequestsStore,
 } from "@/lib/mock-store";
-import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { formatKrwApprox, formatKrwWithUsd } from "@/lib/utils/date";
 import { hasRolePermission } from "@/lib/utils/permissions";
 import {
   PIPELINE_STEPS,
-  TTS_VOICES,
   type ContentRequestItem,
   type PipelineStep,
   type StepState,
@@ -182,7 +178,7 @@ export default function RequestProgressPage() {
         <p className="text-sm leading-relaxed text-[#475569]">
           본인 또는 소속 학과에서 요청한 영상의 진행 현황만 확인할 수 있습니다.
           <br />
-          권한이 필요한 경우 입학홍보처({PORTAL_META.phone})에 문의해 주세요.
+          권한이 필요한 경우 충남도립대학교 관리자({PORTAL_META.phone})에 문의해 주세요.
         </p>
         <Link
           href="/requests"
@@ -293,9 +289,16 @@ function humanizeProgressText(raw?: string | null): string {
     .replace(/(\d+)\s*개\s*컷/g, "$1개 장면")
     .replace(/(\d+)\s*컷/g, "$1장면")
     .replace(/파이프라인/g, "제작 과정")
-    .replace(/\bnavy_bar\b/gi, "충남 블루")
-    .replace(/\bhighlight_yellow\b/gi, "옐로")
-    .replace(/\bclean_white\b/gi, "화이트")
+    .replace(/\bnavy_bar\b/gi, "충남 블루 배지")
+    .replace(/\bcnsu_badge\b/gi, "충남 블루 배지")
+    .replace(/\bcinema_white\b/gi, "시네마 화이트")
+    .replace(/\bcinema_serif\b/gi, "시네마 명조")
+    .replace(/\bcinema_gradient\b/gi, "시네마 그라데이션")
+    .replace(/\bglass_pill\b/gi, "유리 필 자막")
+    .replace(/\bshorts_pop\b/gi, "유니콘 네온 팝")
+    .replace(/\bdual_speaker\b/gi, "2인 대화 배지")
+    .replace(/\bhighlight_yellow\b/gi, "하이라이트 옐로")
+    .replace(/\bclean_white\b/gi, "시네마 화이트")
     .replace(/\bcampus_bright\b/gi, "밝은 캠퍼스")
     .replace(/\bacoustic_calm\b/gi, "차분한 어쿠스틱")
     .replace(/\btrendy_beat\b/gi, "경쾌한 리듬")
@@ -325,7 +328,6 @@ function RequestProgressView({
   const { isMockMode, currentUser, policy, sessionExpired } = useAuthPolicy();
   const { advanceRequestStep, retryFailedJob, cancelRequest } = useAppActions();
   const [logsOpen, setLogsOpen] = useState(false);
-  const [playingVoice, setPlayingVoice] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
@@ -425,22 +427,19 @@ function RequestProgressView({
     };
   }, [reqId, isRunning, advanceRequestStep, currentUserId, sessionExpired, pollTrigger]);
 
-  // 화면 이탈 시 재생 중인 음성 미리듣기 오디오를 즉시 정지해 잔류 사운드 방지
-  useEffect(() => {
-    return () => stopVoicePreview();
-  }, []);
-
   // ==========================================================================
   // 4. 파이프라인 진행률 · 비용 상한 재시도 가드 · 상태별 헤드라인 계산
   // ==========================================================================
 
-  const safeSteps: StepState[] = Array.isArray(req.steps) ? req.steps : [];
+  const safeSteps: StepState[] = Array.isArray(req.steps)
+    ? req.steps.filter((s) => s.step !== "TTS")
+    : [];
   const stepByKey = new Map<PipelineStep, StepState>(safeSteps.map((s) => [s.step, s]));
   const runningStep = safeSteps.find((s) => s.status === "RUNNING");
   const failedStep = safeSteps.find((s) => s.status === "FAILED");
-  const ttsStep = stepByKey.get("TTS");
+  const totalVisibleSteps = PIPELINE_STEPS.length;
   const doneCount = safeSteps.filter((s) => s.status === "DONE").length;
-  const progressPct = Math.round((doneCount / 5) * 100);
+  const progressPct = Math.round((doneCount / Math.max(1, totalVisibleSteps)) * 100);
   const canEditThis = canEditRequest(req, currentUser, policy);
   const canCancelQueued =
     req.status === "QUEUED" &&
@@ -513,8 +512,8 @@ function RequestProgressView({
   } else if (req.status === "DRAFT") {
     statusHeadline = "작성 중인 초안입니다";
     statusSubcopy = canEditThis
-      ? "제작 요청을 완료하면 5단계 자동 영상 제작이 시작됩니다."
-      : `${req.requesterName} 담당자가 스튜디오에서 초안을 작성 중입니다. 제작 요청이 접수되면 5단계 자동 생성이 시작됩니다.`;
+      ? "제작 요청을 완료하면 4단계 자동 영상 제작이 시작됩니다."
+      : `${req.requesterName} 담당자가 스튜디오에서 초안을 작성 중입니다. 제작 요청이 접수되면 4단계 자동 생성이 시작됩니다.`;
   } else if (req.status === "PROPOSAL_READY") {
     statusHeadline = canEditThis
       ? "3가지 대본 시안이 준비되어 선택을 기다리고 있습니다"
@@ -530,23 +529,8 @@ function RequestProgressView({
     statusSubcopy = "검수 의견을 반영해 내용을 수정한 뒤 재제출해 주세요.";
   }
 
-  /** 완료된 TTS 단계의 생성 음성(또는 목업 샘플 음성)을 재생·정지 토글한다. */
-  const handleVoiceToggle = () => {
-    if (playingVoice) {
-      stopVoicePreview();
-      setPlayingVoice(false);
-      return;
-    }
-    const v = TTS_VOICES.find((x) => x.code === req.ttsVoice) ?? TTS_VOICES[0];
-    playVoicePreview(v.code, v.name, {
-      audioUrl: ttsStep?.audioPreviewUrl ?? null,
-      onStart: () => setPlayingVoice(true),
-      onEnd: () => setPlayingVoice(false),
-    });
-  };
-
   // ==========================================================================
-  // 5. 화면 렌더링 (헤더/액션 · 5단계 수평 스테퍼/프리-프로덕션 · 단계 타임라인 · 상세 로그)
+  // 5. 화면 렌더링 (헤더/액션 · 4단계 수평 스테퍼/프리-프로덕션 · 단계 타임라인 · 상세 로그)
   // ==========================================================================
 
   return (
@@ -747,7 +731,7 @@ function RequestProgressView({
             <div className="flex flex-wrap items-center gap-2.5">
               <StatusBadge
                 status={req.status}
-                extra={showPipelineProgress ? `${doneCount}/5` : undefined}
+                extra={showPipelineProgress ? `${doneCount}/${totalVisibleSteps}` : undefined}
               />
               {isRunning && (
                 <span className="tnum text-[0.8125rem] text-[#475569]">
@@ -771,10 +755,10 @@ function RequestProgressView({
         </div>
 
         {showPipelineProgress ? (
-        /* 5단계 연결형 수평 스테퍼 (첫·마지막 원 중심 10%~90% 정확 정렬로 연결선 돌출 원천 제거) */
+        /* 4단계 연결형 수평 스테퍼 */
         <div
           role="progressbar"
-          aria-label="영상 제작 5단계 진행률"
+          aria-label="영상 제작 4단계 진행률"
           aria-valuenow={progressPct}
           aria-valuemin={0}
           aria-valuemax={100}
@@ -782,7 +766,7 @@ function RequestProgressView({
         >
           <div
             aria-hidden="true"
-            className="absolute top-5 right-[10%] left-[10%] h-0.5 overflow-hidden rounded-full bg-[#E2E8F0]"
+            className="absolute top-5 right-[12.5%] left-[12.5%] h-0.5 overflow-hidden rounded-full bg-[#E2E8F0]"
           >
             <div
               className="h-full bg-[#0F3D75] transition-all duration-300"
@@ -792,16 +776,16 @@ function RequestProgressView({
                   Math.min(
                     100,
                     ((isRunning || Boolean(failedStep)
-                      ? Math.min(4, doneCount)
+                      ? Math.min(totalVisibleSteps - 1, doneCount)
                       : Math.max(0, doneCount - 1)) /
-                      4) *
+                      Math.max(1, totalVisibleSteps - 1)) *
                       100,
                   ),
                 )}%`,
               }}
             />
           </div>
-          <ol className="relative grid grid-cols-5 gap-2">
+          <ol className="relative grid grid-cols-4 gap-2">
             {PIPELINE_STEPS.map((meta, idx) => {
               const st = stepByKey.get(meta.key);
               const isDone = st?.status === "DONE";
@@ -865,7 +849,7 @@ function RequestProgressView({
               </dd>
             </div>
             <div>
-              <dt className="text-[#64748B]">희망 배포일</dt>
+              <dt className="text-[#64748B]">희망 완료일</dt>
               <dd className="tnum mt-1 font-semibold text-[#0F172A]">{req.desiredPublishDate}</dd>
             </div>
             <div>
@@ -890,7 +874,7 @@ function RequestProgressView({
             />
           </div>
           <span className="tnum text-xs font-semibold text-[#475569]">
-            {doneCount} / 5 완료
+            {doneCount} / {totalVisibleSteps} 완료
           </span>
         </div>
 
@@ -964,30 +948,6 @@ function RequestProgressView({
                       {isDone && st?.previewText && (
                         <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] leading-relaxed text-[#475569]">
                           <span>{humanizeProgressText(st.previewText)}</span>
-                          {meta.key === "TTS" && (Boolean(ttsStep?.audioPreviewUrl) || isMockMode) && (
-                            <button
-                              type="button"
-                              aria-pressed={playingVoice}
-                              onClick={handleVoiceToggle}
-                              className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition sm:min-h-[32px] ${
-                                playingVoice
-                                  ? "bg-[#0F3D75] text-white"
-                                  : "bg-white text-[#0F3D75] ring-1 ring-[#0F3D75]/30 hover:bg-[#0F3D75]/10"
-                              }`}
-                            >
-                              {playingVoice ? (
-                                <>
-                                  <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-                                  <span>재생 중 · 정지</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Play className="h-3 w-3" aria-hidden="true" />
-                                  <span>음성 미리듣기</span>
-                                </>
-                              )}
-                            </button>
-                          )}
                         </div>
                       )}
                     </div>

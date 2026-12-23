@@ -1,0 +1,411 @@
+"use client";
+
+/**
+ * [충남도립대학교 공식 사진함 v2 모달 (`CampusPhotoHubModal`)]
+ * - 역할: `www.cnsu.ac.kr` 공식 포토갤러리(DSLR 화보) · 캠퍼스맵 · 기숙사 · 14개 학과 앨범에서
+ *   수집·검증된 실제 사진만 `[전체 보기] | [학교 전체] | [학과별 보기]` 탭으로 탐색·다중 첨부합니다.
+ * - 가짜 AI 샘플 건물은 전면 제거하고, 공식 실사 + 추천(현수막/잡동사니 없음) 배지를 제공합니다.
+ */
+
+import { Check, ImageIcon, Search, Sparkles, X, ZoomIn } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+
+import { listCampusPhotosApi } from "@/lib/api/campus-photos";
+import { resolveMediaUrl } from "@/lib/config";
+import { cn } from "@/lib/utils/cn";
+import {
+  CAMPUS_PHOTO_LIBRARY,
+  getPhotoSceneTagLabel,
+  type CampusMediaAsset,
+  type CampusMediaDepartmentCount,
+  type RequestPhoto,
+} from "@/types/domain";
+
+interface CampusPhotoHubModalProps {
+  open: boolean;
+  onClose: () => void;
+  activeDept: string;
+  selectedPhotos: RequestPhoto[];
+  maxPhotos?: number;
+  isMockMode?: boolean;
+  onTogglePhoto: (asset: CampusMediaAsset) => void;
+}
+
+const FALLBACK_OFFICIAL_ASSETS: CampusMediaAsset[] = CAMPUS_PHOTO_LIBRARY.filter(
+  (p) => p.official,
+).map((p) => ({
+  id: p.id,
+  scope: p.sceneTag === "CLASSROOM_LAB" ? "DEPARTMENT" : "UNIVERSITY",
+  deptSlug: p.sceneTag === "CLASSROOM_LAB" ? "computer" : null,
+  deptName: p.sceneTag === "CLASSROOM_LAB" ? "컴퓨터공학과" : "학교 전체",
+  title: p.name.replace(/\.jpg$/i, ""),
+  description: p.description,
+  sceneTag: p.sceneTag,
+  imageUrl: p.imageUrl,
+  thumbUrl: p.imageUrl,
+  width: 1920,
+  height: 1080,
+  qualityScore: 95,
+  cleanRecommended: true,
+  hasBannerText: false,
+  sourceType: "OFFICIAL_DSLR",
+  active: true,
+}));
+
+export function CampusPhotoHubModal({
+  open,
+  onClose,
+  activeDept,
+  selectedPhotos,
+  maxPhotos = 6,
+  isMockMode = false,
+  onTogglePhoto,
+}: CampusPhotoHubModalProps) {
+  const [scope, setScope] = useState<"ALL" | "UNIVERSITY" | "DEPARTMENT">("ALL");
+  const [deptSlug, setDeptSlug] = useState<string>("");
+  const [recommendedOnly, setRecommendedOnly] = useState(false);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [items, setItems] = useState<CampusMediaAsset[]>(FALLBACK_OFFICIAL_ASSETS);
+  const [universityCount, setUniversityCount] = useState(2);
+  const [departmentCount, setDepartmentCount] = useState(2);
+  const [deptCounts, setDeptCounts] = useState<CampusMediaDepartmentCount[]>([]);
+  const [previewAsset, setPreviewAsset] = useState<CampusMediaAsset | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    if (isMockMode) {
+      setItems(FALLBACK_OFFICIAL_ASSETS);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    listCampusPhotosApi(
+      {
+        scope,
+        deptSlug: scope === "DEPARTMENT" && deptSlug ? deptSlug : undefined,
+        recommendedOnly,
+        q: search.trim() || undefined,
+        limit: 120,
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        setItems(res.items.length > 0 || search || deptSlug ? res.items : FALLBACK_OFFICIAL_ASSETS);
+        setUniversityCount(res.universityCount);
+        setDepartmentCount(res.departmentCount);
+        setDeptCounts(res.departmentCounts ?? []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setItems(FALLBACK_OFFICIAL_ASSETS);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [open, scope, deptSlug, recommendedOnly, search, isMockMode]);
+
+  // 학과별 탭 진입 시 현재 작업 중인 학과와 이름이 일치하는 슬러그를 자동 우선 선택
+  useEffect(() => {
+    if (!open || scope !== "DEPARTMENT" || deptSlug || deptCounts.length === 0) return;
+    const matched = deptCounts.find((d) => d.name === activeDept && d.count > 0);
+    if (matched) {
+      setDeptSlug(matched.slug);
+    }
+  }, [open, scope, deptSlug, deptCounts, activeDept]);
+
+  const selectedUrls = useMemo(
+    () => new Set(selectedPhotos.map((p) => p.imageUrl).filter(Boolean)),
+    [selectedPhotos],
+  );
+
+  if (!open) return null;
+
+  const totalCount = universityCount + departmentCount;
+
+  return (
+    <div
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="충남도립대학교 공식 사진함"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* 상단 헤더 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline px-6 py-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-[#0F172A]">충남도립대학교 공식 사진함</h2>
+              <span className="rounded-full bg-[#EFF4FA] px-2.5 py-0.5 text-[0.75rem] font-semibold text-[#0F3D75]">
+                cnsu.ac.kr 실사 전용
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-[#475569]">
+              대학 공식 포토갤러리·캠퍼스맵·14개 학과 앨범에서 동기화된 실제 사진만 제공합니다. ({selectedPhotos.length}/{maxPhotos}장 선택)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="닫기"
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#475569] hover:bg-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* 3단 범위 탭 + 검색 + 깨끗한 사진 추천 필터 */}
+        <div className="space-y-3 border-b hairline bg-[#F8FAFC] px-6 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+              {(
+                [
+                  { id: "ALL", label: `전체 보기 (${totalCount})` },
+                  { id: "UNIVERSITY", label: `학교 전체 (${universityCount})` },
+                  { id: "DEPARTMENT", label: `학과별 보기 (${departmentCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setScope(tab.id);
+                    if (tab.id !== "DEPARTMENT") setDeptSlug("");
+                  }}
+                  className={cn(
+                    "cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition",
+                    scope === tab.id
+                      ? "bg-[#0F3D75] text-white shadow-2xs"
+                      : "text-[#475569] hover:text-[#0F172A]",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="학과·건물·실습실 검색..."
+                  className="h-8 w-48 rounded-lg border border-slate-200 bg-white pr-2.5 pl-8 text-xs text-[#0F172A] focus:border-[#0F3D75] focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setRecommendedOnly((v) => !v)}
+                className={cn(
+                  "inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition",
+                  recommendedOnly
+                    ? "border-[#0F3D75] bg-[#EFF4FA] text-[#0F3D75]"
+                    : "border-slate-200 bg-white text-[#475569] hover:bg-slate-50",
+                )}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                깨끗한 추천만
+              </button>
+            </div>
+          </div>
+
+          {/* 학과별 보기 선택 시 14개 학과 칩 표시 */}
+          {scope === "DEPARTMENT" && deptCounts.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeptSlug("")}
+                className={cn(
+                  "cursor-pointer rounded-full border px-2.5 py-1 text-[0.75rem] font-medium transition",
+                  !deptSlug
+                    ? "border-[#0F3D75] bg-[#0F3D75] text-white"
+                    : "border-slate-200 bg-white text-[#475569] hover:border-slate-300",
+                )}
+              >
+                14개 학과 전체
+              </button>
+              {deptCounts.map((d) => (
+                <button
+                  key={d.slug}
+                  type="button"
+                  onClick={() => setDeptSlug(d.slug)}
+                  className={cn(
+                    "cursor-pointer rounded-full border px-2.5 py-1 text-[0.75rem] font-medium transition",
+                    deptSlug === d.slug
+                      ? "border-[#0F3D75] bg-[#0F3D75] text-white"
+                      : d.name === activeDept
+                        ? "border-[#0F3D75]/40 bg-[#EFF4FA] text-[#0F3D75]"
+                        : "border-slate-200 bg-white text-[#475569] hover:border-slate-300",
+                  )}
+                >
+                  {d.name} <span className="opacity-75">({d.count})</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 사진 그리드 본문 */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {loading ? (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <div key={n} className="h-52 animate-pulse rounded-xl bg-slate-100" />
+              ))}
+            </div>
+          ) : items.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 py-14 text-center">
+              <ImageIcon className="h-8 w-8 text-slate-300" />
+              <p className="mt-3 text-sm font-semibold text-[#0F172A]">
+                조건에 맞는 공식 사진이 아직 없습니다.
+              </p>
+              <p className="mt-1 text-xs text-[#475569]">
+                관리자 설정 &gt; 공식 사진함 관리에서 www.cnsu.ac.kr 최신 동기화를 실행하면 14개 학과 앨범과 캠퍼스 화보가 자동으로 채워집니다.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {items.map((asset) => {
+                const isSelected = selectedUrls.has(asset.imageUrl);
+                const disabledAdd = !isSelected && selectedPhotos.length >= maxPhotos;
+                const imgSrc = resolveMediaUrl(asset.thumbUrl || asset.imageUrl) ?? asset.imageUrl;
+                return (
+                  <div
+                    key={asset.id}
+                    className={cn(
+                      "group relative flex flex-col overflow-hidden rounded-xl border bg-white transition",
+                      isSelected
+                        ? "border-[#0F3D75] ring-2 ring-[#0F3D75]/20"
+                        : "border-slate-200 hover:border-slate-300 hover:shadow-sm",
+                    )}
+                  >
+                    <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={imgSrc}
+                        alt={asset.title}
+                        loading="lazy"
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                      />
+                      <div className="absolute top-2 left-2 flex flex-wrap gap-1">
+                        {asset.sourceType === "OFFICIAL_DSLR" || asset.sourceType === "DRONE_SEED" ? (
+                          <span className="rounded bg-[#157347]/90 px-1.5 py-0.5 text-[0.6875rem] font-bold text-white">
+                            공식 화보
+                          </span>
+                        ) : (
+                          <span className="rounded bg-[#0F3D75]/85 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-white">
+                            {asset.deptName}
+                          </span>
+                        )}
+                        {asset.cleanRecommended && (
+                          <span className="rounded bg-white/90 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
+                            추천
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewAsset(asset)}
+                        aria-label={`${asset.title} 크게 보기`}
+                        className="absolute right-2 bottom-2 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition group-hover:opacity-100 hover:bg-black/75"
+                      >
+                        <ZoomIn className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-1 flex-col justify-between p-3">
+                      <div>
+                        <div className="line-clamp-1 text-xs font-bold text-[#0F172A]">{asset.title}</div>
+                        <p className="mt-1 line-clamp-2 text-[0.75rem] leading-snug text-[#475569]">
+                          {asset.description}
+                        </p>
+                      </div>
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t hairline pt-2.5">
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-medium text-[#475569]">
+                          {getPhotoSceneTagLabel(asset.sceneTag)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={disabledAdd}
+                          onClick={() => onTogglePhoto(asset)}
+                          className={cn(
+                            "inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40",
+                            isSelected
+                              ? "bg-[#0F3D75] text-white"
+                              : "border border-slate-200 bg-white text-[#0F3D75] hover:bg-[#EFF4FA]",
+                          )}
+                        >
+                          {isSelected ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" /> 선택됨
+                            </>
+                          ) : (
+                            "+ 선택"
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 하단 푸터 */}
+        <div className="flex items-center justify-between border-t hairline bg-[#F8FAFC] px-6 py-3">
+          <span className="text-xs text-[#475569]">
+            출처: 충남도립대학교 공식 홈페이지(www.cnsu.ac.kr) · 타 대학 이미지 자동 차단 적용
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-[#0F3D75] px-4 text-xs font-semibold text-white hover:bg-[#0A2E5C]"
+          >
+            선택 완료 ({selectedPhotos.length}/{maxPhotos})
+          </button>
+        </div>
+      </div>
+
+      {/* 원본 확대 라이트박스 */}
+      {previewAsset && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-6"
+          onClick={() => setPreviewAsset(null)}
+        >
+          <div className="max-w-4xl space-y-3" onClick={(e) => e.stopPropagation()}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={resolveMediaUrl(previewAsset.imageUrl) ?? previewAsset.imageUrl}
+              alt={previewAsset.title}
+              className="max-h-[75vh] w-auto rounded-xl object-contain shadow-2xl"
+            />
+            <div className="flex items-center justify-between rounded-xl bg-slate-900/90 px-4 py-3 text-white">
+              <div>
+                <div className="text-sm font-bold">{previewAsset.title}</div>
+                <div className="text-xs text-slate-300">
+                  {previewAsset.deptName} · {previewAsset.width}×{previewAsset.height}px
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewAsset(null)}
+                className="cursor-pointer rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

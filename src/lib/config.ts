@@ -43,12 +43,32 @@ export const IS_DEMO_MODE = USE_MOCK_API && process.env.NEXT_PUBLIC_DEMO_MODE ==
 /** 포털 푸터·엔딩카드·공개 쇼츠 안내 등에 표시되는 대학·담당 부서 고정 메타데이터 */
 export const PORTAL_META = {
   universityName: "충남도립대학교",
-  departmentName: "입학홍보처",
+  departmentName: "충남도립대학교",
   address: "충청남도 청양군 청양읍 학사길 55",
   phone: "041-635-6600",
   admissionUrl: "https://ipsi.cnsu.ac.kr",
   version: "v1.0",
 } as const;
+
+/** 양의 안전 정수 요청 ID 파싱 (0, 음수, 소수, 선행 0, MAX_SAFE_INTEGER 초과 거부) */
+export function parsePositiveSafeId(rawId: string): number | null {
+  if (!/^[1-9]\d*$/.test(rawId)) return null;
+  const n = Number(rawId);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/** 외부 링크 http(s) 스킴 검증 (javascript:, data: 등 XSS 프로토콜 차단) */
+export function sanitizeExternalHttpUrl(raw?: string | null): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * 외부 수험생·학부모 공개 화면(`/shorts`)에서 내부 QA/테스트 접두어를 안전하게 제거합니다.

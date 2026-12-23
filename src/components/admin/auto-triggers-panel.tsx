@@ -24,7 +24,7 @@ import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { useAdminDomain, useAppActions, useToast } from "@/lib/mock-store";
 import { getTodayKstStr, subtractDays } from "@/lib/utils/date";
-import { TTS_VOICES, type AutoTrigger, type VideoDurationSec } from "@/types/domain";
+import { type AutoTrigger, type VideoDurationSec } from "@/types/domain";
 
 // ============================================================================
 // 1. 포함 주제 빠른 입력 프리셋
@@ -555,49 +555,26 @@ export function AutoTriggersPanel() {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="trig-dur"
-                className="mb-1.5 block text-[0.8125rem] font-semibold text-[#334155]"
-              >
-                길이
-              </label>
-              <Select
-                id="trig-dur"
-                aria-label="길이"
-                wrapperClassName="w-full"
-                value={trigDur}
-                onChange={(e) => setTrigDur(Number(e.target.value) as VideoDurationSec)}
-              >
-                <option value={10}>10초</option>
-                <option value={15}>15초</option>
-                <option value={20}>20초</option>
-                <option value={25}>25초</option>
-                <option value={30}>30초</option>
-              </Select>
-            </div>
-            <div>
-              <label
-                htmlFor="trig-voice"
-                className="mb-1.5 block text-[0.8125rem] font-semibold text-[#334155]"
-              >
-                목소리
-              </label>
-              <Select
-                id="trig-voice"
-                aria-label="목소리"
-                wrapperClassName="w-full"
-                value={trigVoice}
-                onChange={(e) => setTrigVoice(e.target.value)}
-              >
-                {TTS_VOICES.map((v) => (
-                  <option key={v.code} value={v.code}>
-                    {v.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
+          <div>
+            <label
+              htmlFor="trig-dur"
+              className="mb-1.5 block text-[0.8125rem] font-semibold text-[#334155]"
+            >
+              길이
+            </label>
+            <Select
+              id="trig-dur"
+              aria-label="길이"
+              wrapperClassName="w-full"
+              value={trigDur}
+              onChange={(e) => setTrigDur(Number(e.target.value) as VideoDurationSec)}
+            >
+              <option value={10}>10초</option>
+              <option value={15}>15초</option>
+              <option value={20}>20초</option>
+              <option value={25}>25초</option>
+              <option value={30}>30초</option>
+            </Select>
           </div>
 
           {trigError && (

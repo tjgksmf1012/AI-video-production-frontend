@@ -57,11 +57,9 @@ import {
   FolderOpen,
   Image as ImageIcon,
   MessageSquare,
-  Play,
   Send,
   ShieldCheck,
   Sparkles,
-  Square,
   Upload,
   X,
 } from "lucide-react";
@@ -70,6 +68,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 
 import { getSmartRequestRoute } from "@/components/layout/command-palette";
+import { CampusPhotoHubModal } from "@/components/requests/campus-photo-hub-modal";
+import { TvcfTemplatePicker } from "@/components/requests/tvcf-template-picker";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DurationSlider } from "@/components/ui/duration-slider";
 import { InfoTip } from "@/components/ui/info-tip";
@@ -83,7 +83,12 @@ import type {
   PromptInterviewTurn,
   PromptSlotStatus,
 } from "@/lib/api";
-import { resolveMediaUrl, sanitizeFileName, stripMediaSignatureQuery } from "@/lib/config";
+import {
+  parsePositiveSafeId,
+  resolveMediaUrl,
+  sanitizeFileName,
+  stripMediaSignatureQuery,
+} from "@/lib/config";
 import {
   canEditRequest,
   canViewRequest,
@@ -93,7 +98,6 @@ import {
   useRequestsStore,
   useToast,
 } from "@/lib/mock-store";
-import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import {
   addDays,
   EXCHANGE_RATE_LABEL,
@@ -103,7 +107,6 @@ import {
 } from "@/lib/utils/date";
 import { BEFORE_NAVIGATE_EVENT } from "@/lib/utils/nav-guard";
 import { hasRolePermission } from "@/lib/utils/permissions";
-import { parsePositiveSafeId } from "@/lib/utils/public-viewer";
 import {
   sanitizeClarifyAnswersForApi,
   sanitizeConversationForApi,
@@ -121,16 +124,18 @@ import {
   estimateSpeechSec,
   getCutCountForDuration,
   getPhotoSceneTagLabel,
+  normalizeSubtitleStyleCode,
   PHOTO_SCENE_TAGS,
   REJECT_REASONS,
   SCRIPT_CHAR_LIMITS,
   SCRIPT_CHARS_PER_SEC,
   SCRIPT_CUT_WARN_MAX,
-  TTS_VOICES,
+  TVCF_TEMPLATES,
   VIDEO_CUT_SEC,
   VIDEO_RESOLUTIONS,
   type AspectRatioCode,
   type BgmPresetCode,
+  type CampusMediaAsset,
   type ContentRequestItem,
   type PhotoSceneTag,
   type ProposalVariant,
@@ -138,6 +143,7 @@ import {
   type RequestPhoto,
   type ScriptMode,
   type SubtitleStyleCode,
+  type TvcfTemplateCode,
   type VideoDurationSec,
   type VideoResolution,
 } from "@/types/domain";
@@ -328,6 +334,7 @@ export function RequestStudio({
     scriptText: string;
     ttsVoice?: string;
     subtitleStyle?: SubtitleStyleCode;
+    tvcfTemplate?: TvcfTemplateCode;
     desiredPublishDate?: string;
     showAiWatermark?: boolean;
     includeEndingCard?: boolean;
@@ -351,7 +358,6 @@ export function RequestStudio({
   const [pendingLeaveHref, setPendingLeaveHref] = useState("/requests");
   const [photoLibraryOpen, setPhotoLibraryOpen] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [playingVoice, setPlayingVoice] = useState(false);
   const [previewMode, setPreviewMode] = useState<"main" | "ending">("main");
   const [proposalsGenerated, setProposalsGenerated] = useState(Boolean(existing?.proposals?.length));
   /** 1·2단계 핵심 입력이 수정되어 기존 3단계 시안과 어긋났는지 표시 (재생성 안내 배너 트리거) */
@@ -362,9 +368,9 @@ export function RequestStudio({
   const [docDragging, setDocDragging] = useState(false);
   const [photoDragging, setPhotoDragging] = useState(false);
 
-  // --- 2-4. 1단계 입력 폼 상태 (v2.16: 30초 6컷 기본화) ---
+  // --- 2-4. 1단계 입력 폼 상태 (v2.0: 30초 6컷 · 시네마 자막 · TVCF 모션) ---
   const [title, setTitle] = useState(existing?.title ?? "");
-  const [dept, setDept] = useState(existing?.dept ?? currentUser?.dept ?? "입학홍보처");
+  const [dept, setDept] = useState(existing?.dept ?? currentUser?.dept ?? "충남도립대학교");
   const [purpose, setPurpose] = useState(existing?.purpose ?? "");
   const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 30);
   const [resolution, setResolution] = useState<VideoResolution>(existing?.resolution ?? "720p");
@@ -376,7 +382,10 @@ export function RequestStudio({
   const [scriptText, setScriptText] = useState(existing?.scriptText ?? "");
   const [ttsVoice, setTtsVoice] = useState(existing?.ttsVoice ?? "ko_female_bright");
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleCode>(
-    existing?.subtitleStyle ?? "clean_white",
+    normalizeSubtitleStyleCode(existing?.subtitleStyle ?? "cinema_white"),
+  );
+  const [tvcfTemplate, setTvcfTemplate] = useState<TvcfTemplateCode>(
+    existing?.tvcfTemplate ?? "none",
   );
   const [showAiWatermark, setShowAiWatermark] = useState(
     policy.enforceAiWatermark ? true : (existing?.showAiWatermark ?? policy.aiWatermarkEnabled),
@@ -625,9 +634,16 @@ export function RequestStudio({
       .replace(/\bBGM\(acoustic_calm\)/gi, "배경음악(차분한 어쿠스틱)")
       .replace(/\bBGM\(trendy_beat\)/gi, "배경음악(경쾌한 리듬)")
       .replace(/\bBGM\(none\)/gi, "배경음악 없음")
-      .replace(/자막\(clean_white\)/gi, "자막(화이트)")
-      .replace(/자막\(highlight_yellow\)/gi, "자막(옐로)")
-      .replace(/자막\(navy_bar\)/gi, "자막(충남 블루)")
+      .replace(/자막\(clean_white\)/gi, "자막(시네마 화이트)")
+      .replace(/자막\(cinema_white\)/gi, "자막(시네마 화이트)")
+      .replace(/자막\(cinema_serif\)/gi, "자막(시네마 명조)")
+      .replace(/자막\(cinema_gradient\)/gi, "자막(시네마 그라데이션)")
+      .replace(/자막\(glass_pill\)/gi, "자막(유리 필)")
+      .replace(/자막\(cnsu_badge\)/gi, "자막(충남 블루 배지)")
+      .replace(/자막\(shorts_pop\)/gi, "자막(유니콘 네온 팝)")
+      .replace(/자막\(dual_speaker\)/gi, "자막(2인 대화 배지)")
+      .replace(/자막\(highlight_yellow\)/gi, "자막(하이라이트 옐로)")
+      .replace(/자막\(navy_bar\)/gi, "자막(충남 블루 배지)")
       .replace(/자막\(none\)/gi, "자막 없음")
       .replace(/Kling\s*4\.0(?:\s*Omni)?\s*네이티브/gi, "AI 영상·음성 통합")
       .replace(/Kling\s*네이티브/gi, "AI 한국어 음성")
@@ -683,10 +699,8 @@ export function RequestStudio({
     return () => window.clearInterval(timer);
   }, [generatingProposals]);
 
-  // 단계 전환 시 재생 중인 목소리 미리듣기 자동 중지
+  // 단계 전환
   const changeStep = (next: 1 | 2 | 3) => {
-    stopVoicePreview();
-    setPlayingVoice(false);
     setStep(next);
   };
 
@@ -741,7 +755,8 @@ export function RequestStudio({
       setScriptMode(src.scriptMode);
       setScriptText(src.scriptText);
       setTtsVoice(src.ttsVoice);
-      setSubtitleStyle(src.subtitleStyle);
+      setSubtitleStyle(normalizeSubtitleStyleCode(src.subtitleStyle));
+      setTvcfTemplate(src.tvcfTemplate ?? "none");
       setShowAiWatermark(policy.enforceAiWatermark ? true : src.showAiWatermark);
       setIncludeEndingCard(Boolean(src.includeEndingCard));
       setDesiredPublishDate(safeDate);
@@ -860,7 +875,7 @@ export function RequestStudio({
           dept:
             typeof rawParsed.dept === "string" && rawParsed.dept.trim()
               ? rawParsed.dept
-              : (existing?.dept ?? currentUser?.dept ?? "입학홍보처"),
+              : (existing?.dept ?? currentUser?.dept ?? "충남도립대학교"),
           purpose: typeof rawParsed.purpose === "string" ? rawParsed.purpose : "",
           durationSec: safeDuration,
           resolution:
@@ -912,6 +927,7 @@ export function RequestStudio({
             parsed.scriptText !== existing.scriptText ||
             (parsed.ttsVoice && parsed.ttsVoice !== existing.ttsVoice) ||
             (parsed.subtitleStyle && parsed.subtitleStyle !== existing.subtitleStyle) ||
+            (parsed.tvcfTemplate && parsed.tvcfTemplate !== (existing.tvcfTemplate ?? "none")) ||
             (parsed.desiredPublishDate &&
               parsed.desiredPublishDate !== existing.desiredPublishDate) ||
             (typeof parsed.showAiWatermark === "boolean" &&
@@ -995,6 +1011,7 @@ export function RequestStudio({
             scriptText,
             ttsVoice,
             subtitleStyle,
+            tvcfTemplate,
             desiredPublishDate,
             showAiWatermark,
             includeEndingCard,
@@ -1033,6 +1050,7 @@ export function RequestStudio({
     scriptText,
     ttsVoice,
     subtitleStyle,
+    tvcfTemplate,
     desiredPublishDate,
     showAiWatermark,
     includeEndingCard,
@@ -1056,7 +1074,6 @@ export function RequestStudio({
       coachAbortRef.current?.abort();
       proposalAbortRef.current?.abort();
       restoreAbortRef.current?.abort();
-      stopVoicePreview();
       urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
       urlsRef.current = [];
     };
@@ -1588,6 +1605,7 @@ export function RequestStudio({
           scriptText: scriptMode === "MANUAL" ? normalizeScriptText(scriptText).slice(0, 2000) : "",
           ttsVoice,
           subtitleStyle,
+          tvcfTemplate,
           showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
           includeEndingCard,
           desiredPublishDate: DATE_RE.test(desiredPublishDate)
@@ -1878,30 +1896,35 @@ export function RequestStudio({
     void handlePhotoFiles(e.dataTransfer.files);
   };
 
-  /** 충남도립대 공식 사진함 모달에서 선택한 사전 검증 사진을 목록에 추가 (중복·최대 6장 체크) */
-  const addFromLibrary = (item: (typeof CAMPUS_PHOTO_LIBRARY)[number]) => {
-    if (photos.length >= 6) {
-      showToast("사진은 최대 6장까지 등록할 수 있습니다.", { type: "warning" });
+  /** 충남도립대 공식 사진함 v2(www.cnsu.ac.kr 동기화 자산) 모달에서 공식 사진을 토글(추가/해제) */
+  const handleSelectOfficialAsset = (asset: CampusMediaAsset) => {
+    const existingPhoto = photos.find(
+      (p) => p.imageUrl === asset.imageUrl || p.name === asset.title,
+    );
+    if (existingPhoto) {
+      setPhotos((prev) => prev.filter((p) => p.id !== existingPhoto.id));
+      markDirty();
+      showToast(`‘${asset.title}’ 공식 사진을 제외했습니다.`, { type: "default" });
       return;
     }
-    if (photos.some((p) => p.name === item.name)) {
-      showToast("이미 추가된 학교 사진입니다.", { type: "warning" });
+    if (photos.length >= 6) {
+      showToast("사진은 최대 6장까지 등록할 수 있습니다.", { type: "warning" });
       return;
     }
     setPhotos((prev) => [
       ...prev,
       {
-        id: `ph-${Date.now()}-${item.id}`,
-        name: item.name,
-        color: item.color,
-        imageUrl: item.imageUrl,
+        id: `ph-${Date.now()}-${asset.id}`,
+        name: asset.title,
+        color: "#1B365D",
+        imageUrl: asset.imageUrl,
         role: "I2V_REF",
-        sceneTag: item.sceneTag,
-        description: item.description,
+        sceneTag: asset.sceneTag,
+        description: asset.description || `${asset.deptName} 공식 사진 — ${asset.title}`,
       },
     ]);
     markDirty();
-    showToast(`‘${item.name}’ 사진을 추가했습니다.`, { type: "success" });
+    showToast(`‘${asset.title}’ 공식 사진을 추가했습니다.`, { type: "success" });
   };
 
   /** 특정 사진의 장면 역할 태그(`sceneTag`) 또는 한 줄 설명(`description`)을 수정 */
@@ -2039,13 +2062,13 @@ export function RequestStudio({
       return false;
     }
     if (!desiredPublishDate || !DATE_RE.test(desiredPublishDate)) {
-      focusFieldWithError("studio-publish-date", "희망 배포일을 YYYY-MM-DD 형식으로 선택해 주세요.");
+      focusFieldWithError("studio-publish-date", "희망 완료일을 YYYY-MM-DD 형식으로 선택해 주세요.");
       return false;
     }
     if (desiredPublishDate < todayKst) {
       focusFieldWithError(
         "studio-publish-date",
-        `희망 배포일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`,
+        `희망 완료일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`,
       );
       return false;
     }
@@ -2539,6 +2562,7 @@ export function RequestStudio({
         scriptText: scriptMode === "MANUAL" ? normalizedScriptText.slice(0, 2000) : "",
         ttsVoice,
         subtitleStyle,
+        tvcfTemplate,
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
         includeEndingCard,
         desiredPublishDate,
@@ -2667,6 +2691,7 @@ export function RequestStudio({
         scriptText: scriptMode === "MANUAL" ? normalizedScriptText.slice(0, 2000) : "",
         ttsVoice,
         subtitleStyle,
+        tvcfTemplate,
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
         includeEndingCard,
         desiredPublishDate,
@@ -2717,20 +2742,6 @@ export function RequestStudio({
       return;
     }
     navigateStudioAway("/requests");
-  };
-
-  /** 우측 속성 패널 '목소리 미리듣기' 재생/정지 토글 */
-  const handleVoiceToggle = () => {
-    if (playingVoice) {
-      stopVoicePreview();
-      setPlayingVoice(false);
-      return;
-    }
-    const v = TTS_VOICES.find((x) => x.code === ttsVoice) ?? TTS_VOICES[0];
-    playVoicePreview(v.code, v.name, {
-      onStart: () => setPlayingVoice(true),
-      onEnd: () => setPlayingVoice(false),
-    });
   };
 
   /** 3단계 A/B/C 시안 선택 라디오그룹의 방향키·Home/End·Enter/Space 키보드 탐색 지원 (WAI-ARIA) */
@@ -2945,7 +2956,10 @@ export function RequestStudio({
                   setScriptText(restorableDraft.scriptText);
                   if (restorableDraft.ttsVoice) setTtsVoice(restorableDraft.ttsVoice);
                   if (restorableDraft.subtitleStyle) {
-                    setSubtitleStyle(restorableDraft.subtitleStyle);
+                    setSubtitleStyle(normalizeSubtitleStyleCode(restorableDraft.subtitleStyle));
+                  }
+                  if (restorableDraft.tvcfTemplate) {
+                    setTvcfTemplate(restorableDraft.tvcfTemplate);
                   }
                   if (restorableDraft.desiredPublishDate) {
                     setDesiredPublishDate(restorableDraft.desiredPublishDate);
@@ -4007,7 +4021,12 @@ export function RequestStudio({
                     <div className="relative z-10 text-center text-xs font-semibold text-white/85 drop-shadow-xs">
                       충남도립대학교 · {dept}
                     </div>
-                    <div className="relative z-10 flex justify-center">
+                    <div className="relative z-10 flex flex-col items-center gap-1">
+                      {tvcfTemplate !== "none" && (
+                        <span className="rounded-full bg-indigo-500/85 px-2 py-0.5 text-[0.625rem] font-bold text-white shadow-xs backdrop-blur-xs">
+                          TVCF · {TVCF_TEMPLATES.find((t) => t.code === tvcfTemplate)?.label ?? tvcfTemplate}
+                        </span>
+                      )}
                       {subtitleStyle === "none" ? (
                         <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[0.6875rem] font-medium text-white/85">
                           자막 없음 (검수실 무료 추가)
@@ -4015,15 +4034,62 @@ export function RequestStudio({
                       ) : (
                         <span
                           className="line-clamp-2 max-w-[94%] overflow-hidden break-words rounded-md px-2.5 py-1 text-center text-xs leading-snug font-bold shadow-sm"
-                          style={{
-                            backgroundColor:
-                              subtitleStyle === "highlight_yellow"
-                                ? "#FACC15"
-                                : subtitleStyle === "navy_bar"
-                                  ? "#0F3D75"
-                                  : "rgba(0,0,0,0.78)",
-                            color: subtitleStyle === "highlight_yellow" ? "#111827" : "#FFFFFF",
-                          }}
+                          style={(() => {
+                            const norm = normalizeSubtitleStyleCode(subtitleStyle);
+                            switch (norm) {
+                              case "cinema_serif":
+                                return {
+                                  backgroundColor: "transparent",
+                                  color: "#F8F4EC",
+                                  fontFamily: "var(--font-gowun-batang), serif",
+                                  textShadow: "0 2px 6px rgba(0,0,0,0.9)",
+                                };
+                              case "cinema_gradient":
+                                return {
+                                  background: "linear-gradient(to top, rgba(0,0,0,0.78), rgba(0,0,0,0.22))",
+                                  color: "#FFFFFF",
+                                  width: "100%",
+                                };
+                              case "glass_pill":
+                                return {
+                                  backgroundColor: "rgba(15, 23, 42, 0.72)",
+                                  color: "#FFFFFF",
+                                  borderRadius: "9999px",
+                                  border: "1px solid rgba(255,255,255,0.24)",
+                                };
+                              case "cnsu_badge":
+                                return {
+                                  backgroundColor: "#0F3D75",
+                                  color: "#FFFFFF",
+                                  borderRadius: "8px",
+                                };
+                              case "shorts_pop":
+                                return {
+                                  backgroundColor: "transparent",
+                                  color: "#FFFFFF",
+                                  fontFamily: "var(--font-black-han-sans), sans-serif",
+                                  textShadow: "0 2px 0 #0B1220, 0 0 8px rgba(250,204,21,0.55)",
+                                };
+                              case "highlight_yellow":
+                                return {
+                                  backgroundColor: "#FACC15",
+                                  color: "#111827",
+                                  borderRadius: "6px",
+                                };
+                              case "dual_speaker":
+                                return {
+                                  backgroundColor: "rgba(15, 23, 42, 0.78)",
+                                  color: "#F8FAFC",
+                                  borderLeft: "3px solid #38BDF8",
+                                };
+                              default:
+                                return {
+                                  backgroundColor: "transparent",
+                                  color: "#FFFFFF",
+                                  textShadow: "0 2px 6px rgba(0,0,0,0.92)",
+                                };
+                            }
+                          })()}
                         >
                           {liveSubtitleText}
                         </span>
@@ -4164,7 +4230,7 @@ export function RequestStudio({
                   </div>
                 </div>
 
-                {/* GROUP 2: 소리 · 자막 (3줄 동일 폭 드롭다운 정렬) */}
+                {/* GROUP 2: 배경음악 · 시네마 자막 · TVCF 모션 (Kling 4.0 네이티브 음성 통합) */}
                 <div className="space-y-2.5 py-2.5">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4177,7 +4243,7 @@ export function RequestStudio({
                         </label>
                         <InfoTip
                           label="배경음악 · Kling 자체 오디오 안내"
-                          text="기본값(배경음악 없음)은 Kling 4.0이 영상 장면에 어울리는 배경음악·환경음을 직접 함께 생성합니다. 특정 분위기를 고르면 Kling 음악 대신 로컬 GPU AI가 맞춤 연주곡을 작곡해 입힙니다 (무료)."
+                          text="기본값(배경음악 없음)은 Kling 4.0이 영상 장면에 어울리는 한국어 음성·배경음악·환경음을 직접 함께 생성합니다. 특정 분위기를 고르면 Kling 음악 대신 로컬 GPU AI가 맞춤 연주곡을 작곡해 입힙니다 (무료)."
                         />
                       </div>
                       <Select
@@ -4200,67 +4266,9 @@ export function RequestStudio({
                     </div>
                     <p className="text-[0.6875rem] text-[#64748B]">
                       {bgmPreset === "none"
-                        ? "기본값: Kling이 장면에 어울리는 배경음을 직접 생성합니다."
+                        ? "기본값: Kling이 한국어 음성·배경음을 직접 자연스럽게 생성합니다."
                         : "분위기에 맞춰 매 영상 새 AI 연주곡을 작곡합니다 (무료)."}
                     </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <label
-                        htmlFor="studio-voice"
-                        className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
-                      >
-                        목소리
-                      </label>
-                      {playingVoice && (
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-[#0F3D75]/10 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#0F3D75]">
-                          <span
-                            aria-hidden="true"
-                            className="dot-pulse h-1.5 w-1.5 rounded-full bg-[#0F3D75]"
-                          />
-                          재생
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:w-48 sm:flex-none">
-                      <Select
-                        id="studio-voice"
-                        aria-label="목소리"
-                        compact
-                        wrapperClassName="min-w-0 flex-1"
-                        value={ttsVoice}
-                        onChange={(e) => {
-                          stopVoicePreview();
-                          setPlayingVoice(false);
-                          setTtsVoice(e.target.value);
-                          markDirty(false);
-                        }}
-                      >
-                        {TTS_VOICES.map((v) => (
-                          <option key={v.code} value={v.code}>
-                            {v.name}
-                          </option>
-                        ))}
-                      </Select>
-                      <button
-                        type="button"
-                        aria-label={playingVoice ? "미리듣기 정지" : "목소리 미리듣기"}
-                        title={playingVoice ? "정지" : "미리듣기 (PC 스피커 확인)"}
-                        onClick={handleVoiceToggle}
-                        className={`flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition ${
-                          playingVoice
-                            ? "border-[#0F3D75] bg-[#0F3D75] text-white"
-                            : "hairline-strong bg-white text-[#0F3D75] hover:bg-[#EEF2F6]"
-                        }`}
-                      >
-                        {playingVoice ? (
-                          <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                        ) : (
-                          <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                      </button>
-                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4269,7 +4277,7 @@ export function RequestStudio({
                       htmlFor="studio-subtitle-style"
                       className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
                     >
-                      자막
+                      시네마 자막
                     </label>
                     <SubtitleStyleSelect
                       id="studio-subtitle-style"
@@ -4284,9 +4292,22 @@ export function RequestStudio({
                       className="min-w-0 flex-1 sm:w-48 sm:flex-none"
                     />
                   </div>
+
+                  <div className="pt-1">
+                    <TvcfTemplatePicker
+                      value={tvcfTemplate}
+                      disabled={studioBusy}
+                      compact
+                      onChange={(tpl) => {
+                        setTvcfTemplate(tpl);
+                        setPreviewMode("main");
+                        markDirty(false);
+                      }}
+                    />
+                  </div>
                 </div>
 
-                {/* GROUP 3: 배포 · 부가 옵션 (제어형 접이식 — 검증 오류 시 자동 펼침) */}
+                {/* GROUP 3: 완료일 · 부가 옵션 (제어형 접이식 — 검증 오류 시 자동 펼침) */}
                 <div className="py-2">
                   <button
                     type="button"
@@ -4296,7 +4317,7 @@ export function RequestStudio({
                     className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs text-[#475569] hover:text-[#0F172A] sm:min-h-0"
                   >
                     <div className="min-w-0 truncate">
-                      <span className="font-semibold text-[#334155]">배포 · 부가 옵션</span>
+                      <span className="font-semibold text-[#334155]">완료일 · 부가 옵션</span>
                       <span className="tnum ml-2 text-[#64748B]">
                         {desiredPublishDate ? desiredPublishDate.slice(5) : "미정"} · AI표기{" "}
                         {policy.enforceAiWatermark || showAiWatermark ? "ON" : "OFF"} · 엔딩{" "}
@@ -4322,7 +4343,7 @@ export function RequestStudio({
                           htmlFor="studio-publish-date"
                           className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]"
                         >
-                          희망 배포일
+                          희망 완료일
                         </label>
                         <input
                           id="studio-publish-date"
@@ -4342,7 +4363,7 @@ export function RequestStudio({
                           onBlur={() => {
                             if (desiredPublishDate && desiredPublishDate < todayKst) {
                               setValidationError(
-                                `희망 배포일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`,
+                                `희망 완료일은 오늘(${todayKst}) 이후 날짜로 선택해 주세요.`,
                               );
                             }
                           }}
@@ -5820,67 +5841,24 @@ export function RequestStudio({
         }}
       />
 
-      {/* 12-3. 충남도립대 공식 사진함 모달 (상단 공식 실사 4장 + 샘플 사진 · 포커스 복귀 지원) */}
-      <Modal
+      {/* 12-3. 충남도립대학교 공식 사진함 v2 모달 (www.cnsu.ac.kr 전체/학교 전체/14개 학과별) */}
+      <CampusPhotoHubModal
         open={photoLibraryOpen}
-        onClose={() => setPhotoLibraryOpen(false)}
-        returnFocusSelector={photoLibOpenerSelector}
-        title="충남도립대 공식 사진함"
-        description="실제 충남도립대학교 캠퍼스·실습실 공식 사진(상단 4장)과 샘플 사진을 고르면 설명이 자동으로 채워지고 영상 장면에 바로 반영됩니다."
-        maxWidthClass="max-w-3xl"
-      >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-          {CAMPUS_PHOTO_LIBRARY.map((item, idx) => {
-            const added = photos.some((p) => p.name === item.name);
-            const atLimit = !added && photos.length >= 6;
-            const cleanName = cleanPhotoDisplayName(item.name);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                disabled={added || atLimit || studioBusy}
-                onClick={() => addFromLibrary(item)}
-                className={`group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left transition hover:border-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-55 ${
-                  item.official ? "border-[#0F3D75]/35 bg-[#F8FBFF]" : "hairline bg-white"
-                }`}
-              >
-                <div className="relative bg-slate-100">
-                  <VideoThumbnail
-                    seed={idx + 20}
-                    baseColor={item.color}
-                    imageUrl={item.imageUrl}
-                    durationSec={30}
-                    compact
-                  />
-                  {item.official && (
-                    <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-[#157347] px-2 py-0.5 text-xs font-bold text-white shadow-xs">
-                      공식 실사
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-1 flex-col justify-between space-y-1.5 p-3">
-                  <div className="space-y-1">
-                    <div className="line-clamp-1 text-sm font-semibold text-[#0F172A]">
-                      {cleanName}
-                    </div>
-                    <p className="line-clamp-2 text-xs leading-snug text-[#475569]">
-                      {item.description}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between pt-1 text-xs text-[#475569]">
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-[#334155]">
-                      {getPhotoSceneTagLabel(item.sceneTag)}
-                    </span>
-                    <span className="font-semibold text-[#0F3D75]">
-                      {added ? "추가됨" : atLimit ? "최대 6장" : "+ 선택"}
-                    </span>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </Modal>
+        onClose={() => {
+          setPhotoLibraryOpen(false);
+          if (photoLibOpenerSelector && typeof document !== "undefined") {
+            window.requestAnimationFrame(() => {
+              const el = document.querySelector<HTMLElement>(photoLibOpenerSelector);
+              el?.focus();
+            });
+          }
+        }}
+        activeDept={dept}
+        selectedPhotos={photos}
+        maxPhotos={6}
+        isMockMode={isMockMode}
+        onTogglePhoto={handleSelectOfficialAsset}
+      />
 
       {/* 12-4. 최종 유료 영상 제작 시작 전 확인 대화상자 (시안·비용·소요시간·검수 후 공개 안내) */}
       <ConfirmDialog

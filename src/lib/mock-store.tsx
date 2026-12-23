@@ -81,11 +81,9 @@ import { toast as sonnerToast } from "sonner";
 
 import {
   ApiError,
-  cancelPublicationApi,
   cancelRequestApi,
   changePasswordApi,
   clearStoredAccessToken,
-  createPublicationApi,
   createRequestApi,
   createScheduleApi,
   createScenarioPresetApi,
@@ -108,7 +106,6 @@ import {
   getVideoDownloadUrlApi,
   listAuditLogsApi,
   listNotificationsApi,
-  listPublicationsApi,
   listRequestsApi,
   listScenarioPresetsApi,
   listSchedulesApi,
@@ -120,6 +117,7 @@ import {
   markAllNotificationsReadApi,
   markIntentionalLogout,
   markNotificationReadApi,
+  recomposeMotionApi,
   requestPartialRegenApi,
   requestPasswordResetApi,
   resetLocalSessionState,
@@ -132,7 +130,6 @@ import {
   toggleUserStatusApi,
   TOKEN_LOCAL_KEY,
   unlockUserApi,
-  unpublishPublicationApi,
   updatePolicyApi,
   updateProposalApi,
   updateRequestApi,
@@ -147,9 +144,10 @@ import {
   type ClarifyResponse,
   type DashboardSummaryResponse,
   type GenerateProposalsPayload,
+  type RecomposeMotionPayload,
   type ScenarioPresetPayload,
 } from "@/lib/api";
-import { buildPublicShareUrl, getNextPublicationId, sanitizeFileName, USE_MOCK_API } from "@/lib/config";
+import { sanitizeFileName, USE_MOCK_API } from "@/lib/config";
 import {
   DEFAULT_ROLE_PERMISSIONS,
   hasRolePermission,
@@ -182,7 +180,6 @@ import {
   type PipelineStep,
   type ProposalScene,
   type ProposalVariant,
-  type PublicationRecord,
   type RejectReasonCode,
   type RequestDocument,
   type RequestPhoto,
@@ -193,6 +190,8 @@ import {
   type SubtitleCue,
   type SubtitleStyleCode,
   type SystemPolicy,
+  type TvcfMotionSpec,
+  type TvcfTemplateCode,
   type UserRole,
   type UserSummary,
   type VideoDurationSec,
@@ -1435,52 +1434,6 @@ function createInitialRequests(): ContentRequestItem[] {
   return [...featured, ...extras];
 }
 
-/**
- * 교차 페이지 데이터 정합성 보장:
- * INITIAL_PUBLICATIONS를 실제 requests의 PUBLISH_SCHEDULED / PUBLISHED 항목에서 직접 파생 생성
- */
-function createInitialPublications(requests: ContentRequestItem[]): PublicationRecord[] {
-  const scheduled = requests.filter((r) => r.status === "PUBLISH_SCHEDULED");
-  const published = requests.filter((r) => r.status === "PUBLISHED");
-
-  const records: PublicationRecord[] = [];
-  let pubId = 310;
-
-  scheduled.forEach((r, idx) => {
-    const id = pubId--;
-    records.push({
-      id,
-      requestId: r.id,
-      requestTitle: r.title,
-      dept: r.dept,
-      channel: "HOMEPAGE",
-      mode: "SCHEDULED",
-      scheduledAt: `2026-12-${String(12 + idx).padStart(2, "0")} 09:00`,
-      publishedAt: null,
-      status: "SCHEDULED",
-      externalUrl: buildPublicShareUrl(r.id),
-    });
-  });
-
-  published.forEach((r, idx) => {
-    const id = pubId--;
-    records.push({
-      id,
-      requestId: r.id,
-      requestTitle: r.title,
-      dept: r.dept,
-      channel: "HOMEPAGE",
-      mode: "IMMEDIATE",
-      scheduledAt: null,
-      publishedAt: `2026-12-0${Math.max(1, 3 - (idx % 3))} 15:${String(10 + idx * 5).padStart(2, "0")}`,
-      status: "PUBLISHED",
-      externalUrl: buildPublicShareUrl(r.id),
-    });
-  });
-
-  return records;
-}
-
 /** 단독 시연용 역할별 초기 알림 시드 (검수 대기 · 실패 장애 · 반려 수정 알림) */
 const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
@@ -1663,7 +1616,6 @@ interface PersistedState {
   schedules: AdmissionSchedule[];
   scenarioPresets: ScenarioPreset[];
   triggers: AutoTrigger[];
-  publications: PublicationRecord[];
   notifications: NotificationItem[];
   policy: SystemPolicy;
   audits: AuditLogItem[];
@@ -1762,9 +1714,6 @@ function loadPersistedState(): PersistedState | null {
           ? parsed.scenarioPresets
           : DEFAULT_SCENARIO_PRESETS,
       triggers: Array.isArray(parsed.triggers) ? parsed.triggers : INITIAL_TRIGGERS,
-      publications: Array.isArray(parsed.publications)
-        ? parsed.publications
-        : createInitialPublications(migratedRequests),
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : INITIAL_NOTIFICATIONS,
       policy: mergedPolicy,
       audits: Array.isArray(parsed.audits) ? parsed.audits : INITIAL_AUDITS,
@@ -1796,6 +1745,8 @@ export interface RequestUpsertInput {
   scriptText: string;
   ttsVoice: string;
   subtitleStyle: SubtitleStyleCode;
+  tvcfTemplate?: TvcfTemplateCode;
+  motionSpec?: TvcfMotionSpec | null;
   showAiWatermark: boolean;
   includeEndingCard?: boolean;
   desiredPublishDate: string;
@@ -1827,7 +1778,6 @@ interface AppStoreValue {
   schedules: AdmissionSchedule[];
   scenarioPresets: ScenarioPreset[];
   triggers: AutoTrigger[];
-  publications: PublicationRecord[];
   notifications: NotificationItem[];
   policy: SystemPolicy;
   audits: AuditLogItem[];
@@ -1839,13 +1789,12 @@ interface AppStoreValue {
   domainSyncError: boolean;
   /** 시스템 정책(`getPolicyApi`) 서버 로드 성공 여부 (실패 시 기본값 덮어쓰기 방지 가드) */
   policyLoaded: boolean;
-  /** 도메인 슬라이스별 개별 로드 실패 여부 (관리자 설정/배포 관리 등에서 오류 재시도 배너 표출) */
+  /** 도메인 슬라이스별 개별 로드 실패 여부 (관리자 설정/보관함 등에서 오류 재시도 배너 표출) */
   domainErrors: Partial<
     Record<
       | "requests"
       | "dashboard"
       | "policy"
-      | "publications"
       | "users"
       | "schedules"
       | "triggers"
@@ -1932,6 +1881,11 @@ interface AppStoreValue {
       includeEndingCard?: boolean;
     },
   ) => Promise<boolean>;
+  recomposeMotionLightweight: (
+    id: number,
+    version: number,
+    payload: RecomposeMotionPayload,
+  ) => Promise<boolean>;
   submitReview: (
     id: number,
     decision: "APPROVED" | "REJECTED",
@@ -1940,7 +1894,7 @@ interface AppStoreValue {
   ) => Promise<boolean>;
   requestPartialRegen: (
     id: number,
-    target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
+    target: "SCRIPT" | "CLIPS" | "SUBTITLE",
     comment: string,
     sceneNos?: number[],
     cutPrompts?: Record<number, string>,
@@ -1956,15 +1910,6 @@ interface AppStoreValue {
   addTrigger: (t: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => Promise<boolean>;
   updateTrigger: (id: number, patch: Omit<AutoTrigger, "id" | "lastTriggeredAt">) => Promise<boolean>;
   deleteTrigger: (id: number) => Promise<void>;
-
-  // 홈페이지 배포 관리 (즉시/예약/취소/게시 내리기)
-  publishRequest: (
-    requestId: number,
-    mode: "IMMEDIATE" | "SCHEDULED",
-    scheduledAt: string | null,
-  ) => Promise<{ ok: boolean; error?: string }>;
-  cancelPublication: (pubId: number) => Promise<void>;
-  unpublishPublication: (pubId: number) => Promise<void>;
 
   // 알림 관리 (조회 · 단건/일괄 읽음)
   refreshNotifications: () => Promise<void>;
@@ -2005,7 +1950,7 @@ type RequestsContextValue = Pick<
 >;
 type AdminDomainContextValue = Pick<
   AppStoreValue,
-  "users" | "schedules" | "scenarioPresets" | "triggers" | "publications" | "audits"
+  "users" | "schedules" | "scenarioPresets" | "triggers" | "audits"
 >;
 type AppActionsContextValue = Omit<
   AppStoreValue,
@@ -2023,9 +1968,8 @@ const NotificationsContext = createContext<NotificationsContextValue | null>(nul
 const RequestsContext = createContext<RequestsContextValue | null>(null);
 const AdminDomainContext = createContext<AdminDomainContextValue | null>(null);
 
-/** Mock 모드 전용 초기 요청·배포 시드 (요청과 배포 이력 간 1:1 정합성 유지를 위해 모듈 로드 시 1회 생성) */
+/** Mock 모드 전용 초기 요청 시드 */
 const INITIAL_REQUESTS_SEED = createInitialRequests();
-const INITIAL_PUBLICATIONS_SEED = createInitialPublications(INITIAL_REQUESTS_SEED);
 
 /** 실서버 전송 전 브라우저 임시 객체 URL(`blob:`)을 사진 목록에서 제거 (서버에 유효하지 않은 로컬 주소 유입 방지) */
 function stripTransientPhotoUrls(photos: RequestPhoto[]): RequestPhoto[] {
@@ -2066,9 +2010,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     DEFAULT_SCENARIO_PRESETS,
   );
   const [triggers, setTriggers] = useState<AutoTrigger[]>(USE_MOCK_API ? INITIAL_TRIGGERS : []);
-  const [publications, setPublications] = useState<PublicationRecord[]>(
-    USE_MOCK_API ? INITIAL_PUBLICATIONS_SEED : [],
-  );
   const [notifications, setNotifications] = useState<NotificationItem[]>(
     USE_MOCK_API ? INITIAL_NOTIFICATIONS : [],
   );
@@ -2137,7 +2078,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setSchedules([]);
     setScenarioPresets(DEFAULT_SCENARIO_PRESETS);
     setTriggers([]);
-    setPublications([]);
     setNotifications([]);
     setAudits([]);
   }, []);
@@ -2185,7 +2125,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
         const nextErrors: AppStoreValue["domainErrors"] = {};
 
-        // ADMIN은 10개 API를 단일 병렬 웨이브로 즉시 조회해 순차 워터폴(2-wave) 제거
+        // ADMIN은 9개 API를 단일 병렬 웨이브로 즉시 조회해 순차 워터폴(2-wave) 제거
         if (user.role === "ADMIN") {
           const [
             reqRes,
@@ -2195,7 +2135,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             dashRes,
             presetsRes,
             trigRes,
-            pubRes,
             usersRes,
             auditRes,
           ] = await Promise.allSettled([
@@ -2206,7 +2145,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             getDashboardSummaryApi(),
             listScenarioPresetsApi(),
             listTriggersApi(),
-            listPublicationsApi(),
             listUsersApi(),
             listAuditLogsApi(),
           ]);
@@ -2241,9 +2179,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
           if (trigRes.status === "fulfilled") setTriggers(trigRes.value);
           else nextErrors.triggers = true;
-
-          if (pubRes.status === "fulfilled") setPublications(pubRes.value);
-          else nextErrors.publications = true;
 
           if (usersRes.status === "fulfilled") setUsers(usersRes.value);
           else nextErrors.users = true;
@@ -2306,26 +2241,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           lastHydratedRef.current = { userId: user.id, role: user.role, at: Date.now() };
         }
 
-        // REVIEWER(검수권한 활성)는 배포 목록까지 조회 완료한 뒤 domainHydrating을 내려 빈 화면 깜빡임 방지
-        const resolvedPolicy = policyRes.status === "fulfilled" ? policyRes.value : INITIAL_POLICY;
-        const canReadPublications =
-          user.role === "REVIEWER" && hasRolePermission("REVIEWER", "reviewVideo", resolvedPolicy);
-
         setTriggers([]);
         setUsers([]);
         setAudits([]);
-
-        if (canReadPublications) {
-          const [pubRes] = await Promise.allSettled([listPublicationsApi()]);
-          if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
-          if (pubRes.status === "fulfilled") {
-            setPublications(pubRes.value);
-          } else {
-            nextErrors.publications = true;
-          }
-        } else {
-          setPublications([]);
-        }
 
         setDomainErrors(nextErrors);
         setDomainSyncError(reqRes.status === "rejected" || dashRes.status === "rejected");
@@ -2478,7 +2396,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         setSchedules(saved.schedules);
         setScenarioPresets(saved.scenarioPresets);
         setTriggers(saved.triggers);
-        setPublications(saved.publications);
         setNotifications(saved.notifications);
         setPolicy(saved.policy);
         setAudits(saved.audits);
@@ -2581,7 +2498,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           setRequests(saved.requests);
           setSchedules(saved.schedules);
           setTriggers(saved.triggers);
-          setPublications(saved.publications);
           setNotifications(saved.notifications);
           setPolicy(saved.policy);
           setAudits(saved.audits);
@@ -2608,7 +2524,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         schedules,
         scenarioPresets,
         triggers,
-        publications,
         notifications,
         policy,
         audits: audits.slice(0, 200),
@@ -2647,7 +2562,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     schedules,
     scenarioPresets,
     triggers,
-    publications,
     notifications,
     policy,
     audits,
@@ -2743,13 +2657,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return {
           ok: false,
           locked: true,
-          error: "5회 실패로 잠긴 계정입니다. 입학홍보처 관리자에게 잠금 해제를 요청해 주세요.",
+          error: "5회 실패로 잠긴 계정입니다. 관리자에게 잠금 해제를 요청해 주세요.",
         };
       }
       if (found.status === "INACTIVE") {
         return {
           ok: false,
-          error: "사용이 중지된 계정입니다. 입학홍보처 관리자에게 문의해 주세요.",
+          error: "사용이 중지된 계정입니다. 관리자에게 문의해 주세요.",
         };
       }
 
@@ -2821,7 +2735,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [users, showToast],
   );
 
-  /** 교내 이메일(`@cnsu.ac.kr`) 형식 검증 후 입학홍보처 관리자에게 비밀번호 초기화 요청 전달 */
+  /** 교내 이메일(`@cnsu.ac.kr`) 형식 검증 후 관리자에게 비밀번호 초기화 요청 전달 */
   const requestPasswordReset = useCallback(
     async (email: string) => {
       const cleanEmail = email.trim().toLowerCase();
@@ -2836,7 +2750,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (!USE_MOCK_API) {
         try {
           await requestPasswordResetApi(cleanEmail);
-          showToast("입학홍보처 관리자에게 비밀번호 초기화 요청을 전달했습니다.", { type: "success" });
+          showToast("관리자에게 비밀번호 초기화 요청을 전달했습니다.", { type: "success" });
           return { ok: true };
         } catch (err) {
           const msg = extractErrorMessage(err, "비밀번호 초기화 요청에 실패했습니다.");
@@ -2845,7 +2759,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      showToast("입학홍보처 관리자에게 비밀번호 초기화 요청을 전달했습니다.", { type: "success" });
+      showToast("관리자에게 비밀번호 초기화 요청을 전달했습니다.", { type: "success" });
       return { ok: true };
     },
     [showToast],
@@ -3056,6 +2970,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             scriptText: input.scriptText,
             ttsVoice: input.ttsVoice,
             subtitleStyle: input.subtitleStyle,
+            tvcfTemplate: input.tvcfTemplate ?? "none",
+            motionSpec: input.motionSpec ?? undefined,
             showAiWatermark: policy.enforceAiWatermark ? true : input.showAiWatermark,
             desiredPublishDate: input.desiredPublishDate,
             documents: input.documents,
@@ -3184,6 +3100,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         const updatedItem: ContentRequestItem = {
           ...existing,
           ...input,
+          motionSpec: input.motionSpec ?? existing.motionSpec,
           proposals: safeProposals,
           resolution: resolvedResolution,
           aspectRatio: resolvedAspectRatio,
@@ -3224,7 +3141,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const nextId = Math.max(100, ...requests.map((r) => r.id)) + 1;
       const safeTitle = input.title.trim() || "제목 없는 입시 홍보영상";
-      const safeDept = input.dept || currentUser?.dept || "입학홍보처";
+      const safeDept = input.dept || currentUser?.dept || "충남도립대학교";
       const cues = buildCuesForRequest({
         title: safeTitle,
         dept: safeDept,
@@ -3248,6 +3165,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         scriptText: scriptFromProp,
         ttsVoice: input.ttsVoice,
         subtitleStyle: input.subtitleStyle,
+        tvcfTemplate: input.tvcfTemplate ?? "none",
+        motionSpec: input.motionSpec ?? undefined,
         showAiWatermark: finalShowAiWatermark,
         includeEndingCard: input.includeEndingCard ?? false,
         desiredPublishDate: input.desiredPublishDate,
@@ -4154,14 +4073,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   /**
-   * 검수 대기(`REVIEW_PENDING`) 영상의 특정 단계(`SCRIPT`/`TTS`/`CLIPS`/`SUBTITLE`)만 부분 재생성 요청.
+   * 검수 대기(`REVIEW_PENDING`) 영상의 특정 단계(`SCRIPT`/`CLIPS`/`SUBTITLE`)만 부분 재생성 요청.
    * - `CLIPS` 대상은 선택한 컷 번호(`sceneNos`)와 컷별 수정 프롬프트(`cutPrompts`) 및 주인공 유지 옵션을 정제해 전달합니다.
    * - Mock 모드에서는 정수 센트 단위 계산으로 부동소수 오차를 차단하며, 무료 자막 재합성(`SUBTITLE`)은 예산 상한 도달 시에도 허용합니다.
    */
   const requestPartialRegen = useCallback(
     async (
       id: number,
-      target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
+      target: "SCRIPT" | "CLIPS" | "SUBTITLE",
       comment: string,
       sceneNos?: number[],
       cutPrompts?: Record<number, string>,
@@ -4244,7 +4163,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const startMap: Record<typeof target, number> = {
         SCRIPT: 0,
-        TTS: 1,
         CLIPS: 2,
         SUBTITLE: 3,
       };
@@ -4514,276 +4432,54 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   // ============================================================================
 
   /**
-   * 검수 승인(`PUBLISH_PENDING`) 영상을 홈페이지 공개 URL로 즉시 배포하거나 미래 KST 시각으로 예약 배포합니다 (관리자 전용).
-   * 예약 배포(`SCHEDULED`) 시 현재 KST 시각 이후인지 검증하며, Mock 모드에서는 중복 예약도 차단합니다.
+   * 검수 대기(`REVIEW_PENDING`) 영상의 TVCF 모션 템플릿·자막 스타일·SFX·엔딩카드만 0원 즉시 재합성.
+   * 기존 Kling 원본(`-raw.mp4`)과 캐시된 RVM 인물 매트(`-matte.mp4`)를 재사용하므로 AI 추가 과금 $0.
    */
-  const publishRequest = useCallback(
-    async (requestId: number, mode: "IMMEDIATE" | "SCHEDULED", scheduledAt: string | null) => {
-      if (currentUser?.role !== "ADMIN") {
-        return { ok: false, error: "관리자만 배포할 수 있습니다." };
+  const recomposeMotionLightweight = useCallback(
+    async (id: number, version: number, payload: RecomposeMotionPayload) => {
+      if (!hasRolePermission(currentUser?.role, "reviewVideo", policy)) {
+        showToast("현재 역할에는 TVCF 모션 재합성 권한이 없습니다.", { type: "warning" });
+        return false;
       }
-
-      if (mode === "SCHEDULED") {
-        if (!scheduledAt) {
-          return { ok: false, error: "예약 배포 일시를 선택해 주세요." };
-        }
-        const nowStr = getNowKstDateTimeLocal().replace("T", " ");
-        if (scheduledAt <= nowStr) {
-          return { ok: false, error: "예약 배포 일시는 현재 시각 이후로 설정해야 합니다." };
-        }
-      }
-
       if (!USE_MOCK_API) {
         const genAtStart = sessionGenRef.current;
         try {
-          const created = await createPublicationApi({ requestId, mode, scheduledAt });
-          if (sessionGenRef.current !== genAtStart) {
-            return { ok: false, error: "세션이 변경되었습니다." };
+          const updated = await recomposeMotionApi(id, version, payload);
+          if (sessionGenRef.current !== genAtStart) return false;
+          if (updated) {
+            upsertRequestInState(updated);
           }
-          setPublications((prev) => [created, ...prev]);
-          const now = formatKstNow();
-          setRequests((prev) =>
-            prev.map((r) =>
-              r.id === requestId
-                ? {
-                    ...r,
-                    status: mode === "IMMEDIATE" ? "PUBLISHED" : "PUBLISH_SCHEDULED",
-                    updatedAt: now,
-                  }
-                : r,
-            ),
-          );
-          invalidateServerFreshness();
-          void refreshDashboardSummary();
-          void refreshAuditLogs();
-          showToast(
-            mode === "IMMEDIATE" ? "홈페이지 게시용 URL을 발행했습니다." : "예약 배포를 등록했습니다.",
-            { type: "success" },
-          );
-          return { ok: true };
+          showToast("TVCF 모션 · 자막 · 효과음을 0원으로 즉시 재합성했습니다.", { type: "success" });
+          return true;
         } catch (err) {
-          if (sessionGenRef.current !== genAtStart) {
-            return { ok: false, error: "세션이 변경되었습니다." };
-          }
-          return {
-            ok: false,
-            error: extractErrorMessage(err, "배포 요청 처리에 실패했습니다."),
-          };
+          if (sessionGenRef.current !== genAtStart) return false;
+          showToast(extractErrorMessage(err, "TVCF 모션 재합성에 실패했습니다."), { type: "error" });
+          return false;
         }
       }
-
-      const req = requests.find((r) => r.id === requestId);
-      if (!req) return { ok: false, error: "배포 대상 영상을 찾을 수 없습니다." };
-      if (req.status !== "PUBLISH_PENDING") {
-        return { ok: false, error: "이미 배포 완료되었거나 예약된 영상입니다." };
-      }
-      const alreadyScheduled = publications.some(
-        (p) => p.requestId === requestId && p.status === "SCHEDULED",
-      );
-      if (alreadyScheduled) {
-        return { ok: false, error: "이미 예약 배포가 등록된 영상입니다." };
-      }
-
       const now = formatKstNow();
-      const pubId = getNextPublicationId(publications);
-      const nextPub: PublicationRecord = {
-        id: pubId,
-        requestId,
-        requestTitle: req.title,
-        dept: req.dept,
-        channel: "HOMEPAGE",
-        mode,
-        scheduledAt: mode === "SCHEDULED" ? scheduledAt : null,
-        publishedAt: mode === "IMMEDIATE" ? now : null,
-        status: mode === "IMMEDIATE" ? "PUBLISHED" : "SCHEDULED",
-        externalUrl: buildPublicShareUrl(requestId),
-      };
-      setPublications((prev) => [nextPub, ...prev]);
       setRequests((prev) =>
         prev.map((r) =>
-          r.id === requestId
+          r.id === id
             ? {
                 ...r,
-                status: mode === "IMMEDIATE" ? "PUBLISHED" : "PUBLISH_SCHEDULED",
+                tvcfTemplate: payload.tvcfTemplate,
+                subtitleStyle: payload.subtitleStyle ?? r.subtitleStyle,
+                motionSpec: payload.motionSpec ?? r.motionSpec,
+                includeEndingCard:
+                  typeof payload.includeEndingCard === "boolean"
+                    ? payload.includeEndingCard
+                    : r.includeEndingCard,
                 updatedAt: now,
               }
             : r,
         ),
       );
-      appendAudit(mode === "IMMEDIATE" ? "홈페이지 즉시 배포" : "홈페이지 예약 배포", req.title);
-      showToast(
-        mode === "IMMEDIATE" ? "홈페이지 게시용 URL을 발행했습니다." : "예약 배포를 등록했습니다.",
-        { type: "success" },
-      );
-      return { ok: true };
+      appendAudit("TVCF 모션 무료 재합성", `#${id} (${payload.tvcfTemplate})`);
+      showToast("TVCF 모션 · 자막 스타일을 반영했습니다. (추가 비용 0원)", { type: "success" });
+      return true;
     },
-    [
-      currentUser,
-      requests,
-      publications,
-      refreshAuditLogs,
-      appendAudit,
-      showToast,
-      invalidateServerFreshness,
-      refreshDashboardSummary,
-    ],
-  );
-
-  /** 예약 배포(`SCHEDULED`) 취소 및 연결 요청 상태를 `PUBLISH_PENDING`으로 복귀 (Mock 모드 Undo 지원) */
-  const cancelPublication = useCallback(
-    async (pubId: number) => {
-      if (currentUser?.role !== "ADMIN") {
-        showToast("관리자만 예약 배포를 취소할 수 있습니다.", { type: "warning" });
-        return;
-      }
-      const target = publications.find((p) => p.id === pubId);
-
-      if (!USE_MOCK_API) {
-        const genAtStart = sessionGenRef.current;
-        try {
-          const updated = await cancelPublicationApi(pubId);
-          if (sessionGenRef.current !== genAtStart) return;
-          const now = formatKstNow();
-          setPublications((prev) =>
-            prev.map((p) => (p.id === pubId ? (updated ?? { ...p, status: "CANCELED" }) : p)),
-          );
-          const reqId = updated?.requestId ?? target?.requestId;
-          if (reqId) {
-            setRequests((prev) =>
-              prev.map((r) =>
-                r.id === reqId && r.status === "PUBLISH_SCHEDULED"
-                  ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
-                  : r,
-              ),
-            );
-          }
-          invalidateServerFreshness();
-          void refreshDashboardSummary();
-          void refreshAuditLogs();
-          showToast("예약 배포를 취소했습니다. 다시 배포 대기 목록에서 설정할 수 있습니다.", {
-            type: "success",
-          });
-        } catch (err) {
-          if (sessionGenRef.current !== genAtStart) return;
-          showToast(extractErrorMessage(err, "예약 배포 취소에 실패했습니다."), { type: "error" });
-        }
-        return;
-      }
-
-      if (!target) return;
-      const pubSnapshot = { ...target };
-      const reqSnapshot = requests.find((r) => r.id === target.requestId);
-      const now = formatKstNow();
-
-      setPublications((prev) =>
-        prev.map((p) => (p.id === pubId ? { ...p, status: "CANCELED" } : p)),
-      );
-      setRequests((prev) =>
-        prev.map((r) =>
-          r.id === target.requestId && r.status === "PUBLISH_SCHEDULED"
-            ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
-            : r,
-        ),
-      );
-      appendAudit("예약 배포 취소", target.requestTitle);
-      showToast("예약 배포를 취소했습니다. 다시 배포 대기 목록에서 설정할 수 있습니다.", {
-        type: "default",
-        label: "되돌리기",
-        onUndo: () => {
-          setPublications((prev) => prev.map((p) => (p.id === pubId ? pubSnapshot : p)));
-          if (reqSnapshot) {
-            setRequests((prev) =>
-              prev.map((r) => (r.id === reqSnapshot.id ? reqSnapshot : r)),
-            );
-          }
-          appendAudit("예약 배포 취소 복원", target.requestTitle);
-        },
-      });
-    },
-    [
-      currentUser,
-      publications,
-      requests,
-      refreshAuditLogs,
-      appendAudit,
-      showToast,
-      invalidateServerFreshness,
-      refreshDashboardSummary,
-    ],
-  );
-
-  /**
-   * 이미 공개된(`PUBLISHED`) 영상의 홈페이지 게시를 내리고 `PUBLISH_PENDING`으로 되돌립니다 (관리자 전용).
-   * 실서버에서는 게시 내리기 시 백엔드가 `mediaTokenVersion`을 회전시켜 기존 서명 미디어 URL을 즉시 403 무효화하므로,
-   * 포털 내부 미리보기가 깨지지 않도록 `refreshRequest(reqId)`로 새 서명 URL을 즉시 재동기화합니다.
-   */
-  const unpublishPublication = useCallback(
-    async (pubId: number) => {
-      if (currentUser?.role !== "ADMIN") {
-        showToast("관리자만 공개 게시를 내릴 수 있습니다.", { type: "warning" });
-        return;
-      }
-      const target = publications.find((p) => p.id === pubId);
-
-      if (!USE_MOCK_API) {
-        const genAtStart = sessionGenRef.current;
-        try {
-          const updated = await unpublishPublicationApi(pubId);
-          if (sessionGenRef.current !== genAtStart) return;
-          const now = formatKstNow();
-          setPublications((prev) =>
-            prev.map((p) => (p.id === pubId ? (updated ?? { ...p, status: "CANCELED" }) : p)),
-          );
-          const reqId = updated?.requestId ?? target?.requestId;
-          if (reqId) {
-            setRequests((prev) =>
-              prev.map((r) =>
-                r.id === reqId && r.status === "PUBLISHED"
-                  ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
-                  : r,
-              ),
-            );
-            // 게시 내리기 시 백엔드가 mediaTokenVersion을 회전시켜 기존 서명 URL이 403 무효화되므로 즉시 새 서명 URL로 동기화
-            void refreshRequest(reqId);
-          }
-          invalidateServerFreshness();
-          void refreshDashboardSummary();
-          void refreshAuditLogs();
-          showToast("홈페이지 공개 게시를 내렸습니다. 필요 시 배포 대기에서 다시 게시할 수 있습니다.", {
-            type: "success",
-          });
-        } catch (err) {
-          if (sessionGenRef.current !== genAtStart) return;
-          showToast(extractErrorMessage(err, "공개 게시 내리기에 실패했습니다."), { type: "error" });
-        }
-        return;
-      }
-
-      if (!target || target.status !== "PUBLISHED") return;
-      const now = formatKstNow();
-      setPublications((prev) =>
-        prev.map((p) => (p.id === pubId ? { ...p, status: "CANCELED" } : p)),
-      );
-      setRequests((prev) =>
-        prev.map((r) =>
-          r.id === target.requestId && r.status === "PUBLISHED"
-            ? { ...r, status: "PUBLISH_PENDING", updatedAt: now }
-            : r,
-        ),
-      );
-      appendAudit("배포 게시 내리기", target.requestTitle);
-      showToast("홈페이지 공개 게시를 내렸습니다.", { type: "success" });
-    },
-    [
-      currentUser,
-      publications,
-      refreshRequest,
-      refreshAuditLogs,
-      appendAudit,
-      showToast,
-      invalidateServerFreshness,
-      refreshDashboardSummary,
-    ],
+    [currentUser, policy, appendAudit, showToast, upsertRequestInState],
   );
 
   // ============================================================================
@@ -5469,10 +5165,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       schedules,
       scenarioPresets,
       triggers,
-      publications,
       audits,
     }),
-    [users, schedules, scenarioPresets, triggers, publications, audits],
+    [users, schedules, scenarioPresets, triggers, audits],
   );
 
   // 최신 액션 구현을 레이아웃 이펙트에서 단일 Ref에 동기화해 AppActionsContext 참조를 앱 수명 동안 불변 유지
@@ -5499,6 +5194,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     advanceRequestStep,
     retryFailedJob,
     updateSubtitlesLightweight,
+    recomposeMotionLightweight,
     submitReview,
     requestPartialRegen,
     resolveVideoDownloadUrl,
@@ -5506,9 +5202,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     addTrigger,
     updateTrigger,
     deleteTrigger,
-    publishRequest,
-    cancelPublication,
-    unpublishPublication,
     refreshNotifications,
     markNotificationRead,
     markAllNotificationsRead,
@@ -5555,6 +5248,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       retryFailedJob: (...args) => latestActionsRef.current.retryFailedJob(...args),
       updateSubtitlesLightweight: (...args) =>
         latestActionsRef.current.updateSubtitlesLightweight(...args),
+      recomposeMotionLightweight: (...args) =>
+        latestActionsRef.current.recomposeMotionLightweight(...args),
       submitReview: (...args) => latestActionsRef.current.submitReview(...args),
       requestPartialRegen: (...args) => latestActionsRef.current.requestPartialRegen(...args),
       resolveVideoDownloadUrl: (...args) =>
@@ -5563,9 +5258,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       addTrigger: (...args) => latestActionsRef.current.addTrigger(...args),
       updateTrigger: (...args) => latestActionsRef.current.updateTrigger(...args),
       deleteTrigger: (...args) => latestActionsRef.current.deleteTrigger(...args),
-      publishRequest: (...args) => latestActionsRef.current.publishRequest(...args),
-      cancelPublication: (...args) => latestActionsRef.current.cancelPublication(...args),
-      unpublishPublication: (...args) => latestActionsRef.current.unpublishPublication(...args),
       refreshNotifications: (...args) => latestActionsRef.current.refreshNotifications(...args),
       markNotificationRead: (...args) => latestActionsRef.current.markNotificationRead(...args),
       markAllNotificationsRead: (...args) =>

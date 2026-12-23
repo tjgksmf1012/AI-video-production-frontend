@@ -20,6 +20,8 @@ import type {
   ScriptMode,
   StepState,
   SubtitleStyleCode,
+  TvcfMotionSpec,
+  TvcfTemplateCode,
   UserRole,
   UserSummary,
   VideoDurationSec,
@@ -132,8 +134,10 @@ export interface RequestUpsertPayload {
   bgmPreset: BgmPresetCode;
   scriptMode: ScriptMode;
   scriptText: string;
-  ttsVoice: string;
+  ttsVoice?: string;
   subtitleStyle: SubtitleStyleCode;
+  tvcfTemplate?: TvcfTemplateCode;
+  motionSpec?: TvcfMotionSpec;
   showAiWatermark: boolean;
   /** 희망 배포일 (`YYYY-MM-DD`) */
   desiredPublishDate: string;
@@ -294,7 +298,7 @@ export interface SubmitReviewPayload {
  * - `sceneNos`가 비어 있으면 전체 컷 재생성
  */
 export interface PartialRegenPayload {
-  target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE";
+  target: "SCRIPT" | "CLIPS" | "SUBTITLE";
   /** 재제작할 1-based 컷 번호 목록 (`CLIPS` 타깃 전용) */
   sceneNos?: number[];
   resolution?: VideoResolution;
@@ -305,6 +309,15 @@ export interface PartialRegenPayload {
   revisionPrompt?: string;
   /** 부분 재생성 시 기존 주인공 외형 일관성 유지(참조 이미지 고정) 여부 */
   keepProtagonist?: boolean;
+}
+
+/** S06 검수실 $0 TVCF 모션그래픽·자막·SFX 즉시 재합성 요청 본문 (`POST /requests/{id}/versions/{version}/recompose-motion`) */
+export interface RecomposeMotionPayload {
+  tvcfTemplate?: TvcfTemplateCode;
+  motionSpec?: TvcfMotionSpec;
+  subtitleStyle?: SubtitleStyleCode;
+  sfxEnabled?: boolean;
+  includeEndingCard?: boolean;
 }
 
 /** 최종 MP4 파일 서명 다운로드 URL 응답 */

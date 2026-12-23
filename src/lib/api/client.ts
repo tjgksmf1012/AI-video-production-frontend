@@ -301,7 +301,7 @@ function defaultStatusMessage(status: number): string {
     case 422:
       return "요청 데이터 검증에 실패했습니다.";
     case 423:
-      return "보안상 계정이 잠겨 있습니다. 입학홍보처 관리자에게 문의해 주세요.";
+      return "보안상 계정이 잠겨 있습니다. 관리자에게 문의해 주세요.";
     case 429:
       return "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.";
     default:

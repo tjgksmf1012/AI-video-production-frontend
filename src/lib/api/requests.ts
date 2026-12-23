@@ -31,6 +31,7 @@ import {
   type PartialRegenPayload,
   type PresignPhotoPayload,
   type PresignPhotoResponse,
+  type RecomposeMotionPayload,
   type RequestListQuery,
   type RequestProgressResponse,
   type RequestUpsertPayload,
@@ -420,6 +421,26 @@ export async function updateSubtitlesApi(
       method: "PATCH",
       body,
       timeoutMs: 210_000,
+    },
+  );
+  return item ? normalizeRequestItem(item) : undefined;
+}
+
+/**
+ * S06 검수실 $0 TVCF 모션그래픽·자막·SFX 즉시 재합성 (`POST /api/v1/requests/{id}/versions/{version}/recompose-motion`).
+ * - Kling AI를 재호출하지 않고 클린 마스터(-raw.mp4) + 캐시된 RVM 인물 매트 위에서 모션/자막/효과음만 다시 합성합니다.
+ */
+export async function recomposeMotionApi(
+  id: number,
+  version: number,
+  payload: RecomposeMotionPayload,
+): Promise<ContentRequestItem | void> {
+  const item = await apiFetch<ContentRequestItem | void>(
+    `/requests/${id}/versions/${version}/recompose-motion`,
+    {
+      method: "POST",
+      body: payload,
+      timeoutMs: 240_000,
     },
   );
   return item ? normalizeRequestItem(item) : undefined;

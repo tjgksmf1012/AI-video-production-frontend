@@ -48,7 +48,6 @@ import {
   Download,
   ExternalLink,
   FileText,
-  Link2,
   Maximize2,
   Pause,
   Pencil,
@@ -64,21 +63,21 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StatusBadge } from "@/components/requests/status-badge";
+import { TvcfTemplatePicker } from "@/components/requests/tvcf-template-picker";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Select } from "@/components/ui/select";
+import { SubtitleStyleSelect } from "@/components/ui/subtitle-style-select";
 import { resolveMediaUrl, PORTAL_META } from "@/lib/config";
 import { ApiError } from "@/lib/api/client";
 import {
   canEditRequest,
   canViewRequest,
-  useAdminDomain,
   useAppActions,
   useAuthPolicy,
   useRequestsStore,
   useToast,
 } from "@/lib/mock-store";
-import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import {
   formatDurationTimecode,
@@ -98,14 +97,14 @@ import {
   BGM_PRESETS,
   calcVideoClipsCostUsd,
   getCutCountForDuration,
+  normalizeSubtitleStyleCode,
   REJECT_REASONS,
-  SUBTITLE_STYLES,
-  TTS_VOICES,
   VIDEO_CUT_SEC,
   type ContentRequestItem,
   type RejectReasonCode,
   type SubtitleCue,
   type SubtitleStyleCode,
+  type TvcfTemplateCode,
   type VideoResolution,
 } from "@/types/domain";
 
@@ -284,7 +283,7 @@ export default function RequestReviewPage() {
         <p className="text-sm leading-relaxed text-[#475569]">
           본인 또는 소속 학과에서 요청한 영상만 확인할 수 있습니다.
           <br />
-          권한이 필요한 경우 입학홍보처({PORTAL_META.phone})에 문의해 주세요.
+          권한이 필요한 경우 충남도립대학교 관리자({PORTAL_META.phone})에 문의해 주세요.
         </p>
         <Link
           href="/requests"
@@ -432,10 +431,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const pathname = usePathname();
   const { currentUser, isMockMode, policy } = useAuthPolicy();
   const { requests, dashboardSummary } = useRequestsStore();
-  const { publications } = useAdminDomain();
   const {
     refreshRequest,
     updateSubtitlesLightweight,
+    recomposeMotionLightweight,
     submitReview,
     requestPartialRegen,
     resolveVideoDownloadUrl,
@@ -475,18 +474,27 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const editedCues = draftCues ?? latestCues;
 
   const [draftSubtitleStyle, setDraftSubtitleStyle] = useState<SubtitleStyleCode | null>(null);
+  const [draftTvcfTemplate, setDraftTvcfTemplate] = useState<TvcfTemplateCode | null>(null);
+  const [recomposingMotion, setRecomposingMotion] = useState(false);
   const [draftEndingCard, setDraftEndingCard] = useState<boolean | null>(null);
   const [discardDraftsOnApprove, setDiscardDraftsOnApprove] = useState(false);
   // 실제 <video> 메타데이터 로드 완료 후 확정된 실측 영상 길이 (URL별로 묶어 버전 전환 시 오래된 길이 잔존 방지)
   const [mediaDuration, setMediaDuration] = useState<{ url: string; sec: number } | null>(null);
-  const effectiveSubtitleStyle: SubtitleStyleCode =
-    draftSubtitleStyle ?? req.subtitleStyle ?? "clean_white";
+  const effectiveSubtitleStyle: SubtitleStyleCode = normalizeSubtitleStyleCode(
+    draftSubtitleStyle ?? req.subtitleStyle ?? "cinema_white",
+  );
+  const effectiveTvcfTemplate: TvcfTemplateCode =
+    draftTvcfTemplate ?? req.tvcfTemplate ?? "none";
   const effectiveEndingCard: boolean =
     draftEndingCard !== null ? draftEndingCard : Boolean(req.includeEndingCard);
 
   // 원본 자막과 실제 텍스트·타임코드·스타일·엔딩카드 비교로 파생 (원래대로 되돌리면 자동으로 dirty 해제)
   const cuesDirty = useMemo(() => {
-    if (draftSubtitleStyle && draftSubtitleStyle !== (req.subtitleStyle ?? "clean_white")) {
+    if (
+      draftSubtitleStyle &&
+      normalizeSubtitleStyleCode(draftSubtitleStyle) !==
+        normalizeSubtitleStyleCode(req.subtitleStyle ?? "cinema_white")
+    ) {
       return true;
     }
     if (draftEndingCard !== null && draftEndingCard !== Boolean(req.includeEndingCard)) {
@@ -551,7 +559,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     | { type: "reject" }
     | {
         type: "regen";
-        target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE";
+        target: "SCRIPT" | "CLIPS" | "SUBTITLE";
         sceneNos?: number[];
         cutPrompts?: Record<number, string>;
         revisionOptions?: { revisionPrompt?: string; keepProtagonist?: boolean };
@@ -561,7 +569,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     | { type: "back" }
   >(null);
   const [pendingRegen, setPendingRegen] = useState<null | {
-    target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE";
+    target: "SCRIPT" | "CLIPS" | "SUBTITLE";
     sceneNos?: number[];
     cutPrompts?: Record<number, string>;
     revisionOptions?: { revisionPrompt?: string; keepProtagonist?: boolean };
@@ -720,14 +728,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const togglePlay = useCallback(() => {
     const next = !playing;
     setPlaying(next);
-    if (!useNativeVideo) {
-      if (next && !muted) {
-        const v = TTS_VOICES.find((x) => x.code === req.ttsVoice) ?? TTS_VOICES[0];
-        playVoicePreview(v.code, v.name);
-      } else {
-        stopVoicePreview();
-      }
-    } else if (videoRef.current) {
+    if (useNativeVideo && videoRef.current) {
       if (next) {
         videoRef.current.muted = muted;
         videoRef.current.playbackRate = playbackRate;
@@ -744,7 +745,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         videoRef.current.pause();
       }
     }
-  }, [playing, useNativeVideo, resolvedVideoUrl, muted, playbackRate, req.ttsVoice]);
+  }, [playing, useNativeVideo, resolvedVideoUrl, muted, playbackRate]);
 
   // 버전 전환이나 자막 무료 재합성으로 영상 URL이 바뀌면 렌더 시점에 즉시 위치·재생 상태를 0초 정지로 초기화
   const [trackedVideoUrl, setTrackedVideoUrl] = useState<string | null>(resolvedVideoUrl);
@@ -757,7 +758,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   // 영상 소스 변경(버전 전환·자막 재합성·새로고침) 시 외부 미디어 재생 상태·위치 초기화
   useEffect(() => {
     currentSecRef.current = 0;
-    stopVoicePreview();
     if (videoRef.current) {
       videoRef.current.pause();
       try {
@@ -768,7 +768,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   }, [resolvedVideoUrl]);
 
-  // 재생 타이머 (실제 <video> 미지원/Stub 디코드 실패 시 배속 반영 시뮬레이션 + 오디오 연동)
+  // 재생 타이머 (실제 <video> 미지원/Stub 디코드 실패 시 배속 반영 시뮬레이션)
   useEffect(() => {
     if (!playing) {
       if (videoRef.current && useNativeVideo && !videoRef.current.paused) {
@@ -788,7 +788,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         currentSecRef.current = 0;
         setCurrentSec(0);
         setPlaying(false);
-        stopVoicePreview();
         return;
       }
       currentSecRef.current = next;
@@ -798,7 +797,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   }, [playing, playbackRate, muted, totalSec, useNativeVideo, resolvedVideoUrl]);
 
   useEffect(() => {
-    return () => stopVoicePreview();
+    return () => {};
   }, []);
 
   // 키보드 단축키: Space (togglePlay), ←/→ (2초 이동 — 브라우저 조합키 Alt/Ctrl/Meta 및 입력 요소는 항상 통과)
@@ -1043,7 +1042,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   /** 선택된 버전으로 실제로 전환하며 재생 위치·오디오·과거 버전 편집 패널을 초기화한다. */
   const applyVersionSwitch = (version: number) => {
     if (version === selectedVersion) return;
-    stopVoicePreview();
     if (videoRef.current) {
       videoRef.current.pause();
       if (videoRef.current.readyState > 0) {
@@ -1078,16 +1076,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     applyVersionSwitch(version);
   };
 
-  /** 음소거 토글 — 실영상 `<video>`와 폴백 TTS 미리듣기 오디오를 함께 제어한다. */
+  /** 음소거 토글 — 실영상 `<video>` 오디오를 제어한다. */
   const toggleMute = () => {
     const nextMuted = !muted;
     setMuted(nextMuted);
-    if (nextMuted) {
-      stopVoicePreview();
-    } else if (playing && !useNativeVideo) {
-      const v = TTS_VOICES.find((x) => x.code === req.ttsVoice) ?? TTS_VOICES[0];
-      playVoicePreview(v.code, v.name);
-    }
     if (useNativeVideo && videoRef.current) videoRef.current.muted = nextMuted;
   };
 
@@ -1318,7 +1310,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
    * 접수 성공 시 진행 현황 화면(`/requests/[id]/progress`)으로 이동해 파이프라인 진행을 추적한다.
    */
   const executeRegen = async (
-    target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
+    target: "SCRIPT" | "CLIPS" | "SUBTITLE",
     sceneNos?: number[],
     cutPromptsArg?: Record<number, string>,
     revisionOptions?: { revisionPrompt?: string; keepProtagonist?: boolean },
@@ -1357,7 +1349,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
 
   /** 재생성 실행 전 미저장 자막이 있는지 확인하는 가드 래퍼 */
   const requestRegenWithGuard = async (
-    target: "SCRIPT" | "TTS" | "CLIPS" | "SUBTITLE",
+    target: "SCRIPT" | "CLIPS" | "SUBTITLE",
     sceneNos?: number[],
     cutPromptsArg?: Record<number, string>,
     revisionOptions?: { revisionPrompt?: string; keepProtagonist?: boolean },
@@ -1445,6 +1437,31 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   };
 
   /**
+   * 무료($0) TVCF 모션 템플릿 · 자막 스타일 · SFX · 엔딩카드 즉시 재합성.
+   * 기존 Kling 원본(-raw.mp4)과 캐시된 RVM 인물 매트(-matte.mp4)를 재사용하므로 AI 추가 과금 0원.
+   */
+  const handleRecomposeMotion = async () => {
+    if (recomposingMotion || savingSubtitlesRef.current || submittingReviewRef.current || submittingRegenRef.current) {
+      return;
+    }
+    setRecomposingMotion(true);
+    try {
+      const ok = await recomposeMotionLightweight(req.id, latestVersionNum, {
+        tvcfTemplate: effectiveTvcfTemplate,
+        subtitleStyle: effectiveSubtitleStyle,
+        includeEndingCard: effectiveEndingCard,
+      });
+      if (ok) {
+        setDraftTvcfTemplate(null);
+        setDraftSubtitleStyle(null);
+        setDraftEndingCard(null);
+      }
+    } finally {
+      setRecomposingMotion(false);
+    }
+  };
+
+  /**
    * 선택된 버전의 영상 파일 다운로드 핸들러.
    * 실서버 모드에서는 권한 검증 및 감사 로그가 기록되는 다운로드 URL을 서버에서 발급받아 사용하며,
    * Mock 모드에서만 클라이언트 캔버스 폴백 생성을 허용한다.
@@ -1494,7 +1511,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const bgmLabel =
     BGM_PRESETS.find((b) => b.code === (req.bgmPreset ?? "campus_bright"))?.label ??
     "밝은 캠퍼스 팝";
-  const anyReviewActionBusy = savingSubtitles || submittingReview || submittingRegen;
+  const anyReviewActionBusy = savingSubtitles || recomposingMotion || submittingReview || submittingRegen;
   // 부동소수점 오차를 피하기 위해 센트(×100) 정수로 건당 한도 및 월간 예산 잔여 한도를 동시 판정 (timeupdate 리렌더 비용 절감)
   const monthlySpentUsd = useMemo(
     () =>
@@ -1520,7 +1537,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   // 고급 옵션 아코디언에 노출되는 재생성 대상별 단가 정의 (SUBTITLE은 무료 1탭에서 직접 처리해 필터 제외)
   const regenOptions = [
     { key: "SUBTITLE" as const, label: "수정된 자막만 다시 입히기 (추가 비용 없음)", cost: 0 },
-    { key: "TTS" as const, label: "한국어 음성 · 자막 다시 만들기 (추가 비용 없음)", cost: 0 },
     {
       key: "CLIPS" as const,
       label: `전체 ${totalCutCount}개 장면 모두 다시 만들기 (${resCode})`,
@@ -1545,10 +1561,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     highlightedCutNo && activeCues[highlightedCutNo - 1]
       ? activeCues[highlightedCutNo - 1]
       : null;
-  const publishedRecord = useMemo(
-    () => publications.find((p) => p.requestId === req.id && p.status === "PUBLISHED"),
-    [publications, req.id],
-  );
   // V8 버전별 시나리오 스냅샷 diff 사전 계산 (재생 중 onTimeUpdate 틱마다 Map·배열 재생성 차단)
   const planSnapshotMeta = useMemo(() => {
     const snap = activeVersionObj?.planSnapshot;
@@ -1868,16 +1880,26 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     )}
                   </div>
 
-                  {/* 폴백 모드(실합성 MP4 미로드)일 때만 영상 내부에 실제 스타일 색상 반영 자막 표시 (이중 겹침 원천 차단) */}
+                  {/* 폴백 모드(실합성 MP4 미로드)일 때만 영상 내부에 실제 9종 스타일 반영 자막 표시 (이중 겹침 원천 차단) */}
                   {!hasRealVideoLoaded && effectiveSubtitleStyle !== "none" && activeCue?.text && (
                     <div className="text-center">
                       <span
                         className={`inline-block max-w-[94%] rounded-md px-3.5 py-1.5 font-semibold leading-snug shadow-sm ${
                           effectiveSubtitleStyle === "highlight_yellow"
                             ? "bg-[#FACC15] font-bold text-[#111827]"
-                            : effectiveSubtitleStyle === "navy_bar"
-                              ? "bg-[#0F3D75]/92 text-white ring-1 ring-white/25"
-                              : "bg-black/82 text-white"
+                            : effectiveSubtitleStyle === "cnsu_badge"
+                              ? "bg-[#0F3D75]/95 text-white ring-1 ring-white/25"
+                              : effectiveSubtitleStyle === "glass_pill"
+                                ? "rounded-full bg-slate-900/72 text-white ring-1 ring-white/25 backdrop-blur-xs"
+                                : effectiveSubtitleStyle === "cinema_serif"
+                                  ? "bg-transparent font-serif text-[#F8F4EC] drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
+                                  : effectiveSubtitleStyle === "shorts_pop"
+                                    ? "bg-transparent font-black text-white drop-shadow-[0_2px_0_#0B1220]"
+                                    : effectiveSubtitleStyle === "dual_speaker"
+                                      ? "border-l-4 border-sky-400 bg-slate-900/80 text-white"
+                                      : effectiveSubtitleStyle === "cinema_gradient"
+                                        ? "bg-gradient-to-t from-black/80 to-black/25 text-white"
+                                        : "bg-transparent text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
                         } ${aspectCode === "9:16" ? "text-xs sm:text-sm" : "text-sm sm:px-4 sm:py-2 sm:text-base"}`}
                       >
                         {activeCue.text}
@@ -1920,9 +1942,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         className={`font-semibold ${
                           effectiveSubtitleStyle === "highlight_yellow"
                             ? "rounded bg-[#FACC15] px-2 py-0.5 font-bold text-[#111827]"
-                            : effectiveSubtitleStyle === "navy_bar"
+                            : effectiveSubtitleStyle === "cnsu_badge"
                               ? "rounded bg-[#0F3D75] px-2 py-0.5 text-white"
-                              : "text-white"
+                              : effectiveSubtitleStyle === "glass_pill"
+                                ? "rounded-full bg-slate-800 px-2.5 py-0.5 text-white ring-1 ring-white/25"
+                                : "text-white"
                         }`}
                       >
                         {activeCue?.text ?? ""}
@@ -2003,7 +2027,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     onClick={() => {
                       if (videoRef.current) videoRef.current.pause();
                       setPlaying(false);
-                      stopVoicePreview();
                       seekTo(0);
                     }}
                     aria-label="처음으로"
@@ -2247,35 +2270,25 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 )}
               </div>
 
-              {/* v2.20 자막 스타일 전환(자막 없음 포함) · 공식 엔딩카드 · 무료 음성 싱크 자동 정렬 */}
+              {/* v2.0 시네마 자막 9종 · TVCF 모션 0원 즉시 재합성 · 공식 엔딩카드 · 음성 싱크 자동 정렬 */}
               {canPerformReviewActions && (
-                <div className="space-y-2.5 rounded-xl border hairline bg-[#F8FAFC] p-3 text-xs">
+                <div className="space-y-3 rounded-xl border hairline bg-[#F8FAFC] p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div
-                      role="group"
-                      aria-label="자막 스타일 선택"
-                      className="flex flex-wrap items-center gap-1"
-                    >
-                      <span className="mr-1 font-semibold text-[#475569]">스타일</span>
-                      {SUBTITLE_STYLES.map((st) => {
-                        const active = effectiveSubtitleStyle === st.code;
-                        return (
-                          <button
-                            key={st.code}
-                            type="button"
-                            disabled={anyReviewActionBusy}
-                            aria-pressed={active}
-                            onClick={() => setDraftSubtitleStyle(st.code)}
-                            className={`inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center whitespace-nowrap rounded-md px-2.5 py-2 sm:py-1 font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                              active
-                                ? "bg-[#0F3D75] text-white"
-                                : "border hairline bg-white text-[#475569] hover:border-[#0F3D75]/50"
-                            }`}
-                          >
-                            {st.label}
-                          </button>
-                        );
-                      })}
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span
+                        id="review-subtitle-style-label"
+                        className="shrink-0 font-semibold text-[#475569]"
+                      >
+                        시네마 자막
+                      </span>
+                      <SubtitleStyleSelect
+                        id="review-subtitle-style"
+                        ariaLabelledBy="review-subtitle-style-label"
+                        value={effectiveSubtitleStyle}
+                        disabled={anyReviewActionBusy}
+                        onChange={(st) => setDraftSubtitleStyle(st)}
+                        className="min-w-0 flex-1 max-w-[14rem]"
+                      />
                     </div>
                     <button
                       type="button"
@@ -2290,6 +2303,39 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </span>
                     </button>
                   </div>
+
+                  {/* TVCF 모션 템플릿 0원 즉시 재합성 (Kling -raw.mp4 + RVM -matte.mp4 재사용) */}
+                  <div className="space-y-2 border-t hairline pt-2.5">
+                    <TvcfTemplatePicker
+                      value={effectiveTvcfTemplate}
+                      disabled={anyReviewActionBusy}
+                      compact
+                      onChange={(tpl) => setDraftTvcfTemplate(tpl)}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[0.6875rem] text-[#64748B]">
+                        원본 영상·인물 마스크를 재사용해 AI 비용 0원으로 모션·자막·효과음을 즉시 재합성합니다.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={
+                          anyReviewActionBusy ||
+                          (draftTvcfTemplate === null &&
+                            effectiveTvcfTemplate === (req.tvcfTemplate ?? "none") &&
+                            draftSubtitleStyle === null &&
+                            draftEndingCard === null)
+                        }
+                        onClick={() => void handleRecomposeMotion()}
+                        className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md bg-indigo-600 px-3 py-2 sm:py-1 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {recomposingMotion ? "모션 재합성 중…" : "TVCF 모션 즉시 재합성 (0원)"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2">
                     <label className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-2 font-medium text-[#334155]">
                       <input
@@ -3177,64 +3223,42 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               )}
             </div>
           ) : (
-            // 비검수 권한(요청자) 또는 이미 승인·배포·반려된 상태용 읽기 전용 안내 및 후속 액션(URL 복사 · 공개 페이지 · 재제출 · 복제)
+            // 비검수 권한(요청자) 또는 이미 승인·반려된 상태용 읽기 전용 안내 및 후속 액션(MP4 · SRT · 문구 · 재제출 · 복제)
             (() => {
-              const latestPub = publications.find(
-                (p) => p.requestId === req.id && p.status !== "CANCELED",
-              );
               const isAdmin = currentUser?.role === "ADMIN";
-              const canViewPublications =
+              const canViewArchive =
                 isAdmin ||
                 (currentUser?.role === "REVIEWER" &&
                   hasRolePermission("REVIEWER", "reviewVideo", policy));
-              const publicViewerPath = `/shorts/${req.id}`;
-              const copyTargetUrl =
-                latestPub?.externalUrl ??
-                (typeof window !== "undefined"
-                  ? `${window.location.origin}${publicViewerPath}`
-                  : null);
-
-              const readonlyHeadline =
-                req.status === "PUBLISHED"
-                  ? "최종 승인 완료 · 홈페이지 삽입 링크 활성"
-                  : req.status === "PUBLISH_PENDING"
-                    ? "검수 승인 완료 · 업로드 준비됨"
-                    : req.status === "PUBLISH_SCHEDULED"
-                      ? "승인 완료 · 삽입 링크 예약됨"
-                      : req.status === "REJECTED"
-                        ? "반려됨 · 요청자 수정 대기"
-                        : "읽기 전용 열람 모드";
-
-              const readonlyDesc =
-                req.status === "PUBLISHED"
-                  ? "최종 승인과 홈페이지 삽입 링크 발행이 완료된 영상입니다. 유튜브·SNS 업로드용 MP4·자막(.srt)·설명 문구를 내려받거나 삽입 링크를 복사할 수 있습니다."
-                  : req.status === "PUBLISH_PENDING" || req.status === "PUBLISH_SCHEDULED"
-                    ? canDownloadMp4
-                      ? "최종 검수가 끝난 영상입니다. 아래에서 유튜브·SNS·충남도립대 공식 홈페이지 업로드용 MP4·자막(.srt)·설명 문구를 바로 받거나, 필요 시 삽입 링크를 발행할 수 있습니다."
-                      : canViewPublications
-                        ? "최종 검수가 완료되었습니다. 자막(.srt)과 업로드 문구는 바로 복사할 수 있으며, MP4 다운로드가 필요하면 입학홍보처 관리자에게 권한 허용을 요청해 주세요."
-                        : `최종 검수가 완료되었습니다. 유튜브·홈페이지 업로드용 MP4 파일이 필요하면 입학홍보처(${PORTAL_META.phone})로 요청해 주세요.`
-                    : req.status === "REJECTED"
-                      ? canEditThis
-                        ? "반려 의견을 확인한 뒤 스튜디오에서 내용을 수정해 다시 제출해 주세요."
-                        : "요청자에게 수정 요청이 전달되었습니다. 요청자가 수정·재제출하면 다시 검수 대기 목록에 등록됩니다."
-                      : "검수 승인·반려는 검수자 또는 관리자 계정에서 진행할 수 있습니다.";
 
               const isUploadReady =
                 req.status === "PUBLISH_PENDING" ||
                 req.status === "PUBLISH_SCHEDULED" ||
                 req.status === "PUBLISHED";
 
+              const readonlyHeadline = isUploadReady
+                ? "검수 승인 완료 · 업로드 준비됨"
+                : req.status === "REJECTED"
+                  ? "반려됨 · 요청자 수정 대기"
+                  : "읽기 전용 열람 모드";
+
+              const readonlyDesc = isUploadReady
+                ? canDownloadMp4
+                  ? "최종 검수가 끝난 영상입니다. 아래에서 유튜브·SNS·충남도립대학교 공식 홈페이지 업로드용 MP4·자막(.srt)·설명 문구를 바로 내려받고 복사할 수 있습니다."
+                  : canViewArchive
+                    ? "최종 검수가 완료되었습니다. 자막(.srt)과 업로드 문구는 바로 복사할 수 있으며, MP4 다운로드가 필요하면 충남도립대학교 관리자에게 권한 허용을 요청해 주세요."
+                    : `최종 검수가 완료되었습니다. 유튜브·홈페이지 업로드용 MP4 파일이 필요하면 충남도립대학교 관리자(${PORTAL_META.phone})로 요청해 주세요.`
+                : req.status === "REJECTED"
+                  ? canEditThis
+                    ? "반려 의견을 확인한 뒤 스튜디오에서 내용을 수정해 다시 제출해 주세요."
+                    : "요청자에게 수정 요청이 전달되었습니다. 요청자가 수정·재제출하면 다시 검수 대기 목록에 등록됩니다."
+                  : "검수 승인·반려는 검수자 또는 관리자 계정에서 진행할 수 있습니다.";
+
               return (
                 <div className="surface-inset space-y-3.5 border-t hairline p-4 text-[0.8125rem]">
                   <div className="space-y-1">
                     <div className="font-bold text-[#0F172A]">{readonlyHeadline}</div>
                     <p className="text-xs leading-relaxed text-[#475569]">{readonlyDesc}</p>
-                    {latestPub?.publishedAt && (
-                      <p className="tnum text-xs font-medium text-[#065F46]">
-                        삽입 링크 발행 일시: {latestPub.publishedAt}
-                      </p>
-                    )}
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -3308,38 +3332,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </button>
                     )}
 
-                    {req.status === "PUBLISHED" && copyTargetUrl && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const ok = await copyToClipboard(copyTargetUrl);
-                          if (ok) {
-                            showToast("홈페이지 삽입 URL을 복사했습니다.", { type: "success" });
-                          } else {
-                            showToast("자동 복사에 실패했습니다. 미리보기 페이지를 열어 주소를 복사해 주세요.", {
-                              type: "warning",
-                            });
-                          }
-                        }}
-                        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#0F3D75] hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0"
-                      >
-                        <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        삽입 URL 복사
-                      </button>
-                    )}
-
-                    {req.status === "PUBLISHED" && (
-                      <Link
-                        href={publicViewerPath}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#334155] hover:bg-[#EEF2F6] sm:h-9 sm:min-h-0"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        미리보기 열기
-                      </Link>
-                    )}
-
                     {req.status === "REJECTED" && canEditThis && (
                       <Link
                         href={`/requests/${req.id}/edit`}
@@ -3361,13 +3353,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </button>
                     )}
 
-                    {isUploadReady && canViewPublications && (
+                    {isUploadReady && canViewArchive && (
                       <Link
                         href="/publications"
                         className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-white px-3 text-xs font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 sm:h-9 sm:min-h-0"
                       >
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        {isAdmin ? "영상 · 배포 보관함" : "완성 영상 보관함"}
+                        완성 영상 보관함
                       </Link>
                     )}
                   </div>
@@ -3376,28 +3368,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             })()
           )}
 
-          {/* 검수 · 배포 이력 타임라인 — 코멘트 속 `[MM:SS]` 패턴을 클릭 가능한 플레이어 시점 이동 칩으로 자동 파싱 */}
-          {(req.reviews.length > 0 || Boolean(publishedRecord)) && (
+          {/* 검수 이력 타임라인 — 코멘트 속 `[MM:SS]` 패턴을 클릭 가능한 플레이어 시점 이동 칩으로 자동 파싱 */}
+          {req.reviews.length > 0 && (
             <div className="space-y-2 border-t hairline pt-4 text-[0.8125rem]">
               <div className="flex items-center justify-between">
-                <h2 className="font-bold text-[#475569]">검수 · 배포 이력</h2>
-                {req.reviews.length > 0 && (
-                  <span className="text-xs text-[#64748B]">타임코드 클릭 시 즉시 이동</span>
-                )}
+                <h2 className="font-bold text-[#475569]">검수 이력</h2>
+                <span className="text-xs text-[#64748B]">타임코드 클릭 시 즉시 이동</span>
               </div>
-              {publishedRecord && (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
-                  <div className="flex items-center justify-between text-xs text-[#065F46]">
-                    <span className="font-bold">홈페이지 공개 배포 완료</span>
-                    <span className="tnum">{publishedRecord.publishedAt ?? req.updatedAt}</span>
-                  </div>
-                  {publishedRecord.externalUrl && (
-                    <div className="mt-1 truncate text-xs text-[#065F46]/90">
-                      공개 주소: {publishedRecord.externalUrl}
-                    </div>
-                  )}
-                </div>
-              )}
               {req.reviews.map((rv) => (
                 <div key={rv.id} className="surface-inset px-3.5 py-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-[#475569]">
@@ -3764,7 +3741,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         message={[
           `• 최종 사양: ${latestVersionNum}차본 · ${resCode} · ${req.durationSec}초 (${showWatermarkOverlay ? "AI 고지 포함" : "AI 고지 미포함"} · ${effectiveEndingCard ? "공식 엔딩카드 포함" : "엔딩카드 미포함"})`,
           `• 누적 제작 비용: ${formatKrwApprox(req.totalCostUsd)} (승인 자체는 추가 비용 없음)`,
-          "• 승인 후 진행: '승인 완료' 상태로 전환되며, '영상 · 배포' 보관함에서 유튜브·SNS·공식 홈페이지 업로드용 MP4·자막(.srt)·설명 문구를 내려받거나 필요 시 홈페이지 삽입 링크를 발행할 수 있습니다.",
+          "• 승인 후 진행: '승인 완료' 상태로 전환되며, '완성 영상 보관함'에서 유튜브·SNS·충남도립대학교 공식 홈페이지 업로드용 MP4·자막(.srt)·설명 문구를 바로 내려받고 복사할 수 있습니다.",
           "• 되돌림 안내: 승인 후에는 검수자가 직접 취소할 수 없으며, 수정이 필요하면 관리자에게 요청해야 합니다.",
         ].join("\n")}
         confirmLabel="최종 승인 확정"

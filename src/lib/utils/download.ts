@@ -114,7 +114,7 @@ export function buildUploadCaptionText(opts: {
   portalPhone?: string;
   admissionsUrl?: string;
 }): string {
-  const cleanDept = String(opts.dept ?? "").trim() || "입학홍보처";
+  const cleanDept = String(opts.dept ?? "").trim() || "충남도립대학교";
   const cleanTitle = String(opts.title ?? "").trim() || "충남도립대학교 입시 홍보영상";
   const cleanSummary = sanitizeCueText(opts.summary ?? "");
   const fallbackSnippet = (opts.cues ?? [])
@@ -151,7 +151,7 @@ export function buildUploadCaptionText(opts: {
   lines.push(
     "",
     `※ ${aiNotice} (2026 「AI 기본법」 제31조 고지)`,
-    `입학 문의: 충남도립대학교 입학홍보처 (${phone}) | ${admissionsUrl}`,
+    `입학 문의: 충남도립대학교 (${phone}) | ${admissionsUrl}`,
     "",
     uniqueTags.join(" "),
   );

@@ -17,8 +17,8 @@ export * from "@/lib/api/admin";
 export * from "@/lib/api/auth";
 /** 공통 fetch 래퍼, 세션/토큰 상태 관리, ApiError 및 Presigned URL 직접 업로드 유틸 */
 export * from "@/lib/api/client";
-/** S07 배포 관리 및 비인증 공개 쇼츠 조회 API */
-export * from "@/lib/api/publications";
+/** 충남도립대학교 공식 사진함 (`www.cnsu.ac.kr` 동기화) API */
+export * from "@/lib/api/campus-photos";
 /** S02 대시보드 · S03 스마트 제작 · S04 요청/자동규칙 · S05 진행 · S06 검수 API */
 export * from "@/lib/api/requests";
 /** 프론트-백엔드 간 요청/응답 DTO 인터페이스 및 페이징 응답 정규화 유틸 */

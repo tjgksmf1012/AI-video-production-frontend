@@ -7,6 +7,29 @@
  * ========================================================================== */
 @import "tailwindcss";
 
+/* 내장 한글 시네마·TVCF 폰트 (FFmpeg ASS 및 Remotion 워커와 100% 동일 폰트로 WYSIWYG 미리보기 제공) */
+@font-face {
+  font-family: "Gowun Batang";
+  src: url("/fonts/GowunBatang-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Black Han Sans";
+  src: url("/fonts/BlackHanSans-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pretendard Black";
+  src: url("/fonts/Pretendard-Black.otf") format("opentype");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* ==========================================================================
  * 1. 디자인 토큰 (@theme & CSS 변수)
  * - Tailwind v4 테마 색상/폰트 토큰과 반투명 경계선(--hairline) 기준을 정의합니다.

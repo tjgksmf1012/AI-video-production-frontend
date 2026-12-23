@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * @file S08 시스템 설정(`/admin/settings`) — 입학홍보처 관리자 전용 5탭 운영 콘솔.
+ * @file S08 시스템 설정(`/admin/settings`) — 충남도립대학교 관리자 전용 6탭 운영 콘솔.
  *
  * ## 전체 화면 구조
  * 1. **상단 실시간 운영 요약 배너**: 어느 탭에 머물든 앱 버전, AI 실행 모드(LIVE/STUB),
@@ -50,6 +50,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { AutoTriggersPanel } from "@/components/admin/auto-triggers-panel";
+import { CampusPhotosAdminPanel } from "@/components/admin/campus-photos-admin-panel";
 import { ScenarioPresetsPanel } from "@/components/admin/scenario-presets-panel";
 import { formatKlingQuota, SystemRuntimeCard } from "@/components/admin/system-runtime-card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -376,7 +377,7 @@ function RolePermissionMatrixCard({
 // ==========================================================================
 
 /** S08 시스템 설정 상단 탭 식별자 (`?tab=` 쿼리 파라미터 값과 1:1 매핑). */
-type SettingsTab = "users" | "schedules" | "presets" | "policy" | "diagnostics";
+type SettingsTab = "users" | "schedules" | "presets" | "photos" | "policy" | "diagnostics";
 
 /** 감사 로그 대상 문자열에 포함된 `([11, 12])` 형태 배열 표기를 사람 친화적 `(#11, #12)`로 정리한다. */
 function formatAuditTargetLabel(raw: string): string {
@@ -773,11 +774,12 @@ function AdminSettingsInner() {
     void refreshServerData();
   }, [isMockMode, currentUserId, currentUserRole, refreshServerData]);
 
-  // URL 쿼리(?tab=schedules|presets|policy|diagnostics)에서 활성 탭을 파싱하며, 미지정·잘못된 값은 기본 'users' 탭으로 폴백
+  // URL 쿼리(?tab=schedules|presets|photos|policy|diagnostics)에서 활성 탭을 파싱하며, 미지정·잘못된 값은 기본 'users' 탭으로 폴백
   const tabParam = searchParams.get("tab");
   const tab: SettingsTab =
     tabParam === "schedules" ||
     tabParam === "presets" ||
+    tabParam === "photos" ||
     tabParam === "policy" ||
     tabParam === "diagnostics"
       ? tabParam
@@ -791,6 +793,7 @@ function AdminSettingsInner() {
     users: null,
     schedules: null,
     presets: null,
+    photos: null,
     policy: null,
     diagnostics: null,
   });
@@ -1006,7 +1009,7 @@ function AdminSettingsInner() {
   };
 
   /** WAI-ARIA / KWCAG 탭 목록 표준 키보드 탐색(좌/우 화살표 순환, Home/End 끝점 이동). */
-  const tabOrder: SettingsTab[] = ["users", "schedules", "presets", "policy", "diagnostics"];
+  const tabOrder: SettingsTab[] = ["users", "schedules", "presets", "photos", "policy", "diagnostics"];
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, current: SettingsTab) => {
     const idx = tabOrder.indexOf(current);
     if (e.key === "ArrowRight") {
@@ -1204,7 +1207,7 @@ function AdminSettingsInner() {
       <div className="surface-panel mx-auto max-w-md space-y-4 p-12 text-center">
         <h1 className="text-lg font-bold text-[#111827]">관리자 전용 화면입니다</h1>
         <p className="text-sm text-[#4B5563]">
-          시스템 설정은 입학홍보처 관리자 계정에서만 접근할 수 있습니다. 권한이 필요한 경우 관리자에게 문의해 주세요.
+          시스템 설정은 충남도립대학교 관리자 계정에서만 접근할 수 있습니다. 권한이 필요한 경우 관리자에게 문의해 주세요.
         </p>
         <Link
           href="/"
@@ -1664,6 +1667,7 @@ function AdminSettingsInner() {
                 { id: "users", label: `사용자 (${users.length})` },
                 { id: "schedules", label: `입시 일정 · 예약 (${schedules.length})` },
                 { id: "presets", label: `시나리오 프리셋 (${scenarioPresets.length})` },
+                { id: "photos", label: "공식 사진함" },
                 { id: "policy", label: "비용 · 정책 · 권한" },
                 { id: "diagnostics", label: "진단 · 이력" },
               ] as const
@@ -2367,6 +2371,17 @@ function AdminSettingsInner() {
             onDelete={deleteScenarioPreset}
             onUploadPhoto={uploadPhoto}
           />
+        </div>
+      )}
+
+      {/* ==================== TAB 4: 공식 사진함 (www.cnsu.ac.kr 동기화 · 큐레이션) ==================== */}
+      {tab === "photos" && (
+        <div
+          id="settings-panel-photos"
+          role="tabpanel"
+          aria-labelledby="settings-tab-photos"
+        >
+          <CampusPhotosAdminPanel isMockMode={isMockMode} />
         </div>
       )}
 

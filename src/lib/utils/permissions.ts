@@ -96,15 +96,9 @@ export const PERMISSION_MATRIX_ROWS: PermissionMatrixRowSpec[] = [
     adminOnlyLocked: true,
   },
   {
-    key: "publishVideo",
-    label: "홈페이지 직접 삽입 링크 발행 · 예약 · 취소 (선택)",
-    hint: "MP4 업로드 대신 대학 홈페이지에 URL/iframe으로 직접 삽입할 때 사용 (관리자 전용)",
-    adminOnlyLocked: true,
-  },
-  {
     key: "manageSettings",
-    label: "사용자 · 일정 · 비용 정책 관리",
-    hint: "계정 잠금해제, 입시 일정, 예산 상한, 권한 설정 (관리자 전용)",
+    label: "사용자 · 일정 · 비용 · 공식 사진함 관리",
+    hint: "계정 잠금해제, 입시 일정, 예산 상한, 공식 사진 동기화 (관리자 전용)",
     adminOnlyLocked: true,
   },
 ];

@@ -190,7 +190,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       items.push(
         {
           key: "act-pub",
-          label: "영상 보관 · 배포 (MP4 · 자막 · 문구)",
+          label: "완성 영상 보관함 (MP4 · 자막 · 문구)",
           sublabel: "보관",
           href: "/publications",
         },
@@ -202,7 +202,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         },
         {
           key: "act-admin",
-          label: "시스템 설정 · 계정 · 비용",
+          label: "시스템 설정 · 계정 · 비용 · 공식 사진함",
           sublabel: "관리자",
           href: "/admin/settings",
         },

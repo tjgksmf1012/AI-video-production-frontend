@@ -16,7 +16,7 @@
  *   - `IS_DEMO_MODE`가 켜진 로컬 개발 환경에서만 역할별(요청자/검수자/관리자) 빠른 로그인 패널이 노출된다.
  */
 
-import { AlertTriangle, ExternalLink, Eye, EyeOff, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff, Pause, Play } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
@@ -25,7 +25,6 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Modal } from "@/components/ui/modal";
 import { IS_DEMO_MODE, PORTAL_META, sanitizeInternalPath } from "@/lib/config";
 import { useAppActions, useAuthPolicy } from "@/lib/mock-store";
-import { playVoicePreview, stopVoicePreview } from "@/lib/utils/audio-preview";
 import type { UserRole } from "@/types/domain";
 
 // ============================================================================
@@ -56,7 +55,7 @@ const SAMPLE_PREVIEW_CUTS = [
     cutNo: 4,
     range: "00:15 ~ 00:20",
     image: "/samples/campus/library.jpg",
-    subtitle: "2027학년도 신입생 모집, 입학처 홈페이지에서 지금 확인하세요.",
+    subtitle: "2027학년도 신입생 모집, 충남도립대학교에서 지금 시작하세요.",
   },
 ] as const;
 
@@ -106,7 +105,6 @@ export default function LoginPage() {
   const [sampleOpen, setSampleOpen] = useState(false);
   const [sampleOpenerSelector, setSampleOpenerSelector] = useState("#sample-preview-trigger");
   const [samplePlaying, setSamplePlaying] = useState(false);
-  const [sampleMuted, setSampleMuted] = useState(true);
   const [sampleCutIdx, setSampleCutIdx] = useState(0);
 
   // ============================================================================
@@ -142,46 +140,19 @@ export default function LoginPage() {
     return () => window.clearTimeout(timer);
   }, [sampleOpen, samplePlaying, sampleCutIdx]);
 
-  // 로그인 화면 이탈 시 재생 중인 음성 미리듣기를 확실히 정지
-  useEffect(() => {
-    return () => stopVoicePreview();
-  }, []);
-
-  // ============================================================================
-  // 4. 예시 미리보기 · 로그인 · 빠른 로그인 · 비밀번호 초기화 핸들러
-  // ============================================================================
-
-  /** 예시 미리보기 모달을 연다. OS의 '동작 줄이기(prefers-reduced-motion)' 설정 시 자동 재생을 끈다. */
-  const openSampleModal = (triggerSelector = "#sample-preview-trigger") => {
-    const prefersReduced =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setSampleOpenerSelector(triggerSelector);
+  /** 예시 미리보기 모달을 열고 닫힘 시 포커스를 되돌릴 트리거 셀렉터를 기록한다. */
+  const openSampleModal = (openerSelector: string) => {
+    setSampleOpenerSelector(openerSelector);
     setSampleCutIdx(0);
-    setSamplePlaying(!prefersReduced);
+    setSamplePlaying(true);
     setSampleOpen(true);
   };
 
-  /** 예시 미리보기 모달을 닫고 재생 중인 음성·슬라이드 상태를 초기화한다. */
+  /** 예시 미리보기 모달을 닫고 슬라이드 상태를 초기화한다. */
   const closeSampleModal = () => {
-    stopVoicePreview();
     setSampleOpen(false);
     setSamplePlaying(false);
-    setSampleMuted(true);
     setSampleCutIdx(0);
-  };
-
-  /** 예시 모달의 한국어 안내 음성 미리듣기/음소거를 토글한다. */
-  const toggleSampleAudio = () => {
-    if (!sampleMuted) {
-      stopVoicePreview();
-      setSampleMuted(true);
-      return;
-    }
-    setSampleMuted(false);
-    playVoicePreview("ko_female_bright", "서연 · 밝은 톤", {
-      onEnd: () => setSampleMuted(true),
-    });
   };
 
   /** 비밀번호 입력란 키 입력 시 CapsLock 상태를 점검해 경고 배지를 갱신한다. */
@@ -334,7 +305,7 @@ export default function LoginPage() {
             <CnsuLogo inverted className="h-10 w-10" />
             <div className="leading-tight">
               <div className="text-base font-bold tracking-tight">{PORTAL_META.universityName}</div>
-              <div className="text-xs text-white/85">{PORTAL_META.departmentName}</div>
+              <div className="text-xs text-white/85">AI 홍보영상 스튜디오</div>
             </div>
           </div>
 
@@ -346,7 +317,7 @@ export default function LoginPage() {
                 자동 제작 포털
               </div>
               <p className="max-w-sm text-[0.9375rem] leading-relaxed text-white/85">
-                학과 요청부터 3가지 AI 시안 비교, 자막 검수, 대학 홈페이지 게시까지 한 곳에서 간편하게
+                학과 요청부터 3가지 AI 시안 비교, 시네마 자막·TVCF 모션 검수, 완성 MP4 보관까지 한 곳에서 간편하게
                 관리합니다.
               </p>
             </div>
@@ -388,7 +359,7 @@ export default function LoginPage() {
           </div>
 
           <div className="relative z-10 text-xs text-white/80">
-            {PORTAL_META.universityName} {PORTAL_META.departmentName} 교내 전용 시스템 · 문의{" "}
+            {PORTAL_META.universityName} 교내 전용 시스템 · 문의{" "}
             {PORTAL_META.phone}
           </div>
         </aside>
@@ -443,7 +414,7 @@ export default function LoginPage() {
                 label="교내 계정 로그인"
                 align="right"
                 side="top"
-                text="발급받은 교내 계정으로 로그인합니다. 비밀번호 5회 연속 실패 시 보안상 자동 잠금되며 입학홍보처 관리자가 해제할 수 있습니다."
+                text="발급받은 교내 계정으로 로그인합니다. 비밀번호 5회 연속 실패 시 보안상 자동 잠금되며 충남도립대학교 관리자가 해제할 수 있습니다."
               />
             </div>
 
@@ -604,25 +575,12 @@ export default function LoginPage() {
             </form>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-x-1 border-t hairline pt-4 text-center text-xs leading-relaxed text-[#475569]">
-              <span>계정 발급 및 잠금 해제 문의 · {PORTAL_META.departmentName}</span>
+              <span>계정 발급 및 잠금 해제 문의 · {PORTAL_META.universityName} 관리자</span>
               <a
                 href={`tel:${PORTAL_META.phone}`}
                 className="inline-flex min-h-[44px] items-center whitespace-nowrap px-1 font-semibold text-[#0F172A] hover:text-[#0F3D75] hover:underline"
               >
                 ({PORTAL_META.phone})
-              </a>
-            </div>
-
-            <div className="mt-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3.5 py-2.5 text-center">
-              <a
-                href={PORTAL_META.admissionUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 text-xs font-semibold text-[#0F3D75] hover:underline"
-              >
-                <span>수험생·학부모님이신가요? 입학처 홈페이지 바로가기</span>
-                <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="sr-only"> (새 창 열림)</span>
               </a>
             </div>
 
@@ -704,14 +662,7 @@ export default function LoginPage() {
                 <button
                   type="button"
                   aria-pressed={samplePlaying}
-                  onClick={() => {
-                    const next = !samplePlaying;
-                    setSamplePlaying(next);
-                    if (!next) {
-                      stopVoicePreview();
-                      setSampleMuted(true);
-                    }
-                  }}
+                  onClick={() => setSamplePlaying((v) => !v)}
                   className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3.5 font-medium text-white hover:bg-white/25"
                 >
                   {samplePlaying ? (
@@ -720,19 +671,6 @@ export default function LoginPage() {
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   <span>{samplePlaying ? "일시정지" : "재생"}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={!sampleMuted}
-                  onClick={toggleSampleAudio}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-3.5 font-medium text-white hover:bg-white/20"
-                >
-                  {sampleMuted ? (
-                    <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>{sampleMuted ? "음성 미리듣기" : "음소거"}</span>
                 </button>
               </div>
               <div role="group" aria-label="예시 장면 선택" className="flex flex-wrap items-center gap-1.5">

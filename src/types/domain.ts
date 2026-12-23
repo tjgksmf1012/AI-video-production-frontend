@@ -57,8 +57,150 @@ export type VideoResolution = "720p" | "1080p";
 export type AspectRatioCode = "16:9" | "9:16";
 /** FFmpeg 합성 시 믹싱할 내장 배경음악 프리셋 코드 */
 export type BgmPresetCode = "campus_bright" | "acoustic_calm" | "trendy_beat" | "none";
-/** FFmpeg 자막 번인 및 플레이어 오버레이 자막 스타일 코드 */
-export type SubtitleStyleCode = "clean_white" | "highlight_yellow" | "navy_bar" | "none";
+/** FFmpeg ASS v4+ 자막 번인 및 플레이어 오버레이 자막 스타일 코드 (9종 시네마·TVCF + 레거시 별칭 2종) */
+export type SubtitleStyleCode =
+  | "cinema_white"
+  | "cinema_serif"
+  | "cinema_gradient"
+  | "glass_pill"
+  | "cnsu_badge"
+  | "shorts_pop"
+  | "highlight_yellow"
+  | "dual_speaker"
+  | "none"
+  | "clean_white"
+  | "navy_bar";
+
+/** 레거시 자막 코드(clean_white/navy_bar)를 v2.0 정식 코드(cinema_white/cnsu_badge)로 정규화 */
+export function normalizeSubtitleStyleCode(code?: SubtitleStyleCode | string | null): SubtitleStyleCode {
+  if (!code) return "cinema_white";
+  if (code === "clean_white") return "cinema_white";
+  if (code === "navy_bar") return "cnsu_badge";
+  return code as SubtitleStyleCode;
+}
+
+/** Step 2 TVCF 3-Layer 모션그래픽 템플릿 코드 (Remotion + 학교 RTX 4090 RVM + SFX · $0 로컬) */
+export type TvcfTemplateCode =
+  | "none"
+  | "neon_pop"
+  | "studio_frame"
+  | "relay_game"
+  | "cinema_trailer";
+
+export interface TvcfBeatSpec {
+  startSec: number;
+  endSec: number;
+  headline: string;
+  subline?: string;
+  accentWord?: string;
+}
+
+export interface TvcfMotionSpec {
+  template?: TvcfTemplateCode;
+  deptBadge?: string;
+  brandTitle?: string;
+  accentColor?: string;
+  sfxEnabled?: boolean;
+  beats?: TvcfBeatSpec[];
+  [key: string]: unknown;
+}
+
+export const TVCF_TEMPLATES: {
+  code: TvcfTemplateCode;
+  label: string;
+  badge: string;
+  desc: string;
+  accent: string;
+  usesRvm: boolean;
+}[] = [
+  {
+    code: "none",
+    label: "기본 시네마",
+    badge: "깔끔",
+    desc: "모션 그래픽 없이 고화질 실사 영상 + 시네마 자막 집중",
+    accent: "#38BDF8",
+    usesRvm: false,
+  },
+  {
+    code: "neon_pop",
+    label: "네온 팝 · 인물 뒤 타이포",
+    badge: "UNICON 추천",
+    desc: "인물 뒤로 지나가는 초대형 사선 네온 한글 타이포 + 펀치인 뱃지",
+    accent: "#B4FF00",
+    usesRvm: true,
+  },
+  {
+    code: "studio_frame",
+    label: "스튜디오 프레임",
+    badge: "브랜드 CF",
+    desc: "세련된 라운드 프레임 창틀 + 인물 뒤 에디토리얼 헤드라인",
+    accent: "#38BDF8",
+    usesRvm: true,
+  },
+  {
+    code: "relay_game",
+    label: "릴레이 챌린지",
+    badge: "숏폼·릴스",
+    desc: "상단 진행 게이지 + 3D 입체 그라데이션 스테이지 타이틀 + 팝 SFX",
+    accent: "#F59E0B",
+    usesRvm: true,
+  },
+  {
+    code: "cinema_trailer",
+    label: "시네마 트레일러",
+    badge: "살목지 톤",
+    desc: "2.39:1 시네마 레터박스 + 골드 헤어라인 · 고운바탕 명조 후킹 타이틀",
+    accent: "#E8D28A",
+    usesRvm: false,
+  },
+];
+
+/** 충남도립대학교 공식 사진함 (`www.cnsu.ac.kr` 동기화 자산) 단건 모델 */
+export interface CampusMediaAsset {
+  id: string;
+  scope: "UNIVERSITY" | "DEPARTMENT";
+  deptSlug?: string | null;
+  deptName: string;
+  title: string;
+  description: string;
+  sceneTag: PhotoSceneTag;
+  imageUrl: string;
+  thumbUrl: string;
+  sourcePageUrl?: string | null;
+  width: number;
+  height: number;
+  qualityScore: number;
+  cleanRecommended: boolean;
+  hasBannerText: boolean;
+  sourceType: string;
+  active: boolean;
+  syncedAt?: string | null;
+}
+
+export interface CampusMediaDepartmentCount {
+  slug: string;
+  name: string;
+  count: number;
+}
+
+export interface CampusMediaListResponse {
+  items: CampusMediaAsset[];
+  totalCount: number;
+  universityCount: number;
+  departmentCount: number;
+  departmentCounts: CampusMediaDepartmentCount[];
+  lastSyncedAt?: string | null;
+}
+
+export interface CampusMediaSyncResult {
+  importedCount: number;
+  updatedCount: number;
+  skippedLowResOrPoster: number;
+  rejectedExternalOrCnu: number;
+  failedCount: number;
+  departmentsSynced: string[];
+  summary: string;
+}
 /** 참조 사진의 장면 역할 태그 (AI 시안 생성 시 어느 컷에 어떤 사진을 자동 매칭할지 판단하는 기준) */
 export type PhotoSceneTag =
   | "CAMPUS_AERIAL"
@@ -225,9 +367,9 @@ export const REQUEST_STATUS_META: Record<
   REVIEW_PENDING: { label: "검수 대기", dotColor: "#B45309" },
   REJECTED: { label: "수정 요청", dotColor: "#C81E1E" },
   FAILED: { label: "생성 실패", dotColor: "#C81E1E" },
-  PUBLISH_PENDING: { label: "승인 완료", dotColor: "#0D9488" },
-  PUBLISH_SCHEDULED: { label: "링크 예약", dotColor: "#0F3D75" },
-  PUBLISHED: { label: "링크 공개", dotColor: "#157347" },
+  PUBLISH_PENDING: { label: "승인 완료", dotColor: "#157347" },
+  PUBLISH_SCHEDULED: { label: "승인 완료", dotColor: "#157347" },
+  PUBLISHED: { label: "승인 완료", dotColor: "#157347" },
   CANCELED: { label: "취소", dotColor: "#9CA3AF" },
 };
 
@@ -238,13 +380,12 @@ export const ROLE_LABEL: Record<UserRole, string> = {
   ADMIN: "관리자",
 };
 
-/** S05 진행 현황 타임라인 5단계 라벨 정의 */
+/** S05 진행 현황 타임라인 단계 라벨 정의 (Kling 네이티브 음성 통합으로 4단계 실동작 표시) */
 export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }[] = [
   { key: "SCRIPT", label: "1. 장면별 대본 나누기", short: "기획" },
-  { key: "TTS", label: "2. AI 한국어 음성 설정", short: "음성" },
-  { key: "CLIPS", label: "3. AI 장면 영상 만들기", short: "영상" },
-  { key: "SUBTITLE", label: "4. 한글 자막 시간 맞추기", short: "자막" },
-  { key: "COMPOSE", label: "5. 배경음악·자막 하나로 합치기", short: "완성" },
+  { key: "CLIPS", label: "2. AI 장면 영상·음성 만들기", short: "영상" },
+  { key: "SUBTITLE", label: "3. 한글 자막 시간 맞추기", short: "자막" },
+  { key: "COMPOSE", label: "4. 시네마·TVCF 최종 마스터링", short: "완성" },
 ];
 
 /** 공백 제외 한국어 발화 속도 기준 (노션 가이드·프론트·백엔드 단일 규격: 초당 4.2자, 5초 1컷 권장 16~20자) */
@@ -278,18 +419,16 @@ export const SCRIPT_CHAR_LIMITS: Record<
   30: { recommendedMin: 96, recommendedMax: 120, hardMax: 144 },
 };
 
-/** 음성 톤 프리셋 목록 (`freq`는 S03 음성 미리듣기 Web Audio 톤 샘플용 기준 주파수 Hz) */
-export const TTS_VOICES = [
-  { code: "ko_female_bright", name: "서연 · 밝은 톤", freq: 523.25 },
-  { code: "ko_male_trust", name: "민준 · 차분한 톤", freq: 329.63 },
-  { code: "ko_female_anchor", name: "지우 · 아나운서 톤", freq: 440.0 },
-] as const;
-
-/** 자막 시각 스타일 선택지 목록 */
+/** 자막 시각 스타일 9종 선택지 목록 */
 export const SUBTITLE_STYLES: { code: SubtitleStyleCode; label: string }[] = [
-  { code: "clean_white", label: "화이트" },
-  { code: "highlight_yellow", label: "옐로" },
-  { code: "navy_bar", label: "충남 블루" },
+  { code: "cinema_white", label: "시네마 화이트" },
+  { code: "cinema_serif", label: "시네마 명조" },
+  { code: "cinema_gradient", label: "시네마 그라데이션" },
+  { code: "glass_pill", label: "글래스 필" },
+  { code: "cnsu_badge", label: "충남도립대 공식" },
+  { code: "shorts_pop", label: "쇼츠 팝 강조" },
+  { code: "highlight_yellow", label: "옐로 하이라이트" },
+  { code: "dual_speaker", label: "2인 대화 뱃지" },
   { code: "none", label: "자막 없음" },
 ];
 
@@ -302,9 +441,9 @@ export const REJECT_REASONS: { code: RejectReasonCode; label: string }[] = [
   { code: "OTHER", label: "기타" },
 ];
 
-/** 충남도립대학교 행정 부서 및 전체 학과 목록 (요청 생성·필터·사용자 관리 드롭다운 공용) */
+/** 충남도립대학교 전체 및 14개 학과 목록 (요청 생성·필터·사용자 관리 드롭다운 공용) */
 export const CNSU_DEPARTMENTS = [
-  "입학홍보처",
+  "충남도립대학교",
   "홍보전략팀",
   "컴퓨터공학과",
   "자치행정학과",
@@ -318,7 +457,8 @@ export const CNSU_DEPARTMENTS = [
   "호텔조리제빵학과",
   "뷰티코디네이션학과",
   "작업치료학과",
-  "스마트농생명학과",
+  "스마트농업학과",
+  "스마트기술융합학과",
 ] as const;
 
 // ==========================================================================
@@ -505,6 +645,10 @@ export interface ProposalScene {
   visualPromptEn?: string;
   /** 이 컷의 I2V 참조로 연결된 `RequestPhoto.id` (없으면 Text-to-Video) */
   photoId: string | null;
+  /** V13 구조화 화자 코드 (`NARRATOR` | `A` | `B`) */
+  speaker?: string | null;
+  /** V13 구조화 화자 표시명 (예: `수험생`, `선배`, `교수님`) */
+  speakerLabel?: string | null;
 }
 
 /** S03 Step 3에서 제안되는 3가지 톤의 영상 기획 시안 중 1개 */
@@ -566,6 +710,8 @@ export interface VideoVersion {
   /** 버전 생성 사유 요약(예: `"초기 생성"`, `"2컷 부분 재생성"`, `"자막 수정 재합성"`) */
   note?: string;
   planSnapshot?: VideoVersionPlanSnapshot | null;
+  /** V13 TVCF 모션 스펙 스냅샷 */
+  motionSpec?: TvcfMotionSpec | null;
 }
 
 /** S06 검수실에서 남긴 승인·반려·부분 재생성 이력 1건 */
@@ -608,6 +754,10 @@ export interface ContentRequestItem {
   scriptText: string;
   ttsVoice: string;
   subtitleStyle: SubtitleStyleCode;
+  /** V13 TVCF 모션그래픽 템플릿 */
+  tvcfTemplate?: TvcfTemplateCode;
+  /** V13 TVCF 모션 스펙(비트별 카피·강조색·SFX 여부) */
+  motionSpec?: TvcfMotionSpec;
   showAiWatermark: boolean;
   desiredPublishDate: string;
   status: RequestStatus;
@@ -804,7 +954,7 @@ export const DEFAULT_SCENARIO_PRESETS: ScenarioPreset[] = [
     code: "admission-early-scholarship",
     label: "수시 1차 전액장학금",
     category: "ADMISSION",
-    dept: "입학홍보처",
+    dept: "충남도립대학교",
     title: "2027 수시 1차 전액장학금 안내",
     purpose: "수시 1차 원서접수 일정과 전액장학금·기숙사 혜택을 수험생에게 안내",
     durationSec: 20,

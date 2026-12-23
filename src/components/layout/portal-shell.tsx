@@ -70,7 +70,7 @@ function getPageTitleForPath(pathname: string, role?: UserRole): string {
   }
   if (pathname.startsWith("/requests")) return `제작 현황 | ${suffix}`;
   if (pathname.startsWith("/publications")) {
-    return `${role === "REVIEWER" ? "완성 영상 보관함" : "영상 보관 · 배포"} | ${suffix}`;
+    return `완성 영상 보관함 | ${suffix}`;
   }
   if (pathname.startsWith("/admin")) return `시스템 설정 | ${suffix}`;
   return suffix;
@@ -338,7 +338,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
       ? [
           {
             href: "/publications",
-            label: "영상 · 배포",
+            label: "완성 영상",
             mobileLabel: "보관",
             match: (p: string) => p.startsWith("/publications"),
           },
@@ -594,9 +594,11 @@ export function PortalShell({ children }: { children: ReactNode }) {
                       </div>
                       <div className="max-h-80 divide-y divide-hairline overflow-y-auto">
                         {generatingList.map((job) => {
-                          const steps = Array.isArray(job.steps) ? job.steps : [];
+                          const steps = Array.isArray(job.steps)
+                            ? job.steps.filter((s) => s.step !== "TTS")
+                            : [];
                           const doneSteps = steps.filter((s) => s.status === "DONE").length;
-                          const pct = Math.round((doneSteps / Math.max(1, steps.length)) * 100);
+                          const pct = Math.round((doneSteps / Math.max(1, steps.length || 4)) * 100);
                           return (
                             <Link
                               key={job.id}
@@ -617,7 +619,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
                                   {`${job.dept} · ${job.aspectRatio ?? "16:9"}`}
                                 </span>
                                 <span className="tnum shrink-0">
-                                  {`${doneSteps}/${steps.length || 5}단계`}
+                                  {`${doneSteps}/${steps.length || 4}단계`}
                                 </span>
                               </div>
                               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
@@ -839,8 +841,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
         <footer className="border-t hairline bg-white/80">
           <div className="portal-container flex flex-wrap items-center justify-between gap-2 py-4 text-xs text-[#475569] md:pr-20">
             <div>
-              {PORTAL_META.universityName} {PORTAL_META.departmentName} · {PORTAL_META.address} ·
-              문의{" "}
+              {PORTAL_META.universityName} · {PORTAL_META.address} · 문의{" "}
               <a
                 href={`tel:${PORTAL_META.phone}`}
                 className="inline-flex min-h-[44px] items-center whitespace-nowrap font-medium text-[#0F172A] hover:underline sm:min-h-0"

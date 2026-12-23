@@ -89,13 +89,8 @@ const baseCspDirectives = [
   "form-action 'self'",
 ];
 
-/** 내부 포털 전용 CSP: 어떤 사이트에서도 iframe으로 감싸지 못하게 차단 (`frame-ancestors 'none'`) */
+/** 내부 포털 전역 CSP: 클릭재킹 원천 차단 (`frame-ancestors 'none'`) */
 const portalCsp = [...baseCspDirectives, "frame-ancestors 'none'"].join("; ");
-/** 공개 쇼츠 뷰어(`/shorts/*`) 전용 CSP: 충남도립대학교 공식 도메인에서의 iframe 임베드만 허용 */
-const publicShortsCsp = [
-  ...baseCspDirectives,
-  "frame-ancestors 'self' https://cnsu.ac.kr https://*.cnsu.ac.kr",
-].join("; ");
 
 // ==========================================================================
 // 3. 공통 HTTP 보안 응답 헤더
@@ -139,19 +134,11 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        // 로그인·포털·관리자 전 경로(`/shorts` 및 `/shorts/*` 제외): 클릭재킹 원천 차단 (X-Frame-Options: DENY + frame-ancestors 'none')
-        source: "/((?!shorts(?:/|$)).*)",
+        // 전 경로 클릭재킹 원천 차단 (X-Frame-Options: DENY + frame-ancestors 'none')
+        source: "/(.*)",
         headers: [
           { key: "Content-Security-Policy", value: portalCsp },
           { key: "X-Frame-Options", value: "DENY" },
-          ...commonSecurityHeaders,
-        ],
-      },
-      {
-        // 공개 배포 영상 뷰어(/shorts/[id]): 충남도립대 홈페이지(*.cnsu.ac.kr) 및 동일 오리진 iframe 임베드 허용
-        source: "/shorts/:path*",
-        headers: [
-          { key: "Content-Security-Policy", value: publicShortsCsp },
           ...commonSecurityHeaders,
         ],
       },

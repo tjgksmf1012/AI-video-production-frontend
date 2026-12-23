@@ -157,7 +157,7 @@ function EditRequestContent() {
           <p className="text-sm leading-relaxed text-[#475569]">
             본인이 작성한 영상 요청만 편집할 수 있습니다.
             <br />
-            권한이 필요한 경우 입학홍보처({PORTAL_META.phone})에 문의해 주세요.
+            권한이 필요한 경우 충남도립대학교 관리자({PORTAL_META.phone})에 문의해 주세요.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             <Link

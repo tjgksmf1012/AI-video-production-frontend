@@ -79,8 +79,11 @@ import {
 // 1. 상수 및 메인 목록 컨테이너(RequestsPageInner)
 // ==========================================================================
 
-/** 상태 필터 드롭다운 및 URL 화이트리스트 검증에 사용하는 전체 요청 상태 목록 */
+/** 상태 필터 드롭다운에서 노출할 주요 요청 상태 목록 (레거시 링크 예약/공개는 승인 완료로 통합 표시) */
 const ALL_STATUSES = Object.keys(REQUEST_STATUS_META) as RequestStatus[];
+const FILTER_DROPDOWN_STATUSES: RequestStatus[] = ALL_STATUSES.filter(
+  (st) => st !== "PUBLISH_SCHEDULED" && st !== "PUBLISHED",
+);
 
 /**
  * S04 제작 현황 본문 컴포넌트.
@@ -296,15 +299,19 @@ function RequestsPageInner() {
     let drafting = 0;
     let generating = 0;
     let reviewPending = 0;
-    let publishWait = 0;
-    let published = 0;
+    let approved = 0;
     let failed = 0;
     for (const r of baseScopedRows) {
       if (classifyRequestGroup(r.status) === "drafting") drafting++;
       if (r.status === "QUEUED" || r.status === "GENERATING") generating++;
       if (r.status === "REVIEW_PENDING") reviewPending++;
-      if (r.status === "PUBLISH_PENDING" || r.status === "PUBLISH_SCHEDULED") publishWait++;
-      if (r.status === "PUBLISHED") published++;
+      if (
+        r.status === "PUBLISH_PENDING" ||
+        r.status === "PUBLISH_SCHEDULED" ||
+        r.status === "PUBLISHED"
+      ) {
+        approved++;
+      }
       if (r.status === "FAILED") failed++;
     }
     return {
@@ -312,8 +319,7 @@ function RequestsPageInner() {
       drafting,
       generating,
       reviewPending,
-      publishWait,
-      published,
+      approved,
       failed,
     };
   }, [baseScopedRows]);
@@ -324,12 +330,26 @@ function RequestsPageInner() {
     if (groupTab === "generating") {
       rows = rows.filter((r) => r.status === "QUEUED" || r.status === "GENERATING");
     } else if (groupTab === "publish_wait") {
-      rows = rows.filter((r) => r.status === "PUBLISH_PENDING" || r.status === "PUBLISH_SCHEDULED");
+      rows = rows.filter(
+        (r) =>
+          r.status === "PUBLISH_PENDING" ||
+          r.status === "PUBLISH_SCHEDULED" ||
+          r.status === "PUBLISHED",
+      );
     } else if (groupTab !== "all") {
       rows = rows.filter((r) => classifyRequestGroup(r.status) === groupTab);
     }
     if (statusFilter !== "ALL") {
-      rows = rows.filter((r) => r.status === statusFilter);
+      if (statusFilter === "PUBLISH_PENDING") {
+        rows = rows.filter(
+          (r) =>
+            r.status === "PUBLISH_PENDING" ||
+            r.status === "PUBLISH_SCHEDULED" ||
+            r.status === "PUBLISHED",
+        );
+      } else {
+        rows = rows.filter((r) => r.status === statusFilter);
+      }
     }
     return sortRequestItems(rows, sortBy, sortDir);
   }, [baseScopedRows, groupTab, statusFilter, sortBy, sortDir]);
@@ -430,7 +450,7 @@ function RequestsPageInner() {
         "버전",
         "추정 비용(원)",
         "비용(USD)",
-        "희망 배포일",
+        "희망 완료일",
         "등록일시",
       ],
       filtered.map((r) => [
@@ -526,18 +546,10 @@ function RequestsPageInner() {
       {
         key: "PUBLISH_WAIT",
         label: "승인 완료",
-        count: stageCounts.publishWait,
+        count: stageCounts.approved,
         active: groupTab === "publish_wait" && statusFilter === "ALL",
-        desc: "최종 승인 완료 · MP4 다운로드 및 선택적 링크 발행 대기",
+        desc: "최종 승인 완료 · 유튜브·SNS·홈페이지 업로드용 MP4/SRT 다운로드 가능",
         onClick: () => updateParams({ group: "publish_wait", status: null, page: "1" }),
-      },
-      {
-        key: "PUBLISHED",
-        label: "링크 공개",
-        count: stageCounts.published,
-        active: statusFilter === "PUBLISHED" && groupTab === "all",
-        desc: "홈페이지 직접 삽입 링크 공개 항목",
-        onClick: () => updateParams({ group: null, status: "PUBLISHED", page: "1" }),
       },
     ];
     if (stageCounts.failed > 0 || statusFilter === "FAILED") {
@@ -654,8 +666,8 @@ function RequestsPageInner() {
                 : groupTab === "generating"
                   ? "순서 대기 및 영상 생성이 진행 중인 항목입니다."
                   : groupTab === "publish_wait"
-                    ? "최종 승인이 끝나 유튜브·홈페이지 업로드용 MP4 다운로드나 삽입 링크 발행이 가능한 항목입니다."
-                    : "표 제목·상태·비용·희망 배포일 헤더를 눌러 바로 정렬할 수 있습니다."}
+                    ? "최종 승인이 끝나 유튜브·SNS·홈페이지 업로드용 MP4와 자막(.srt)을 바로 내려받을 수 있는 항목입니다."
+                    : "표 제목·상태·비용·희망 완료일 헤더를 눌러 바로 정렬할 수 있습니다."}
           </span>
         </div>
 
@@ -739,7 +751,7 @@ function RequestsPageInner() {
                   wrapperClassName="w-full md:w-36"
                 >
                   <option value="ALL">전체 상태</option>
-                  {ALL_STATUSES.map((st) => (
+                  {FILTER_DROPDOWN_STATUSES.map((st) => (
                     <option key={st} value={st}>
                       {REQUEST_STATUS_META[st].label}
                     </option>
@@ -765,8 +777,8 @@ function RequestsPageInner() {
                   wrapperClassName="w-full md:w-40"
                 >
                   <option value="latest">최신순</option>
-                  <option value="date:asc">배포 예정일 빠른순</option>
-                  <option value="date:desc">배포 예정일 늦은순</option>
+                  <option value="date:asc">희망 완료일 빠른순</option>
+                  <option value="date:desc">희망 완료일 늦은순</option>
                   <option value="cost:desc">비용 높은순</option>
                   <option value="cost:asc">비용 낮은순</option>
                   <option value="status:asc">상태 단계순</option>
@@ -959,7 +971,7 @@ function RequestsPageInner() {
             pageItems.map((r) => {
               const deletable = canDeleteRequest(r, currentUser, policy);
               const doneSteps = Array.isArray(r.steps)
-                ? r.steps.filter((s) => s.status === "DONE").length
+                ? r.steps.filter((s) => s.step !== "TTS" && s.status === "DONE").length
                 : 0;
               return (
                 <div key={r.id} className="surface-panel space-y-2.5 p-3.5 sm:p-4">
@@ -986,7 +998,7 @@ function RequestsPageInner() {
                     </div>
                     <StatusBadge
                       status={r.status}
-                      extra={r.status === "GENERATING" ? `${doneSteps}/5` : undefined}
+                      extra={r.status === "GENERATING" ? `${doneSteps}/4` : undefined}
                     />
                   </div>
 
@@ -1156,7 +1168,7 @@ function RequestsPageInner() {
                     onClick={() => toggleColumnSort("date")}
                     className="inline-flex cursor-pointer items-center justify-end gap-1 rounded px-1 py-0.5 hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
                   >
-                    <span>희망 배포일</span>
+                    <span>희망 완료일</span>
                     {renderSortIcon("date")}
                   </button>
                 </th>
@@ -1194,7 +1206,7 @@ function RequestsPageInner() {
                               title={
                                 deletable
                                   ? "선택"
-                                  : "제작 중·링크 공개·권한 없는 요청은 삭제할 수 없습니다."
+                                  : "제작 중이거나 삭제 권한이 없는 요청은 삭제할 수 없습니다."
                               }
                               checked={selectedIds.has(r.id)}
                               onChange={(e) => {
@@ -1251,7 +1263,7 @@ function RequestsPageInner() {
                           status={r.status}
                           extra={
                             r.status === "GENERATING" && Array.isArray(r.steps)
-                              ? `${r.steps.filter((s) => s.status === "DONE").length}/5`
+                              ? `${r.steps.filter((s) => s.step !== "TTS" && s.status === "DONE").length}/4`
                               : undefined
                           }
                         />

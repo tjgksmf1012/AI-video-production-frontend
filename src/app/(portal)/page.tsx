@@ -107,6 +107,7 @@ export default function DashboardPage() {
       ? dashboardSummary.publishPending
       : localPublishPending + publishScheduled;
     const published = dashboardSummary ? dashboardSummary.published : localPublished;
+    const approvedTotal = publishPending + published;
     const monthlyCost = dashboardSummary
       ? Number(dashboardSummary.monthlySpentUsd) || 0
       : localMonthlyCost;
@@ -122,6 +123,7 @@ export default function DashboardPage() {
       localPublishPending,
       publishScheduled,
       published,
+      approvedTotal,
       draftOrProposal,
       monthlyCost,
     };
@@ -197,15 +199,15 @@ export default function DashboardPage() {
       const firstReview = visibleRequests.find((r) => r.status === "REVIEW_PENDING");
       if (firstReview) {
         return {
-          headline: `검수 대기 ${counts.review}건 · 승인 완료 ${counts.publishPending}건`,
+          headline: `검수 대기 ${counts.review}건 · 승인 완료 ${counts.approvedTotal}건`,
           cta: "바로 검수하기",
           href: `/requests/${firstReview.id}/review`,
         };
       }
-      if (counts.publishPending > 0) {
+      if (counts.approvedTotal > 0) {
         return {
-          headline: `승인 완료 ${counts.publishPending}건 · 링크 공개 ${counts.published}건`,
-          cta: "영상 보관 · 배포",
+          headline: `승인 완료 ${counts.approvedTotal}건 · 만드는 중 ${counts.generating}건`,
+          cta: "완성 영상 보관함",
           href: "/publications",
         };
       }
@@ -217,7 +219,7 @@ export default function DashboardPage() {
         };
       }
       return {
-        headline: `만드는 중 ${counts.generating}건 · 링크 공개 ${counts.published}건`,
+        headline: `만드는 중 ${counts.generating}건 · 승인 완료 ${counts.approvedTotal}건`,
         cta: "제작 현황",
         href: "/requests",
       };
@@ -241,7 +243,7 @@ export default function DashboardPage() {
       headline:
         counts.draftOrProposal > 0
           ? `내 요청 ${visibleRequests.length}건 (작성 중 ${counts.draftOrProposal}건 포함)`
-          : `내 요청 ${visibleRequests.length}건 · 완료 ${counts.published}건`,
+          : `내 요청 ${visibleRequests.length}건 · 완료 ${counts.approvedTotal}건`,
       cta: canCreateRequest ? "새 영상 만들기" : "제작 현황",
       href: canCreateRequest ? "/requests/new" : "/requests",
     };
@@ -308,9 +310,9 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          {/* 4단계 핵심 파이프라인 KPI 타일 (2×2 모바일 격자선 정렬 + 데스크톱 4열 균일 기준선) */}
+          {/* 3단계 핵심 파이프라인 KPI 타일 (만드는 중 · 검수 대기 · 승인 완료) */}
           <div className="mt-6 overflow-hidden rounded-xl bg-[#F8FAFC]">
-            <div className="grid grid-cols-2 sm:grid-cols-4 sm:divide-x sm:divide-hairline">
+            <div className="grid grid-cols-1 divide-y divide-hairline sm:grid-cols-3 sm:divide-x sm:divide-y-0">
               {[
                 {
                   status: "GENERATING" as const,
@@ -331,26 +333,16 @@ export default function DashboardPage() {
                 {
                   status: "PUBLISH_PENDING" as const,
                   label: "승인 완료",
-                  sublabel: counts.publishScheduled > 0 ? `링크 예약 ${counts.publishScheduled}건` : null,
-                  dot: "#0D9488",
-                  count: counts.publishPending,
+                  sublabel: counts.approvedTotal > 0 ? "MP4 · 자막 다운로드 가능" : null,
+                  dot: "#157347",
+                  count: counts.approvedTotal,
                   href: "/requests?group=publish_wait",
                 },
-                {
-                  status: "PUBLISHED" as const,
-                  label: "링크 공개",
-                  sublabel: null,
-                  dot: "#157347",
-                  count: counts.published,
-                  href: "/requests?status=PUBLISHED",
-                },
-              ].map((m, idx) => (
+              ].map((m) => (
                 <Link
                   key={m.status}
                   href={m.href}
-                  className={`group flex flex-col justify-start p-4 transition hover:bg-white ${
-                    idx % 2 === 1 ? "border-l hairline sm:border-l-0" : ""
-                  } ${idx < 2 ? "border-b hairline sm:border-b-0" : ""}`}
+                  className="group flex flex-col justify-start p-4 transition hover:bg-white"
                 >
                   <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium text-[#475569]">
                     <span
@@ -462,7 +454,7 @@ export default function DashboardPage() {
                 text={
                   currentUser?.role === "ADMIN"
                     ? "등록된 입시 일정 기준일 며칠 전에 맞춰 담당자 알림과 홍보영상 초안 생성을 예약할 수 있습니다."
-                    : "입학홍보처에 등록된 주요 입시 일정입니다. 마감일에 맞춰 미리 홍보영상을 준비해 보세요."
+                    : "충남도립대학교에 등록된 주요 입시 일정입니다. 마감일에 맞춰 미리 홍보영상을 준비해 보세요."
                 }
               />
             </div>
