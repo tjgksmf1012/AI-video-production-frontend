@@ -318,6 +318,7 @@ export interface RecomposeMotionPayload {
   subtitleStyle?: SubtitleStyleCode;
   sfxEnabled?: boolean;
   includeEndingCard?: boolean;
+  refreshMatte?: boolean;
 }
 
 /** 최종 MP4 파일 서명 다운로드 URL 응답 */

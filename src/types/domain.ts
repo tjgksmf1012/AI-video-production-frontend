@@ -699,6 +699,21 @@ export interface VideoVersionPlanSnapshot {
   scenes?: VideoVersionPlanSnapshotScene[];
 }
 
+/** V14 Post-Kling 자동 음성·발음·시각컷 품질 진단 리포트 ($0 RTX 4090 Whisper/scdet) */
+export interface SpeechQaReport {
+  severity?: "OK" | "WARN" | "CRITICAL";
+  method?: string;
+  matchedCuts?: number;
+  totalCuts?: number;
+  coveragePct?: number;
+  schoolNameExpected?: boolean;
+  schoolNameHeard?: boolean;
+  affectedCuts?: number[];
+  visualCutBoundaries?: number[];
+  warnings?: string[];
+  transcript?: string;
+}
+
 /** 완성 또는 부분 재생성으로 누적 관리되는 영상 버전 엔티티 (`v1`, `v2`, ...) */
 export interface VideoVersion {
   version: number;
@@ -712,6 +727,8 @@ export interface VideoVersion {
   planSnapshot?: VideoVersionPlanSnapshot | null;
   /** V13 TVCF 모션 스펙 스냅샷 */
   motionSpec?: TvcfMotionSpec | null;
+  /** V14 Post-Kling 자동 음성·발음·시각컷 품질 진단 결과 */
+  speechQa?: SpeechQaReport | null;
 }
 
 /** S06 검수실에서 남긴 승인·반려·부분 재생성 이력 1건 */

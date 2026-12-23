@@ -2270,6 +2270,84 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 )}
               </div>
 
+              {/* V14 Post-Kling 자동 음성·발음·시각컷 품질 진단 배너 ($0 RTX 4090 Whisper/scdet) */}
+              {activeVersionObj?.speechQa &&
+                (activeVersionObj.speechQa.totalCuts ?? 0) > 0 && (() => {
+                  const qa = activeVersionObj.speechQa;
+                  const sev = qa.severity ?? "OK";
+                  const warns = Array.isArray(qa.warnings) ? qa.warnings : [];
+                  const affected = Array.isArray(qa.affectedCuts) ? qa.affectedCuts : [];
+                  const visualCuts = Array.isArray(qa.visualCutBoundaries) ? qa.visualCutBoundaries : [];
+                  const isCrit = sev === "CRITICAL";
+                  const isWarn = sev === "WARN";
+                  return (
+                    <div
+                      className={`rounded-xl border px-3 py-2.5 text-xs ${
+                        isCrit
+                          ? "border-rose-300 bg-rose-50/90 text-rose-950"
+                          : isWarn
+                            ? "border-amber-300 bg-amber-50/90 text-amber-950"
+                            : "border-emerald-200 bg-emerald-50/75 text-emerald-950"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-semibold">
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[0.6875rem] font-bold ${
+                              isCrit
+                                ? "bg-rose-600 text-white"
+                                : isWarn
+                                  ? "bg-amber-500 text-white"
+                                  : "bg-emerald-600 text-white"
+                            }`}
+                          >
+                            {isCrit ? "음성 품질 경고" : isWarn ? "발음·싱크 점검" : "음성 자동 검수 통과"}
+                          </span>
+                          <span>
+                            발화 감지 {qa.matchedCuts ?? 0}/{qa.totalCuts ?? 0}컷 ({qa.coveragePct ?? 0}%)
+                          </span>
+                          {qa.schoolNameExpected && (
+                            <span className="text-[0.6875rem] opacity-85">
+                              · 교명 발음 {qa.schoolNameHeard ? "정상" : "확인 필요"}
+                            </span>
+                          )}
+                          {visualCuts.length > 0 && (
+                            <span className="text-[0.6875rem] opacity-80">
+                              · 시각 컷 감지 {visualCuts.map((t) => `${t}s`).join(", ")}
+                            </span>
+                          )}
+                        </div>
+                        {canPerformReviewActions && affected.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCutNos(affected);
+                              setRegenPlan("planA");
+                              setActivePanel("regen");
+                              setRightTab("regen");
+                            }}
+                            className="cursor-pointer rounded-md bg-white px-2.5 py-1 text-[0.6875rem] font-semibold text-rose-700 ring-1 ring-rose-300 hover:bg-rose-50"
+                          >
+                            문제 {affected.join(", ")}컷만 재생성 →
+                          </button>
+                        )}
+                      </div>
+                      {warns.length > 0 && (
+                        <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[0.75rem]">
+                          {warns.map((w, idx) => (
+                            <li key={idx}>{w}</li>
+                          ))}
+                        </ul>
+                      )}
+                      {qa.transcript && (
+                        <p className="mt-1.5 truncate text-[0.6875rem] opacity-75" title={qa.transcript}>
+                          AI 음성 인식(STT): “{qa.transcript}”
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
               {/* v2.0 시네마 자막 9종 · TVCF 모션 0원 즉시 재합성 · 공식 엔딩카드 · 음성 싱크 자동 정렬 */}
               {canPerformReviewActions && (
                 <div className="space-y-3 rounded-xl border hairline bg-[#F8FAFC] p-3 text-xs">
