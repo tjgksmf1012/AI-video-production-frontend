@@ -7,7 +7,7 @@
  * - 가짜 AI 샘플 건물은 전면 제거하고, 공식 실사 + 추천(현수막/잡동사니 없음) 배지를 제공합니다.
  */
 
-import { Check, ImageIcon, Search, Sparkles, X, ZoomIn } from "lucide-react";
+import { Check, ExternalLink, ImageIcon, Search, Sparkles, X, ZoomIn } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { listCampusPhotosApi } from "@/lib/api/campus-photos";
@@ -86,7 +86,7 @@ export function CampusPhotoHubModal({
         deptSlug: scope === "DEPARTMENT" && deptSlug ? deptSlug : undefined,
         recommendedOnly,
         q: search.trim() || undefined,
-        limit: 120,
+        limit: 200,
       },
       controller.signal,
     )
@@ -107,14 +107,24 @@ export function CampusPhotoHubModal({
     return () => controller.abort();
   }, [open, scope, deptSlug, recommendedOnly, search, isMockMode]);
 
+  // 구 학과명 별칭 포함 매칭 헬퍼 (스마트농업학과→스마트농생명학과, 스마트기술융합학과→첨단기술융합학부)
+  const matchDeptByActiveName = useMemo(() => {
+    const canonical =
+      activeDept === "스마트농업학과" || activeDept === "스마트팜학과"
+        ? "스마트농생명학과"
+        : activeDept === "스마트기술융합학과"
+          ? "첨단기술융합학부"
+          : activeDept;
+    return deptCounts.find((d) => d.name === canonical && d.count > 0);
+  }, [deptCounts, activeDept]);
+
   // 학과별 탭 진입 시 현재 작업 중인 학과와 이름이 일치하는 슬러그를 자동 우선 선택
   useEffect(() => {
     if (!open || scope !== "DEPARTMENT" || deptSlug || deptCounts.length === 0) return;
-    const matched = deptCounts.find((d) => d.name === activeDept && d.count > 0);
-    if (matched) {
-      setDeptSlug(matched.slug);
+    if (matchDeptByActiveName) {
+      setDeptSlug(matchDeptByActiveName.slug);
     }
-  }, [open, scope, deptSlug, deptCounts, activeDept]);
+  }, [open, scope, deptSlug, deptCounts, matchDeptByActiveName]);
 
   const selectedUrls = useMemo(
     () => new Set(selectedPhotos.map((p) => p.imageUrl).filter(Boolean)),
@@ -176,8 +186,7 @@ export function CampusPhotoHubModal({
                   type="button"
                   onClick={() => {
                     if (tab.id === "DEPARTMENT") {
-                      const matched = deptCounts.find((d) => d.name === activeDept && d.count > 0);
-                      setDeptSlug(matched ? matched.slug : "");
+                      setDeptSlug(matchDeptByActiveName ? matchDeptByActiveName.slug : "");
                     } else {
                       setDeptSlug("");
                     }
@@ -400,13 +409,26 @@ export function CampusPhotoHubModal({
                   {previewAsset.deptName} · {previewAsset.width}×{previewAsset.height}px
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewAsset(null)}
-                className="cursor-pointer rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
-              >
-                닫기
-              </button>
+              <div className="flex items-center gap-2">
+                {previewAsset.sourcePageUrl &&
+                  previewAsset.sourcePageUrl.startsWith("https://www.cnsu.ac.kr/") && (
+                    <a
+                      href={previewAsset.sourcePageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25"
+                    >
+                      원본 보기 <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewAsset(null)}
+                  className="cursor-pointer rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
+                >
+                  닫기
+                </button>
+              </div>
             </div>
           </div>
         </div>

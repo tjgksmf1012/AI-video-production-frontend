@@ -41,7 +41,7 @@ export function CampusPhotosAdminPanel({ isMockMode }: { isMockMode: boolean }) 
         scope: selectedDept ? "DEPARTMENT" : "ALL",
         deptSlug: selectedDept || undefined,
         includeInactive: true,
-        limit: 120,
+        limit: 200,
       });
       setItems(res.items);
       setDeptCounts(res.departmentCounts);
@@ -68,8 +68,8 @@ export function CampusPhotosAdminPanel({ isMockMode }: { isMockMode: boolean }) 
       const res = await syncCampusPhotosApi({
         scopes,
         deptSlug: deptSlug || undefined,
-        maxPostsPerDept: 6,
-        maxGalleryPages: 3,
+        maxPostsPerDept: 8,
+        maxGalleryPages: 4,
       });
       setSyncResult(res);
       await loadAssets();
