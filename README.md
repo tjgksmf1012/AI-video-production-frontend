@@ -10,8 +10,8 @@
 
 | 영역 | 저장소 | 기술 스택 |
 | --- | --- | --- |
-| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`43/43` 통과) |
-| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V15`), Spring Security (JWT), 로컬 GPU LLM(`Ollama qwen2.5:14b` / `exaone3.5:7.8b`) + VLM(`qwen2.5vl:7b` Vision QA + `qwen2.5:14b` 수험생·공모전 심사 QA), GPU `whisper.cpp` CUDA(`0.27s`), GPU `MusicGen` CUDA(`2.6~3.9s` · 사이드체인 덕킹), GPU `RVM` 인물 분리·아트디렉터, GPU `MMAudio` 44.1kHz B-roll Foley, `Remotion v4` TVCF 모션그래픽, `Kling 4.0 / 4.0 Flash`(연속 멀티샷 10~30초 · `L-Cut Action-VO` · 가변 리듬 · 네이티브 음성), FFmpeg(`1080p CAS` + 시네마 색보정 + 방송 성우 EQ · **204/204 통과**) |
+| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`44/44` 통과) |
+| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V15`), Spring Security (JWT), 로컬 GPU LLM(`Ollama qwen2.5:14b` / `exaone3.5:7.8b`) + VLM(`qwen2.5vl:7b` Vision QA + `qwen2.5:14b` 수험생·공모전 심사 QA), GPU `whisper.cpp` CUDA(`0.27s`), GPU `MusicGen` CUDA(`2.6~3.9s` · 사이드체인 덕킹), GPU `RVM` 인물 분리·아트디렉터, GPU `MMAudio` 44.1kHz B-roll Foley, `Remotion v4.1` 16:9/9:16 쇼츠 안전존 TVCF 모션그래픽, `Kling 4.0 / 4.0 Flash`(연속 멀티샷 10~30초 · `L-Cut Action-VO` · 의상 전환 아크 · 3회 CDN 재시도 · 네이티브 음성), FFmpeg(`1080p CAS` + 시네마 색보정 + 방송 성우 EQ · **205/205 통과**) |
 
 ---
 
@@ -117,7 +117,7 @@ npm run dev
 - **S05 진행 현황 (`/requests/[id]/progress`)**: 5단계 연결 수평 스텝퍼 + 수직 타임라인, 5초 자동 폴링, 4~6분 백그라운드 안심 안내, 3병렬 컷 생성 진행·재시도(작업 ID 이어받기로 이중 과금 방지)·취소
 - **S06 검수실 (`/requests/[id]/review`)**: 상단 슬림 `v1→v2` 변경 요약 배너, 경량 Sticky `16:9`·`9:16` 다크 플레이어(`44dvh` 상한 · 하단 스크롤 시 헤더 겹침/이중 스크롤 0건) + 현재 장면 빠른 수정 바, 키보드 단축키(`Space`, `←`/`→`), `v1↔v2` 단어 단위 인라인 Diff, 평탄화 **2탭 작업 공간(`자막 · 엔딩카드 (무료)` | `영상 재생성 · 수정`)**, 하단 2열 참조 영역(`V8` 대본·장면 구성 + 요청 정보), `방안 A · 5초 장면 교체` / `방안 B · 전체 2차 개편`, **최종 승인·유료 재생성 안전 확인 모달**(자가 승인 방지)
 - **S07 배포 관리 · 공개 뷰어 (`/publications`, `/shorts/[id]`, `/shorts/[id]?embed=1`)**: 즉시/예약 배포, 게시 내리기(`unpublish`), 검수자(`REVIEWER`) 읽기 전용 배포 현황 열람, 대학 홈페이지 공유 URL 발행, 비인증 공개 영상 뷰어(`/shorts/[id]` · 동적 SSR OG 메타데이터 · `"다른 입시 홍보영상 이어보기"` 공개 카탈로그 · 크롬리스 **`?embed=1` iframe 임베드 전용 플레이어** · 자막 토글 · 2026 AI 기본법 표기), MP4 다운로드(기본 `ADMIN` 전용), 이력 CSV
-- **S08 시스템 설정 (`/admin/settings` — 5탭 콘솔)**: 상단 2행 컴팩트 운영·예산·잠금 계정 상시 알림 배너, **① 사용자**(`@cnsu.ac.kr` 전용 · 검색/역할/상태 필터 · 계정별 1회용 임시 비밀번호 모달 · 본인/마지막 관리자 보호 · 잠금 해제 · `LOCKED` 계정 즉시 비활성화), **② 입시 일정 · 예약**(`?tab=schedules`, 입시 일정·자동 초안 예약 통합), **③ 시나리오 프리셋**(`?tab=presets`, DB CRUD), **④ 비용 · 정책 · 권한**(`?tab=policy`, 비용 가드레일·AI 기본법 필수 표기·체크박스 권한 매트릭스·미저장 탭 이탈 가드), **⑤ 진단 · 이력**(`?tab=diagnostics`, AI·Kling 남은 유닛(`/kling-quota`)·`whisper-gpu` 자막 정렬·FFmpeg·스토리지·워커 실시간 런타임 진단 + 감사 로그)
+- **S08 시스템 설정 (`/admin/settings` — 5탭 콘솔)**: 상단 2행 컴팩트 운영·예산·잠금 계정 상시 알림 배너, **① 사용자**(`@cnsu.ac.kr` 전용 · 검색/역할/상태 필터 · 계정별 1회용 임시 비밀번호 모달 · 본인/마지막 관리자 보호 · 잠금 해제 · `LOCKED` 계정 즉시 비활성화), **② 입시 일정 · 예약**(`?tab=schedules`, 입시 일정·자동 초안 예약 통합), **③ 시나리오 프리셋**(`?tab=presets`, DB CRUD · V15 공모전 추천 4종 포함 11종), **④ 비용 · 정책 · 권한**(`?tab=policy`, 비용 가드레일·AI 기본법 필수 표기·체크박스 권한 매트릭스·미저장 탭 이탈 가드), **⑤ 진단 · 이력**(`?tab=diagnostics`, AI·Kling 남은 유닛(`/kling-quota`)·`whisper-gpu` 자막 정렬·FFmpeg·스토리지·워커 + **RTX 4090 TVCF 무료 스튜디오 엔진 4종(`Remotion`·`RVM`·`MMAudio`·`Vision+수험생 QA`) 및 `1080p CAS`·공모전 프리셋 수 실시간 진단** + 감사 로그)
 
 ---
 
