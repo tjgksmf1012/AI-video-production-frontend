@@ -327,4 +327,38 @@ describe("SystemRuntimeCard & Disk Formatting (P2-11)", () => {
       expect(screen.getByText(/API v1\.0/)).toBeTruthy();
     });
   });
+
+  // v4.1 검증: RTX 4090 시네마 TVCF 스튜디오 4대 무료 엔진(Remotion·RVM·MMAudio·Vision+수험생 QA)과 공모전 프리셋 수 표시
+  it("renders v4.1 RTX 4090 TVCF studio engine live status strip when studio metadata is present", async () => {
+    getAdminSystemStatusApiMock.mockResolvedValueOnce(
+      makeStatus({
+        studio: {
+          remotionConfigured: true,
+          remotionReady: true,
+          rvmConfigured: true,
+          rvmReady: true,
+          foleyConfigured: true,
+          foleyReady: true,
+          foleyEnabled: true,
+          visionQaEnabled: true,
+          visionQaReady: true,
+          visionModel: "qwen2.5vl:7b",
+          upscale1080pEnabled: true,
+          defaultColorLook: "auto",
+          sfxEnabled: true,
+          contestPresetCount: 4,
+        },
+      }),
+    );
+
+    render(<SystemRuntimeCard isMockMode={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("TVCF 시네마 스튜디오 · RTX 4090 무료 엔진")).toBeTruthy();
+      expect(screen.getByText("렌더 활성")).toBeTruthy();
+      expect(screen.getByText("GPU 활성")).toBeTruthy();
+      expect(screen.getByText("44.1kHz 대기")).toBeTruthy();
+      expect(screen.getByText("자동 검수")).toBeTruthy();
+      expect(screen.getByText(/공모전 프리셋 4종/)).toBeTruthy();
+    });
+  });
 });

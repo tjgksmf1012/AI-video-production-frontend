@@ -15,7 +15,7 @@
  *     로컬 서버(FFmpeg·스토리지·워커 큐) 진단 정보는 정상적으로 표시되도록 격리한다.
  */
 
-import { Activity, Cpu, HardDrive, RefreshCw, Server, Sparkles } from "lucide-react";
+import { Activity, Cpu, Film, HardDrive, RefreshCw, Server, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getAdminSystemStatusApi, getKlingQuotaApi } from "@/lib/api/admin";
@@ -575,6 +575,58 @@ export function SystemRuntimeCard({
                   실패 {status.scheduler.failedJobs}
                 </span>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. v4.1 RTX 4090 시네마 TVCF 스튜디오 · 공모전 자동 검수 엔진 실시간 상태 */}
+      {!error && status?.studio && (
+        <div className="rounded-xl border hairline bg-[#F8FAFC] p-4">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+              <Film className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
+              <span>TVCF 시네마 스튜디오 · RTX 4090 무료 엔진</span>
+            </div>
+            <span className="tnum text-[0.6875rem] text-[#64748B]">
+              1080p CAS {status.studio.upscale1080pEnabled ? "ON" : "OFF"} · 색보정{" "}
+              {status.studio.defaultColorLook || "auto"} · 공모전 프리셋 {status.studio.contestPresetCount}종
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border hairline">
+              <span className="text-[#475569]">Remotion 모션</span>
+              <StatusPill
+                ok={status.studio.remotionReady}
+                okLabel="렌더 활성"
+                failLabel={status.studio.remotionConfigured ? "응답 없음" : "미설정"}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border hairline">
+              <span className="text-[#475569]">RVM 인물 분리</span>
+              <StatusPill
+                ok={status.studio.rvmReady}
+                okLabel="GPU 활성"
+                failLabel={status.studio.rvmConfigured ? "응답 없음" : "미설정"}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border hairline">
+              <span className="text-[#475569]">MMAudio Foley</span>
+              <StatusPill
+                ok={status.studio.foleyReady}
+                okLabel="44.1kHz 대기"
+                failLabel={status.studio.foleyConfigured ? "응답 없음" : "미설정"}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border hairline">
+              <span className="min-w-0 truncate text-[#475569]" title={status.studio.visionModel}>
+                Vision · 수험생 QA
+              </span>
+              <StatusPill
+                ok={status.studio.visionQaReady}
+                okLabel="자동 검수"
+                failLabel={status.studio.visionQaEnabled ? "Ollama 대기" : "비활성"}
+              />
             </div>
           </div>
         </div>

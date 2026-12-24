@@ -452,6 +452,23 @@ export interface SystemRuntimeStatus {
     failedJobs: number;
     doneJobs: number;
   };
+  /** v4.1 RTX 4090 무료($0) 시네마 TVCF 스튜디오 엔진 실시간 상태 (구버전 서버 호환 선택값) */
+  studio?: {
+    remotionConfigured: boolean;
+    remotionReady: boolean;
+    rvmConfigured: boolean;
+    rvmReady: boolean;
+    foleyConfigured: boolean;
+    foleyReady: boolean;
+    foleyEnabled: boolean;
+    visionQaEnabled: boolean;
+    visionQaReady: boolean;
+    visionModel: string;
+    upscale1080pEnabled: boolean;
+    defaultColorLook: string;
+    sfxEnabled: boolean;
+    contestPresetCount: number;
+  };
 }
 
 /** 관리자 신규 사용자 등록 요청 본문 (`POST /admin/users`) */
