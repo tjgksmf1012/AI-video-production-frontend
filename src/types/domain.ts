@@ -95,12 +95,25 @@ export interface TvcfBeatSpec {
   accentWord?: string;
 }
 
+/** v3.0 FFmpeg 원패스 시네마 컬러 그레이딩 & 35mm 미세 필름 텍스처 룩 코드 ($0) */
+export type CinemaColorLookCode =
+  | "auto"
+  | "clean_campus"
+  | "warm_golden"
+  | "cinema_2383"
+  | "vibrant_pop"
+  | "none";
+
 export interface TvcfMotionSpec {
   template?: TvcfTemplateCode;
   deptBadge?: string;
   brandTitle?: string;
   accentColor?: string;
   sfxEnabled?: boolean;
+  /** v3.0 시네마 색감 룩 프리셋 */
+  colorLook?: CinemaColorLookCode;
+  /** v3.0 720p 원본 → 1080p Lanczos+CAS 고선명 업스케일 마스터링 여부 */
+  upscaleTo1080p?: boolean;
   beats?: TvcfBeatSpec[];
   [key: string]: unknown;
 }

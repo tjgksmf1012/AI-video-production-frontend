@@ -478,6 +478,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [draftSubtitleStyle, setDraftSubtitleStyle] = useState<SubtitleStyleCode | null>(null);
   const [draftTvcfTemplate, setDraftTvcfTemplate] = useState<TvcfTemplateCode | null>(null);
   const [draftTvcfBgm, setDraftTvcfBgm] = useState<BgmPresetCode | "">("");
+  const [draftColorLook, setDraftColorLook] = useState<string>("");
+  const [draftUpscale1080p, setDraftUpscale1080p] = useState<boolean | null>(null);
   const [recomposingMotion, setRecomposingMotion] = useState(false);
   const [runningQa, setRunningQa] = useState(false);
   const [draftEndingCard, setDraftEndingCard] = useState<boolean | null>(null);
@@ -1456,15 +1458,25 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
     setRecomposingMotion(true);
     try {
+      const nextMotionSpec: Record<string, unknown> = {};
+      if (draftColorLook) {
+        nextMotionSpec.colorLook = draftColorLook;
+      }
+      if (draftUpscale1080p !== null) {
+        nextMotionSpec.upscaleTo1080p = draftUpscale1080p;
+      }
       const ok = await recomposeMotionLightweight(req.id, latestVersionNum, {
         tvcfTemplate: effectiveTvcfTemplate,
         subtitleStyle: effectiveSubtitleStyle,
         includeEndingCard: effectiveEndingCard,
         ...(draftTvcfBgm ? { bgmPreset: draftTvcfBgm } : {}),
+        ...(Object.keys(nextMotionSpec).length > 0 ? { motionSpec: nextMotionSpec } : {}),
       });
       if (ok) {
         setDraftTvcfTemplate(null);
         setDraftTvcfBgm("");
+        setDraftColorLook("");
+        setDraftUpscale1080p(null);
         setDraftSubtitleStyle(null);
         setDraftEndingCard(null);
       }
@@ -2509,8 +2521,46 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       </Select>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="review-cinema-look"
+                        className="shrink-0 font-semibold text-[#475569]"
+                      >
+                        시네마 색보정 · 35mm 룩
+                      </label>
+                      <Select
+                        id="review-cinema-look"
+                        aria-label="시네마 컬러 그레이딩 룩 프리셋"
+                        compact
+                        disabled={anyReviewActionBusy || effectiveTvcfTemplate === "none"}
+                        wrapperClassName="min-w-0 flex-1 max-w-[15rem]"
+                        value={draftColorLook}
+                        onChange={(e) => setDraftColorLook(e.target.value)}
+                      >
+                        <option value="">템플릿 자동 추천 (v3.0 기본)</option>
+                        <option value="clean_campus">클린 캠퍼스 (TVCF 추천 · 0원)</option>
+                        <option value="warm_golden">웜 골든 필름 (따뜻한 캠퍼스 감성 · 0원)</option>
+                        <option value="cinema_2383">시네마 Kodak 2383 (살목지 트레일러 · 0원)</option>
+                        <option value="vibrant_pop">바이브런트 팝 (숏폼·네온 팝 · 0원)</option>
+                        <option value="none">색보정 끄기 (원본 색감)</option>
+                      </Select>
+                    </div>
+                    <label className="inline-flex min-h-9 sm:min-h-0 cursor-pointer items-center gap-2 text-xs font-medium text-[#334155]">
+                      <input
+                        type="checkbox"
+                        disabled={anyReviewActionBusy || effectiveTvcfTemplate === "none"}
+                        checked={
+                          draftUpscale1080p !== null
+                            ? draftUpscale1080p
+                            : Boolean(activeVersionObj?.motionSpec?.upscaleTo1080p ?? true)
+                        }
+                        onChange={(e) => setDraftUpscale1080p(e.target.checked)}
+                        className="h-4 w-4 shrink-0 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-50"
+                      />
+                      <span>720p 원본을 1080p 고선명(CAS) + 1080p 타이포로 마스터링 (0원)</span>
+                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[0.6875rem] text-[#64748B]">
-                        원본 영상·인물 마스크를 재사용해 AI 비용 0원으로 모션·자막·효과음·덕킹 BGM을 즉시 재합성합니다.
+                        원본 영상·인물 마스크를 재사용해 AI 비용 0원으로 시네마 색보정·모션·자막·효과음·덕킹 BGM을 즉시 재합성합니다.
                       </span>
                       <button
                         type="button"
@@ -2519,6 +2569,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                           (draftTvcfTemplate === null &&
                             effectiveTvcfTemplate === (req.tvcfTemplate ?? "none") &&
                             draftTvcfBgm === "" &&
+                            draftColorLook === "" &&
+                            draftUpscale1080p === null &&
                             draftSubtitleStyle === null &&
                             draftEndingCard === null)
                         }
