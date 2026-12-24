@@ -11,7 +11,7 @@
 | 영역 | 저장소 | 기술 스택 |
 | --- | --- | --- |
 | **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`43/43` 통과) |
-| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V14`), Spring Security (JWT), 로컬 GPU LLM(`Ollama qwen2.5:14b` / `exaone3.5:7.8b`) + VLM(`qwen2.5vl:7b` Vision QA), GPU `whisper.cpp` CUDA(`0.27s`), GPU `MusicGen` CUDA(`2.6~3.9s` · 사이드체인 덕킹), GPU `RVM` 인물 분리·아트디렉터, GPU `MMAudio` 44.1kHz B-roll Foley, `Remotion v3` TVCF 모션그래픽, `Kling 4.0 / 4.0 Flash`(연속 멀티샷 10~30초 · 가변 리듬 · 네이티브 음성), FFmpeg(`1080p CAS` + 시네마 색보정 + 방송 성우 EQ · **200/200 통과**) |
+| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V15`), Spring Security (JWT), 로컬 GPU LLM(`Ollama qwen2.5:14b` / `exaone3.5:7.8b`) + VLM(`qwen2.5vl:7b` Vision QA + `qwen2.5:14b` 수험생·공모전 심사 QA), GPU `whisper.cpp` CUDA(`0.27s`), GPU `MusicGen` CUDA(`2.6~3.9s` · 사이드체인 덕킹), GPU `RVM` 인물 분리·아트디렉터, GPU `MMAudio` 44.1kHz B-roll Foley, `Remotion v4` TVCF 모션그래픽, `Kling 4.0 / 4.0 Flash`(연속 멀티샷 10~30초 · `L-Cut Action-VO` · 가변 리듬 · 네이티브 음성), FFmpeg(`1080p CAS` + 시네마 색보정 + 방송 성우 EQ · **204/204 통과**) |
 
 ---
 
@@ -136,6 +136,7 @@ npm run build
 
 | 날짜 | 버전 / 범위 | 내용 |
 | --- | --- | --- |
+| 2026-12-24 | **`v4.0 ~ v4.0.1`** | **S06 검수실 "수험생 · 공모전 심사위원 냉정 평가(`viewerAppeal`)" 리포트 UI + S03 스튜디오 공모전 추천 프리셋·`L-Cut` 액션 배지 연동 (`BE v4.0.2` 연동)** — ① S06 검수실 AI 자동 검수 영역에 5대 매력도 지표(첫 3초 훅·스토리 공감·행동 연출·입학 욕구·대학 정체성 100점)·등급 배지(`대상급 S`~`안내문 수준 C`)·고3 수험생 솔직 반응·공모전 심사평·원클릭 **`"심사 피드백으로 2차 개편 채우기 →"`** 버튼 탑재 · ② S03 스튜디오 상단에 `V15` **`공모전 추천`** 20초 4컷 프리셋 4종 전용 줄 분리 + Step 3 시안 카드에 **`몰입 액션 · L-Cut`** / **`정면 발화`** 연출 배지 표시 · Vitest **43/43** + JUnit **204/204** 통과 |
 | 2026-12-24 | **`v3.0`** | **S06 검수실 `$0` 시네마 색보정 룩(5종) + `720p→1080p CAS` 무료 마스터링 제어 추가 (`BE v3.0~v3.1.2` 연동)** — 검수실 TVCF 모션 스튜디오에 시네마 색보정 프리셋(`자동 추천`/`클린 캠퍼스`/`골든아워`/`시네마 2383`/`비비드 팝`/`원본 유지`) 셀렉터와 `720p→1080p CAS` 무료 고화질 마스터링 토글 연동 · 백엔드 Remotion v3(숫자 카운트업·10Hz 오디오 펄스·광학 라이트리크)·RVM 아트디렉터 자동 배치·방송 성우 EQ·로컬 RTX 4090 `MMAudio` B-roll Foley 완전 연동 · Vitest **43/43** + JUnit **200/200** 통과 |
 | 2026-12-24 | **`v2.2`** | **TVCF 방송 모션 스튜디오 & RTX 4090 로컬 `$0` AI 자동 검수(Whisper + Vision QA) + 사이드체인 덕킹 BGM 고도화** — S03 스튜디오 1클릭 TVCF 자동 덕킹 BGM 추천 배너 · S06 검수실 TVCF 4종 템플릿(`NeonPop`/`StudioFrame`/`RelayGame`/`CinemaTrailer`) + AI 자동 덕킹 배경음악 선택 + `$0` `"AI 음성·화면 정밀 검수"` 1클릭 버튼 및 `qwen2.5vl:7b` 컷별 시각 묘사·점수·경고 카드 + Video-Aware v2 수정 연동 · 공식 실습실 샘플(`cnsu-game-lab.jpg`) 책상 잡동사니 완전 정제 · Vitest **43/43** + JUnit **191/191** 통과 |
 | 2026-12-22 | **`v2.41`** | **실무 중심 `S07 영상 보관 · 배포` 재정비 — 유튜브·SNS·공식 홈페이지 업로드용 MP4 · 자막(`.srt`) · 업로드 문구 보관함 전면화** — `downloadSubtitleSrt` · `buildUploadCaptionText`(AI 기본법 제31조 고지 + 해시태그) · `buildIframeEmbedHtml` 추가 · `S07` 상단을 완성 영상 보관함(`전체 완성`/`승인 완료`/`검수 대기`)으로 재편하고 학교 홈페이지 직접 삽입 링크/`<iframe>`는 선택 기능 접이식 패널로 분리 · 홈/제작 현황/검수실/GNB/권한 매트릭스 용어(`승인 완료`·`링크 공개`·`영상 · 배포`) 전수 통일 · Vitest **49/49** + JUnit **171/171** = **220건 통과** |
