@@ -3300,12 +3300,26 @@ export function RequestStudio({
                 </div>
                 {(() => {
                   const indexed = activePresets.map((p, i) => ({ p, i }));
-                  const storyItems = indexed.filter((x) => x.p.category === "STORY");
-                  const deptItems = indexed.filter(
-                    (x) => x.p.category === "DEPT" || x.p.category === "ADMISSION",
+                  const contestItems = indexed.filter((x) =>
+                    String(x.p.code ?? "").startsWith("contest-"),
                   );
-                  const customItems = indexed.filter((x) => x.p.category === "CUSTOM");
+                  const storyItems = indexed.filter(
+                    (x) =>
+                      x.p.category === "STORY" &&
+                      !String(x.p.code ?? "").startsWith("contest-"),
+                  );
+                  const deptItems = indexed.filter(
+                    (x) =>
+                      (x.p.category === "DEPT" || x.p.category === "ADMISSION") &&
+                      !String(x.p.code ?? "").startsWith("contest-"),
+                  );
+                  const customItems = indexed.filter(
+                    (x) =>
+                      x.p.category === "CUSTOM" &&
+                      !String(x.p.code ?? "").startsWith("contest-"),
+                  );
                   const groups = [
+                    { key: "contest", title: "공모전 추천", items: contestItems },
                     { key: "story", title: "스토리·대화", items: storyItems },
                     { key: "dept", title: "학과·입시", items: deptItems },
                     { key: "custom", title: "기타", items: customItems },
@@ -5510,6 +5524,27 @@ export function RequestStudio({
                           <span className="tnum shrink-0 text-xs font-medium text-[#64748B]">
                             {rangeBadge}
                           </span>
+                          {(() => {
+                            const spk = String(sc.speaker ?? "").toUpperCase();
+                            if (spk === "NARRATOR" && sc.sceneNo > 1) {
+                              return (
+                                <span
+                                  title="인물이 카메라를 보지 않고 실제 전공 실습·액션에 몰입하며 동일 화자의 자연스러운 보이스오버(L-Cut)가 흐르는 영화형 컷입니다."
+                                  className="shrink-0 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-indigo-700 ring-1 ring-indigo-200"
+                                >
+                                  몰입 액션 · L-Cut
+                                </span>
+                              );
+                            }
+                            if (spk === "A" || spk === "B") {
+                              return (
+                                <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                                  {sc.speakerLabel || "정면 발화"}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
                           <span
                             title={sceneTitleLabel}
                             className="truncate text-xs font-medium text-[#334155]"
