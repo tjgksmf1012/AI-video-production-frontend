@@ -723,7 +723,22 @@ export interface VisualQaReport {
   sampledTimestamps?: number[];
 }
 
-/** V14 Post-Kling 자동 음성·발음·시각컷·화면 품질 진단 리포트 ($0 RTX 4090 Whisper/scdet/qwen2.5vl) */
+/** v4.0 수험생 · 공모전 심사위원 관점 냉정 매력도 평가 리포트 ($0 RTX 4090 qwen2.5:14b) */
+export interface ViewerAppealReport {
+  model?: string;
+  appealScore?: number;
+  grade?: string;
+  hookPower?: number;
+  storyEmotion?: number;
+  visualAction?: number;
+  enrollDesire?: number;
+  schoolIdentity?: number;
+  teenReaction?: string;
+  judgeVerdict?: string;
+  topImprovements?: string[];
+}
+
+/** V14 Post-Kling 자동 음성·발음·시각컷·화면·수험생 매력도 품질 진단 리포트 ($0 RTX 4090) */
 export interface SpeechQaReport {
   severity?: "OK" | "WARN" | "CRITICAL";
   method?: string;
@@ -737,6 +752,7 @@ export interface SpeechQaReport {
   warnings?: string[];
   transcript?: string;
   visualQa?: VisualQaReport | null;
+  viewerAppeal?: ViewerAppealReport | null;
 }
 
 /** 완성 또는 부분 재생성으로 누적 관리되는 영상 버전 엔티티 (`v1`, `v2`, ...) */

@@ -2318,9 +2318,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
               {(() => {
                 const qa = activeVersionObj?.speechQa;
                 const vqa = qa?.visualQa ?? null;
+                const appeal = qa?.viewerAppeal ?? null;
                 const hasSpeech = (qa?.totalCuts ?? 0) > 0;
                 const hasVisual = Boolean(vqa && (typeof vqa.visualScore === "number" || vqa.summary));
-                if (!hasSpeech && !hasVisual) {
+                const hasAppeal = Boolean(appeal && typeof appeal.appealScore === "number");
+                if (!hasSpeech && !hasVisual && !hasAppeal) {
                   return canPerformReviewActions ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-slate-50/80 px-3 py-2 text-xs text-[#475569]">
                       <span>AI 음성(Whisper)·화면(Vision) 정밀 검수 결과가 아직 없습니다.</span>
@@ -2376,6 +2378,19 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         {hasVisual && typeof vqa?.visualScore === "number" && (
                           <span className="rounded-full bg-white/80 px-2 py-0.5 text-[0.6875rem] font-bold text-[#0F3D75] ring-1 ring-black/10">
                             화면 AI {vqa.visualScore}점
+                          </span>
+                        )}
+                        {hasAppeal && typeof appeal?.appealScore === "number" && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[0.6875rem] font-bold ring-1 ${
+                              appeal.appealScore >= 85
+                                ? "bg-indigo-600 text-white ring-indigo-700/30"
+                                : appeal.appealScore >= 75
+                                  ? "bg-sky-600 text-white ring-sky-700/30"
+                                  : "bg-amber-100 text-amber-950 ring-amber-400/50"
+                            }`}
+                          >
+                            수험생·심사 {appeal.appealScore}점{appeal.grade ? ` · ${appeal.grade}` : ""}
                           </span>
                         )}
                         {qa?.schoolNameExpected && (
@@ -2447,6 +2462,82 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                       <p className="truncate text-[0.6875rem] opacity-75" title={qa.transcript}>
                         AI 음성 인식(STT): “{qa.transcript}”
                       </p>
+                    )}
+                    {hasAppeal && appeal && (
+                      <div className="mt-2 space-y-2 rounded-lg border border-[#0F3D75]/15 bg-white/90 p-2.5 text-[#1E293B]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[0.75rem] font-bold text-[#0F3D75]">
+                            수험생 · 공모전 심사위원 냉정 평가 ({appeal.appealScore}/100 · {appeal.grade ?? "심사 완료"})
+                          </span>
+                          {canPerformReviewActions &&
+                            Array.isArray(appeal.topImprovements) &&
+                            appeal.topImprovements.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const joined = appeal.topImprovements!.join(" / ");
+                                  setRevisionPrompt(
+                                    `공모전 대상급 도약을 위해 다음 심사 피드백을 반영해 개편해 주세요: ${joined}`,
+                                  );
+                                  setRegenPlan("planB");
+                                  setActivePanel("regen");
+                                  setRightTab("regen");
+                                }}
+                                className="cursor-pointer rounded-md bg-[#0F3D75] px-2.5 py-1 text-[0.6875rem] font-semibold text-white hover:bg-[#0B2D57]"
+                              >
+                                심사 피드백으로 2차 개편 채우기 →
+                              </button>
+                            )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                          {[
+                            { label: "첫 3초 훅", val: appeal.hookPower },
+                            { label: "스토리 공감", val: appeal.storyEmotion },
+                            { label: "행동 연출", val: appeal.visualAction },
+                            { label: "입학 욕구", val: appeal.enrollDesire },
+                            { label: "대학 정체성", val: appeal.schoolIdentity },
+                          ].map((m) => (
+                            <div
+                              key={m.label}
+                              className="rounded-md bg-slate-50 px-2 py-1 ring-1 ring-slate-200/80"
+                            >
+                              <div className="flex items-center justify-between text-[0.6875rem]">
+                                <span className="text-slate-600">{m.label}</span>
+                                <span className="font-bold text-[#0F3D75]">{m.val ?? 0}/20</span>
+                              </div>
+                              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    (m.val ?? 0) >= 16
+                                      ? "bg-emerald-500"
+                                      : (m.val ?? 0) >= 13
+                                        ? "bg-sky-500"
+                                        : "bg-amber-500"
+                                  }`}
+                                  style={{ width: `${Math.min(100, Math.max(0, ((m.val ?? 0) / 20) * 100))}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        {appeal.teenReaction && (
+                          <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-[0.75rem] leading-relaxed text-slate-700">
+                            <span className="font-semibold text-[#0F3D75]">고3 수험생 솔직 반응:</span> “{appeal.teenReaction}”
+                          </p>
+                        )}
+                        {appeal.judgeVerdict && (
+                          <p className="text-[0.71875rem] text-slate-600">
+                            <span className="font-semibold text-slate-800">공모전 심사평:</span> {appeal.judgeVerdict}
+                          </p>
+                        )}
+                        {Array.isArray(appeal.topImprovements) && appeal.topImprovements.length > 0 && (
+                          <ul className="list-disc space-y-0.5 pl-4 text-[0.71875rem] text-slate-700">
+                            {appeal.topImprovements.map((imp, idx) => (
+                              <li key={`imp-${idx}`}>{imp}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     )}
                   </div>
                 );
