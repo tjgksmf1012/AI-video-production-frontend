@@ -10,8 +10,8 @@
 
 | 영역 | 저장소 | 기술 스택 |
 | --- | --- | --- |
-| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`50/50` 통과) |
-| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V12`), Spring Security (JWT), 로컬 GPU LLM(`Ollama` `exaone3.5:7.8b`), GPU `whisper.cpp` CUDA(`0.27s`), GPU `MusicGen` CUDA(`4.2~7.9s`), `Kling 4.0 / 4.0 Flash`(연속 멀티샷 10~30초 · 네이티브 음성), FFmpeg (`171/171` 통과) |
+| **Frontend (본 저장소)** | `https://github.com/tjgksmf1012/AI-video-production-frontend` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Radix UI, Sonner, Vitest (`43/43` 통과) |
+| **Backend API** | `https://github.com/Junyeong0721/AI-video-production-backend` | Spring Boot 4.2.0, Java 21, PostgreSQL `16.16`, Flyway(`V1`~`V14`), Spring Security (JWT), 로컬 GPU LLM(`Ollama qwen2.5:14b` / `exaone3.5:7.8b`) + VLM(`qwen2.5vl:7b` Vision QA), GPU `whisper.cpp` CUDA(`0.27s`), GPU `MusicGen` CUDA(`2.6~3.9s` · 사이드체인 덕킹), GPU `RVM` + `Remotion` TVCF 모션그래픽, `Kling 4.0 / 4.0 Flash`(연속 멀티샷 10~30초 · 네이티브 음성), FFmpeg (`191/191` 통과) |
 
 ---
 
@@ -136,6 +136,7 @@ npm run build
 
 | 날짜 | 버전 / 범위 | 내용 |
 | --- | --- | --- |
+| 2026-12-24 | **`v2.2`** | **TVCF 방송 모션 스튜디오 & RTX 4090 로컬 `$0` AI 자동 검수(Whisper + Vision QA) + 사이드체인 덕킹 BGM 고도화** — S03 스튜디오 1클릭 TVCF 자동 덕킹 BGM 추천 배너 · S06 검수실 TVCF 4종 템플릿(`NeonPop`/`StudioFrame`/`RelayGame`/`CinemaTrailer`) + AI 자동 덕킹 배경음악 선택 + `$0` `"AI 음성·화면 정밀 검수"` 1클릭 버튼 및 `qwen2.5vl:7b` 컷별 시각 묘사·점수·경고 카드 + Video-Aware v2 수정 연동 · 공식 실습실 샘플(`cnsu-game-lab.jpg`) 책상 잡동사니 완전 정제 · Vitest **43/43** + JUnit **191/191** 통과 |
 | 2026-12-22 | **`v2.41`** | **실무 중심 `S07 영상 보관 · 배포` 재정비 — 유튜브·SNS·공식 홈페이지 업로드용 MP4 · 자막(`.srt`) · 업로드 문구 보관함 전면화** — `downloadSubtitleSrt` · `buildUploadCaptionText`(AI 기본법 제31조 고지 + 해시태그) · `buildIframeEmbedHtml` 추가 · `S07` 상단을 완성 영상 보관함(`전체 완성`/`승인 완료`/`검수 대기`)으로 재편하고 학교 홈페이지 직접 삽입 링크/`<iframe>`는 선택 기능 접이식 패널로 분리 · 홈/제작 현황/검수실/GNB/권한 매트릭스 용어(`승인 완료`·`링크 공개`·`영상 · 배포`) 전수 통일 · Vitest **49/49** + JUnit **171/171** = **220건 통과** |
 | 2026-12-22 | `v2.40` | **심층 풀스택 보안·성능·신뢰성 감사 패치 (`BE v2.35` 연동 · 학교 서버 컨테이너/백업 하드닝)** — `VideoThumbnail` 9:16 이중 블러 `<img>` 제거 + 대시보드 상위 4장 `priority` 즉시 로딩 · S08 배너/진단 카드 `Whisper GPU 정렬` 라벨 통일·모바일 클릭 이동·`API v2.35` 명확화 · 검수실 자막 `endSec`(+0.6초) 백엔드 정합화 · 공개 뷰어 관련 영상 `onError` 폴백 · 백엔드 `v2.35`(Whisper SSRF/BoundedHttpReader · 저메모리 스마트 썸네일 · 재비공개 서명 세대 · 유니코드 자막/화자 · 프리셋 원자 처리) · Vitest **47/47** + JUnit **171/171** = **218건 통과** |
 | 2026-12-22 | `v2.39` | **실서버 대표 썸네일 고도화 · RTX 4090 GPU Whisper(`0.27s`) 서버 활성화 · 매일 자동 백업 · 12/24 공식 산출물 4종(`v2.39` docx/pdf/xlsx/pptx) 신규 제작** — 대시보드·제작 현황·배포실 카드에 최신 생성 영상 썸네일 우선 연동(`resolveRequestThumbnailUrl`) · 모바일 compact 썸네일 흑화면 플래시 제거 · 배포 예정 URL 미리보기 개선 · 백엔드 `v2.34`(`thumbnail=n=75` 스마트 프레임 추출 + `APP_WHISPER_API_URL` CUDA 0.27초 정밀 싱크) · Vitest **46/46** + JUnit **171/171** = **217건 통과** |
