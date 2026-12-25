@@ -197,8 +197,13 @@ export function ScenarioPresetsPanel({
     try {
       const uploaded: ScenarioPresetPhoto[] = [];
       for (const file of targets) {
-        if (!ALLOWED_IMAGE_MIME.has(file.type)) {
+        const extAllowed = /\.(jpe?g|png|webp)$/i.test(file.name);
+        if (!ALLOWED_IMAGE_MIME.has(file.type) && !(file.type === "" && extAllowed)) {
           setPhotoError(`‘${file.name}’은(는) JPG·PNG·WebP 이미지만 업로드할 수 있습니다.`);
+          continue;
+        }
+        if (file.size <= 0) {
+          setPhotoError(`‘${file.name}’ 파일이 비어 있습니다(0바이트).`);
           continue;
         }
         if (file.size > MAX_UPLOAD_BYTES) {
@@ -210,8 +215,9 @@ export function ScenarioPresetsPanel({
           setPhotoError(res.error || `‘${file.name}’ 업로드에 실패했습니다.`);
           continue;
         }
+        const safeName = file.name.replace(/[\u0000-\u001F\u007F<>:"/\\|?*]+/g, "_").trim().slice(0, 120) || "campus-photo.jpg";
         uploaded.push({
-          name: file.name.slice(0, 120),
+          name: safeName,
           imageUrl: res.publicUrl,
           sceneTag: "CLASSROOM_LAB",
           description: "",
@@ -268,7 +274,7 @@ export function ScenarioPresetsPanel({
       scriptText: form.scriptText.trim(),
       voicePreset: form.voicePreset?.trim() || null,
       charPreset: form.charPreset?.trim() || null,
-      autoOfficialPhotos: false,
+      autoOfficialPhotos: Boolean(form.autoOfficialPhotos),
       photos: (form.photos ?? []).map((ph) => ({
         name: ph.name.trim().slice(0, 120) || "campus-photo.jpg",
         imageUrl: ph.imageUrl.trim(),

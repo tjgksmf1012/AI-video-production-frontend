@@ -2025,7 +2025,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     USE_MOCK_API ? INITIAL_SCHEDULES : [],
   );
   const [scenarioPresets, setScenarioPresets] = useState<ScenarioPreset[]>(
-    DEFAULT_SCENARIO_PRESETS,
+    USE_MOCK_API ? DEFAULT_SCENARIO_PRESETS : [],
   );
   const [triggers, setTriggers] = useState<AutoTrigger[]>(USE_MOCK_API ? INITIAL_TRIGGERS : []);
   const [notifications, setNotifications] = useState<NotificationItem[]>(
@@ -2644,8 +2644,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             }
           }
           const stillCurrent = await hydrateFromServer(res.user, { force: true });
-          if (!stillCurrent) {
-            return { ok: false, error: "세션이 변경되었습니다. 다시 로그인해 주세요." };
+          if (!stillCurrent || !syncAccessTokenFromStorage()) {
+            return { ok: false, error: "세션 초기화 중 인증이 변경되었습니다. 다시 로그인해 주세요." };
           }
           setCurrentUser(res.user);
           setSessionExpired(false);
@@ -4634,7 +4634,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       showToast("시연 모드에서는 AI 정밀 검수가 자동으로 완료 처리됩니다.", { type: "success" });
       return true;
     },
-    [currentUser, policy, showToast, upsertRequestInState],
+    [currentUser, policy, requests, showToast, upsertRequestInState],
   );
 
   // ============================================================================

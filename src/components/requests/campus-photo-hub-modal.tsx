@@ -76,18 +76,47 @@ export function CampusPhotoHubModal({
   const [deptSlug, setDeptSlug] = useState<string>("");
   const [recommendedOnly, setRecommendedOnly] = useState(false);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [loading, setLoading] = useState(false);
   const [autoPicking, setAutoPicking] = useState(false);
+  const [autoPickError, setAutoPickError] = useState<string | null>(null);
   const [items, setItems] = useState<CampusMediaAsset[]>(FALLBACK_OFFICIAL_ASSETS);
   const [universityCount, setUniversityCount] = useState(2);
   const [departmentCount, setDepartmentCount] = useState(2);
   const [deptCounts, setDeptCounts] = useState<CampusMediaDepartmentCount[]>([]);
   const [previewAsset, setPreviewAsset] = useState<CampusMediaAsset | null>(null);
   const prevOpenRef = useRef(false);
+  const autoPreselectedDeptRef = useRef(false);
+
+  // 모달 검색 280ms 디바운스 (키 입력마다 과도한 API 호출 차단)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 280);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  // Escape 키 닫기 및 배경 스크롤 잠금
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (previewAsset) setPreviewAsset(null);
+        else onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, previewAsset, onClose]);
 
   // 모달이 열릴 때 특정 학과가 선택되어 있으면 바로 '학과별 보기' + 해당 학과로 자동 진입 (6~9클릭 -> 1클릭!)
   useEffect(() => {
     if (open && !prevOpenRef.current) {
+      autoPreselectedDeptRef.current = false;
+      setAutoPickError(null);
       if (isSpecificDept) {
         setScope("DEPARTMENT");
         setDeptSlug("");
@@ -96,6 +125,7 @@ export function CampusPhotoHubModal({
         setDeptSlug("");
       }
       setSearch("");
+      setDebouncedSearch("");
     }
     prevOpenRef.current = open;
   }, [open, isSpecificDept]);
@@ -103,6 +133,7 @@ export function CampusPhotoHubModal({
   const handleQuickRecommended = async () => {
     if (autoPicking) return;
     setAutoPicking(true);
+    setAutoPickError(null);
     try {
       const res = await getRecommendedCampusPhotosApi(activeDept || "충남도립대학교", Math.min(4, maxPhotos));
       if (onAutoPickRecommended) {
@@ -116,7 +147,7 @@ export function CampusPhotoHubModal({
       }
       onClose();
     } catch {
-      // ignore — fallback to manual pick
+      setAutoPickError("추천 화보 자동 담기에 실패했습니다. 아래 목록에서 직접 선택해 주세요.");
     } finally {
       setAutoPicking(false);
     }
@@ -135,13 +166,13 @@ export function CampusPhotoHubModal({
         scope,
         deptSlug: scope === "DEPARTMENT" && deptSlug ? deptSlug : undefined,
         recommendedOnly,
-        q: search.trim() || undefined,
+        q: debouncedSearch || undefined,
         limit: 200,
       },
       controller.signal,
     )
       .then((res) => {
-        setItems(res.items.length > 0 || search || deptSlug ? res.items : FALLBACK_OFFICIAL_ASSETS);
+        setItems(res.items.length > 0 || debouncedSearch || deptSlug ? res.items : FALLBACK_OFFICIAL_ASSETS);
         setUniversityCount(res.universityCount);
         setDepartmentCount(res.departmentCount);
         setDeptCounts(res.departmentCounts ?? []);
@@ -155,7 +186,7 @@ export function CampusPhotoHubModal({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, scope, deptSlug, recommendedOnly, search, isMockMode]);
+  }, [open, scope, deptSlug, recommendedOnly, debouncedSearch, isMockMode]);
 
   // 구 학과명 별칭 포함 매칭 헬퍼 (스마트농업학과→스마트농생명학과, 스마트기술융합학과→첨단기술융합학부)
   const matchDeptByActiveName = useMemo(() => {
@@ -168,13 +199,14 @@ export function CampusPhotoHubModal({
     return deptCounts.find((d) => d.name === canonical && d.count > 0);
   }, [deptCounts, activeDept]);
 
-  // 학과별 탭 진입 시 현재 작업 중인 학과와 이름이 일치하는 슬러그를 자동 우선 선택
+  // 학과별 탭 최초 진입 1회만 현재 학과 슬러그 자동 선택 (이후 사용자가 '14개 학과 전체'를 누르면 되돌아가지 않도록 Ref 가드)
   useEffect(() => {
-    if (!open || scope !== "DEPARTMENT" || deptSlug || deptCounts.length === 0) return;
+    if (!open || scope !== "DEPARTMENT" || autoPreselectedDeptRef.current || deptCounts.length === 0) return;
+    autoPreselectedDeptRef.current = true;
     if (matchDeptByActiveName) {
       setDeptSlug(matchDeptByActiveName.slug);
     }
-  }, [open, scope, deptSlug, deptCounts, matchDeptByActiveName]);
+  }, [open, scope, deptCounts, matchDeptByActiveName]);
 
   const selectedUrls = useMemo(
     () => new Set(selectedPhotos.map((p) => p.imageUrl).filter(Boolean)),
@@ -352,10 +384,16 @@ export function CampusPhotoHubModal({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {autoPickError && (
+                <div className="col-span-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  {autoPickError}
+                </div>
+              )}
               {items.map((asset) => {
                 const isSelected = selectedUrls.has(asset.imageUrl);
                 const disabledAdd = !isSelected && selectedPhotos.length >= maxPhotos;
-                const imgSrc = resolveMediaUrl(asset.thumbUrl || asset.imageUrl) ?? asset.imageUrl;
+                const imgSrc =
+                  resolveMediaUrl(asset.thumbUrl || asset.imageUrl) ?? resolveMediaUrl(asset.imageUrl);
                 return (
                   <div
                     key={asset.id}
@@ -367,13 +405,19 @@ export function CampusPhotoHubModal({
                     )}
                   >
                     <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={imgSrc}
-                        alt={asset.title}
-                        loading="lazy"
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                      />
+                      {imgSrc ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={imgSrc}
+                          alt={asset.title}
+                          loading="lazy"
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-slate-300">
+                          <ImageIcon className="h-7 w-7" />
+                        </div>
+                      )}
                       <div className="absolute top-2 left-2 flex flex-wrap gap-1">
                         {asset.sourceType === "OFFICIAL_DSLR" || asset.sourceType === "DRONE_SEED" ? (
                           <span className="rounded bg-[#157347]/90 px-1.5 py-0.5 text-[0.6875rem] font-bold text-white">
@@ -394,7 +438,7 @@ export function CampusPhotoHubModal({
                         type="button"
                         onClick={() => setPreviewAsset(asset)}
                         aria-label={`${asset.title} 크게 보기`}
-                        className="absolute right-2 bottom-2 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition group-hover:opacity-100 hover:bg-black/75"
+                        className="absolute right-2 bottom-2 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/75"
                       >
                         <ZoomIn className="h-3.5 w-3.5" />
                       </button>
@@ -461,12 +505,14 @@ export function CampusPhotoHubModal({
           onClick={() => setPreviewAsset(null)}
         >
           <div className="max-w-4xl space-y-3" onClick={(e) => e.stopPropagation()}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={resolveMediaUrl(previewAsset.imageUrl) ?? previewAsset.imageUrl}
-              alt={previewAsset.title}
-              className="max-h-[75vh] w-auto rounded-xl object-contain shadow-2xl"
-            />
+            {resolveMediaUrl(previewAsset.imageUrl) ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={resolveMediaUrl(previewAsset.imageUrl) ?? undefined}
+                alt={previewAsset.title}
+                className="max-h-[75vh] w-auto rounded-xl object-contain shadow-2xl"
+              />
+            ) : null}
             <div className="flex items-center justify-between rounded-xl bg-slate-900/90 px-4 py-3 text-white">
               <div>
                 <div className="text-sm font-bold">{previewAsset.title}</div>

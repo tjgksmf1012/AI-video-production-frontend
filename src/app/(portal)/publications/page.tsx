@@ -32,6 +32,7 @@ import {
   resolveRequestThumbnailUrl,
 } from "@/lib/config";
 import {
+  canViewRequest,
   useAppActions,
   useAuthPolicy,
   useRequestsStore,
@@ -82,7 +83,7 @@ function PublicationsPageInner() {
 
   const currentUserId = currentUser?.id;
   const currentUserRole = currentUser?.role;
-  const isAdmin = currentUserRole === "ADMIN";
+  const canReviewVideo = hasRolePermission(currentUserRole, "reviewVideo", policy);
   // v5.0: 일반 작성자(REQUESTER)도 본인이 만든 승인·검수 완료 영상을 보관함에서 확인하고 승인본 MP4를 직접 다운로드 가능
   const canViewArchive = Boolean(currentUser);
   const canDownloadMp4Global = hasRolePermission(currentUserRole, "downloadMp4", policy);
@@ -98,9 +99,9 @@ function PublicationsPageInner() {
   const finishedAssets = useMemo(
     () =>
       requests
-        .filter((r) => DOWNLOADABLE_STATUSES.has(r.status))
+        .filter((r) => DOWNLOADABLE_STATUSES.has(r.status) && canViewRequest(r, currentUser, policy))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [requests],
+    [requests, currentUser, policy],
   );
   const approvedAssetsCount = useMemo(
     () => finishedAssets.filter((r) => APPROVED_STATUSES.has(r.status)).length,
@@ -512,7 +513,9 @@ function PublicationsPageInner() {
                 <>
                   <p>아직 최종 승인된 영상이 없습니다.</p>
                   <p className="text-xs text-[#64748B]">
-                    검수 대기 중인 영상 {reviewPendingCount}편은 검수실에서 확인 후 승인하거나, 지금 바로 미리 내려받을 수 있습니다.
+                    {canReviewVideo || canDownloadMp4Global
+                      ? `검수 대기 중인 영상 ${reviewPendingCount}편은 검수실에서 확인 후 승인하거나, 지금 바로 미리 내려받을 수 있습니다.`
+                      : `검수 대기 중인 영상 ${reviewPendingCount}편은 검수실 승인 후 MP4 다운로드가 활성화됩니다.`}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
@@ -526,7 +529,7 @@ function PublicationsPageInner() {
                       href="/requests?status=REVIEW_PENDING"
                       className="inline-flex min-h-11 items-center rounded-lg bg-[#0F3D75] px-4 text-xs font-semibold text-white hover:bg-[#0A2E5C] sm:h-9 sm:min-h-0"
                     >
-                      검수하러 가기 →
+                      {canReviewVideo ? "검수하러 가기 →" : "검수 대기 현황 보기 →"}
                     </Link>
                   </div>
                 </>
@@ -545,7 +548,9 @@ function PublicationsPageInner() {
           ) : (
             <div className="divide-y divide-hairline">
               {pageAssets.map((r, idx) => {
-                const latestVer = r.versions?.[r.versions.length - 1];
+                const latestVer =
+                  r.versions?.find((v) => v.version === r.currentVersion) ??
+                  r.versions?.[r.versions.length - 1];
                 const isVertical = (r.aspectRatio ?? "16:9") === "9:16";
                 const isReviewPending = r.status === "REVIEW_PENDING";
                 const captionCopied = copiedKey === `caption-${r.id}`;
@@ -579,7 +584,7 @@ function PublicationsPageInner() {
                           <StatusBadge status={r.status} />
                           {isReviewPending && (
                             <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#92400E] ring-1 ring-amber-200">
-                              검수 전 · 미리 받기
+                              {canDownloadAsset(r) ? "검수 전 · 미리 받기" : "검수 대기 중"}
                             </span>
                           )}
                           {r.currentVersion > 1 && (
@@ -599,7 +604,7 @@ function PublicationsPageInner() {
                           <span aria-hidden="true">·</span>
                           <span>{formatDurationTimecode(r.durationSec)}</span>
                           <span aria-hidden="true">·</span>
-                          <span>{r.resolution}</span>
+                          <span>{r.resolution ?? "720p"}</span>
                           <span aria-hidden="true">·</span>
                           <span>{isVertical ? "세로 9:16 (쇼츠·릴스)" : "가로 16:9 (유튜브·홈페이지)"}</span>
                         </div>
@@ -649,10 +654,10 @@ function PublicationsPageInner() {
                       </button>
                       <Link
                         href={`/requests/${r.id}/review`}
-                        aria-label={`${r.title} ${isReviewPending ? "검수하기" : "상세 보기"}`}
+                        aria-label={`${r.title} ${isReviewPending && canReviewVideo ? "검수하기" : "상세 보기"}`}
                         className="col-span-2 inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-lg border border-hairline bg-[#F8FAFC] px-3 text-xs font-semibold text-[#334155] hover:bg-[#EEF2F6] hover:text-[#0F3D75] sm:col-span-1 sm:h-9 sm:min-h-0 sm:border-transparent sm:bg-transparent sm:px-2.5 sm:text-[#475569]"
                       >
-                        {isReviewPending ? "검수하기 →" : "상세 보기"}
+                        {isReviewPending && canReviewVideo ? "검수하기 →" : isReviewPending ? "영상 확인 →" : "상세 보기"}
                       </Link>
                     </div>
                   </article>

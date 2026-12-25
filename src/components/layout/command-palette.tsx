@@ -175,13 +175,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         href: "/requests?status=REVIEW_PENDING",
       });
     }
-    if (
-      currentUser?.role === "REVIEWER" &&
-      hasRolePermission(currentUser.role, "reviewVideo", policy)
-    ) {
+    if (currentUser && currentUser.role !== "ADMIN") {
       items.push({
         key: "act-pub-review",
-        label: "완성 영상 보관함 (자막 · 문구 복사)",
+        label: "완성 영상 보관함 (다운로드 · 자막 · 문구 복사)",
         sublabel: "보관",
         href: "/publications",
       });

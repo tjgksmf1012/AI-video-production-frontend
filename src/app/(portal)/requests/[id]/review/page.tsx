@@ -225,6 +225,14 @@ export default function RequestReviewPage() {
         const loaded = await refreshRequest(numericId, controller.signal, { throwOnError: true });
         if (active && loaded) {
           setFetchState({ id: numericId, seq: reloadSeq, status: "ok" });
+        } else if (active && !controller.signal.aborted) {
+          // v6.1: 세션 재하이드레이션 등으로 null 반환 시 무한 스켈레톤 정지 방지
+          setFetchState({
+            id: numericId,
+            seq: reloadSeq,
+            status: "network",
+            message: "세션이 갱신되었습니다. 다시 불러오기 버튼을 눌러 주세요.",
+          });
         }
       } catch (err) {
         if (!active || controller.signal.aborted) return;
@@ -1120,6 +1128,21 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   // 7. 검수 액션 핸들러 (버전 전환 · 미디어 제어 · 승인 · 반려 · 재생성 · 자막 · 다운로드)
   // ==========================================================================
 
+  /** v6.1: 모든 리마스터 임시 편집 상태(11개)를 빠짐없이 원자적으로 초기화 */
+  const resetAllRemasterDrafts = () => {
+    setDraftCues(null);
+    setCueTimeDrafts({});
+    setDraftTvcfTemplate(null);
+    setDraftTvcfBgm("");
+    setDraftColorLook("");
+    setDraftUpscale1080p(null);
+    setDraftFoleyEnabled(null);
+    setDraftBeats(null);
+    setDraftEndingFields(null);
+    setDraftSubtitleStyle(null);
+    setDraftEndingCard(null);
+  };
+
   /** 선택된 버전으로 실제로 전환하며 재생 위치·오디오·과거 버전 편집 패널을 초기화한다. */
   const applyVersionSwitch = (version: number) => {
     if (version === selectedVersion) return;
@@ -1137,10 +1160,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setSelectedVersion(version);
     setCurrentSec(0);
     setPlaying(false);
-    setDraftCues(null);
-    setCueTimeDrafts({});
-    setDraftBeats(null);
-    setDraftEndingFields(null);
+    resetAllRemasterDrafts();
     // 과거 버전은 반려/재생성 패널을 닫되 각 비율별 최신본의 무료 리마스터는 유지
     if (version !== latestVersionNum) {
       setActivePanel("none");
@@ -1531,17 +1551,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         ...(Object.keys(nextMotionSpec).length > 0 ? { motionSpec: nextMotionSpec } : {}),
       });
       if (ok) {
-        setDraftCues(null);
-        setCueTimeDrafts({});
-        setDraftTvcfTemplate(null);
-        setDraftTvcfBgm("");
-        setDraftColorLook("");
-        setDraftUpscale1080p(null);
-        setDraftFoleyEnabled(null);
-        setDraftBeats(null);
-        setDraftEndingFields(null);
-        setDraftSubtitleStyle(null);
-        setDraftEndingCard(null);
+        resetAllRemasterDrafts();
       }
     } finally {
       savingSubtitlesRef.current = false;
@@ -1550,9 +1560,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
   };
 
+  const exportingAspectRef = useRef(false);
+  const cloningDeptRef = useRef(false);
+  const runningQaRef = useRef(false);
+
   /** v5.0 $0 1클릭 멀티포맷 마스터 변환 핸들러 (16:9 ↔ 9:16) */
   const handleExportMultiFormat = async () => {
-    if (exportingAspect || anyReviewActionBusy) return;
+    if (exportingAspectRef.current || exportingAspect || anyReviewActionBusy) return;
+    exportingAspectRef.current = true;
     const targetAspect: AspectRatioCode = aspectCode === "9:16" ? "16:9" : "9:16";
     setExportingAspect(true);
     try {
@@ -1561,13 +1576,15 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         upscaleTo1080p: true,
       });
     } finally {
+      exportingAspectRef.current = false;
       setExportingAspect(false);
     }
   };
 
   /** v5.0 1클릭 학과 시리즈 복제 핸들러 ("이 컨셉으로 다른 학과 버전 만들기") */
   const handleCloneForDept = async () => {
-    if (cloningDept || !cloneTargetDept) return;
+    if (cloningDeptRef.current || cloningDept || !cloneTargetDept) return;
+    cloningDeptRef.current = true;
     setCloningDept(true);
     try {
       const cloned = await cloneRequestForDepartment(req.id, {
@@ -1577,9 +1594,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       });
       if (cloned) {
         setCloneDeptModalOpen(false);
-        router.push(`/requests/${cloned.id}/edit`);
+        leavingPageRef.current = true;
+        bypassPopstateRef.current = true;
+        navigateAwayCleanly(`/requests/${cloned.id}/edit`);
       }
     } finally {
+      cloningDeptRef.current = false;
       setCloningDept(false);
     }
   };
@@ -1587,6 +1607,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   /** 무료($0) 온디맨드 AI 음성(Whisper/scdet) + 화면(RTX 4090 qwen2.5vl:7b) 정밀 검수 실행 */
   const handleRunVersionQa = async () => {
     if (
+      runningQaRef.current ||
       runningQa ||
       recomposingMotion ||
       savingSubtitlesRef.current ||
@@ -1595,10 +1616,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     ) {
       return;
     }
+    runningQaRef.current = true;
     setRunningQa(true);
     try {
       await runVersionQaLightweight(req.id, selectedVersion);
     } finally {
+      runningQaRef.current = false;
       setRunningQa(false);
     }
   };
@@ -2115,7 +2138,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             )}
 
             {/* 실영상 자막·스타일 변경 시 이중 자막 겹침 대신 프레임 하단 전용 미리보기 배너로 명확히 안내 */}
-            {hasRealVideoLoaded && isLatestVersion && cuesDirty && (
+            {hasRealVideoLoaded && canFreeRemaster && cuesDirty && (
               <div className="border-t border-white/10 bg-[#111827] px-4 py-2.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -2808,7 +2831,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         </option>
                         <option value="trendy_beat">경쾌한 숏폼 음악 추가 (TVCF 추천 · 0원)</option>
                         <option value="campus_bright">밝은 캠퍼스 배경음악 추가 (0원)</option>
-                        <option value="warm_piano">따뜻한 피아노 감성 추가 (0원)</option>
+                        <option value="acoustic_calm">따뜻한 어쿠스틱·피아노 감성 추가 (0원)</option>
                         <option value="none">AI BGM 끄기 (Kling 원음만 사용)</option>
                       </Select>
                     </div>
@@ -3044,7 +3067,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </div>
               )}
 
-              {(canReview || canFreeRemaster) && !isLatestVersion && (
+              {canReview && !isLatestVersion && !canFreeRemaster && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-[#92400E]">
                   <span>
                     최신 버전({latestVersionNum}차본 · v{latestVersionNum})에서만 무료 리마스터·승인·반려·재생성을 진행할 수 있습니다.
@@ -3156,7 +3179,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                                   const val = Number(raw);
                                   if (!Number.isFinite(val)) return;
                                   setDraftCues((prev) =>
-                                    (prev ?? latestCues).map((item, i) =>
+                                    (prev ?? selectedVersionCues).map((item, i) =>
                                       i === idx ? { ...item, startSec: +val.toFixed(1) } : item,
                                     ),
                                   );
@@ -3191,7 +3214,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                                   const val = Number(raw);
                                   if (!Number.isFinite(val)) return;
                                   setDraftCues((prev) =>
-                                    (prev ?? latestCues).map((item, i) =>
+                                    (prev ?? selectedVersionCues).map((item, i) =>
                                       i === idx ? { ...item, endSec: +val.toFixed(1) } : item,
                                     ),
                                   );
@@ -3223,7 +3246,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                                 if (anyReviewActionBusy) return;
                                 const val = e.target.value;
                                 setDraftCues((prev) =>
-                                  (prev ?? latestCues).map((item, i) =>
+                                  (prev ?? selectedVersionCues).map((item, i) =>
                                     i === idx ? { ...item, speaker: val } : item,
                                   ),
                                 );
@@ -3268,7 +3291,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                           if (anyReviewActionBusy) return;
                           const val = e.target.value.replace(/\r?\n/g, " ");
                           setDraftCues((prev) =>
-                            (prev ?? latestCues).map((item, i) =>
+                            (prev ?? selectedVersionCues).map((item, i) =>
                               i === idx ? { ...item, text: val } : item,
                             ),
                           );
@@ -3999,7 +4022,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                             title: req.title,
                             dept: req.dept,
                             durationSec: req.durationSec,
-                            aspectRatio: req.aspectRatio,
+                            aspectRatio: aspectCode,
                             summary: req.purpose,
                             cues: activeCues,
                             aiNoticeText: policy.aiWatermarkText,
@@ -4320,7 +4343,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             if (draftColorLook) nextMotionSpec.colorLook = draftColorLook;
             if (draftUpscale1080p !== null) nextMotionSpec.upscaleTo1080p = draftUpscale1080p;
             if (draftBeats && draftBeats.length > 0) nextMotionSpec.beats = draftBeats;
-            ok = await recomposeMotionLightweight(req.id, latestVersionNum, {
+            ok = await recomposeMotionLightweight(req.id, selectedVersion, {
               tvcfTemplate: effectiveTvcfTemplate,
               subtitleStyle: effectiveSubtitleStyle,
               includeEndingCard: effectiveEndingCard,
@@ -4347,18 +4370,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             leavingPageRef.current = true;
             bypassPopstateRef.current = true;
           }
+          // v6.1: 서버에 이미 저장 완료되었으므로 모든 임시 편집 상태(11개)를 즉시 초기화
+          resetAllRemasterDrafts();
+          setPendingAction(null);
           if (act?.type === "approve") {
-            // 최종 승인 모달에서 취소하더라도 작성 중이던 자막 편집이 사라지지 않도록 확정 시점까지 보존
-            setPendingAction(null);
-            setDiscardDraftsOnApprove(true);
+            setDiscardDraftsOnApprove(false);
             setApproveConfirmOpen(true);
             return;
           }
-          setDraftCues(null);
-          setCueTimeDrafts({});
-          setDraftSubtitleStyle(null);
-          setDraftEndingCard(null);
-          setPendingAction(null);
           if (act?.type === "reject") await executeReject();
           else if (act?.type === "regen")
             await executeRegen(act.target, act.sceneNos, act.cutPrompts, act.revisionOptions);
@@ -4401,10 +4420,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             setApproveConfirmOpen(true);
             return;
           }
-          setDraftCues(null);
-          setCueTimeDrafts({});
-          setDraftSubtitleStyle(null);
-          setDraftEndingCard(null);
+          resetAllRemasterDrafts();
           setPendingAction(null);
           if (act?.type === "reject") await executeReject();
           else if (act?.type === "regen")
@@ -4448,10 +4464,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         onConfirm={async () => {
           try {
             if (discardDraftsOnApprove) {
-              setDraftCues(null);
-              setCueTimeDrafts({});
-              setDraftSubtitleStyle(null);
-              setDraftEndingCard(null);
+              resetAllRemasterDrafts();
               setDiscardDraftsOnApprove(false);
             }
             await executeApprove();

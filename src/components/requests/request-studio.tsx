@@ -344,6 +344,8 @@ export function RequestStudio({
     ttsVoice?: string;
     subtitleStyle?: SubtitleStyleCode;
     tvcfTemplate?: TvcfTemplateCode;
+    colorLook?: CinemaColorLookCode;
+    upscaleTo1080p?: boolean;
     desiredPublishDate?: string;
     showAiWatermark?: boolean;
     includeEndingCard?: boolean;
@@ -782,12 +784,18 @@ export function RequestStudio({
       setDurationSec(src.durationSec);
       setResolution(src.resolution ?? "720p");
       setAspectRatio(src.aspectRatio ?? "16:9");
-      setBgmPreset(src.bgmPreset ?? "none");
+      setBgmPreset(normalizeBgmPresetCode(src.bgmPreset));
       setScriptMode(src.scriptMode);
       setScriptText(src.scriptText);
       setTtsVoice(src.ttsVoice);
       setSubtitleStyle(normalizeSubtitleStyleCode(src.subtitleStyle));
       setTvcfTemplate(src.tvcfTemplate ?? "none");
+      if (src.motionSpec?.colorLook) {
+        setColorLook(src.motionSpec.colorLook as CinemaColorLookCode);
+      }
+      if (typeof src.motionSpec?.upscaleTo1080p === "boolean") {
+        setUpscaleTo1080p(src.motionSpec.upscaleTo1080p);
+      }
       setShowAiWatermark(policy.enforceAiWatermark ? true : src.showAiWatermark);
       setIncludeEndingCard(Boolean(src.includeEndingCard));
       setDesiredPublishDate(safeDate);
@@ -1047,6 +1055,8 @@ export function RequestStudio({
             ttsVoice,
             subtitleStyle,
             tvcfTemplate,
+            colorLook,
+            upscaleTo1080p,
             desiredPublishDate,
             showAiWatermark,
             includeEndingCard,
@@ -1377,6 +1387,25 @@ export function RequestStudio({
     [clarifyQuestions, qaSelected],
   );
 
+  // v6.1 React Rules of Hooks 준수: 모든 Hook(useEffect/useRef)은 조기 return 이전에 무조건 선언
+  const auditingProposalRef = useRef(false);
+  const boostingProposalRef = useRef(false);
+  const loadingDeptPhotosRef = useRef(false);
+
+  // v5.0: 선택된 학과의 스토리텔링 DNA(고3 공감 훅·공식 팩트·진로)를 백그라운드 로드
+  useEffect(() => {
+    if (!hasAccess || isMockMode || !dept) return;
+    const ctrl = new AbortController();
+    getDepartmentDnaApi(dept, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setDeptDna(res);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setDeptDna(null);
+      });
+    return () => ctrl.abort();
+  }, [hasAccess, dept, isMockMode]);
+
   // 접근 불가(권한 없음 또는 이미 제작·검수·배포 단계) 시 안내 화면 및 상태별 구제(Rescue) 링크 렌더링
   if (!hasAccess && !submitting) {
     const canViewExisting = Boolean(
@@ -1492,30 +1521,28 @@ export function RequestStudio({
     showToast(`충남도립대 캠퍼스 전경 ${toAdd.length}장을 담았습니다.`, { type: "success" });
   };
 
-  // v5.0: 선택된 학과의 스토리텔링 DNA(고3 공감 훅·공식 팩트·진로)를 백그라운드 로드
-  useEffect(() => {
-    if (isMockMode || !dept) return;
-    const ctrl = new AbortController();
-    getDepartmentDnaApi(dept, ctrl.signal)
-      .then((res) => {
-        if (!ctrl.signal.aborted) setDeptDna(res);
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setDeptDna(null);
-      });
-    return () => ctrl.abort();
-  }, [dept, isMockMode]);
+  /** v6.1 레거시 'warm_piano' 등 비유효 BGM 코드를 안전하게 정규화 */
+  const normalizeBgmPresetCode = (raw?: string | null): BgmPresetCode => {
+    if (!raw) return "none";
+    const lower = raw.trim().toLowerCase();
+    if (lower === "warm_piano" || lower === "acoustic_calm") return "acoustic_calm";
+    if (lower === "campus_bright") return "campus_bright";
+    if (lower === "trendy_beat") return "trendy_beat";
+    return "none";
+  };
 
   /** v5.0: 선택한 학과의 공식 DSLR 화보 3장 + 캠퍼스 항공 1장을 1클릭 자동 매칭 */
   const handleAutoFillDeptPhotos = async (targetDept = dept, replacePresetOnly = false) => {
-    if (loadingDeptPhotos) return;
+    if (loadingDeptPhotosRef.current || loadingDeptPhotos) return;
     if (isMockMode) {
       addCampusAerialPhotos();
       return;
     }
+    loadingDeptPhotosRef.current = true;
     setLoadingDeptPhotos(true);
     try {
       const res = await getRecommendedCampusPhotosApi(targetDept || "충남도립대학교", 4);
+      if (!mountedRef.current) return;
       if (!res.items || res.items.length === 0) {
         addCampusAerialPhotos();
         return;
@@ -1542,9 +1569,10 @@ export function RequestStudio({
         type: res.fallbackUsed ? "warning" : "success",
       });
     } catch {
-      addCampusAerialPhotos();
+      if (mountedRef.current) addCampusAerialPhotos();
     } finally {
-      setLoadingDeptPhotos(false);
+      loadingDeptPhotosRef.current = false;
+      if (mountedRef.current) setLoadingDeptPhotos(false);
     }
   };
 
@@ -1575,7 +1603,7 @@ export function RequestStudio({
     if (p.tvcfTemplate) setTvcfTemplate(p.tvcfTemplate);
     if (p.subtitleStyle) setSubtitleStyle(normalizeSubtitleStyleCode(p.subtitleStyle));
     if (p.aspectRatio) setAspectRatio(p.aspectRatio);
-    if (p.bgmPreset) setBgmPreset(p.bgmPreset);
+    if (p.bgmPreset) setBgmPreset(normalizeBgmPresetCode(p.bgmPreset));
     if (p.colorLook) setColorLook(p.colorLook);
     // AI 모드에서는 이전 프리셋의 대본이 숨겨져 남지 않도록 항상 현재 프리셋 대본으로 동기화
     if (scriptMode === "MANUAL" || scriptMode === "AI") {
@@ -1713,7 +1741,7 @@ export function RequestStudio({
           ttsVoice,
           subtitleStyle,
           tvcfTemplate,
-          motionSpec: { colorLook, upscaleTo1080p },
+          motionSpec: { ...(existing?.motionSpec ?? {}), colorLook, upscaleTo1080p },
           showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
           includeEndingCard,
           desiredPublishDate: DATE_RE.test(desiredPublishDate)
@@ -2111,9 +2139,17 @@ export function RequestStudio({
     ? REJECT_REASONS.find((r) => r.code === lastRejection.reasonCode)?.label
     : null;
   const busyUpload = uploadingDoc || uploadingPhoto || deletingDocId !== null;
-  /** 파일 전송·복제·코치·시안 생성·저장·제출 중 하나라도 실행 중이면 중복 조작을 일괄 차단 */
+  /** 파일 전송·복제·코치·시안 생성·AI 사전 심사/강화·저장·제출 중 하나라도 실행 중이면 중복 조작을 일괄 차단 */
   const studioBusy =
-    busyUpload || loadingDuplicate || loadingClarify || generatingProposals || savingDraft || submitting;
+    busyUpload ||
+    loadingDuplicate ||
+    loadingDeptPhotos ||
+    loadingClarify ||
+    generatingProposals ||
+    auditingProposal ||
+    boostingProposal ||
+    savingDraft ||
+    submitting;
   /** 3단계 최종 제작 요청 버튼 비활성화 조건과 툴팁·안내 문구(우선순위 순) */
   const step3SubmitBlocked =
     studioBusy ||
@@ -2671,7 +2707,7 @@ export function RequestStudio({
         ttsVoice,
         subtitleStyle,
         tvcfTemplate,
-        motionSpec: { colorLook, upscaleTo1080p },
+        motionSpec: { ...(existing?.motionSpec ?? {}), colorLook, upscaleTo1080p },
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
         includeEndingCard,
         desiredPublishDate,
@@ -2788,12 +2824,23 @@ export function RequestStudio({
 
   /** v6.0 Step 3 결제 전 $0 Pre-Flight 수험생·공모전 심사위원 사전 진단 핸들러 */
   const handleAuditActiveProposal = async () => {
-    if (!activeProposal || auditingProposal || boostingProposal || studioBusy) return;
+    if (
+      !activeProposal ||
+      auditingProposalRef.current ||
+      boostingProposalRef.current ||
+      auditingProposal ||
+      boostingProposal ||
+      studioBusy
+    ) {
+      return;
+    }
+    const proposalSnapshotId = activeProposal.id;
+    auditingProposalRef.current = true;
     setAuditingProposal(true);
     try {
       if (isMockMode) {
         const mockAudit = computeLocalMockAudit(activeProposal);
-        setProposalAudits((prev) => ({ ...prev, [activeProposal.id]: mockAudit }));
+        setProposalAudits((prev) => ({ ...prev, [proposalSnapshotId]: mockAudit }));
         showToast(
           `${activeProposal.code}안 AI 사전 심사 완료: ${mockAudit.appealScore}/100 (${mockAudit.grade})`,
           { type: mockAudit.appealScore >= 78 ? "success" : "warning" },
@@ -2807,7 +2854,7 @@ export function RequestStudio({
       }
       // 사용자가 방금 고친 컷 대본·화자 모드를 먼저 서버에 반영한 뒤 정확한 최신 시안으로 채점
       try {
-        await updateProposalApi(targetId, activeProposal.id, {
+        await updateProposalApi(targetId, proposalSnapshotId, {
           scenes: activeProposal.scenes.map((sc) => ({
             sceneNo: sc.sceneNo,
             narrationKo: sc.narrationKo,
@@ -2818,26 +2865,43 @@ export function RequestStudio({
           })),
         });
       } catch {
-        // 기존 저장본 기준 심사 진행
+        showToast("수정 중인 컷 저장이 지연되어 마지막 저장본 기준으로 사전 심사를 진행합니다.", {
+          type: "warning",
+        });
       }
-      const audit = await auditProposalAppealApi(targetId, activeProposal.id);
-      setProposalAudits((prev) => ({ ...prev, [activeProposal.id]: audit }));
+      const audit = await auditProposalAppealApi(targetId, proposalSnapshotId);
+      if (!mountedRef.current) return;
+      setProposalAudits((prev) => ({ ...prev, [proposalSnapshotId]: audit }));
       showToast(
         `${activeProposal.code}안 결제 전 AI 심사 완료: ${audit.appealScore}/100 (${audit.grade})`,
         { type: audit.appealScore >= 78 ? "success" : "warning" },
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "AI 사전 심사에 실패했습니다.", {
-        type: "error",
-      });
+      if (mountedRef.current) {
+        showToast(err instanceof Error ? err.message : "AI 사전 심사에 실패했습니다.", {
+          type: "error",
+        });
+      }
     } finally {
-      setAuditingProposal(false);
+      auditingProposalRef.current = false;
+      if (mountedRef.current) setAuditingProposal(false);
     }
   };
 
   /** v6.0 Step 3 결제 전 $0 1클릭 대상급 스토리 자동 강화 핸들러 */
   const handleBoostActiveProposal = async () => {
-    if (!activeProposal || boostingProposal || auditingProposal || studioBusy) return;
+    if (
+      !activeProposal ||
+      boostingProposalRef.current ||
+      auditingProposalRef.current ||
+      boostingProposal ||
+      auditingProposal ||
+      studioBusy
+    ) {
+      return;
+    }
+    const proposalSnapshotId = activeProposal.id;
+    boostingProposalRef.current = true;
     setBoostingProposal(true);
     try {
       if (isMockMode) {
@@ -2874,7 +2938,7 @@ export function RequestStudio({
         return;
       }
       try {
-        await updateProposalApi(targetId, activeProposal.id, {
+        await updateProposalApi(targetId, proposalSnapshotId, {
           scenes: activeProposal.scenes.map((sc) => ({
             sceneNo: sc.sceneNo,
             narrationKo: sc.narrationKo,
@@ -2885,9 +2949,12 @@ export function RequestStudio({
           })),
         });
       } catch {
-        // 기존 저장본 기준 강화 진행
+        showToast("수정 중인 컷 저장이 지연되어 마지막 저장본 기준으로 스토리 강화를 진행합니다.", {
+          type: "warning",
+        });
       }
-      const res = await boostProposalStoryApi(targetId, activeProposal.id);
+      const res = await boostProposalStoryApi(targetId, proposalSnapshotId);
+      if (!mountedRef.current) return;
       setProposals((prev) => prev.map((p) => (p.id === res.proposal.id ? res.proposal : p)));
       setProposalAudits((prev) => ({ ...prev, [res.proposal.id]: res.afterAudit }));
       setBoostScoreDelta({
@@ -2901,11 +2968,14 @@ export function RequestStudio({
         { type: "success" },
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "AI 스토리 강화에 실패했습니다.", {
-        type: "error",
-      });
+      if (mountedRef.current) {
+        showToast(err instanceof Error ? err.message : "AI 스토리 강화에 실패했습니다.", {
+          type: "error",
+        });
+      }
     } finally {
-      setBoostingProposal(false);
+      boostingProposalRef.current = false;
+      if (mountedRef.current) setBoostingProposal(false);
     }
   };
 
@@ -2920,6 +2990,8 @@ export function RequestStudio({
       savingDraftRef.current ||
       generatingProposalsRef.current ||
       clarifyInFlightRef.current ||
+      auditingProposalRef.current ||
+      boostingProposalRef.current ||
       studioBusy
     ) {
       return;
@@ -2978,7 +3050,7 @@ export function RequestStudio({
         ttsVoice,
         subtitleStyle,
         tvcfTemplate,
-        motionSpec: { colorLook, upscaleTo1080p },
+        motionSpec: { ...(existing?.motionSpec ?? {}), colorLook, upscaleTo1080p },
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
         includeEndingCard,
         desiredPublishDate,
@@ -3238,7 +3310,9 @@ export function RequestStudio({
                   setDurationSec(restorableDraft.durationSec);
                   if (restorableDraft.resolution) setResolution(restorableDraft.resolution);
                   if (restorableDraft.aspectRatio) setAspectRatio(restorableDraft.aspectRatio);
-                  if (restorableDraft.bgmPreset) setBgmPreset(restorableDraft.bgmPreset);
+                  if (restorableDraft.bgmPreset) {
+                    setBgmPreset(normalizeBgmPresetCode(restorableDraft.bgmPreset));
+                  }
                   setScriptMode(restorableDraft.scriptMode);
                   setScriptText(restorableDraft.scriptText);
                   if (restorableDraft.ttsVoice) setTtsVoice(restorableDraft.ttsVoice);
@@ -3247,6 +3321,12 @@ export function RequestStudio({
                   }
                   if (restorableDraft.tvcfTemplate) {
                     setTvcfTemplate(restorableDraft.tvcfTemplate);
+                  }
+                  if (restorableDraft.colorLook) {
+                    setColorLook(restorableDraft.colorLook);
+                  }
+                  if (typeof restorableDraft.upscaleTo1080p === "boolean") {
+                    setUpscaleTo1080p(restorableDraft.upscaleTo1080p);
                   }
                   if (restorableDraft.desiredPublishDate) {
                     setDesiredPublishDate(restorableDraft.desiredPublishDate);
@@ -4371,7 +4451,7 @@ export function RequestStudio({
                                 return {
                                   backgroundColor: "transparent",
                                   color: "#F8F4EC",
-                                  fontFamily: "var(--font-gowun-batang), serif",
+                                  fontFamily: '"Gowun Batang", serif',
                                   textShadow: "0 2px 6px rgba(0,0,0,0.9)",
                                 };
                               case "cinema_gradient":
@@ -4397,7 +4477,7 @@ export function RequestStudio({
                                 return {
                                   backgroundColor: "transparent",
                                   color: "#FFFFFF",
-                                  fontFamily: "var(--font-black-han-sans), sans-serif",
+                                  fontFamily: '"Black Han Sans", sans-serif',
                                   textShadow: "0 2px 0 #0B1220, 0 0 8px rgba(250,204,21,0.55)",
                                 };
                               case "highlight_yellow":
@@ -6051,9 +6131,21 @@ export function RequestStudio({
                           {(() => {
                             const spk = String(sc.speaker ?? "").toUpperCase();
                             const isLcut = spk === "NARRATOR";
+                            const hasDialogueB = activeProposal.scenes.some(
+                              (item) => String(item.speaker ?? "").toUpperCase() === "B",
+                            );
                             const toggleSceneSpeaker = () => {
-                              const nextSpeaker: "NARRATOR" | "A" = isLcut ? "A" : "NARRATOR";
-                              const nextLabel = nextSpeaker === "NARRATOR" ? null : "정면 발화";
+                              const nextSpeaker: "NARRATOR" | "A" | "B" = isLcut
+                                ? "A"
+                                : spk === "A" && hasDialogueB
+                                  ? "B"
+                                  : "NARRATOR";
+                              const nextLabel =
+                                nextSpeaker === "NARRATOR"
+                                  ? null
+                                  : nextSpeaker === "B"
+                                    ? "화자 B"
+                                    : "정면 발화";
                               setProposals((prev) =>
                                 prev.map((p) =>
                                   p.id !== activeProposal.id
