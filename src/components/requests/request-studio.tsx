@@ -79,12 +79,16 @@ import { Select } from "@/components/ui/select";
 import { SubtitleStyleSelect } from "@/components/ui/subtitle-style-select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
 import {
+  auditProposalAppealApi,
+  boostProposalStoryApi,
   getDepartmentDnaApi,
   getRecommendedCampusPhotosApi,
+  updateProposalApi,
   type ClarifyQuestionDto,
   type ClarifyResponse,
   type PromptInterviewTurn,
   type PromptSlotStatus,
+  type ProposalAppealAuditResponse,
 } from "@/lib/api";
 import {
   parsePositiveSafeId,
@@ -632,6 +636,15 @@ export function RequestStudio({
   const [finalSubmitConfirmOpen, setFinalSubmitConfirmOpen] = useState(false);
   /** 로컬 LLM 3안 생성 대기(40~60초) 동안 진행 문구를 0→1→2단계로 순차 전환하기 위한 틱 */
   const [proposalGenTick, setProposalGenTick] = useState(0);
+  /** v6.0 Step 3 결제 전 $0 Pre-Flight 수험생·심사위원 사전 심사 결과 & 1클릭 스토리 강화 상태 */
+  const [proposalAudits, setProposalAudits] = useState<Record<string, ProposalAppealAuditResponse>>({});
+  const [auditingProposal, setAuditingProposal] = useState(false);
+  const [boostingProposal, setBoostingProposal] = useState(false);
+  const [boostScoreDelta, setBoostScoreDelta] = useState<{
+    proposalId: string;
+    before: number;
+    after: number;
+  } | null>(null);
 
   /** 파일명에서 확장자와 언더스코어를 제거해 교직원 UI에 깔끔하게 표시 */
   const cleanPhotoDisplayName = (raw: string): string =>
@@ -2716,6 +2729,183 @@ export function RequestStudio({
         savingDraftRef.current = false;
         if (mountedRef.current) setSavingDraft(false);
       }
+    }
+  };
+
+  /** v6.0: Mock 모드 전용 결정적 Pre-Flight 사전 진단 생성기 */
+  const computeLocalMockAudit = (pr: ProposalVariant): ProposalAppealAuditResponse => {
+    const total = pr.scenes.length;
+    const lcutCount = pr.scenes.filter(
+      (sc) => sc.sceneNo > 1 && String(sc.speaker ?? "NARRATOR").toUpperCase() === "NARRATOR",
+    ).length;
+    const allText = pr.scenes.map((s) => s.narrationKo).join(" ");
+    const firstText = pr.scenes[0]?.narrationKo ?? "";
+    const warnings: string[] = [];
+    pr.scenes.forEach((sc) => {
+      if (/(실무 중심 교육|소개해 드릴게요|알아볼까요|꿈을 키워)/.test(sc.narrationKo)) {
+        warnings.push(`${sc.sceneNo}컷: 안내문 투 표현 감지`);
+      }
+    });
+    const hook = /[?0원스물알바내신]/.test(firstText) ? 17 : 12;
+    const story = warnings.length === 0 ? 17 : Math.max(10, 17 - warnings.length * 3);
+    const action = lcutCount >= 2 ? 18 : lcutCount === 1 ? 15 : 11;
+    const enroll = /(0원|장학|1,200|1200|80%|취업)/.test(allText) ? 17 : 12;
+    const identity = /(충남도립|학과)/.test(allText) ? 18 : 14;
+    const score = hook + story + action + enroll + identity;
+    const grade =
+      score >= 88 ? "대상급(S)" : score >= 78 ? "우수상급(A)" : score >= 68 ? "입선급(B)" : "안내문 수준(C)";
+    return {
+      proposalId: pr.id,
+      model: "local-preview-rubric",
+      appealScore: score,
+      grade,
+      hookPower: hook,
+      storyEmotion: story,
+      visualAction: action,
+      enrollDesire: enroll,
+      schoolIdentity: identity,
+      lcutActionCount: lcutCount,
+      totalSceneCount: total,
+      wardrobeLocked: pr.scenes.some((s) =>
+        /wearing|cardigan|jacket|outfit/i.test(s.visualPromptEn ?? ""),
+      ),
+      brochureWarnings: warnings,
+      teenReaction:
+        score >= 78
+          ? "등록금 0원에 학과 현장감까지 살아있어서 끝까지 보게 돼요!"
+          : "정보는 깔끔한데 첫 3초 훅과 몰입 액션이 더 살아나면 좋겠어요.",
+      judgeVerdict:
+        score >= 78
+          ? "수험생 공감 훅과 L-Cut 리듬이 탄탄한 우수 기획안입니다."
+          : "안내문 톤을 줄이고 1인칭 스토리 훅과 몰입 액션으로 다듬으면 대상급으로 올라갑니다.",
+      topImprovements: [
+        "1컷(0~3초)에 수험생 고민이나 통념을 깨는 질문·반전 훅을 배치하세요.",
+        "중반 1~2컷은 정면 발화 대신 전공 몰입 액션 L-Cut으로 연출하세요.",
+        "구체 혜택 숫자(0원·공직·면접 비율)를 1인칭 대화체에 자연스럽게 녹이세요.",
+      ],
+    };
+  };
+
+  /** v6.0 Step 3 결제 전 $0 Pre-Flight 수험생·공모전 심사위원 사전 진단 핸들러 */
+  const handleAuditActiveProposal = async () => {
+    if (!activeProposal || auditingProposal || boostingProposal || studioBusy) return;
+    setAuditingProposal(true);
+    try {
+      if (isMockMode) {
+        const mockAudit = computeLocalMockAudit(activeProposal);
+        setProposalAudits((prev) => ({ ...prev, [activeProposal.id]: mockAudit }));
+        showToast(
+          `${activeProposal.code}안 AI 사전 심사 완료: ${mockAudit.appealScore}/100 (${mockAudit.grade})`,
+          { type: mockAudit.appealScore >= 78 ? "success" : "warning" },
+        );
+        return;
+      }
+      const targetId = draftRequestIdRef.current ?? draftRequestId;
+      if (!targetId) {
+        showToast("먼저 3가지 대본 시안을 생성해 주세요.", { type: "warning" });
+        return;
+      }
+      // 사용자가 방금 고친 컷 대본·화자 모드를 먼저 서버에 반영한 뒤 정확한 최신 시안으로 채점
+      try {
+        await updateProposalApi(targetId, activeProposal.id, {
+          scenes: activeProposal.scenes.map((sc) => ({
+            sceneNo: sc.sceneNo,
+            narrationKo: sc.narrationKo,
+            visualPromptEn: sc.visualPromptEn,
+            photoId: sc.photoId ?? null,
+            speaker: (sc.speaker as "NARRATOR" | "A" | "B" | undefined) ?? undefined,
+            speakerLabel: sc.speakerLabel ?? null,
+          })),
+        });
+      } catch {
+        // 기존 저장본 기준 심사 진행
+      }
+      const audit = await auditProposalAppealApi(targetId, activeProposal.id);
+      setProposalAudits((prev) => ({ ...prev, [activeProposal.id]: audit }));
+      showToast(
+        `${activeProposal.code}안 결제 전 AI 심사 완료: ${audit.appealScore}/100 (${audit.grade})`,
+        { type: audit.appealScore >= 78 ? "success" : "warning" },
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "AI 사전 심사에 실패했습니다.", {
+        type: "error",
+      });
+    } finally {
+      setAuditingProposal(false);
+    }
+  };
+
+  /** v6.0 Step 3 결제 전 $0 1클릭 대상급 스토리 자동 강화 핸들러 */
+  const handleBoostActiveProposal = async () => {
+    if (!activeProposal || boostingProposal || auditingProposal || studioBusy) return;
+    setBoostingProposal(true);
+    try {
+      if (isMockMode) {
+        const before = computeLocalMockAudit(activeProposal);
+        const boosted: ProposalVariant = {
+          ...activeProposal,
+          scenes: activeProposal.scenes.map((sc, idx) => {
+            const isMiddle = idx > 0 && idx < activeProposal.scenes.length - 1;
+            return {
+              ...sc,
+              speaker: isMiddle ? "NARRATOR" : "A",
+              speakerLabel: null,
+              narrationKo:
+                idx === 0 && deptDna?.teenHookKo
+                  ? deptDna.teenHookKo
+                  : sc.narrationKo.replace(/의 꿈을 키워요/g, "에서 바로 시작해요"),
+            };
+          }),
+        };
+        const after = computeLocalMockAudit(boosted);
+        setProposals((prev) => prev.map((p) => (p.id === boosted.id ? boosted : p)));
+        setProposalAudits((prev) => ({ ...prev, [boosted.id]: after }));
+        setBoostScoreDelta({ proposalId: boosted.id, before: before.appealScore, after: after.appealScore });
+        if (!dirty) setDirty(true);
+        showToast(
+          `${boosted.code}안 AI 스토리 강화 완료! (${before.appealScore}점 → ${after.appealScore}점 · ${after.grade})`,
+          { type: "success" },
+        );
+        return;
+      }
+      const targetId = draftRequestIdRef.current ?? draftRequestId;
+      if (!targetId) {
+        showToast("먼저 3가지 대본 시안을 생성해 주세요.", { type: "warning" });
+        return;
+      }
+      try {
+        await updateProposalApi(targetId, activeProposal.id, {
+          scenes: activeProposal.scenes.map((sc) => ({
+            sceneNo: sc.sceneNo,
+            narrationKo: sc.narrationKo,
+            visualPromptEn: sc.visualPromptEn,
+            photoId: sc.photoId ?? null,
+            speaker: (sc.speaker as "NARRATOR" | "A" | "B" | undefined) ?? undefined,
+            speakerLabel: sc.speakerLabel ?? null,
+          })),
+        });
+      } catch {
+        // 기존 저장본 기준 강화 진행
+      }
+      const res = await boostProposalStoryApi(targetId, activeProposal.id);
+      setProposals((prev) => prev.map((p) => (p.id === res.proposal.id ? res.proposal : p)));
+      setProposalAudits((prev) => ({ ...prev, [res.proposal.id]: res.afterAudit }));
+      setBoostScoreDelta({
+        proposalId: res.proposal.id,
+        before: res.beforeAudit.appealScore,
+        after: res.afterAudit.appealScore,
+      });
+      if (!dirty) setDirty(true);
+      showToast(
+        `${res.proposal.code}안 스토리 자동 강화 완료! (${res.beforeAudit.appealScore}점 → ${res.afterAudit.appealScore}점 · ${res.afterAudit.grade})`,
+        { type: "success" },
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "AI 스토리 강화에 실패했습니다.", {
+        type: "error",
+      });
+    } finally {
+      setBoostingProposal(false);
     }
   };
 
@@ -5639,6 +5829,175 @@ export function RequestStudio({
                   <strong className="text-[#0F3D75]">{formatKrwApprox(estVideoCost)}</strong>
                 </span>
               </div>
+
+              {/* v6.0 결제 전 $0 Pre-Flight 수험생·공모전 심사위원 AI 사전 진단 & 1클릭 대상급 스토리 자동 강화 바 */}
+              {(() => {
+                const audit = proposalAudits[activeProposal.id];
+                const scoreTierClass =
+                  !audit
+                    ? "bg-slate-100 text-[#334155]"
+                    : audit.appealScore >= 88
+                      ? "bg-emerald-600 text-white"
+                      : audit.appealScore >= 78
+                        ? "bg-[#0F3D75] text-white"
+                        : audit.appealScore >= 68
+                          ? "bg-amber-500 text-white"
+                          : "bg-rose-600 text-white";
+                return (
+                  <div className="rounded-xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50/75 via-sky-50/55 to-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0F3D75]">
+                            <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>결제 전 AI 수험생·심사위원 사전 진단</span>
+                          </span>
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[0.6875rem] font-bold text-emerald-800">
+                            0원 무료
+                          </span>
+                          {audit && (
+                            <span
+                              className={`tnum rounded-full px-2.5 py-0.5 text-xs font-bold shadow-2xs ${scoreTierClass}`}
+                            >
+                              {audit.appealScore}/100 · {audit.grade}
+                            </span>
+                          )}
+                          {boostScoreDelta && boostScoreDelta.proposalId === activeProposal.id && (
+                            <span className="tnum rounded-full bg-emerald-50 px-2 py-0.5 text-[0.6875rem] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                              {boostScoreDelta.before}점 → {boostScoreDelta.after}점 강화됨
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#475569]">
+                          유료 영상 제작 전에 고3 수험생·공모전 심사 기준으로 3초 훅, L-Cut 액션, 의상 일관성을 무료 진단하고 1클릭으로 대상급 스토리로 끌어올릴 수 있습니다.
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={auditingProposal || boostingProposal || studioBusy}
+                          onClick={() => void handleAuditActiveProposal()}
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-white px-3 text-xs font-semibold text-[#0F3D75] shadow-2xs transition hover:bg-[#0F3D75]/5 disabled:cursor-wait disabled:opacity-55"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {auditingProposal
+                              ? "AI 심사 중…"
+                              : audit
+                                ? "다시 무료 심사"
+                                : "AI 사전 심사 (0원)"}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={boostingProposal || auditingProposal || studioBusy}
+                          onClick={() => void handleBoostActiveProposal()}
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#0A2E5C] disabled:cursor-wait disabled:opacity-55"
+                        >
+                          <Wand2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {boostingProposal
+                              ? "스토리 강화 중…"
+                              : "스토리 자동 강화 (0원)"}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {audit && (
+                      <div className="mt-3 space-y-2.5 border-t border-indigo-200/60 pt-3 text-xs">
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                          {[
+                            { label: "3초 훅", val: audit.hookPower },
+                            { label: "스토리 공감", val: audit.storyEmotion },
+                            { label: "몰입 액션", val: audit.visualAction },
+                            { label: "입학 매력", val: audit.enrollDesire },
+                            { label: "대학 정체성", val: audit.schoolIdentity },
+                          ].map((m) => (
+                            <div
+                              key={m.label}
+                              className="rounded-lg border hairline bg-white/90 px-2.5 py-1.5"
+                            >
+                              <div className="flex items-center justify-between text-[0.6875rem] text-[#475569]">
+                                <span>{m.label}</span>
+                                <span className="tnum font-bold text-[#0F172A]">{m.val}/20</span>
+                              </div>
+                              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    m.val >= 16
+                                      ? "bg-emerald-500"
+                                      : m.val >= 13
+                                        ? "bg-[#0F3D75]"
+                                        : "bg-amber-500"
+                                  }`}
+                                  style={{ width: `${Math.min(100, Math.round((m.val / 20) * 100))}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-[0.6875rem]">
+                          <span
+                            className={`rounded-md px-2 py-0.5 font-semibold ${
+                              audit.lcutActionCount >= 1
+                                ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                                : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
+                            }`}
+                          >
+                            L-Cut 몰입 액션 {audit.lcutActionCount}/{audit.totalSceneCount}장면
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 font-semibold ${
+                              audit.wardrobeLocked
+                                ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                                : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
+                            }`}
+                          >
+                            {audit.wardrobeLocked ? "의상 일관성 잠금 OK" : "의상 고정 보강 권장"}
+                          </span>
+                          {audit.brochureWarnings.length > 0 && (
+                            <span className="rounded-md bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 ring-1 ring-rose-200">
+                              안내문 표현 경고 {audit.brochureWarnings.length}건
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2 rounded-lg bg-white/85 p-2.5 ring-1 ring-slate-200/80 sm:grid-cols-2">
+                          <div>
+                            <div className="text-[0.6875rem] font-bold text-[#0F3D75]">
+                              고3 수험생 솔직 반응
+                            </div>
+                            <p className="mt-0.5 leading-relaxed text-[#0F172A]">
+                              “{audit.teenReaction}”
+                            </p>
+                          </div>
+                          <div>
+                            <div className="text-[0.6875rem] font-bold text-[#475569]">
+                              공모전 심사 총평
+                            </div>
+                            <p className="mt-0.5 leading-relaxed text-[#334155]">
+                              {audit.judgeVerdict}
+                            </p>
+                          </div>
+                        </div>
+
+                        {audit.topImprovements.length > 0 && (
+                          <ul className="space-y-1 text-[0.75rem] text-[#334155]">
+                            {audit.topImprovements.map((imp, idx) => (
+                              <li key={idx} className="flex items-start gap-1.5">
+                                <span className="mt-0.5 font-bold text-indigo-600">•</span>
+                                <span>{imp}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {(() => {
                 const isThreeColGrid =

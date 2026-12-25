@@ -33,6 +33,8 @@ import {
   type PartialRegenPayload,
   type PresignPhotoPayload,
   type PresignPhotoResponse,
+  type ProposalAppealAuditResponse,
+  type ProposalStoryBoostResponse,
   type RecomposeMotionPayload,
   type RequestListQuery,
   type RequestProgressResponse,
@@ -337,6 +339,34 @@ export async function updateProposalApi(
     {
       method: "PATCH",
       body: payload,
+    },
+  );
+}
+
+/** v6.0 Step 3 결제 전 $0 Pre-Flight 수험생·공모전 심사위원 스토리 사전 진단 (`POST /requests/{id}/proposals/{proposalId}/audit-appeal`) */
+export async function auditProposalAppealApi(
+  requestId: number,
+  proposalId: string,
+): Promise<ProposalAppealAuditResponse> {
+  return apiFetch<ProposalAppealAuditResponse>(
+    `/requests/${requestId}/proposals/${encodeURIComponent(proposalId)}/audit-appeal`,
+    {
+      method: "POST",
+      timeoutMs: 65_000,
+    },
+  );
+}
+
+/** v6.0 Step 3 결제 전 $0 1클릭 대상급 스토리 자동 강화 (`POST /requests/{id}/proposals/{proposalId}/boost-story`) */
+export async function boostProposalStoryApi(
+  requestId: number,
+  proposalId: string,
+): Promise<ProposalStoryBoostResponse> {
+  return apiFetch<ProposalStoryBoostResponse>(
+    `/requests/${requestId}/proposals/${encodeURIComponent(proposalId)}/boost-story`,
+    {
+      method: "POST",
+      timeoutMs: 95_000,
     },
   );
 }

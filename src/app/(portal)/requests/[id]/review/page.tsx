@@ -455,6 +455,31 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const latestCues = useMemo(() => latestVersionObj?.cues ?? [], [latestVersionObj]);
   const [trackedLatestVer, setTrackedLatestVer] = useState<number>(latestVersionNum);
   const [selectedVersion, setSelectedVersion] = useState<number>(latestVersionNum);
+  const selectedVersionObjEarly =
+    req.versions.find((v) => v.version === selectedVersion) ?? latestVersionObj;
+  const selectedVersionCues = useMemo(
+    () => selectedVersionObjEarly?.cues ?? latestCues,
+    [selectedVersionObjEarly, latestCues],
+  );
+  // v6.0: 멀티포맷(16:9 v1 + 9:16 v2) 공존 시 각 화면비별 최신 버전은 모두 독립 무료($0) 리마스터 가능!
+  const isLatestForItsAspect = useMemo(() => {
+    const selAspect =
+      selectedVersionObjEarly?.motionSpec?.aspectRatio === "9:16" ||
+      selectedVersionObjEarly?.motionSpec?.aspectRatio === "16:9"
+        ? selectedVersionObjEarly.motionSpec.aspectRatio
+        : (req.aspectRatio ?? "16:9");
+    let maxVerForAspect = selectedVersion;
+    for (const v of req.versions) {
+      const va =
+        v.motionSpec?.aspectRatio === "9:16" || v.motionSpec?.aspectRatio === "16:9"
+          ? v.motionSpec.aspectRatio
+          : (req.aspectRatio ?? "16:9");
+      if (va === selAspect && v.version > maxVerForAspect) {
+        maxVerForAspect = v.version;
+      }
+    }
+    return selectedVersion >= maxVerForAspect;
+  }, [req.versions, req.aspectRatio, selectedVersion, selectedVersionObjEarly]);
   const [videoLoadErrorUrl, setVideoLoadErrorUrl] = useState<string | null>(null);
   const [thumbLoadErrorUrl, setThumbLoadErrorUrl] = useState<string | null>(null);
   const [reloadingMedia, setReloadingMedia] = useState(false);
@@ -479,7 +504,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [submittingReview, setSubmittingReview] = useState(false);
   const [submittingRegen, setSubmittingRegen] = useState(false);
 
-  const editedCues = draftCues ?? latestCues;
+  const editedCues = draftCues ?? selectedVersionCues;
 
   const [draftSubtitleStyle, setDraftSubtitleStyle] = useState<SubtitleStyleCode | null>(null);
   const [draftTvcfTemplate, setDraftTvcfTemplate] = useState<TvcfTemplateCode | null>(null);
@@ -540,7 +565,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     if (Object.keys(cueTimeDrafts).length > 0) {
       for (const [k, raw] of Object.entries(cueTimeDrafts)) {
         const [idxStr, field] = k.split("-");
-        const orig = latestCues[Number(idxStr)];
+        const orig = selectedVersionCues[Number(idxStr)];
         const origVal = field === "start" ? orig?.startSec : orig?.endSec;
         if (raw.trim() === "" || !Number.isFinite(Number(raw)) || origVal === undefined) {
           return true;
@@ -551,18 +576,18 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       }
     }
     if (!draftCues) return false;
-    if (draftCues.length !== latestCues.length) return true;
+    if (draftCues.length !== selectedVersionCues.length) return true;
     return draftCues.some(
       (c, i) =>
-        c.text.trim() !== (latestCues[i]?.text ?? "").trim() ||
-        (c.speaker ?? "").trim() !== (latestCues[i]?.speaker ?? "").trim() ||
-        Math.abs(c.startSec - (latestCues[i]?.startSec ?? 0)) > 0.01 ||
-        Math.abs(c.endSec - (latestCues[i]?.endSec ?? 0)) > 0.01,
+        c.text.trim() !== (selectedVersionCues[i]?.text ?? "").trim() ||
+        (c.speaker ?? "").trim() !== (selectedVersionCues[i]?.speaker ?? "").trim() ||
+        Math.abs(c.startSec - (selectedVersionCues[i]?.startSec ?? 0)) > 0.01 ||
+        Math.abs(c.endSec - (selectedVersionCues[i]?.endSec ?? 0)) > 0.01,
     );
   }, [
     draftCues,
     cueTimeDrafts,
-    latestCues,
+    selectedVersionCues,
     draftSubtitleStyle,
     req.subtitleStyle,
     draftEndingCard,
@@ -1023,7 +1048,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     req.status === "PUBLISH_SCHEDULED" ||
     req.status === "PUBLISHED";
   const canFreeRemaster =
-    isLatestVersion &&
+    (isLatestVersion || isLatestForItsAspect) &&
     ((req.status === "REVIEW_PENDING" && (hasReviewerRole || isOwner)) ||
       (isApprovedOrPublished && hasReviewerRole));
   const isSelfOwnRequest = Boolean(
@@ -1042,8 +1067,8 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     canCreateRequest && (isOwner || currentUser?.role === "ADMIN" || isApprovedOrPublished);
 
   const activeCues = useMemo(
-    () => (isLatestVersion ? editedCues : (activeVersionObj?.cues ?? [])),
-    [isLatestVersion, editedCues, activeVersionObj],
+    () => (canFreeRemaster ? editedCues : (activeVersionObj?.cues ?? [])),
+    [canFreeRemaster, editedCues, activeVersionObj],
   );
 
   // 자막 사이 무음 구간에서도 1장면으로 역행하지 않고 직전 시작 장면을 유지 (v2.25)
@@ -1112,8 +1137,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     setSelectedVersion(version);
     setCurrentSec(0);
     setPlaying(false);
+    setDraftCues(null);
     setCueTimeDrafts({});
-    // 과거 버전은 읽기 전용이므로 열려 있던 반려/재생성 패널을 닫는다
+    setDraftBeats(null);
+    setDraftEndingFields(null);
+    // 과거 버전은 반려/재생성 패널을 닫되 각 비율별 최신본의 무료 리마스터는 유지
     if (version !== latestVersionNum) {
       setActivePanel("none");
     }
@@ -1491,7 +1519,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       if (draftBeats && draftBeats.length > 0) {
         nextMotionSpec.beats = draftBeats;
       }
-      const ok = await recomposeMotionLightweight(req.id, latestVersionNum, {
+      const ok = await recomposeMotionLightweight(req.id, selectedVersion, {
         tvcfTemplate: effectiveTvcfTemplate,
         subtitleStyle: effectiveSubtitleStyle,
         includeEndingCard: effectiveEndingCard,

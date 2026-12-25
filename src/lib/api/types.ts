@@ -279,6 +279,33 @@ export interface SelectProposalPayload {
   bgmPreset?: BgmPresetCode;
 }
 
+/** v6.0 Step 3 결제 전 $0 Pre-Flight 수험생·공모전 심사위원 스토리 사전 진단 응답 */
+export interface ProposalAppealAuditResponse {
+  proposalId: string;
+  model: string;
+  appealScore: number;
+  grade: string;
+  hookPower: number;
+  storyEmotion: number;
+  visualAction: number;
+  enrollDesire: number;
+  schoolIdentity: number;
+  lcutActionCount: number;
+  totalSceneCount: number;
+  wardrobeLocked: boolean;
+  brochureWarnings: string[];
+  teenReaction: string;
+  judgeVerdict: string;
+  topImprovements: string[];
+}
+
+/** v6.0 Step 3 결제 전 $0 1클릭 대상급 스토리 자동 강화 응답 */
+export interface ProposalStoryBoostResponse {
+  proposal: ProposalVariant;
+  beforeAudit: ProposalAppealAuditResponse;
+  afterAudit: ProposalAppealAuditResponse;
+}
+
 /** S05 진행 현황 폴링 응답 (`GET /requests/{id}/progress`) */
 export interface RequestProgressResponse {
   id: number;
