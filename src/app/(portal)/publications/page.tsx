@@ -83,10 +83,12 @@ function PublicationsPageInner() {
   const currentUserId = currentUser?.id;
   const currentUserRole = currentUser?.role;
   const isAdmin = currentUserRole === "ADMIN";
-  const canViewArchive =
-    isAdmin ||
-    (currentUserRole === "REVIEWER" && hasRolePermission(currentUserRole, "reviewVideo", policy));
-  const canDownloadMp4 = hasRolePermission(currentUserRole, "downloadMp4", policy);
+  // v5.0: 일반 작성자(REQUESTER)도 본인이 만든 승인·검수 완료 영상을 보관함에서 확인하고 승인본 MP4를 직접 다운로드 가능
+  const canViewArchive = Boolean(currentUser);
+  const canDownloadMp4Global = hasRolePermission(currentUserRole, "downloadMp4", policy);
+  const canDownloadAsset = (r: { requesterId?: number; status: string }) =>
+    canDownloadMp4Global ||
+    (Boolean(currentUserId && r.requesterId === currentUserId) && APPROVED_STATUSES.has(r.status));
 
   useEffect(() => {
     if (isMockMode || !canViewArchive || !currentUserId) return;
@@ -487,9 +489,9 @@ function PublicationsPageInner() {
             </div>
           </div>
 
-          {!canDownloadMp4 && (
+          {!canDownloadMp4Global && (
             <div className="mt-4 rounded-xl border border-sky-200 bg-sky-50/75 px-4 py-3 text-xs leading-relaxed text-[#0F3D75]">
-              현재 계정에는 <strong>MP4 원본 다운로드</strong> 권한이 꺼져 있습니다. 자막(.srt) 내려받기와 업로드 문구 복사는 바로 이용할 수 있으며, MP4 파일이 필요하면 관리자에게 권한 허용을 요청해 주세요.
+              미승인 영상은 검수 승인 후 내려받을 수 있습니다. <strong>승인 완료된 본인 제작 영상</strong>은 바로 MP4 다운로드와 자막(.srt)·업로드 문구 복사가 가능합니다.
             </div>
           )}
 
@@ -605,7 +607,7 @@ function PublicationsPageInner() {
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center md:shrink-0 md:justify-end">
-                      {canDownloadMp4 && (
+                      {canDownloadAsset(r) && (
                         <button
                           type="button"
                           disabled={isDownloading}

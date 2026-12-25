@@ -23,8 +23,10 @@ import {
   unwrapListResponse,
   type ClarifyRequestPayload,
   type ClarifyResponse,
+  type CloneDepartmentPayload,
   type DashboardSummaryResponse,
   type DownloadUrlResponse,
+  type ExportAspectPayload,
   type GenerateProposalsPayload,
   type GenerateProposalsResponse,
   type ListApiResponse,
@@ -437,6 +439,41 @@ export async function recomposeMotionApi(
 ): Promise<ContentRequestItem | void> {
   const item = await apiFetch<ContentRequestItem | void>(
     `/requests/${id}/versions/${version}/recompose-motion`,
+    {
+      method: "POST",
+      body: payload,
+      timeoutMs: 240_000,
+    },
+  );
+  return item ? normalizeRequestItem(item) : undefined;
+}
+
+/** v5.0 1클릭 학과 시리즈 복제("이 컨셉으로 다른 학과 버전 만들기") (`POST /api/v1/requests/{id}/clone-for-department`) */
+export async function cloneRequestForDepartmentApi(
+  id: number,
+  payload: CloneDepartmentPayload,
+): Promise<ContentRequestItem> {
+  const item = await apiFetch<ContentRequestItem>(
+    `/requests/${id}/clone-for-department`,
+    {
+      method: "POST",
+      body: payload,
+    },
+  );
+  return normalizeRequestItem(item);
+}
+
+/**
+ * S06 검수실 $0 1클릭 멀티포맷 마스터 변환 (`POST /api/v1/requests/{id}/versions/{version}/export-aspect`).
+ * - Kling 재결제 없이 16:9 ↔ 9:16 스마트 리프레임 + 대상 비율 Remotion/ASS 안전영역 마스터를 새 버전으로 즉시 생성합니다.
+ */
+export async function exportAspectRatioApi(
+  id: number,
+  version: number,
+  payload: ExportAspectPayload,
+): Promise<ContentRequestItem | void> {
+  const item = await apiFetch<ContentRequestItem | void>(
+    `/requests/${id}/versions/${version}/export-aspect`,
     {
       method: "POST",
       body: payload,

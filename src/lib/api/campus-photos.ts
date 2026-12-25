@@ -6,6 +6,8 @@ import type {
   CampusMediaAsset,
   CampusMediaListResponse,
   CampusMediaSyncResult,
+  CampusPhotoRecommendedResponse,
+  DepartmentDnaResponse,
 } from "@/types/domain";
 
 export interface CampusPhotoQuery {
@@ -38,6 +40,31 @@ export async function listCampusPhotosApi(
       limit: query?.limit ?? 120,
       offset: query?.offset ?? 0,
     },
+  });
+}
+
+/** v5.0 S03 1클릭 "학과 추천 공식 화보 자동 담기" (`GET /api/v1/campus-photos/recommended`) */
+export async function getRecommendedCampusPhotosApi(
+  deptName: string,
+  limit = 4,
+  signal?: AbortSignal,
+): Promise<CampusPhotoRecommendedResponse> {
+  return apiFetch<CampusPhotoRecommendedResponse>("/campus-photos/recommended", {
+    method: "GET",
+    signal,
+    params: { deptName, limit },
+  });
+}
+
+/** v5.0 14개 학과 스토리텔링 DNA 및 1클릭 초안 추천 조회 (`GET /api/v1/department-dna`) */
+export async function getDepartmentDnaApi(
+  dept: string,
+  signal?: AbortSignal,
+): Promise<DepartmentDnaResponse> {
+  return apiFetch<DepartmentDnaResponse>("/department-dna", {
+    method: "GET",
+    signal,
+    params: { dept },
   });
 }
 

@@ -134,7 +134,7 @@ export function ScenarioPresetsPanel({
       scriptText: p.scriptText ?? "",
       voicePreset: p.voicePreset ?? "",
       charPreset: p.charPreset ?? "",
-      autoOfficialPhotos: false,
+      autoOfficialPhotos: Boolean(p.autoOfficialPhotos),
       photos: (p.photos ?? []).map((ph) => ({ ...ph })),
       sortOrder: p.sortOrder,
       active: p.active,

@@ -7,10 +7,10 @@
  * - 가짜 AI 샘플 건물은 전면 제거하고, 공식 실사 + 추천(현수막/잡동사니 없음) 배지를 제공합니다.
  */
 
-import { Check, ExternalLink, ImageIcon, Search, Sparkles, X, ZoomIn } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Check, ExternalLink, ImageIcon, Search, Sparkles, Wand2, X, ZoomIn } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { listCampusPhotosApi } from "@/lib/api/campus-photos";
+import { getRecommendedCampusPhotosApi, listCampusPhotosApi } from "@/lib/api/campus-photos";
 import { resolveMediaUrl } from "@/lib/config";
 import { cn } from "@/lib/utils/cn";
 import {
@@ -29,6 +29,7 @@ interface CampusPhotoHubModalProps {
   maxPhotos?: number;
   isMockMode?: boolean;
   onTogglePhoto: (asset: CampusMediaAsset) => void;
+  onAutoPickRecommended?: (assets: CampusMediaAsset[], notice?: string) => void;
 }
 
 const FALLBACK_OFFICIAL_ASSETS: CampusMediaAsset[] = CAMPUS_PHOTO_LIBRARY.filter(
@@ -60,17 +61,66 @@ export function CampusPhotoHubModal({
   maxPhotos = 6,
   isMockMode = false,
   onTogglePhoto,
+  onAutoPickRecommended,
 }: CampusPhotoHubModalProps) {
-  const [scope, setScope] = useState<"ALL" | "UNIVERSITY" | "DEPARTMENT">("ALL");
+  const isSpecificDept = Boolean(
+    activeDept &&
+      activeDept.trim() &&
+      activeDept !== "충남도립대학교" &&
+      activeDept !== "전체" &&
+      activeDept !== "학교 전체",
+  );
+  const [scope, setScope] = useState<"ALL" | "UNIVERSITY" | "DEPARTMENT">(
+    isSpecificDept ? "DEPARTMENT" : "ALL",
+  );
   const [deptSlug, setDeptSlug] = useState<string>("");
   const [recommendedOnly, setRecommendedOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
+  const [autoPicking, setAutoPicking] = useState(false);
   const [items, setItems] = useState<CampusMediaAsset[]>(FALLBACK_OFFICIAL_ASSETS);
   const [universityCount, setUniversityCount] = useState(2);
   const [departmentCount, setDepartmentCount] = useState(2);
   const [deptCounts, setDeptCounts] = useState<CampusMediaDepartmentCount[]>([]);
   const [previewAsset, setPreviewAsset] = useState<CampusMediaAsset | null>(null);
+  const prevOpenRef = useRef(false);
+
+  // 모달이 열릴 때 특정 학과가 선택되어 있으면 바로 '학과별 보기' + 해당 학과로 자동 진입 (6~9클릭 -> 1클릭!)
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      if (isSpecificDept) {
+        setScope("DEPARTMENT");
+        setDeptSlug("");
+      } else {
+        setScope("ALL");
+        setDeptSlug("");
+      }
+      setSearch("");
+    }
+    prevOpenRef.current = open;
+  }, [open, isSpecificDept]);
+
+  const handleQuickRecommended = async () => {
+    if (autoPicking) return;
+    setAutoPicking(true);
+    try {
+      const res = await getRecommendedCampusPhotosApi(activeDept || "충남도립대학교", Math.min(4, maxPhotos));
+      if (onAutoPickRecommended) {
+        onAutoPickRecommended(res.items, res.notice);
+      } else {
+        for (const asset of res.items) {
+          if (!selectedPhotos.some((p) => p.imageUrl === asset.imageUrl)) {
+            onTogglePhoto(asset);
+          }
+        }
+      }
+      onClose();
+    } catch {
+      // ignore — fallback to manual pick
+    } finally {
+      setAutoPicking(false);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -160,14 +210,29 @@ export function CampusPhotoHubModal({
               대학 공식 포토갤러리·캠퍼스맵·14개 학과 앨범에서 동기화된 실제 사진만 제공합니다. ({selectedPhotos.length}/{maxPhotos}장 선택)
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="닫기"
-            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#475569] hover:bg-slate-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {!isMockMode && (
+              <button
+                type="button"
+                disabled={autoPicking}
+                onClick={() => void handleQuickRecommended()}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#0A2E5C] disabled:opacity-60"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                {autoPicking
+                  ? "추천 화보 담는 중..."
+                  : `${isSpecificDept ? activeDept : "캠퍼스"} 추천 4장 바로 담기`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="닫기"
+              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#475569] hover:bg-slate-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* 3단 범위 탭 + 검색 + 깨끗한 사진 추천 필터 */}

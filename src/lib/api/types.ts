@@ -19,6 +19,7 @@ import type {
   RequestStatus,
   ScriptMode,
   StepState,
+  SubtitleCue,
   SubtitleStyleCode,
   TvcfMotionSpec,
   TvcfTemplateCode,
@@ -263,9 +264,12 @@ export interface GenerateProposalsResponse {
   generationCostUsd?: number;
 }
 
-/** 특정 시안의 컷별 내레이션·영문 프롬프트·매칭 사진 부분 수정 요청 본문 */
+/** 특정 시안의 컷별 내레이션·영문 프롬프트·매칭 사진·화자 모드(L-Cut/정면 발화) 부분 수정 요청 본문 (v5.0) */
 export interface UpdateProposalPayload {
-  scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "visualPromptEn" | "photoId">[];
+  scenes: (Pick<ProposalScene, "sceneNo" | "narrationKo" | "visualPromptEn" | "photoId"> & {
+    speaker?: "NARRATOR" | "A" | "B";
+    speakerLabel?: string | null;
+  })[];
 }
 
 /** 최종 시안 확정 및 제작 시작 시 덮어쓸 최종 출력 스펙 옵션 */
@@ -320,6 +324,29 @@ export interface RecomposeMotionPayload {
   includeEndingCard?: boolean;
   refreshMatte?: boolean;
   bgmPreset?: BgmPresetCode;
+  /** v5.0 통합 원자적 리마스터: 자막 큐·자동 싱크·엔딩카드 커스텀·MMAudio Foley 동시 반영 */
+  cues?: SubtitleCue[];
+  autoAlignTiming?: boolean;
+  endingCard?: {
+    badgeLine?: string;
+    headline?: string;
+    subline?: string;
+    ctaLine?: string;
+  };
+  foleyEnabled?: boolean;
+}
+
+/** v5.0 $0 1클릭 멀티포맷 마스터 변환 요청 본문 (`POST /requests/{id}/versions/{version}/export-aspect`) */
+export interface ExportAspectPayload {
+  targetAspectRatio: AspectRatioCode;
+  upscaleTo1080p?: boolean;
+}
+
+/** v5.0 1클릭 학과 시리즈 복제 요청 본문 (`POST /requests/{id}/clone-for-department`) */
+export interface CloneDepartmentPayload {
+  targetDept: string;
+  autoSwapOfficialPhotos?: boolean;
+  autoAdaptScript?: boolean;
 }
 
 /** 최종 MP4 파일 서명 다운로드 URL 응답 */

@@ -84,6 +84,7 @@ import {
   cancelRequestApi,
   changePasswordApi,
   clearStoredAccessToken,
+  cloneRequestForDepartmentApi,
   createRequestApi,
   createScheduleApi,
   createScenarioPresetApi,
@@ -95,6 +96,7 @@ import {
   deleteScheduleApi,
   deleteTriggerApi,
   duplicateRequestApi,
+  exportAspectRatioApi,
   extractErrorMessage,
   generateClarifyQuestionsApi,
   generateProposalsApi,
@@ -143,7 +145,9 @@ import {
   uploadRequestDocumentApi,
   type ClarifyRequestPayload,
   type ClarifyResponse,
+  type CloneDepartmentPayload,
   type DashboardSummaryResponse,
+  type ExportAspectPayload,
   type GenerateProposalsPayload,
   type RecomposeMotionPayload,
   type ScenarioPresetPayload,
@@ -1862,9 +1866,16 @@ interface AppStoreValue {
   saveProposalEdits: (
     requestId: number,
     proposalId: string,
-    scenes: Pick<ProposalScene, "sceneNo" | "narrationKo" | "visualPromptEn" | "photoId">[],
+    scenes: (Pick<ProposalScene, "sceneNo" | "narrationKo" | "visualPromptEn" | "photoId"> & {
+      speaker?: "NARRATOR" | "A" | "B";
+      speakerLabel?: string | null;
+    })[],
   ) => Promise<boolean>;
   duplicateRequest: (id: number) => Promise<ContentRequestItem | null>;
+  cloneRequestForDepartment: (
+    id: number,
+    payload: CloneDepartmentPayload,
+  ) => Promise<ContentRequestItem | null>;
   deleteRequestsBulk: (ids: number[]) => Promise<boolean>;
   cancelRequest: (id: number) => Promise<void>;
   advanceRequestStep: (
@@ -1886,6 +1897,11 @@ interface AppStoreValue {
     id: number,
     version: number,
     payload: RecomposeMotionPayload,
+  ) => Promise<boolean>;
+  exportAspectRatioLightweight: (
+    id: number,
+    version: number,
+    payload: ExportAspectPayload,
   ) => Promise<boolean>;
   runVersionQaLightweight: (id: number, version: number) => Promise<boolean>;
   submitReview: (
@@ -3871,16 +3887,22 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         includeEndingCard?: boolean;
       },
     ) => {
-      if (!hasRolePermission(currentUser?.role, "reviewVideo", policy)) {
-        showToast("현재 역할에는 자막 수정 권한이 없습니다.", { type: "warning" });
+      const target = requests.find((r) => r.id === id);
+      const isOwner = Boolean(target && currentUser && target.requesterId === currentUser.id);
+      const canReview = hasRolePermission(currentUser?.role, "reviewVideo", policy);
+      if (!canReview && !isOwner) {
+        showToast("본인이 작성한 영상 또는 검수 권한 계정만 자막을 수정할 수 있습니다.", { type: "warning" });
         return false;
       }
-      const target = requests.find((r) => r.id === id);
       if (target && !canViewRequest(target, currentUser, policy)) {
         showToast("이 요청의 자막을 수정할 권한이 없습니다.", { type: "warning" });
         return false;
       }
-      if (target && target.status !== "REVIEW_PENDING") {
+      if (
+        target &&
+        target.status !== "REVIEW_PENDING" &&
+        !(canReview && (target.status === "PUBLISH_PENDING" || target.status === "PUBLISHED"))
+      ) {
         showToast("검수 대기 상태에서만 자막을 수정할 수 있습니다.", { type: "warning" });
         return false;
       }
@@ -4434,13 +4456,65 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   // ============================================================================
 
   /**
-   * 검수 대기(`REVIEW_PENDING`) 영상의 TVCF 모션 템플릿·자막 스타일·SFX·엔딩카드만 0원 즉시 재합성.
-   * 기존 Kling 원본(`-raw.mp4`)과 캐시된 RVM 인물 매트(`-matte.mp4`)를 재사용하므로 AI 추가 과금 $0.
+   * v5.0 1클릭 학과 시리즈 복제("이 컨셉으로 다른 학과 버전 만들기").
+   * 우수 영상의 스타일을 그대로 계승하고 대상 학과의 공식 DSLR 사진·스토리 DNA로 새 초안을 생성합니다.
+   */
+  const cloneRequestForDepartment = useCallback(
+    async (
+      id: number,
+      payload: CloneDepartmentPayload,
+    ): Promise<ContentRequestItem | null> => {
+      if (!currentUser || !hasRolePermission(currentUser.role, "createRequest", policy)) {
+        showToast("현재 역할에는 학과 시리즈 복제 권한이 없습니다.", { type: "warning" });
+        return null;
+      }
+      if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
+        try {
+          const cloned = await cloneRequestForDepartmentApi(id, payload);
+          if (sessionGenRef.current !== genAtStart) return null;
+          upsertRequestInState(cloned);
+          invalidateServerFreshness();
+          void refreshDashboardSummary();
+          showToast(
+            `${payload.targetDept} 버전 초안을 생성했습니다. 공식 사진과 학과 DNA가 자동 채워졌습니다!`,
+            { type: "success" },
+          );
+          return cloned;
+        } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return null;
+          showToast(extractErrorMessage(err, "학과 시리즈 복제에 실패했습니다."), {
+            type: "error",
+          });
+          return null;
+        }
+      }
+      return duplicateRequest(id);
+    },
+    [
+      currentUser,
+      policy,
+      duplicateRequest,
+      upsertRequestInState,
+      invalidateServerFreshness,
+      refreshDashboardSummary,
+      showToast,
+    ],
+  );
+
+  /**
+   * v5.0 검수실 $0 통합 리마스터(자막·TVCF 모션·색보정·1080p CAS·엔딩카드·AI BGM·Foley 원자적 적용).
+   * 작성자 본인(REVIEW_PENDING) 및 검수자/관리자(검수 대기 + 승인 완료) 모두 추가 비용 $0으로 실행 가능합니다.
    */
   const recomposeMotionLightweight = useCallback(
     async (id: number, version: number, payload: RecomposeMotionPayload) => {
-      if (!hasRolePermission(currentUser?.role, "reviewVideo", policy)) {
-        showToast("현재 역할에는 TVCF 모션 재합성 권한이 없습니다.", { type: "warning" });
+      const target = requests.find((r) => r.id === id);
+      const isOwner = Boolean(target && currentUser && target.requesterId === currentUser.id);
+      const canReview = hasRolePermission(currentUser?.role, "reviewVideo", policy);
+      if (!canReview && !isOwner) {
+        showToast("본인이 작성한 영상 또는 검수 권한 계정만 무료 리마스터를 실행할 수 있습니다.", {
+          type: "warning",
+        });
         return false;
       }
       if (!USE_MOCK_API) {
@@ -4451,11 +4525,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           if (updated) {
             upsertRequestInState(updated);
           }
-          showToast("TVCF 모션 · 자막 · 효과음을 0원으로 즉시 재합성했습니다.", { type: "success" });
+          showToast("변경사항을 0원으로 한 번에 즉시 재합성했습니다.", { type: "success" });
           return true;
         } catch (err) {
           if (sessionGenRef.current !== genAtStart) return false;
-          showToast(extractErrorMessage(err, "TVCF 모션 재합성에 실패했습니다."), { type: "error" });
+          showToast(extractErrorMessage(err, "무료 리마스터 재합성에 실패했습니다."), {
+            type: "error",
+          });
           return false;
         }
       }
@@ -4465,12 +4541,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           r.id === id
             ? {
                 ...r,
-                tvcfTemplate: payload.tvcfTemplate,
+                tvcfTemplate: payload.tvcfTemplate ?? r.tvcfTemplate,
                 subtitleStyle: payload.subtitleStyle ?? r.subtitleStyle,
-                bgmPreset:
-                  payload.bgmPreset && payload.bgmPreset !== "none"
-                    ? payload.bgmPreset
-                    : r.bgmPreset,
+                bgmPreset: payload.bgmPreset ?? r.bgmPreset,
                 motionSpec: payload.motionSpec ?? r.motionSpec,
                 includeEndingCard:
                   typeof payload.includeEndingCard === "boolean"
@@ -4481,11 +4554,51 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             : r,
         ),
       );
-      appendAudit("TVCF 모션 무료 재합성", `#${id} (${payload.tvcfTemplate})`);
-      showToast("TVCF 모션 · 자막 스타일을 반영했습니다. (추가 비용 0원)", { type: "success" });
+      appendAudit("통합 리마스터 ($0)", `#${id}`);
+      showToast("변경사항을 반영했습니다. (추가 비용 0원)", { type: "success" });
       return true;
     },
-    [currentUser, policy, appendAudit, showToast, upsertRequestInState],
+    [currentUser, policy, requests, appendAudit, showToast, upsertRequestInState],
+  );
+
+  /**
+   * v5.0 $0 1클릭 멀티포맷 마스터 변환 (16:9 ↔ 9:16).
+   * Kling 재결제 없이 RVM 인물 중심 스마트 리프레임 + 대상 비율 안전영역 자막/타이포 새 버전을 생성합니다.
+   */
+  const exportAspectRatioLightweight = useCallback(
+    async (id: number, version: number, payload: ExportAspectPayload) => {
+      const target = requests.find((r) => r.id === id);
+      const isOwner = Boolean(target && currentUser && target.requesterId === currentUser.id);
+      const canReview = hasRolePermission(currentUser?.role, "reviewVideo", policy);
+      if (!canReview && !isOwner) {
+        showToast("멀티포맷 변환 권한이 없습니다.", { type: "warning" });
+        return false;
+      }
+      if (!USE_MOCK_API) {
+        const genAtStart = sessionGenRef.current;
+        try {
+          const updated = await exportAspectRatioApi(id, version, payload);
+          if (sessionGenRef.current !== genAtStart) return false;
+          if (updated) {
+            upsertRequestInState(updated);
+          }
+          const label = payload.targetAspectRatio === "9:16" ? "쇼츠·릴스(9:16)" : "유튜브 가로(16:9)";
+          showToast(`${label} 마스터 버전을 0원으로 즉시 생성했습니다! 버전 선택에서 바로 다운로드하세요.`, {
+            type: "success",
+          });
+          return true;
+        } catch (err) {
+          if (sessionGenRef.current !== genAtStart) return false;
+          showToast(extractErrorMessage(err, "멀티포맷 무료 변환에 실패했습니다."), {
+            type: "error",
+          });
+          return false;
+        }
+      }
+      showToast("시연 모드에서는 멀티포맷 변환이 즉시 완료 처리됩니다.", { type: "success" });
+      return true;
+    },
+    [currentUser, policy, requests, showToast, upsertRequestInState],
   );
 
   /**
@@ -4493,8 +4606,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
    */
   const runVersionQaLightweight = useCallback(
     async (id: number, version: number) => {
-      if (!hasRolePermission(currentUser?.role, "reviewVideo", policy)) {
-        showToast("현재 역할에는 AI 품질 검수 권한이 없습니다.", { type: "warning" });
+      const target = requests.find((r) => r.id === id);
+      const isOwner = Boolean(target && currentUser && target.requesterId === currentUser.id);
+      const canReview = hasRolePermission(currentUser?.role, "reviewVideo", policy);
+      if (!canReview && !isOwner) {
+        showToast("본인이 작성한 영상 또는 검수 권한 계정만 AI 품질 검수를 실행할 수 있습니다.", {
+          type: "warning",
+        });
         return false;
       }
       if (!USE_MOCK_API) {
@@ -5226,12 +5344,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     generateProposalsForRequest,
     saveProposalEdits,
     duplicateRequest,
+    cloneRequestForDepartment,
     deleteRequestsBulk,
     cancelRequest,
     advanceRequestStep,
     retryFailedJob,
     updateSubtitlesLightweight,
     recomposeMotionLightweight,
+    exportAspectRatioLightweight,
     runVersionQaLightweight,
     submitReview,
     requestPartialRegen,
@@ -5280,6 +5400,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         latestActionsRef.current.generateProposalsForRequest(...args),
       saveProposalEdits: (...args) => latestActionsRef.current.saveProposalEdits(...args),
       duplicateRequest: (...args) => latestActionsRef.current.duplicateRequest(...args),
+      cloneRequestForDepartment: (...args) =>
+        latestActionsRef.current.cloneRequestForDepartment(...args),
       deleteRequestsBulk: (...args) => latestActionsRef.current.deleteRequestsBulk(...args),
       cancelRequest: (...args) => latestActionsRef.current.cancelRequest(...args),
       advanceRequestStep: (...args) => latestActionsRef.current.advanceRequestStep(...args),
@@ -5288,6 +5410,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         latestActionsRef.current.updateSubtitlesLightweight(...args),
       recomposeMotionLightweight: (...args) =>
         latestActionsRef.current.recomposeMotionLightweight(...args),
+      exportAspectRatioLightweight: (...args) =>
+        latestActionsRef.current.exportAspectRatioLightweight(...args),
       runVersionQaLightweight: (...args) =>
         latestActionsRef.current.runVersionQaLightweight(...args),
       submitReview: (...args) => latestActionsRef.current.submitReview(...args),

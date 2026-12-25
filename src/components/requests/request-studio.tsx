@@ -61,6 +61,7 @@ import {
   ShieldCheck,
   Sparkles,
   Upload,
+  Wand2,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -77,11 +78,13 @@ import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { SubtitleStyleSelect } from "@/components/ui/subtitle-style-select";
 import { VideoThumbnail } from "@/components/ui/video-thumbnail";
-import type {
-  ClarifyQuestionDto,
-  ClarifyResponse,
-  PromptInterviewTurn,
-  PromptSlotStatus,
+import {
+  getDepartmentDnaApi,
+  getRecommendedCampusPhotosApi,
+  type ClarifyQuestionDto,
+  type ClarifyResponse,
+  type PromptInterviewTurn,
+  type PromptSlotStatus,
 } from "@/lib/api";
 import {
   parsePositiveSafeId,
@@ -136,7 +139,9 @@ import {
   type AspectRatioCode,
   type BgmPresetCode,
   type CampusMediaAsset,
+  type CinemaColorLookCode,
   type ContentRequestItem,
+  type DepartmentDnaResponse,
   type PhotoSceneTag,
   type ProposalVariant,
   type RequestDocument,
@@ -368,11 +373,11 @@ export function RequestStudio({
   const [docDragging, setDocDragging] = useState(false);
   const [photoDragging, setPhotoDragging] = useState(false);
 
-  // --- 2-4. 1단계 입력 폼 상태 (v2.0: 30초 6컷 · 시네마 자막 · TVCF 모션) ---
+  // --- 2-4. 1단계 입력 폼 상태 (v5.0 기본값: 20초 4컷 공모전 포맷 · 시네마 자막 · StudioFrame · 1080p CAS 무료 업스케일) ---
   const [title, setTitle] = useState(existing?.title ?? "");
   const [dept, setDept] = useState(existing?.dept ?? currentUser?.dept ?? "충남도립대학교");
   const [purpose, setPurpose] = useState(existing?.purpose ?? "");
-  const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 30);
+  const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 20);
   const [resolution, setResolution] = useState<VideoResolution>(existing?.resolution ?? "720p");
   const [aspectRatio, setAspectRatio] = useState<AspectRatioCode>(existing?.aspectRatio ?? "16:9");
   const [bgmPreset, setBgmPreset] = useState<BgmPresetCode>(
@@ -382,11 +387,21 @@ export function RequestStudio({
   const [scriptText, setScriptText] = useState(existing?.scriptText ?? "");
   const [ttsVoice, setTtsVoice] = useState(existing?.ttsVoice ?? "ko_female_bright");
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleCode>(
-    normalizeSubtitleStyleCode(existing?.subtitleStyle ?? "cinema_white"),
+    normalizeSubtitleStyleCode(existing?.subtitleStyle ?? "cinema_gradient"),
   );
   const [tvcfTemplate, setTvcfTemplate] = useState<TvcfTemplateCode>(
-    existing?.tvcfTemplate ?? "none",
+    existing?.tvcfTemplate ?? "studio_frame",
   );
+  const [colorLook, setColorLook] = useState<CinemaColorLookCode>(
+    (existing?.motionSpec?.colorLook as CinemaColorLookCode) ?? "auto",
+  );
+  const [upscaleTo1080p, setUpscaleTo1080p] = useState<boolean>(
+    typeof existing?.motionSpec?.upscaleTo1080p === "boolean"
+      ? existing.motionSpec.upscaleTo1080p
+      : true,
+  );
+  const [deptDna, setDeptDna] = useState<DepartmentDnaResponse | null>(null);
+  const [loadingDeptPhotos, setLoadingDeptPhotos] = useState(false);
   const [showAiWatermark, setShowAiWatermark] = useState(
     policy.enforceAiWatermark ? true : (existing?.showAiWatermark ?? policy.aiWatermarkEnabled),
   );
@@ -1464,7 +1479,79 @@ export function RequestStudio({
     showToast(`충남도립대 캠퍼스 전경 ${toAdd.length}장을 담았습니다.`, { type: "success" });
   };
 
-  /** 선택한 시나리오 프리셋의 제목·학과·목적·길이·대본·코치 톤을 폼에 즉시 반영 */
+  // v5.0: 선택된 학과의 스토리텔링 DNA(고3 공감 훅·공식 팩트·진로)를 백그라운드 로드
+  useEffect(() => {
+    if (isMockMode || !dept) return;
+    const ctrl = new AbortController();
+    getDepartmentDnaApi(dept, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setDeptDna(res);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setDeptDna(null);
+      });
+    return () => ctrl.abort();
+  }, [dept, isMockMode]);
+
+  /** v5.0: 선택한 학과의 공식 DSLR 화보 3장 + 캠퍼스 항공 1장을 1클릭 자동 매칭 */
+  const handleAutoFillDeptPhotos = async (targetDept = dept, replacePresetOnly = false) => {
+    if (loadingDeptPhotos) return;
+    if (isMockMode) {
+      addCampusAerialPhotos();
+      return;
+    }
+    setLoadingDeptPhotos(true);
+    try {
+      const res = await getRecommendedCampusPhotosApi(targetDept || "충남도립대학교", 4);
+      if (!res.items || res.items.length === 0) {
+        addCampusAerialPhotos();
+        return;
+      }
+      const mapped: RequestPhoto[] = res.items.slice(0, 6).map((asset, idx) => ({
+        id: `ph-preset-${Date.now()}-${idx}`,
+        name: asset.title.endsWith(".jpg") ? asset.title : `${asset.title}.jpg`,
+        color: PHOTO_COLORS[idx % PHOTO_COLORS.length],
+        imageUrl: asset.imageUrl,
+        role: "I2V_REF" as RequestPhoto["role"],
+        sceneTag: (asset.sceneTag as PhotoSceneTag) || "CLASSROOM_LAB",
+        description: asset.description || asset.title,
+      }));
+      setPhotos((prev) => {
+        if (replacePresetOnly || prev.length === 0 || prev.every((ph) => ph.id.startsWith("ph-preset-"))) {
+          return mapped;
+        }
+        const existingUrls = new Set(prev.map((p) => p.imageUrl));
+        const toAppend = mapped.filter((m) => !existingUrls.has(m.imageUrl));
+        return [...prev, ...toAppend].slice(0, 6);
+      });
+      markDirty();
+      showToast(res.notice || `${res.deptName} 공식 추천 화보 ${mapped.length}장을 담았습니다.`, {
+        type: res.fallbackUsed ? "warning" : "success",
+      });
+    } catch {
+      addCampusAerialPhotos();
+    } finally {
+      setLoadingDeptPhotos(false);
+    }
+  };
+
+  /** v5.0: 14개 학과 DNA로 제목·핵심내용·공식 화보를 한 번에 채우기 */
+  const applyDepartmentDnaKickstart = () => {
+    if (!deptDna) return;
+    setTitle(deptDna.suggestedTitle);
+    setPurpose(deptDna.suggestedPurpose);
+    setScriptText(deptDna.suggestedScript);
+    setDurationSec(20);
+    markDirty();
+    if (photos.length === 0) {
+      void handleAutoFillDeptPhotos(deptDna.deptName, true);
+    }
+    showToast(`${deptDna.deptName} 스토리 DNA(공감 훅·공식 팩트·진로)를 적용했습니다!`, {
+      type: "success",
+    });
+  };
+
+  /** 선택한 시나리오 프리셋의 제목·학과·목적·길이·대본·V16 스튜디오 번들·공식 DSLR을 폼에 즉시 반영 */
   const applyPresetImmediately = (idx: number) => {
     const p = activePresets[idx];
     if (!p) return;
@@ -1472,6 +1559,11 @@ export function RequestStudio({
     setDept(p.dept);
     setPurpose(p.purpose);
     setDurationSec(p.durationSec);
+    if (p.tvcfTemplate) setTvcfTemplate(p.tvcfTemplate);
+    if (p.subtitleStyle) setSubtitleStyle(normalizeSubtitleStyleCode(p.subtitleStyle));
+    if (p.aspectRatio) setAspectRatio(p.aspectRatio);
+    if (p.bgmPreset) setBgmPreset(p.bgmPreset);
+    if (p.colorLook) setColorLook(p.colorLook);
     // AI 모드에서는 이전 프리셋의 대본이 숨겨져 남지 않도록 항상 현재 프리셋 대본으로 동기화
     if (scriptMode === "MANUAL" || scriptMode === "AI") {
       setScriptText(p.scriptText ?? "");
@@ -1480,6 +1572,7 @@ export function RequestStudio({
     const canReplacePhotos =
       photos.length === 0 || photos.every((ph) => ph.id.startsWith("ph-preset-"));
     let loadedPhotoCount = 0;
+    let fetchingOfficialDeptPhotos = false;
     if (canReplacePhotos) {
       if (presetPhotos.length > 0) {
         const mapped = presetPhotos.slice(0, 6).map((item, i) => ({
@@ -1494,17 +1587,9 @@ export function RequestStudio({
         setPhotos(mapped);
         loadedPhotoCount = mapped.length;
       } else if (p.autoOfficialPhotos) {
-        const officialItems = CAMPUS_PHOTO_LIBRARY.filter((item) => item.official).map((item, i) => ({
-          id: `ph-preset-${Date.now()}-${i}`,
-          name: item.name,
-          color: item.color,
-          imageUrl: item.imageUrl,
-          role: "I2V_REF" as RequestPhoto["role"],
-          sceneTag: item.sceneTag,
-          description: item.description,
-        }));
-        setPhotos(officialItems);
-        loadedPhotoCount = officialItems.length;
+        // v5.0: V15/V16 공모전·학과 프리셋 클릭 시 해당 학과 공식 DSLR 화보 3장 + 캠퍼스 항공 1장 자동 매칭!
+        fetchingOfficialDeptPhotos = true;
+        void handleAutoFillDeptPhotos(p.dept, true);
       } else if (photos.length > 0) {
         // 직전 프리셋에서 자동으로 채워졌던 사진만 비우고, 사용자가 직접 올린 사진은 유지
         setPhotos([]);
@@ -1533,14 +1618,16 @@ export function RequestStudio({
     setDirty(true);
     if (proposalsGenerated) setProposalsStale(true);
     setValidationError(null);
-    showToast(
-      loadedPhotoCount > 0
-        ? `‘${p.label}’ 템플릿과 맞춤 사진 ${loadedPhotoCount}장을 불러왔습니다.`
-        : presetPhotos.length > 0 && !canReplacePhotos
-          ? `‘${p.label}’ 템플릿을 불러왔습니다. (직접 올린 사진 유지)`
-          : `‘${p.label}’ 템플릿을 불러왔습니다.`,
-      { type: "success" },
-    );
+    if (!fetchingOfficialDeptPhotos) {
+      showToast(
+        loadedPhotoCount > 0
+          ? `‘${p.label}’ 템플릿과 맞춤 사진 ${loadedPhotoCount}장을 불러왔습니다.`
+          : presetPhotos.length > 0 && !canReplacePhotos
+            ? `‘${p.label}’ 템플릿을 불러왔습니다. (직접 올린 사진 유지)`
+            : `‘${p.label}’ 템플릿을 불러왔습니다.`,
+        { type: "success" },
+      );
+    }
   };
 
   /** 시나리오 프리셋 클릭 핸들러: 사용자가 직접 수정한 내용이 있을 때만 덮어쓰기 확인창 표시 */
@@ -1613,6 +1700,7 @@ export function RequestStudio({
           ttsVoice,
           subtitleStyle,
           tvcfTemplate,
+          motionSpec: { colorLook, upscaleTo1080p },
           showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
           includeEndingCard,
           desiredPublishDate: DATE_RE.test(desiredPublishDate)
@@ -2570,6 +2658,7 @@ export function RequestStudio({
         ttsVoice,
         subtitleStyle,
         tvcfTemplate,
+        motionSpec: { colorLook, upscaleTo1080p },
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
         includeEndingCard,
         desiredPublishDate,
@@ -2699,6 +2788,7 @@ export function RequestStudio({
         ttsVoice,
         subtitleStyle,
         tvcfTemplate,
+        motionSpec: { colorLook, upscaleTo1080p },
         showAiWatermark: policy.enforceAiWatermark ? true : showAiWatermark,
         includeEndingCard,
         desiredPublishDate,
@@ -3449,6 +3539,30 @@ export function RequestStudio({
                     placeholder="수험생에게 꼭 알리고 싶은 일정·장학금·전형 강점을 한두 줄로 적어주세요"
                     className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-4 text-[0.9375rem] leading-relaxed placeholder:text-[#64748B] focus:border-[#0F3D75] focus:bg-white"
                   />
+                  {/* v5.0: 충남도립대학교 14개 학과 스토리텔링 DNA 1클릭 채우기 카드 (Kling 직접 사용 대비 핵심 차별점) */}
+                  {deptDna && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#EFF4FA] to-white px-3.5 py-2.5">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[0.75rem] font-bold text-[#0F3D75]">
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{deptDna.deptName} 공식 홍보 DNA</span>
+                          <span className="font-normal text-[#475569]">· {deptDna.verifiedDeptFactKo}</span>
+                        </div>
+                        <p className="truncate text-xs text-[#334155]" title={deptDna.teenHookKo}>
+                          추천 첫 3초 훅: “{deptDna.teenHookKo}”
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={studioBusy}
+                        onClick={applyDepartmentDnaKickstart}
+                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#0A2E5C] disabled:opacity-50"
+                      >
+                        <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>이 학과 DNA로 자동 채우기</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -3854,21 +3968,20 @@ export function RequestStudio({
                     )}
                     {photos.length < 6 && (
                       <div className="space-y-2.5">
-                        {/* 초상권 동의 확인 — 내 PC 사진 올리기 버튼 바로 위에 인접 배치 */}
-                        <div className="rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs">
-                          <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 font-medium text-[#0F172A] sm:min-h-0">
-                            <input
-                              type="checkbox"
-                              checked={photoConsentConfirmed}
-                              onChange={(e) => {
-                                setPhotoConsentConfirmed(e.target.checked);
-                                if (e.target.checked) setFileError(null);
-                              }}
-                              className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 accent-[#0F3D75]"
-                            />
-                            <span>내 PC 사진 업로드 시 초상권·사용 동의 확인 (공식 사진함은 사전 검증 완료)</span>
-                          </label>
-                        </div>
+                        {/* v5.0: 1클릭 학과 공식 추천 DSLR 화보 자동 담기 (최상단 원클릭 CTA) */}
+                        <button
+                          type="button"
+                          disabled={studioBusy || loadingDeptPhotos}
+                          onClick={() => void handleAutoFillDeptPhotos(dept, false)}
+                          className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/35 bg-[#EFF4FA] px-3 py-2.5 text-xs font-bold text-[#0F3D75] transition hover:bg-[#0F3D75] hover:text-white disabled:cursor-wait disabled:opacity-60 sm:min-h-0"
+                        >
+                          <Wand2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {loadingDeptPhotos
+                              ? "공식 DSLR 화보 매칭 중…"
+                              : `${dept && dept !== "충남도립대학교" ? `${dept} 공식 추천 화보` : "충남도립대 공식 추천 화보"} 4장 한 번에 자동 담기 (검증 완료)`}
+                          </span>
+                        </button>
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           <button
                             id="campus-photo-lib-btn"
@@ -3878,10 +3991,10 @@ export function RequestStudio({
                               setPhotoLibOpenerSelector("#campus-photo-lib-btn");
                               setPhotoLibraryOpen(true);
                             }}
-                            className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/30 bg-[#0F3D75]/[0.04] py-3 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/10 disabled:cursor-not-allowed disabled:opacity-45"
+                            className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F3D75]/25 bg-white py-3 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/[0.05] disabled:cursor-not-allowed disabled:opacity-45"
                           >
                             <FolderOpen className="h-4 w-4" aria-hidden="true" />
-                            <span>충남도립대 공식 사진함</span>
+                            <span>충남도립대 공식 사진함 직접 고르기</span>
                           </button>
                           <button
                             type="button"
@@ -3890,7 +4003,7 @@ export function RequestStudio({
                             onClick={() => {
                               if (!photoConsentConfirmed) {
                                 setFileError(
-                                  "개인 사진 업로드 전 '초상권·사용 동의' 확인란에 체크해 주세요.",
+                                  "내 PC 개인 사진 업로드 시 아래 '초상권·사용 동의' 확인란에 체크해 주세요. (공식 사진함은 동의 불필요)",
                                 );
                                 return;
                               }
@@ -3914,15 +4027,21 @@ export function RequestStudio({
                             </span>
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          disabled={studioBusy}
-                          onClick={addCampusAerialPhotos}
-                          className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border hairline bg-[#F8FAFC] px-3 py-2 text-xs font-medium text-[#334155] transition hover:border-[#0F3D75]/40 hover:bg-white hover:text-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-0"
-                        >
-                          <ImageIcon className="h-3.5 w-3.5 text-[#0F3D75]" aria-hidden="true" />
-                          <span>캠퍼스 전경 2장만 빠르게 담기 (전 학과 공통)</span>
-                        </button>
+                        {/* 초상권 동의 확인 — PC 업로드용 보조 영역으로 하단 분리해 공식 사진 선택 흐름 방해 제거 */}
+                        <div className="rounded-lg border hairline bg-[#F8FAFC] px-3 py-1.5 text-[0.6875rem] text-[#475569]">
+                          <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 font-medium text-[#334155] sm:min-h-0">
+                            <input
+                              type="checkbox"
+                              checked={photoConsentConfirmed}
+                              onChange={(e) => {
+                                setPhotoConsentConfirmed(e.target.checked);
+                                if (e.target.checked) setFileError(null);
+                              }}
+                              className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-slate-300 accent-[#0F3D75]"
+                            />
+                            <span>내 PC 사진 직접 업로드 시 초상권·사용 동의 확인 (공식 사진함은 사전 검증 완료)</span>
+                          </label>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -4342,6 +4461,52 @@ export function RequestStudio({
                         markDirty(false);
                       }}
                     />
+                  </div>
+
+                  {/* v5.0: 시네마 색보정 룩 & 720p→1080p CAS 무료 마스터링 사전 지정 */}
+                  <div className="space-y-2 rounded-lg border hairline bg-[#F8FAFC] p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="studio-color-look"
+                        className="whitespace-nowrap text-xs font-semibold text-[#334155]"
+                      >
+                        시네마 색보정 (무료)
+                      </label>
+                      <Select
+                        id="studio-color-look"
+                        compact
+                        wrapperClassName="min-w-0 flex-1 sm:w-44 sm:flex-none"
+                        value={colorLook}
+                        onChange={(e) => {
+                          setColorLook(e.target.value as CinemaColorLookCode);
+                          markDirty(false);
+                        }}
+                      >
+                        <option value="auto">자동 추천 (템플릿 최적)</option>
+                        <option value="clean_campus">클린 캠퍼스 (녹색 편향 제거)</option>
+                        <option value="warm_golden">골든아워 웜 톤 (감성)</option>
+                        <option value="cinema_2383">Kodak 2383 영화 색감</option>
+                        <option value="vibrant_pop">비비드 팝 (숏폼 선명)</option>
+                        <option value="none">보정 없음 (원본)</option>
+                      </Select>
+                    </div>
+                    <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#334155]">
+                      <span>
+                        <strong>1080p CAS 무료 업스케일</strong>
+                        <span className="ml-1 text-[0.6875rem] text-[#64748B]">
+                          (720p 비용으로 1080p 초선명 출력)
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={upscaleTo1080p}
+                        onChange={(e) => {
+                          setUpscaleTo1080p(e.target.checked);
+                          markDirty(false);
+                        }}
+                        className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-[#0F3D75]"
+                      />
+                    </label>
                   </div>
                 </div>
 
@@ -5526,24 +5691,48 @@ export function RequestStudio({
                           </span>
                           {(() => {
                             const spk = String(sc.speaker ?? "").toUpperCase();
-                            if (spk === "NARRATOR" && sc.sceneNo > 1) {
+                            const isLcut = spk === "NARRATOR";
+                            const toggleSceneSpeaker = () => {
+                              const nextSpeaker: "NARRATOR" | "A" = isLcut ? "A" : "NARRATOR";
+                              const nextLabel = nextSpeaker === "NARRATOR" ? null : "정면 발화";
+                              setProposals((prev) =>
+                                prev.map((p) =>
+                                  p.id !== activeProposal.id
+                                    ? p
+                                    : {
+                                        ...p,
+                                        scenes: p.scenes.map((item, i) =>
+                                          i === sIdx
+                                            ? { ...item, speaker: nextSpeaker, speakerLabel: nextLabel }
+                                            : item,
+                                        ),
+                                      },
+                                ),
+                              );
+                              if (!dirty) setDirty(true);
+                            };
+                            if (isLcut) {
                               return (
-                                <span
-                                  title="인물이 카메라를 보지 않고 실제 전공 실습·액션에 몰입하며 동일 화자의 자연스러운 보이스오버(L-Cut)가 흐르는 영화형 컷입니다."
-                                  className="shrink-0 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-indigo-700 ring-1 ring-indigo-200"
+                                <button
+                                  type="button"
+                                  onClick={toggleSceneSpeaker}
+                                  title="클릭해 [몰입 액션 · L-Cut 보이스오버] ↔ [정면 발화] 연출을 바로 전환할 수 있습니다."
+                                  className="shrink-0 cursor-pointer rounded-md bg-indigo-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-indigo-700 ring-1 ring-indigo-200 transition hover:bg-indigo-100"
                                 >
-                                  몰입 액션 · L-Cut
-                                </span>
+                                  {sc.sceneNo > 1 ? "몰입 액션 · L-Cut ⇄" : "오프닝 보이스오버 ⇄"}
+                                </button>
                               );
                             }
-                            if (spk === "A" || spk === "B") {
-                              return (
-                                <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-emerald-700 ring-1 ring-emerald-200">
-                                  {sc.speakerLabel || "정면 발화"}
-                                </span>
-                              );
-                            }
-                            return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={toggleSceneSpeaker}
+                                title="클릭해 [정면 발화] ↔ [몰입 액션 · L-Cut 보이스오버] 연출을 바로 전환할 수 있습니다."
+                                className="shrink-0 cursor-pointer rounded-md bg-emerald-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-emerald-700 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                              >
+                                {sc.speakerLabel || "정면 발화"} ⇄
+                              </button>
+                            );
                           })()}
                           <span
                             title={sceneTitleLabel}
@@ -5917,6 +6106,20 @@ export function RequestStudio({
         maxPhotos={6}
         isMockMode={isMockMode}
         onTogglePhoto={handleSelectOfficialAsset}
+        onAutoPickRecommended={(assets, notice) => {
+          const mapped: RequestPhoto[] = assets.slice(0, 6).map((asset, idx) => ({
+            id: `ph-preset-${Date.now()}-${idx}`,
+            name: asset.title.endsWith(".jpg") ? asset.title : `${asset.title}.jpg`,
+            color: PHOTO_COLORS[idx % PHOTO_COLORS.length],
+            imageUrl: asset.imageUrl,
+            role: "I2V_REF" as RequestPhoto["role"],
+            sceneTag: (asset.sceneTag as PhotoSceneTag) || "CLASSROOM_LAB",
+            description: asset.description || asset.title,
+          }));
+          setPhotos(mapped);
+          markDirty();
+          if (notice) showToast(notice, { type: "success" });
+        }}
       />
 
       {/* 12-4. 최종 유료 영상 제작 시작 전 확인 대화상자 (시안·비용·소요시간·검수 후 공개 안내) */}

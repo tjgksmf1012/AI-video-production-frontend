@@ -114,6 +114,18 @@ export interface TvcfMotionSpec {
   colorLook?: CinemaColorLookCode;
   /** v3.0 720p 원본 → 1080p Lanczos+CAS 고선명 업스케일 마스터링 여부 */
   upscaleTo1080p?: boolean;
+  /** v5.0 RTX 4090 MMAudio 현장 Foley 합성 여부 */
+  foleyEnabled?: boolean;
+  /** v5.0 커스텀 엔딩카드 문구 오버라이드 */
+  endingCard?: {
+    badgeLine?: string;
+    headline?: string;
+    subline?: string;
+    ctaLine?: string;
+  };
+  /** v5.0 멀티포맷 변환 버전의 화면비 */
+  aspectRatio?: AspectRatioCode;
+  reframedFromVersion?: number;
   beats?: TvcfBeatSpec[];
   [key: string]: unknown;
 }
@@ -213,6 +225,29 @@ export interface CampusMediaSyncResult {
   failedCount: number;
   departmentsSynced: string[];
   summary: string;
+}
+
+/** v5.0 S03 1클릭 학과 추천 공식 화보 응답 모델 */
+export interface CampusPhotoRecommendedResponse {
+  deptName: string;
+  items: CampusMediaAsset[];
+  deptMatchedCount: number;
+  fallbackUsed: boolean;
+  notice: string;
+}
+
+/** v5.0 충남도립대학교 14개 학과 스토리텔링 DNA 응답 모델 */
+export interface DepartmentDnaResponse {
+  deptName: string;
+  teenHookKo: string;
+  misconceptionTwistKo: string;
+  careerPayoffKo: string;
+  verifiedDeptFactKo: string;
+  universityKillerFactsKo: string;
+  practiceAttireArcNote: string;
+  suggestedTitle: string;
+  suggestedPurpose: string;
+  suggestedScript: string;
 }
 /** 참조 사진의 장면 역할 태그 (AI 시안 생성 시 어느 컷에 어떤 사진을 자동 매칭할지 판단하는 기준) */
 export type PhotoSceneTag =
@@ -952,7 +987,7 @@ export interface ScenarioPresetPhoto {
   color?: string;
 }
 
-/** DB V9/V11 `scenario_presets` 테이블과 매핑되는 원클릭 시나리오 프리셋 엔티티 */
+/** DB V9/V11/V16 `scenario_presets` 테이블과 매핑되는 원클릭 시나리오 프리셋 풀번들 엔티티 (v5.0) */
 export interface ScenarioPreset {
   id: number;
   code: string;
@@ -971,6 +1006,12 @@ export interface ScenarioPreset {
   sortOrder: number;
   active: boolean;
   updatedAt?: string;
+  /** V16 스튜디오 풀번들 설정 */
+  tvcfTemplate?: TvcfTemplateCode;
+  subtitleStyle?: SubtitleStyleCode;
+  aspectRatio?: AspectRatioCode;
+  bgmPreset?: BgmPresetCode;
+  colorLook?: CinemaColorLookCode;
 }
 
 const PRESET_PHOTO_SUMMER: ScenarioPresetPhoto = {

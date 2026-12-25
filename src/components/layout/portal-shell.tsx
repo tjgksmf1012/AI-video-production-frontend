@@ -324,24 +324,14 @@ export function PortalShell({ children }: { children: ReactNode }) {
       badge: canReviewVideo ? reviewPendingList.length : undefined,
       match: (p) => p === "/requests" || p.startsWith("/requests/"),
     },
-    ...(currentUser.role === "REVIEWER" && canReviewVideo
-      ? [
-          {
-            href: "/publications",
-            label: "완성 영상",
-            mobileLabel: "보관",
-            match: (p: string) => p.startsWith("/publications"),
-          },
-        ]
-      : []),
+    {
+      href: "/publications",
+      label: "완성 영상",
+      mobileLabel: "보관",
+      match: (p: string) => p.startsWith("/publications"),
+    },
     ...(currentUser.role === "ADMIN"
       ? [
-          {
-            href: "/publications",
-            label: "완성 영상",
-            mobileLabel: "보관",
-            match: (p: string) => p.startsWith("/publications"),
-          },
           {
             href: "/admin/settings",
             label: "시스템 설정",
