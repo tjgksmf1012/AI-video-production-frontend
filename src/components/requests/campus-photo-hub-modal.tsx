@@ -156,7 +156,19 @@ export function CampusPhotoHubModal({
   useEffect(() => {
     if (!open) return;
     if (isMockMode) {
-      setItems(FALLBACK_OFFICIAL_ASSETS);
+      const qLower = debouncedSearch.toLowerCase();
+      const filtered = FALLBACK_OFFICIAL_ASSETS.filter((a) => {
+        if (scope !== "ALL" && a.scope !== scope) return false;
+        if (recommendedOnly && !a.cleanRecommended) return false;
+        if (
+          qLower &&
+          !`${a.title} ${a.description} ${a.deptName}`.toLowerCase().includes(qLower)
+        ) {
+          return false;
+        }
+        return true;
+      });
+      setItems(filtered);
       return;
     }
     const controller = new AbortController();
