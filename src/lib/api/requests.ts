@@ -119,13 +119,15 @@ export async function getDashboardSummaryApi(): Promise<DashboardSummaryResponse
 }
 
 /**
- * 영상 제작 요청 목록 조회 (`GET /api/v1/requests`).
- * - `dept`/`status`가 `"ALL"`이면 필터 쿼리를 생략해 전체 항목을 조회합니다.
+ * 영상 제작 요청 페이지 단위 조회 (`GET /api/v1/requests`) — 전체 건수(`total`) 포함 (v6.2).
+ * 200건 초과 운영 환경에서도 "더 불러오기"로 과거 요청이 잘리지 않고 이어서 조회되도록 지원합니다.
  */
-export async function listRequestsApi(
+export async function listRequestsPagedApi(
   query?: RequestListQuery,
   signal?: AbortSignal,
-): Promise<ContentRequestItem[]> {
+): Promise<{ items: ContentRequestItem[]; total: number; page: number; size: number }> {
+  const page = query?.page ?? 0;
+  const size = query?.size ?? 200;
   const res = await apiFetch<ListApiResponse<ContentRequestItem>>("/requests", {
     method: "GET",
     signal,
@@ -134,11 +136,32 @@ export async function listRequestsApi(
       dept: query?.dept && query.dept !== "ALL" ? query.dept : undefined,
       status: query?.status && query.status !== "ALL" ? query.status : undefined,
       sort: query?.sort,
-      page: query?.page,
-      size: query?.size ?? 200,
+      page,
+      size,
     },
   });
-  return unwrapListResponse(res).map(normalizeRequestItem);
+  const items = unwrapListResponse(res).map(normalizeRequestItem);
+  let total = items.length;
+  if (res && !Array.isArray(res)) {
+    if ("totalElements" in res && typeof res.totalElements === "number") {
+      total = res.totalElements;
+    } else if ("total" in res && typeof res.total === "number") {
+      total = res.total;
+    }
+  }
+  return { items, total, page, size };
+}
+
+/**
+ * 영상 제작 요청 목록 조회 (`GET /api/v1/requests`).
+ * - `dept`/`status`가 `"ALL"`이면 필터 쿼리를 생략해 전체 항목을 조회합니다.
+ */
+export async function listRequestsApi(
+  query?: RequestListQuery,
+  signal?: AbortSignal,
+): Promise<ContentRequestItem[]> {
+  const { items } = await listRequestsPagedApi(query, signal);
+  return items;
 }
 
 /** 영상 제작 요청 단건 상세 조회 (`GET /api/v1/requests/{id}`) */

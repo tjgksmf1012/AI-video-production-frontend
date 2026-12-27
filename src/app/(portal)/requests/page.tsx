@@ -94,9 +94,9 @@ function RequestsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { currentUser, isMockMode, policy } = useAuthPolicy();
-  const { requests } = useRequestsStore();
+  const { requests, requestsTotal, hasMoreRequests, loadingMoreRequests } = useRequestsStore();
   const { triggers } = useAdminDomain();
-  const { refreshServerData, deleteRequestsBulk, cancelRequest } = useAppActions();
+  const { refreshServerData, loadMoreRequests, deleteRequestsBulk, cancelRequest } = useAppActions();
   const { showToast } = useToast();
 
   // 실서버 모드 진입 시 최신 목록 동기화 (최초 비밀번호 변경 강제 상태에서는 불필요한 호출 생략)
@@ -1382,6 +1382,22 @@ function RequestsPageInner() {
               다음
             </button>
           </nav>
+        )}
+
+        {/* v6.2: 200건 초과 시 서버 다음 페이지를 이어서 불러오는 확장 버튼 */}
+        {!isMockMode && hasMoreRequests && (
+          <div className="flex justify-center border-t hairline pt-4">
+            <button
+              type="button"
+              disabled={loadingMoreRequests}
+              onClick={() => void loadMoreRequests()}
+              className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border hairline-strong bg-white px-5 text-xs font-semibold text-[#0F3D75] hover:bg-[#F8FAFC] disabled:opacity-50 sm:h-9 sm:min-h-0"
+            >
+              {loadingMoreRequests
+                ? "이전 요청 불러오는 중…"
+                : `이전 제작 요청 더 불러오기 (${requests.length}/${requestsTotal}건 로드됨)`}
+            </button>
+          </div>
         )}
       </div>
 

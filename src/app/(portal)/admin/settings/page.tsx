@@ -2363,7 +2363,23 @@ function AdminSettingsInner() {
           id="settings-panel-presets"
           role="tabpanel"
           aria-labelledby="settings-tab-presets"
+          className="space-y-4"
         >
+          {!isMockMode && domainErrors.presets && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
+            >
+              <span>시나리오 프리셋 목록을 서버에서 불러오지 못했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.</span>
+              <button
+                type="button"
+                onClick={() => void refreshServerData(true)}
+                className="cursor-pointer rounded-lg border border-rose-300 bg-white px-3 py-1 font-semibold text-rose-800 hover:bg-rose-100"
+              >
+                다시 불러오기
+              </button>
+            </div>
+          )}
           <ScenarioPresetsPanel
             presets={scenarioPresets}
             onAdd={addScenarioPreset}

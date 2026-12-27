@@ -516,4 +516,17 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
     expect(unsafeEmbed).toContain('src="/shorts?embed=1"');
     expect(unsafeEmbed).toContain('width="360" height="640"');
   });
+
+  // v6.2 보안·정합성 회귀 검증: 기본 프리셋에 비유효 warm_piano 코드 부재 및 unsafe media URL 차단 확인
+  it("guards against invalid legacy BGM codes and unsafe media schemes (v6.2)", () => {
+    for (const preset of DEFAULT_SCENARIO_PRESETS) {
+      expect(preset.bgmPreset).not.toBe("warm_piano");
+    }
+    expect(resolveMediaUrl("javascript:fetch('//evil.example')")).toBeNull();
+    expect(resolveMediaUrl("vbscript:msgbox(1)")).toBeNull();
+    expect(resolveMediaUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+    expect(resolveMediaUrl("/api/v1/campus-photos/cnsu-123/image")).toBe(
+      "http://localhost:8080/api/v1/campus-photos/cnsu-123/image",
+    );
+  });
 });

@@ -33,10 +33,15 @@ import {
   CNSU_DEPARTMENTS,
   PHOTO_SCENE_TAGS,
   SCENARIO_PRESET_CATEGORIES,
+  type AspectRatioCode,
+  type BgmPresetCode,
+  type CinemaColorLookCode,
   type PhotoSceneTag,
   type ScenarioPreset,
   type ScenarioPresetCategory,
   type ScenarioPresetPhoto,
+  type SubtitleStyleCode,
+  type TvcfTemplateCode,
   type VideoDurationSec,
 } from "@/types/domain";
 
@@ -69,6 +74,11 @@ const EMPTY_FORM: ScenarioPresetPayload = {
   photos: [],
   sortOrder: 100,
   active: true,
+  tvcfTemplate: null,
+  subtitleStyle: null,
+  aspectRatio: null,
+  bgmPreset: null,
+  colorLook: null,
 };
 
 // ============================================================================
@@ -138,6 +148,11 @@ export function ScenarioPresetsPanel({
       photos: (p.photos ?? []).map((ph) => ({ ...ph })),
       sortOrder: p.sortOrder,
       active: p.active,
+      tvcfTemplate: p.tvcfTemplate ?? null,
+      subtitleStyle: p.subtitleStyle ?? null,
+      aspectRatio: p.aspectRatio ?? null,
+      bgmPreset: String(p.bgmPreset ?? "") === "warm_piano" ? "acoustic_calm" : (p.bgmPreset ?? null),
+      colorLook: p.colorLook ?? null,
     });
     setFormError(null);
     setPhotoError(null);
@@ -275,6 +290,11 @@ export function ScenarioPresetsPanel({
       voicePreset: form.voicePreset?.trim() || null,
       charPreset: form.charPreset?.trim() || null,
       autoOfficialPhotos: Boolean(form.autoOfficialPhotos),
+      tvcfTemplate: form.tvcfTemplate || null,
+      subtitleStyle: form.subtitleStyle || null,
+      aspectRatio: form.aspectRatio || null,
+      bgmPreset: form.bgmPreset || null,
+      colorLook: form.colorLook || null,
       photos: (form.photos ?? []).map((ph) => ({
         name: ph.name.trim().slice(0, 120) || "campus-photo.jpg",
         imageUrl: ph.imageUrl.trim(),
@@ -330,6 +350,11 @@ export function ScenarioPresetsPanel({
         voicePreset: p.voicePreset ?? null,
         charPreset: p.charPreset ?? null,
         autoOfficialPhotos: p.autoOfficialPhotos,
+        tvcfTemplate: p.tvcfTemplate ?? null,
+        subtitleStyle: p.subtitleStyle ?? null,
+        aspectRatio: p.aspectRatio ?? null,
+        bgmPreset: String(p.bgmPreset ?? "") === "warm_piano" ? "acoustic_calm" : (p.bgmPreset ?? null),
+        colorLook: p.colorLook ?? null,
         photos: p.photos ?? [],
         sortOrder: p.sortOrder,
         active: !p.active,
@@ -914,7 +939,140 @@ export function ScenarioPresetsPanel({
             )}
           </div>
 
+          {/* v6.2: V16 스튜디오 풀번들 기본값(템플릿·자막·비율·BGM·색보정) 관리 */}
+          <div className="space-y-3 rounded-xl border hairline bg-[#F8FAFC] p-3.5">
+            <div className="text-xs font-semibold text-[#111827]">
+              스튜디오 기본 연출 번들 (선택 · 비우면 사용자 설정 유지)
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label htmlFor="preset-tvcf-tpl" className="mb-1 block text-[0.6875rem] font-semibold text-[#475569]">
+                  TVCF 모션 템플릿
+                </label>
+                <Select
+                  id="preset-tvcf-tpl"
+                  compact
+                  value={form.tvcfTemplate ?? ""}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      tvcfTemplate: (e.target.value || null) as TvcfTemplateCode | null,
+                    }))
+                  }
+                >
+                  <option value="">사용자 기본값 유지</option>
+                  <option value="studio_frame">스튜디오 프레임 (공모전 추천)</option>
+                  <option value="neon_pop">네온 팝 (역동적 숏폼)</option>
+                  <option value="cinema_trailer">시네마 트레일러</option>
+                  <option value="relay_game">릴레이 챌린지</option>
+                  <option value="none">모션 없음</option>
+                </Select>
+              </div>
+              <div>
+                <label htmlFor="preset-aspect" className="mb-1 block text-[0.6875rem] font-semibold text-[#475569]">
+                  화면 비율
+                </label>
+                <Select
+                  id="preset-aspect"
+                  compact
+                  value={form.aspectRatio ?? ""}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      aspectRatio: (e.target.value || null) as AspectRatioCode | null,
+                    }))
+                  }
+                >
+                  <option value="">사용자 기본값 유지</option>
+                  <option value="16:9">가로 16:9 (유튜브·홈페이지)</option>
+                  <option value="9:16">세로 9:16 (쇼츠·릴스)</option>
+                </Select>
+              </div>
+              <div>
+                <label htmlFor="preset-bgm" className="mb-1 block text-[0.6875rem] font-semibold text-[#475569]">
+                  배경음악 (BGM)
+                </label>
+                <Select
+                  id="preset-bgm"
+                  compact
+                  value={form.bgmPreset ?? ""}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      bgmPreset: (e.target.value || null) as BgmPresetCode | null,
+                    }))
+                  }
+                >
+                  <option value="">사용자 기본값 유지</option>
+                  <option value="none">배경음악 없음 (Kling 원음)</option>
+                  <option value="campus_bright">밝은 캠퍼스</option>
+                  <option value="acoustic_calm">따뜻한 어쿠스틱·피아노</option>
+                  <option value="trendy_beat">경쾌한 트렌디 비트</option>
+                </Select>
+              </div>
+              <div>
+                <label htmlFor="preset-subtitle" className="mb-1 block text-[0.6875rem] font-semibold text-[#475569]">
+                  자막 스타일
+                </label>
+                <Select
+                  id="preset-subtitle"
+                  compact
+                  value={form.subtitleStyle ?? ""}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      subtitleStyle: (e.target.value || null) as SubtitleStyleCode | null,
+                    }))
+                  }
+                >
+                  <option value="">사용자 기본값 유지</option>
+                  <option value="cinema_white">시네마 화이트</option>
+                  <option value="cinema_gradient">시네마 그라데이션</option>
+                  <option value="cinema_serif">시네마 세리프</option>
+                  <option value="glass_pill">글래스 필</option>
+                  <option value="cnsu_badge">충남도립대 블루</option>
+                  <option value="shorts_pop">쇼츠 팝</option>
+                </Select>
+              </div>
+              <div>
+                <label htmlFor="preset-color-look" className="mb-1 block text-[0.6875rem] font-semibold text-[#475569]">
+                  시네마 색보정 룩
+                </label>
+                <Select
+                  id="preset-color-look"
+                  compact
+                  value={form.colorLook ?? ""}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      colorLook: (e.target.value || null) as CinemaColorLookCode | null,
+                    }))
+                  }
+                >
+                  <option value="">사용자 기본값 유지</option>
+                  <option value="auto">자동 추천</option>
+                  <option value="clean_campus">클린 캠퍼스</option>
+                  <option value="warm_golden">웜 골든아워</option>
+                  <option value="cinema_2383">시네마 2383 필름</option>
+                  <option value="vibrant_pop">바이브런트 팝</option>
+                  <option value="none">원본 색감</option>
+                </Select>
+              </div>
+            </div>
+          </div>
+
           <div className="mb-1 flex flex-wrap items-center gap-5 rounded-xl border hairline bg-[#F8FAFC] px-3.5 py-2.5 text-xs">
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-medium text-[#1E293B] sm:min-h-0">
+              <input
+                type="checkbox"
+                checked={Boolean(form.autoOfficialPhotos)}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, autoOfficialPhotos: e.target.checked }))
+                }
+                className="h-4 w-4 accent-[#0F3D75]"
+              />
+              <span>학과 공식 DSLR 화보 자동 매칭</span>
+            </label>
             <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-medium text-[#1E293B] sm:min-h-0">
               <input
                 type="checkbox"

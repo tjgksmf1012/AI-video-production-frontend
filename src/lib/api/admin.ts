@@ -29,12 +29,17 @@ import {
 } from "@/lib/api/types";
 import type {
   AdmissionSchedule,
+  AspectRatioCode,
   AuditLogItem,
+  BgmPresetCode,
+  CinemaColorLookCode,
   NotificationItem,
   ScenarioPreset,
   ScenarioPresetCategory,
   ScenarioPresetPhoto,
+  SubtitleStyleCode,
   SystemPolicy,
+  TvcfTemplateCode,
   UserStatus,
   UserSummary,
   VideoDurationSec,
@@ -182,6 +187,16 @@ export interface ScenarioPresetPayload {
   sortOrder: number;
   /** S03 스마트 제작 화면 노출 활성화 여부 */
   active: boolean;
+  /** V16 풀번들 옵션: 기본 TVCF 모션 템플릿 */
+  tvcfTemplate?: TvcfTemplateCode | null;
+  /** V16 풀번들 옵션: 기본 자막 스타일 */
+  subtitleStyle?: SubtitleStyleCode | null;
+  /** V16 풀번들 옵션: 기본 화면 비율 (16:9 | 9:16) */
+  aspectRatio?: AspectRatioCode | null;
+  /** V16 풀번들 옵션: 기본 BGM 프리셋 */
+  bgmPreset?: BgmPresetCode | null;
+  /** V16 풀번들 옵션: 기본 시네마 색보정 룩 */
+  colorLook?: CinemaColorLookCode | null;
 }
 
 /**

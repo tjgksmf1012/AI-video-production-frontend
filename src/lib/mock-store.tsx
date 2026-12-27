@@ -108,7 +108,7 @@ import {
   getVideoDownloadUrlApi,
   listAuditLogsApi,
   listNotificationsApi,
-  listRequestsApi,
+  listRequestsPagedApi,
   listScenarioPresetsApi,
   listSchedulesApi,
   listTriggersApi,
@@ -1780,6 +1780,10 @@ interface AppStoreValue {
   clearSessionExpired: () => void;
   users: UserSummary[];
   requests: ContentRequestItem[];
+  /** 서버 전체 요청 건수(200건 초과 시 "더 불러오기" 노출 기준, v6.2) */
+  requestsTotal: number | null;
+  hasMoreRequests: boolean;
+  loadingMoreRequests: boolean;
   schedules: AdmissionSchedule[];
   scenarioPresets: ScenarioPreset[];
   triggers: AutoTrigger[];
@@ -1830,6 +1834,7 @@ interface AppStoreValue {
 
   // 영상 제작 요청 · 3단계 스마트 스튜디오 · 진행/검수/자막/부분 재생성
   refreshServerData: (force?: boolean) => Promise<void>;
+  loadMoreRequests: () => Promise<void>;
   refreshRequest: (
     id: number,
     signal?: AbortSignal,
@@ -1964,7 +1969,14 @@ type AuthPolicyContextValue = Pick<
 type NotificationsContextValue = Pick<AppStoreValue, "notifications">;
 type RequestsContextValue = Pick<
   AppStoreValue,
-  "requests" | "dashboardSummary" | "domainHydrating" | "domainSyncError" | "domainErrors"
+  | "requests"
+  | "requestsTotal"
+  | "hasMoreRequests"
+  | "loadingMoreRequests"
+  | "dashboardSummary"
+  | "domainHydrating"
+  | "domainSyncError"
+  | "domainErrors"
 >;
 type AdminDomainContextValue = Pick<
   AppStoreValue,
@@ -2021,6 +2033,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [requests, setRequests] = useState<ContentRequestItem[]>(
     USE_MOCK_API ? INITIAL_REQUESTS_SEED : [],
   );
+  const [requestsTotal, setRequestsTotal] = useState<number | null>(
+    USE_MOCK_API ? INITIAL_REQUESTS_SEED.length : null,
+  );
+  const [loadingMoreRequests, setLoadingMoreRequests] = useState(false);
+  const loadingMoreRequestsRef = useRef(false);
   const [schedules, setSchedules] = useState<AdmissionSchedule[]>(
     USE_MOCK_API ? INITIAL_SCHEDULES : [],
   );
@@ -2092,9 +2109,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setPolicyLoaded(USE_MOCK_API);
     setDomainErrors({});
     setRequests([]);
+    setRequestsTotal(USE_MOCK_API ? INITIAL_REQUESTS_SEED.length : null);
     setUsers([]);
     setSchedules([]);
-    setScenarioPresets(DEFAULT_SCENARIO_PRESETS);
+    setScenarioPresets(USE_MOCK_API ? DEFAULT_SCENARIO_PRESETS : []);
     setTriggers([]);
     setNotifications([]);
     setAudits([]);
@@ -2156,7 +2174,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             usersRes,
             auditRes,
           ] = await Promise.allSettled([
-            listRequestsApi({ size: 200 }),
+            listRequestsPagedApi({ page: 0, size: 200 }),
             listNotificationsApi(),
             listSchedulesApi(),
             getPolicyApi(),
@@ -2168,8 +2186,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           ]);
           if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
 
-          if (reqRes.status === "fulfilled") setRequests(reqRes.value);
-          else nextErrors.requests = true;
+          if (reqRes.status === "fulfilled") {
+            setRequests(reqRes.value.items);
+            setRequestsTotal(reqRes.value.total);
+          } else nextErrors.requests = true;
 
           if (
             notifRes.status === "fulfilled" &&
@@ -2215,7 +2235,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         }
 
         const baseTasks = [
-          listRequestsApi({ size: 200 }),
+          listRequestsPagedApi({ page: 0, size: 200 }),
           listNotificationsApi(),
           listSchedulesApi(),
           getPolicyApi(),
@@ -2227,8 +2247,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           await Promise.allSettled(baseTasks);
         if (gen !== hydrationGenRef.current || sessionGen !== sessionGenRef.current) return false;
 
-        if (reqRes.status === "fulfilled") setRequests(reqRes.value);
-        else nextErrors.requests = true;
+        if (reqRes.status === "fulfilled") {
+          setRequests(reqRes.value.items);
+          setRequestsTotal(reqRes.value.total);
+        } else nextErrors.requests = true;
 
         if (
           notifRes.status === "fulfilled" &&
@@ -2286,6 +2308,44 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     },
     [clearDomainState],
   );
+
+  /** v6.2: 200건 초과 시 서버 다음 페이지(200건 단위)를 이어서 로드해 과거 제작 요청 누락 방지 */
+  const loadMoreRequests = useCallback(async () => {
+    if (USE_MOCK_API || loadingMoreRequestsRef.current) return;
+    const loadedCount = requestsRef.current.length;
+    if (requestsTotal !== null && loadedCount >= requestsTotal) return;
+    loadingMoreRequestsRef.current = true;
+    setLoadingMoreRequests(true);
+    const genAtStart = sessionGenRef.current;
+    try {
+      const nextPage = Math.floor(loadedCount / 200);
+      const res = await listRequestsPagedApi({ page: nextPage, size: 200 });
+      if (sessionGenRef.current !== genAtStart) return;
+      setRequestsTotal(res.total);
+      if (res.items.length > 0) {
+        setRequests((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          const merged = [...prev];
+          for (const item of res.items) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              merged.push(item);
+            }
+          }
+          return merged;
+        });
+      }
+    } catch (err) {
+      if (sessionGenRef.current === genAtStart) {
+        showToast(extractErrorMessage(err, "이전 요청 목록을 더 불러오지 못했습니다."), {
+          type: "error",
+        });
+      }
+    } finally {
+      loadingMoreRequestsRef.current = false;
+      setLoadingMoreRequests(false);
+    }
+  }, [requestsTotal, showToast]);
 
   /** 상태 변경 액션 직후 호출해 다음 `refreshServerData`가 2.5초 쿨다운을 건너뛰고 최신 데이터를 받도록 무효화 */
   const invalidateServerFreshness = useCallback(() => {
@@ -5121,6 +5181,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         id: nextUniqueId(scenarioPresets.map((p) => p.id)),
         code: `custom-${Date.now()}`,
         ...payload,
+        tvcfTemplate: payload.tvcfTemplate ?? undefined,
+        subtitleStyle: payload.subtitleStyle ?? undefined,
+        aspectRatio: payload.aspectRatio ?? undefined,
+        bgmPreset: payload.bgmPreset ?? undefined,
+        colorLook: payload.colorLook ?? undefined,
         updatedAt: formatKstNow(),
       };
       setScenarioPresets((prev) =>
@@ -5164,7 +5229,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       setScenarioPresets((prev) =>
         prev
-          .map((p) => (p.id === id ? { ...p, ...payload, updatedAt: formatKstNow() } : p))
+          .map((p) =>
+            p.id === id
+              ? {
+                  ...p,
+                  ...payload,
+                  tvcfTemplate: payload.tvcfTemplate ?? undefined,
+                  subtitleStyle: payload.subtitleStyle ?? undefined,
+                  aspectRatio: payload.aspectRatio ?? undefined,
+                  bgmPreset: payload.bgmPreset ?? undefined,
+                  colorLook: payload.colorLook ?? undefined,
+                  updatedAt: formatKstNow(),
+                }
+              : p,
+          )
           .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
       );
       appendAudit("시나리오 프리셋 수정", `${payload.label} (${payload.dept} · ${payload.durationSec}초)`);
@@ -5303,15 +5381,29 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [scopedNotifications],
   );
 
+  const hasMoreRequests = !USE_MOCK_API && requestsTotal !== null && requests.length < requestsTotal;
+
   const requestsValue = useMemo<RequestsContextValue>(
     () => ({
       requests,
+      requestsTotal,
+      hasMoreRequests,
+      loadingMoreRequests,
       dashboardSummary,
       domainHydrating,
       domainSyncError,
       domainErrors,
     }),
-    [requests, dashboardSummary, domainHydrating, domainSyncError, domainErrors],
+    [
+      requests,
+      requestsTotal,
+      hasMoreRequests,
+      loadingMoreRequests,
+      dashboardSummary,
+      domainHydrating,
+      domainSyncError,
+      domainErrors,
+    ],
   );
 
   const adminDomainValue = useMemo<AdminDomainContextValue>(
@@ -5335,6 +5427,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     changePassword,
     logout,
     refreshServerData,
+    loadMoreRequests,
     refreshRequest,
     createOrUpdateRequest,
     uploadDocument,
@@ -5390,6 +5483,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       changePassword: (...args) => latestActionsRef.current.changePassword(...args),
       logout: (...args) => latestActionsRef.current.logout(...args),
       refreshServerData: (...args) => latestActionsRef.current.refreshServerData(...args),
+      loadMoreRequests: (...args) => latestActionsRef.current.loadMoreRequests(...args),
       refreshRequest: (...args) => latestActionsRef.current.refreshRequest(...args),
       createOrUpdateRequest: (...args) => latestActionsRef.current.createOrUpdateRequest(...args),
       uploadDocument: (...args) => latestActionsRef.current.uploadDocument(...args),
