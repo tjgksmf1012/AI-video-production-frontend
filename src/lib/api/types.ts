@@ -361,6 +361,9 @@ export interface RecomposeMotionPayload {
     ctaLine?: string;
   };
   foleyEnabled?: boolean;
+  /** v7.0 검수실 $0 방송 성우 보이스오버 재녹음 옵션 */
+  reRecordVoiceover?: boolean;
+  ttsVoice?: string;
 }
 
 /** v5.0 $0 1클릭 멀티포맷 마스터 변환 요청 본문 (`POST /requests/{id}/versions/{version}/export-aspect`) */
@@ -522,6 +525,8 @@ export interface SystemRuntimeStatus {
     defaultColorLook: string;
     sfxEnabled: boolean;
     contestPresetCount: number;
+    ttsVoiceoverConfigured?: boolean;
+    ttsVoiceoverReady?: boolean;
   };
 }
 

@@ -4604,18 +4604,33 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 tvcfTemplate: payload.tvcfTemplate ?? r.tvcfTemplate,
                 subtitleStyle: payload.subtitleStyle ?? r.subtitleStyle,
                 bgmPreset: payload.bgmPreset ?? r.bgmPreset,
+                ttsVoice: payload.reRecordVoiceover && payload.ttsVoice ? payload.ttsVoice : r.ttsVoice,
                 motionSpec: payload.motionSpec ?? r.motionSpec,
                 includeEndingCard:
                   typeof payload.includeEndingCard === "boolean"
                     ? payload.includeEndingCard
                     : r.includeEndingCard,
+                versions:
+                  payload.cues && payload.cues.length > 0
+                    ? r.versions.map((v) =>
+                        v.version === version ? { ...v, cues: payload.cues! } : v,
+                      )
+                    : r.versions,
                 updatedAt: now,
               }
             : r,
         ),
       );
-      appendAudit("통합 리마스터 ($0)", `#${id}`);
-      showToast("변경사항을 반영했습니다. (추가 비용 0원)", { type: "success" });
+      appendAudit(
+        payload.reRecordVoiceover ? "방송 성우 재녹음·리마스터 ($0)" : "통합 리마스터 ($0)",
+        `#${id}`,
+      );
+      showToast(
+        payload.reRecordVoiceover
+          ? "자막 내용대로 방송 성우 음성을 다시 녹음해 반영했습니다. (추가 비용 0원)"
+          : "변경사항을 반영했습니다. (추가 비용 0원)",
+        { type: "success" },
+      );
       return true;
     },
     [currentUser, policy, requests, appendAudit, showToast, upsertRequestInState],

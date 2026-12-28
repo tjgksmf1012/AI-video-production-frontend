@@ -26,14 +26,14 @@ export const SUBTITLE_STYLE_OPTIONS: readonly SubtitleStyleOption[] = [
   {
     code: "cinema_white",
     label: "시네마 화이트",
-    hint: "넷플릭스·살목지급 순백 Pretendard + 소프트 섀도",
+    hint: "방송 표준 순백 고딕 + 부드러운 그림자",
     sampleText: "가나다",
     chipClass: "bg-[#0B0F17] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]",
   },
   {
     code: "cinema_serif",
     label: "시네마 명조",
-    hint: "살목지 예고편 감성 고운바탕 + 넓은 자간",
+    hint: "영화 예고편 감성 명조체 + 여유로운 자간",
     sampleText: "가나다",
     chipClass: "bg-[#0F172A] text-[#F8FAFC] tracking-[0.14em]",
     fontFamily: "'Gowun Batang', serif",
@@ -48,7 +48,7 @@ export const SUBTITLE_STYLE_OPTIONS: readonly SubtitleStyleOption[] = [
   {
     code: "glass_pill",
     label: "글래스 필",
-    hint: "Apple TV+ 스타일 반투명 다크 라운드 필",
+    hint: "세련된 반투명 다크 라운드 자막 바",
     sampleText: "가나다",
     chipClass: "rounded-full border border-white/25 bg-[#0F172A]/80 text-white",
   },
@@ -62,7 +62,7 @@ export const SUBTITLE_STYLE_OPTIONS: readonly SubtitleStyleOption[] = [
   {
     code: "shorts_pop",
     label: "쇼츠 팝 강조",
-    hint: "Black Han Sans + 팝 애니메이션 · 숫자 골드 강조",
+    hint: "굵은 타이틀체 + 숫자 골드 강조 (쇼츠 추천)",
     sampleText: "0원!",
     chipClass: "bg-[#111827] text-[#FDE047] font-normal tracking-tight",
     fontFamily: "'Black Han Sans', sans-serif",
@@ -84,7 +84,7 @@ export const SUBTITLE_STYLE_OPTIONS: readonly SubtitleStyleOption[] = [
   {
     code: "none",
     label: "자막 없음",
-    hint: "영상만 출력 · 검수실서 무료($0) 추가 가능",
+    hint: "영상만 출력 · 완성 후 검수실에서 무료 추가 가능",
     sampleText: "없음",
     chipClass: "border border-dashed border-slate-300 bg-[#F8FAFC] text-[#475569]",
   },

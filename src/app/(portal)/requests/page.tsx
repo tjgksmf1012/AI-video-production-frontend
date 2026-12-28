@@ -30,7 +30,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  CalendarClock,
   Copy,
   Download,
   Plus,
@@ -52,7 +51,6 @@ import {
   canDeleteRequest,
   canEditRequest,
   canViewRequest,
-  useAdminDomain,
   useAppActions,
   useAuthPolicy,
   useRequestsStore,
@@ -79,11 +77,7 @@ import {
 // 1. 상수 및 메인 목록 컨테이너(RequestsPageInner)
 // ==========================================================================
 
-/** 상태 필터 드롭다운에서 노출할 주요 요청 상태 목록 (레거시 링크 예약/공개는 승인 완료로 통합 표시) */
 const ALL_STATUSES = Object.keys(REQUEST_STATUS_META) as RequestStatus[];
-const FILTER_DROPDOWN_STATUSES: RequestStatus[] = ALL_STATUSES.filter(
-  (st) => st !== "PUBLISH_SCHEDULED" && st !== "PUBLISHED",
-);
 
 /**
  * S04 제작 현황 본문 컴포넌트.
@@ -95,7 +89,6 @@ function RequestsPageInner() {
   const searchParams = useSearchParams();
   const { currentUser, isMockMode, policy } = useAuthPolicy();
   const { requests, requestsTotal, hasMoreRequests, loadingMoreRequests } = useRequestsStore();
-  const { triggers } = useAdminDomain();
   const { refreshServerData, loadMoreRequests, deleteRequestsBulk, cancelRequest } = useAppActions();
   const { showToast } = useToast();
 
@@ -593,15 +586,6 @@ function RequestsPageInner() {
               <span>새 영상 만들기</span>
             </Link>
           )}
-          {currentUser?.role === "ADMIN" && (
-            <Link
-              href="/admin/settings?tab=schedules"
-              className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg border hairline-strong bg-white px-3 text-xs font-semibold text-[#334155] hover:bg-[#EEF2F6] hover:text-[#0F172A] sm:h-10 sm:min-h-0"
-            >
-              <CalendarClock className="h-4 w-4 text-[#0F3D75]" aria-hidden="true" />
-              <span>{`일정 · 초안 예약 (${triggers.length})`}</span>
-            </Link>
-          )}
           <button
             type="button"
             onClick={handleCsvExport}
@@ -745,20 +729,6 @@ function RequestsPageInner() {
                 )}
 
                 <Select
-                  aria-label="상태 필터"
-                  value={statusFilter}
-                  onChange={(e) => updateParams({ status: e.target.value, group: null, page: "1" })}
-                  wrapperClassName="w-full md:w-36"
-                >
-                  <option value="ALL">전체 상태</option>
-                  {FILTER_DROPDOWN_STATUSES.map((st) => (
-                    <option key={st} value={st}>
-                      {REQUEST_STATUS_META[st].label}
-                    </option>
-                  ))}
-                </Select>
-
-                <Select
                   aria-label="정렬 기준"
                   value={sortSelectValue}
                   onChange={(e) => {
@@ -778,13 +748,8 @@ function RequestsPageInner() {
                 >
                   <option value="latest">최신순</option>
                   <option value="date:asc">희망 완료일 빠른순</option>
-                  <option value="date:desc">희망 완료일 늦은순</option>
                   <option value="cost:desc">비용 높은순</option>
-                  <option value="cost:asc">비용 낮은순</option>
-                  <option value="status:asc">상태 단계순</option>
-                  <option value="status:desc">상태 역순</option>
                   <option value="title:asc">제목 가나다순</option>
-                  <option value="title:desc">제목 역순</option>
                 </Select>
               </div>
             </div>

@@ -628,6 +628,16 @@ export function SystemRuntimeCard({
                 failLabel={status.studio.visionQaEnabled ? "Ollama 대기" : "비활성"}
               />
             </div>
+            {typeof status.studio.ttsVoiceoverConfigured === "boolean" && (
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border hairline sm:col-span-2 lg:col-span-4">
+                <span className="text-[#475569]">Supertonic 3 방송 성우 (CPU ONNX · $0)</span>
+                <StatusPill
+                  ok={Boolean(status.studio.ttsVoiceoverReady)}
+                  okLabel="성우 활성"
+                  failLabel={status.studio.ttsVoiceoverConfigured ? "응답 없음" : "미설정"}
+                />
+              </div>
+            )}
           </div>
         </div>
       )}

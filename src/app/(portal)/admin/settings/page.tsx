@@ -376,8 +376,8 @@ function RolePermissionMatrixCard({
 // 2. 공통 타입 · 감사 로그 분류 상수 · 검증 헬퍼
 // ==========================================================================
 
-/** S08 시스템 설정 상단 탭 식별자 (`?tab=` 쿼리 파라미터 값과 1:1 매핑). */
-type SettingsTab = "users" | "schedules" | "presets" | "photos" | "policy" | "diagnostics";
+/** S08 시스템 설정 상단 4개 통합 탭 식별자 (v7.0: 구 ?tab=schedules|presets|photos 북마크 자동 호환). */
+type SettingsTab = "users" | "content" | "policy" | "diagnostics";
 
 /** 감사 로그 대상 문자열에 포함된 `([11, 12])` 형태 배열 표기를 사람 친화적 `(#11, #12)`로 정리한다. */
 function formatAuditTargetLabel(raw: string): string {
@@ -774,16 +774,27 @@ function AdminSettingsInner() {
     void refreshServerData();
   }, [isMockMode, currentUserId, currentUserRole, refreshServerData]);
 
-  // URL 쿼리(?tab=schedules|presets|photos|policy|diagnostics)에서 활성 탭을 파싱하며, 미지정·잘못된 값은 기본 'users' 탭으로 폴백
+  // URL 쿼리(?tab=content|policy|diagnostics 및 구 ?tab=schedules|presets|photos 호환)에서 활성 4탭 파싱
   const tabParam = searchParams.get("tab");
   const tab: SettingsTab =
-    tabParam === "schedules" ||
-    tabParam === "presets" ||
-    tabParam === "photos" ||
-    tabParam === "policy" ||
-    tabParam === "diagnostics"
-      ? tabParam
-      : "users";
+    tabParam === "content" || tabParam === "presets" || tabParam === "photos"
+      ? "content"
+      : tabParam === "policy"
+        ? "policy"
+        : tabParam === "diagnostics" || tabParam === "schedules"
+          ? "diagnostics"
+          : "users";
+  const [contentSubTab, setContentSubTab] = useState<"presets" | "photos">(
+    tabParam === "photos" ? "photos" : "presets",
+  );
+  const [schedulesSectionOpen, setSchedulesSectionOpen] = useState<boolean>(
+    tabParam === "schedules",
+  );
+  useEffect(() => {
+    if (tabParam === "photos") setContentSubTab("photos");
+    else if (tabParam === "presets") setContentSubTab("presets");
+    else if (tabParam === "schedules") setSchedulesSectionOpen(true);
+  }, [tabParam]);
 
   // --------------------------------------------------------------------------
   // 4-2. 런타임 진단 상태 조회 · 세션 만료 복구 재시도 · 동시성 제어 Refs
@@ -791,9 +802,7 @@ function AdminSettingsInner() {
   /** WAI-ARIA 탭 키보드 탐색(ArrowLeft/Right/Home/End) 시 포커스를 이동할 탭 버튼 DOM 참조. */
   const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
     users: null,
-    schedules: null,
-    presets: null,
-    photos: null,
+    content: null,
     policy: null,
     diagnostics: null,
   });
@@ -1009,7 +1018,7 @@ function AdminSettingsInner() {
   };
 
   /** WAI-ARIA / KWCAG 탭 목록 표준 키보드 탐색(좌/우 화살표 순환, Home/End 끝점 이동). */
-  const tabOrder: SettingsTab[] = ["users", "schedules", "presets", "photos", "policy", "diagnostics"];
+  const tabOrder: SettingsTab[] = ["users", "content", "policy", "diagnostics"];
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, current: SettingsTab) => {
     const idx = tabOrder.indexOf(current);
     if (e.key === "ArrowRight") {
@@ -1524,7 +1533,7 @@ function AdminSettingsInner() {
   // --------------------------------------------------------------------------
   return (
     <div className="space-y-6">
-      {/* 상단 실시간 운영 요약 배너 (앱 버전 · AI 실행 모드 · 월 예산 집행률 · Kling 쿼터 · 자막 정렬 · 긴급 바로가기) */}
+      {/* 상단 간결 운영 요약 배너 (v7.0: 비진단 탭에서 개발자용 Whisper/STUB 배지 제거) */}
       <section
         aria-label="실시간 운영 요약"
         className="flex flex-wrap items-center gap-1.5 rounded-xl border hairline bg-white px-3 py-2 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:gap-2 sm:px-4 sm:py-3"
@@ -1541,29 +1550,6 @@ function AdminSettingsInner() {
           {PORTAL_META.version}
         </span>
         <span className="hidden text-slate-300 sm:inline" aria-hidden="true">|</span>
-        {runtimeStatus ? (
-          <span
-            className={`rounded-full px-2 py-0.5 font-semibold ${
-              runtimeStatus.aiMode === "live"
-                ? "bg-emerald-50 text-[#157347]"
-                : "bg-teal-50 text-teal-800"
-            }`}
-          >
-            {runtimeStatus.aiMode === "live"
-              ? "영상 LIVE (실과금)"
-              : runtimeStatus.providers.llmMode === "live"
-                ? "LLM 실연동 · 영상 STUB (과금 없음)"
-                : "STUB 테스트 (과금 없음)"}
-          </span>
-        ) : runtimeLoadFailed ? (
-          <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-[#92400E]">
-            서버 상태 조회 실패
-          </span>
-        ) : (
-          <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-[#475569]">
-            {isMockMode ? "로컬 목업 모드" : "서버 상태 확인 중…"}
-          </span>
-        )}
         <button
           type="button"
           onClick={() => setTab("policy")}
@@ -1590,38 +1576,9 @@ function AdminSettingsInner() {
                 : "bg-emerald-50 text-[#157347]"
             }`}
           >
-            <span>Kling {topQuotaDisplay.text.replace(/\s*유닛$/, "")}</span>
-            <span className="hidden sm:inline">&nbsp;유닛</span>
+            <span>잔여 크레딧 {topQuotaDisplay.text}</span>
           </button>
         )}
-        {runtimeStatus && (() => {
-          const alignMode = runtimeStatus.ffmpeg.subtitleAlignMode;
-          const alignLabel =
-            alignMode === "whisper-gpu"
-              ? "Whisper GPU 정렬"
-              : alignMode === "whisper-cpu"
-                ? "Whisper CPU 정렬"
-                : alignMode === "ffmpeg-silencedetect"
-                  ? "음성 구간 정렬"
-                  : "균등 분배";
-          const isSmartAlign =
-            alignMode === "whisper-gpu" ||
-            alignMode === "whisper-cpu" ||
-            alignMode === "ffmpeg-silencedetect";
-          return (
-            <button
-              type="button"
-              onClick={() => setTab("diagnostics")}
-              className={`inline-flex min-h-11 cursor-pointer items-center rounded-full px-2.5 py-1 font-medium transition sm:min-h-0 sm:px-2 sm:py-0.5 ${
-                isSmartAlign
-                  ? "bg-emerald-50 text-[#157347] hover:bg-emerald-100"
-                  : "bg-slate-100 text-[#475569] hover:bg-slate-200"
-              }`}
-            >
-              자막 정렬: {alignLabel}
-            </button>
-          );
-        })()}
         {runtimeStatus && runtimeStatus.scheduler.failedJobs > 0 && (
           <Link
             href="/requests?status=FAILED"
@@ -1653,7 +1610,7 @@ function AdminSettingsInner() {
         )}
       </section>
 
-      {/* 페이지 헤더 & KWCAG 접근성 탭 목록 (roving tabIndex + 방향키 순환 지원) */}
+      {/* 페이지 헤더 & KWCAG 접근성 4탭 목록 (v7.0: 6탭 → 4탭 통합) */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
         <div className="flex flex-wrap items-center gap-5 sm:gap-6">
           <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">시스템 설정</h1>
@@ -1665,11 +1622,9 @@ function AdminSettingsInner() {
             {(
               [
                 { id: "users", label: `사용자 (${users.length})` },
-                { id: "schedules", label: `입시 일정 · 예약 (${schedules.length})` },
-                { id: "presets", label: `시나리오 프리셋 (${scenarioPresets.length})` },
-                { id: "photos", label: "공식 사진함" },
-                { id: "policy", label: "비용 · 정책 · 권한" },
-                { id: "diagnostics", label: "진단 · 이력" },
+                { id: "content", label: `템플릿 · 공식 사진` },
+                { id: "policy", label: "예산 · 정책 · 권한" },
+                { id: "diagnostics", label: "시스템 상태 · 일정 · 이력" },
               ] as const
             ).map((t) => {
               const selected = tab === t.id;
@@ -2077,13 +2032,101 @@ function AdminSettingsInner() {
         </div>
       )}
 
-      {/* ==================== TAB 2: 입시 일정 · 자동 초안 예약 ==================== */}
-      {tab === "schedules" && (
+      {/* ==================== TAB 2: 템플릿 · 공식 사진함 통합 ==================== */}
+      {tab === "content" && (
+        <div
+          id="settings-panel-content"
+          role="tabpanel"
+          aria-labelledby="settings-tab-content"
+          className="space-y-4"
+        >
+          <div
+            role="group"
+            aria-label="콘텐츠 자산 분류"
+            className="inline-flex rounded-xl bg-[#EEF2F6] p-1 text-xs font-semibold"
+          >
+            <button
+              type="button"
+              aria-pressed={contentSubTab === "presets"}
+              onClick={() => setContentSubTab("presets")}
+              className={`min-h-10 sm:min-h-0 cursor-pointer rounded-lg px-3.5 py-1.5 transition ${
+                contentSubTab === "presets"
+                  ? "bg-white text-[#0F3D75] shadow-xs"
+                  : "text-[#475569] hover:text-[#0F172A]"
+              }`}
+            >
+              시나리오 템플릿 ({scenarioPresets.length})
+            </button>
+            <button
+              type="button"
+              aria-pressed={contentSubTab === "photos"}
+              onClick={() => setContentSubTab("photos")}
+              className={`min-h-10 sm:min-h-0 cursor-pointer rounded-lg px-3.5 py-1.5 transition ${
+                contentSubTab === "photos"
+                  ? "bg-white text-[#0F3D75] shadow-xs"
+                  : "text-[#475569] hover:text-[#0F172A]"
+              }`}
+            >
+              공식 사진함
+            </button>
+          </div>
+
+          {contentSubTab === "presets" ? (
+            <div className="space-y-4">
+              {!isMockMode && domainErrors.presets && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
+                >
+                  <span>시나리오 템플릿 목록을 서버에서 불러오지 못했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.</span>
+                  <button
+                    type="button"
+                    onClick={() => void refreshServerData(true)}
+                    className="cursor-pointer rounded-lg border border-rose-300 bg-white px-3 py-1 font-semibold text-rose-800 hover:bg-rose-100"
+                  >
+                    다시 불러오기
+                  </button>
+                </div>
+              )}
+              <ScenarioPresetsPanel
+                presets={scenarioPresets}
+                onAdd={addScenarioPreset}
+                onUpdate={updateScenarioPreset}
+                onDelete={deleteScenarioPreset}
+                onUploadPhoto={uploadPhoto}
+              />
+            </div>
+          ) : (
+            <CampusPhotosAdminPanel isMockMode={isMockMode} />
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 4 내부 접이식 입시 일정·자동 초안 예약 섹션 (구 ?tab=schedules 호환) ==================== */}
+      {tab === "diagnostics" && (
+        <section className="surface-panel overflow-hidden">
+          <button
+            type="button"
+            aria-expanded={schedulesSectionOpen}
+            onClick={() => setSchedulesSectionOpen((v) => !v)}
+            className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 bg-[#F8FAFC] px-5 py-3.5 text-left transition hover:bg-[#F1F5F9]"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-bold text-[#0F172A]">
+                입시 일정 · 자동 초안 예약 (선택 관리)
+              </span>
+              <span className="tnum rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-[#475569] ring-1 ring-slate-200">
+                일정 {schedules.length}건 · 예약 {triggers.length}건
+              </span>
+            </div>
+            <span className="text-xs font-semibold text-[#0F3D75]">
+              {schedulesSectionOpen ? "접기 ▴" : "펼치기 ▾"}
+            </span>
+          </button>
+          {schedulesSectionOpen && (
         <div
           id="settings-panel-schedules"
-          role="tabpanel"
-          aria-labelledby="settings-tab-schedules"
-          className="space-y-5"
+          className="space-y-5 border-t hairline p-5"
         >
           <form
             noValidate
@@ -2355,53 +2398,11 @@ function AdminSettingsInner() {
 
           <AutoTriggersPanel />
         </div>
-      )}
-
-      {/* ==================== TAB 3: 시나리오 프리셋 (DB CRUD) ==================== */}
-      {tab === "presets" && (
-        <div
-          id="settings-panel-presets"
-          role="tabpanel"
-          aria-labelledby="settings-tab-presets"
-          className="space-y-4"
-        >
-          {!isMockMode && domainErrors.presets && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
-            >
-              <span>시나리오 프리셋 목록을 서버에서 불러오지 못했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.</span>
-              <button
-                type="button"
-                onClick={() => void refreshServerData(true)}
-                className="cursor-pointer rounded-lg border border-rose-300 bg-white px-3 py-1 font-semibold text-rose-800 hover:bg-rose-100"
-              >
-                다시 불러오기
-              </button>
-            </div>
           )}
-          <ScenarioPresetsPanel
-            presets={scenarioPresets}
-            onAdd={addScenarioPreset}
-            onUpdate={updateScenarioPreset}
-            onDelete={deleteScenarioPreset}
-            onUploadPhoto={uploadPhoto}
-          />
-        </div>
+        </section>
       )}
 
-      {/* ==================== TAB 4: 공식 사진함 (www.cnsu.ac.kr 동기화 · 큐레이션) ==================== */}
-      {tab === "photos" && (
-        <div
-          id="settings-panel-photos"
-          role="tabpanel"
-          aria-labelledby="settings-tab-photos"
-        >
-          <CampusPhotosAdminPanel isMockMode={isMockMode} />
-        </div>
-      )}
-
-      {/* ==================== TAB 4: 비용 · 정책 · 권한 ==================== */}
+      {/* ==================== TAB 3: 예산 · 정책 · 권한 ==================== */}
       {tab === "policy" && (
         <div
           id="settings-panel-policy"

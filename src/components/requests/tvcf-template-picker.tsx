@@ -30,10 +30,10 @@ export function TvcfTemplatePicker({
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
           <Sparkles className="h-3.5 w-3.5 text-[#0F3D75]" />
-          TVCF 모션 스타일
+          모션 타이틀 스타일
         </span>
         <span className="text-[0.6875rem] text-[#475569]">
-          검수실서 $0 무료 즉시 변경 가능
+          완성 후 검수실에서 무료 변경 가능
         </span>
       </div>
       <div className={cn("grid gap-1.5", compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2")}>
@@ -98,7 +98,7 @@ export function TvcfTemplatePicker({
                       style={{ fontFamily: "'Gowun Batang', serif" }}
                       className="text-[10px] tracking-[0.16em] text-[#E8D28A]"
                     >
-                      살목지 톤
+                      시네마 톤
                     </span>
                     <div className="h-2 bg-black" />
                   </div>
@@ -121,7 +121,7 @@ export function TvcfTemplatePicker({
                   </span>
                   {tpl.usesRvm && (
                     <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[0.625rem] font-semibold text-emerald-700">
-                      <Layers className="h-2.5 w-2.5" /> 인물 뒤
+                      <Layers className="h-2.5 w-2.5" /> 인물 자동 맞춤
                     </span>
                   )}
                 </div>

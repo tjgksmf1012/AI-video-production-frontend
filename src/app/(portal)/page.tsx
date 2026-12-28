@@ -15,9 +15,9 @@
  *   2. 하단 최근 영상 갤러리: 최근 수정순 최대 8건을 카드 보기/목록 보기로 전환해 탐색
  */
 
-import { ArrowRight, Calendar, LayoutGrid, List, Plus } from "lucide-react";
+import { ArrowRight, Calendar, Plus } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 
 import { getSmartRequestRoute } from "@/components/layout/command-palette";
 import { StatusBadge } from "@/components/requests/status-badge";
@@ -36,7 +36,6 @@ import {
   EXCHANGE_RATE_LABEL,
   diffDaysFromTodayKst,
   formatDDay,
-  formatDurationTimecode,
   formatKrwApprox,
   formatScheduleDate,
   formatShortDate,
@@ -53,8 +52,6 @@ export default function DashboardPage() {
   const { requests, dashboardSummary, domainHydrating, domainSyncError } = useRequestsStore();
   const { schedules, triggers } = useAdminDomain();
   const { refreshServerData } = useAppActions();
-  // 하단 '최근 영상' 영역의 카드/목록 보기 모드 상태
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
   // 실백엔드 연동 시 홈 진입마다 최신 대시보드 요약·요청 목록을 동기화
   // (초기 비밀번호 강제 변경 대상 계정은 비밀번호 변경 완료 전까지 불필요한 조회 생략)
@@ -463,7 +460,7 @@ export default function DashboardPage() {
                 href="/admin/settings?tab=schedules"
                 className="inline-flex min-h-11 items-center whitespace-nowrap text-[0.8125rem] font-medium text-[#0F3D75] hover:underline sm:min-h-0"
               >
-                일정 · 초안 예약 관리 <span aria-hidden="true">→</span>
+                일정 관리 <span aria-hidden="true">→</span>
               </Link>
             )}
           </div>
@@ -510,7 +507,7 @@ export default function DashboardPage() {
                         >
                           {sc.name}
                         </div>
-                        {linked > 0 && (
+                        {currentUser?.role === "ADMIN" && linked > 0 && (
                           <div className="tnum text-xs text-[#334155]">
                             {`자동 초안 예약 ${linked}건`}
                           </div>
@@ -532,7 +529,7 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* 하단 최근 영상 갤러리 (최대 8건, 썸네일 카드 보기 / 컴팩트 목록 보기 전환) */}
+      {/* 하단 최근 영상 갤러리 (최대 8건, 깔끔한 4열 썸네일 카드) */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-3">
@@ -543,34 +540,6 @@ export default function DashboardPage() {
             >
               전체 보기 <span aria-hidden="true">→</span>
             </Link>
-          </div>
-          <div
-            role="group"
-            aria-label="최근 영상 보기 형식"
-            className="inline-flex rounded-xl bg-[#EEF2F6] p-1 text-[0.8125rem]"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode("grid")}
-              aria-pressed={viewMode === "grid"}
-              className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition sm:min-h-[32px] ${
-                viewMode === "grid" ? "bg-white font-semibold text-[#0F172A] shadow-xs" : "text-[#475569]"
-              }`}
-            >
-              <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-              <span>카드 보기</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("list")}
-              aria-pressed={viewMode === "list"}
-              className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 font-medium transition sm:min-h-[32px] ${
-                viewMode === "list" ? "bg-white font-semibold text-[#0F172A] shadow-xs" : "text-[#475569]"
-              }`}
-            >
-              <List className="h-4 w-4" aria-hidden="true" />
-              <span>목록 보기</span>
-            </button>
           </div>
         </div>
 
@@ -587,7 +556,7 @@ export default function DashboardPage() {
               </Link>
             )}
           </div>
-        ) : viewMode === "grid" ? (
+        ) : (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {recentEight.map((r, idx) => (
               <Link
@@ -623,46 +592,6 @@ export default function DashboardPage() {
                       {formatShortDate(r.updatedAt)}
                     </span>
                   </div>
-                </div>
-              </Link>
-            ))}
-          </div>
-        ) : (
-          <div className="surface-panel divide-y divide-hairline">
-            {recentEight.map((r) => (
-              <Link
-                key={r.id}
-                href={getSmartRequestRoute(r, currentUser?.role, policy, currentUser?.id)}
-                className="group flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition hover:bg-[#F8FAFC]"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
-                  <div className="w-24 shrink-0 overflow-hidden rounded-lg">
-                    <VideoThumbnail
-                      seed={r.id}
-                      baseColor={r.thumbColor}
-                      imageUrl={resolveRequestThumbnailUrl(r)}
-                      durationSec={r.durationSec}
-                      aspectRatio={r.aspectRatio}
-                      compact
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-[0.9375rem] font-semibold text-[#0F172A] group-hover:text-[#0F3D75]">
-                      <span className="tnum mr-1.5 text-xs font-bold text-[#475569]">
-                        {`#${r.id}`}
-                      </span>
-                      {r.title}
-                    </h3>
-                    <div className="tnum mt-0.5 truncate text-[0.8125rem] text-[#475569]">
-                      {`${r.dept} · ${formatDurationTimecode(r.durationSec)} · ${r.aspectRatio === "9:16" ? "세로형" : "가로형"} · ${r.currentVersion}차본`}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-5">
-                  <StatusBadge status={r.status} />
-                  <span className="tnum whitespace-nowrap text-[0.8125rem] text-[#475569]">
-                    {formatShortDate(r.updatedAt)}
-                  </span>
                 </div>
               </Link>
             ))}

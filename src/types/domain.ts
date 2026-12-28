@@ -140,45 +140,165 @@ export const TVCF_TEMPLATES: {
 }[] = [
   {
     code: "none",
-    label: "기본 시네마",
-    badge: "깔끔",
-    desc: "모션 그래픽 없이 고화질 실사 영상 + 시네마 자막 집중",
+    label: "기본 깔끔형",
+    badge: "기본",
+    desc: "장식 효과 없이 실사 영상과 자막에 집중",
     accent: "#38BDF8",
     usesRvm: false,
   },
   {
     code: "neon_pop",
-    label: "네온 팝 · 인물 뒤 타이포",
-    badge: "UNICON 추천",
-    desc: "인물 뒤로 지나가는 초대형 사선 네온 한글 타이포 + 펀치인 뱃지",
+    label: "네온 임팩트",
+    badge: "인기 추천",
+    desc: "인물 뒤로 지나가는 굵은 네온 타이틀 + 강조 배지",
     accent: "#B4FF00",
     usesRvm: true,
   },
   {
     code: "studio_frame",
     label: "스튜디오 프레임",
-    badge: "브랜드 CF",
-    desc: "세련된 라운드 프레임 창틀 + 인물 뒤 에디토리얼 헤드라인",
+    badge: "브랜드 홍보",
+    desc: "세련된 프레임 테두리 + 깔끔한 홍보 헤드라인",
     accent: "#38BDF8",
     usesRvm: true,
   },
   {
     code: "relay_game",
-    label: "릴레이 챌린지",
+    label: "챌린지 스테이지",
     badge: "숏폼·릴스",
-    desc: "상단 진행 게이지 + 3D 입체 그라데이션 스테이지 타이틀 + 팝 SFX",
+    desc: "상단 진행 바 + 입체 단계 타이틀 + 경쾌한 효과음",
     accent: "#F59E0B",
     usesRvm: true,
   },
   {
     code: "cinema_trailer",
-    label: "시네마 트레일러",
-    badge: "살목지 톤",
-    desc: "2.39:1 시네마 레터박스 + 골드 헤어라인 · 고운바탕 명조 후킹 타이틀",
+    label: "영화 예고편 톤",
+    badge: "시네마",
+    desc: "영화관 화면비 + 감성 명조 헤드라인 타이틀",
     accent: "#E8D28A",
     usesRvm: false,
   },
 ];
+
+/** v7.0 음성 방식 옵션 (방송 성우 보이스오버 기본 추천 $0 · 직접 말하기 립싱크 선택) */
+export interface VoiceModeOption {
+  code: string;
+  label: string;
+  shortLabel: string;
+  group: "VOICEOVER" | "LIPSYNC";
+  desc: string;
+  recommended?: boolean;
+}
+
+export const VOICE_MODES: readonly VoiceModeOption[] = [
+  {
+    code: "supertonic_f1",
+    label: "방송 성우 · 밝은 여성 (추천)",
+    shortLabel: "방송 성우 · 밝은 여성",
+    group: "VOICEOVER",
+    desc: "또렷한 아나운서 톤 나레이션 + 역동적인 빠른 컷 영상 (무료)",
+    recommended: true,
+  },
+  {
+    code: "supertonic_f2",
+    label: "방송 성우 · 차분한 여성",
+    shortLabel: "방송 성우 · 차분한 여성",
+    group: "VOICEOVER",
+    desc: "따뜻하고 신뢰감 있는 캠퍼스 다큐·안내 톤 (무료)",
+  },
+  {
+    code: "supertonic_m1",
+    label: "방송 성우 · 신뢰감 남성",
+    shortLabel: "방송 성우 · 신뢰감 남성",
+    group: "VOICEOVER",
+    desc: "묵직하고 안정적인 대학·학과 공식 홍보 톤 (무료)",
+  },
+  {
+    code: "supertonic_m2",
+    label: "방송 성우 · 에너제틱 남성",
+    shortLabel: "방송 성우 · 에너제틱 남성",
+    group: "VOICEOVER",
+    desc: "활기차고 힘 있는 숏폼·실습 소개 톤 (무료)",
+  },
+  {
+    code: "kling_native",
+    label: "영상 속 인물 직접 말하기 (립싱크)",
+    shortLabel: "인물 직접 말하기",
+    group: "LIPSYNC",
+    desc: "화면 속 재학생·교수님이 카메라를 보고 직접 말하는 인터뷰 스타일",
+  },
+] as const;
+
+export function isBroadcastVoiceoverCode(code?: string | null): boolean {
+  if (!code) return false;
+  const norm = code.trim().toLowerCase();
+  return norm.startsWith("supertonic_") || norm.startsWith("studio_vo_");
+}
+
+export function getVoiceModeLabel(code?: string | null): string {
+  if (!code) return VOICE_MODES[0].shortLabel;
+  const found = VOICE_MODES.find((v) => v.code === code);
+  if (found) return found.shortLabel;
+  if (isBroadcastVoiceoverCode(code)) return VOICE_MODES[0].shortLabel;
+  return "인물 직접 말하기";
+}
+
+/** v7.0 스튜디오 1클릭 3대 영상 장르 스타일 프리셋 */
+export interface StudioGenrePreset {
+  id: "cinema" | "shorts" | "interview";
+  title: string;
+  badge: string;
+  desc: string;
+  durationSec: VideoDurationSec;
+  aspectRatio: AspectRatioCode;
+  ttsVoice: string;
+  tvcfTemplate: TvcfTemplateCode;
+  subtitleStyle: SubtitleStyleCode;
+  colorLook: CinemaColorLookCode;
+  bgmPreset: BgmPresetCode;
+}
+
+export const STUDIO_GENRE_PRESETS: readonly StudioGenrePreset[] = [
+  {
+    id: "cinema",
+    title: "시네마 홍보형",
+    badge: "추천",
+    desc: "방송 성우 + 빠른 컷 전환 · 유튜브·홈페이지 가로형",
+    durationSec: 20,
+    aspectRatio: "16:9",
+    ttsVoice: "supertonic_f1",
+    tvcfTemplate: "studio_frame",
+    subtitleStyle: "cinema_white",
+    colorLook: "cinema_2383",
+    bgmPreset: "acoustic_calm",
+  },
+  {
+    id: "shorts",
+    title: "숏폼 임팩트형",
+    badge: "쇼츠·릴스",
+    desc: "경쾌한 15초 리듬 + 굵은 타이틀 · 세로형 SNS용",
+    durationSec: 15,
+    aspectRatio: "9:16",
+    ttsVoice: "supertonic_f1",
+    tvcfTemplate: "neon_pop",
+    subtitleStyle: "shorts_pop",
+    colorLook: "vibrant_pop",
+    bgmPreset: "trendy_beat",
+  },
+  {
+    id: "interview",
+    title: "재학생 인터뷰형",
+    badge: "직접 말하기",
+    desc: "화면 속 인물이 직접 이야기하는 자연스러운 안내형",
+    durationSec: 20,
+    aspectRatio: "16:9",
+    ttsVoice: "kling_native",
+    tvcfTemplate: "none",
+    subtitleStyle: "cinema_white",
+    colorLook: "clean_campus",
+    bgmPreset: "none",
+  },
+] as const;
 
 /** 충남도립대학교 공식 사진함 (`www.cnsu.ac.kr` 동기화 자산) 단건 모델 */
 export interface CampusMediaAsset {
@@ -385,8 +505,8 @@ export const VIDEO_RESOLUTIONS: {
   ratePerSecUsd: number;
   desc: string;
 }[] = [
-  { code: "720p", label: "표준 (720p)", ratePerSecUsd: 0.157, desc: "720p · $0.157/초 (Flash $0.094)" },
-  { code: "1080p", label: "고화질 (1080p)", ratePerSecUsd: 0.235, desc: "1080p · $0.235/초 (Kling 4.0)" },
+  { code: "720p", label: "표준 화질 (추천)", ratePerSecUsd: 0.157, desc: "720p 생성 후 자동 1080p 고선명 보정 (무료)" },
+  { code: "1080p", label: "최고 화질 (1080p)", ratePerSecUsd: 0.235, desc: "처음부터 네이티브 1080p 생성" },
 ];
 
 /** S03 화면 비율 선택 UI 옵션 목록 */
@@ -428,12 +548,12 @@ export const ROLE_LABEL: Record<UserRole, string> = {
   ADMIN: "관리자",
 };
 
-/** S05 진행 현황 타임라인 단계 라벨 정의 (Kling 네이티브 음성 통합으로 4단계 실동작 표시) */
+/** S05 진행 현황 타임라인 단계 라벨 정의 */
 export const PIPELINE_STEPS: { key: PipelineStep; label: string; short: string }[] = [
   { key: "SCRIPT", label: "1. 장면별 대본 나누기", short: "기획" },
   { key: "CLIPS", label: "2. AI 장면 영상·음성 만들기", short: "영상" },
   { key: "SUBTITLE", label: "3. 한글 자막 시간 맞추기", short: "자막" },
-  { key: "COMPOSE", label: "4. 시네마·TVCF 최종 마스터링", short: "완성" },
+  { key: "COMPOSE", label: "4. 최종 영상 편집 완성", short: "완성" },
 ];
 
 /** 공백 제외 한국어 발화 속도 기준 (노션 가이드·프론트·백엔드 단일 규격: 초당 4.2자, 5초 1컷 권장 16~20자) */

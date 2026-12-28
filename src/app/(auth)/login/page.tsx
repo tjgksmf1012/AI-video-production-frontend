@@ -317,7 +317,7 @@ export default function LoginPage() {
                 자동 제작 포털
               </div>
               <p className="max-w-sm text-[0.9375rem] leading-relaxed text-white/85">
-                학과 요청부터 3가지 AI 시안 비교, 시네마 자막·TVCF 모션 검수, 완성 MP4 보관까지 한 곳에서 간편하게
+                학과 요청부터 3가지 AI 시안 비교, 방송 성우·자막 무료 보정, 완성 MP4 보관까지 한 곳에서 간편하게
                 관리합니다.
               </p>
             </div>

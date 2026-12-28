@@ -100,9 +100,12 @@ import {
   calcVideoClipsCostUsd,
   CNSU_DEPARTMENTS,
   getCutCountForDuration,
+  isBroadcastVoiceoverCode,
   normalizeSubtitleStyleCode,
   REJECT_REASONS,
+  TVCF_TEMPLATES,
   VIDEO_CUT_SEC,
+  VOICE_MODES,
   type AspectRatioCode,
   type BgmPresetCode,
   type ContentRequestItem,
@@ -518,14 +521,18 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [draftTvcfTemplate, setDraftTvcfTemplate] = useState<TvcfTemplateCode | null>(null);
   const [draftTvcfBgm, setDraftTvcfBgm] = useState<BgmPresetCode | "">("");
   const [draftColorLook, setDraftColorLook] = useState<string>("");
-  const [draftUpscale1080p, setDraftUpscale1080p] = useState<boolean | null>(null);
-  const [draftFoleyEnabled, setDraftFoleyEnabled] = useState<boolean | null>(null);
+  const [reRecordVoiceover, setReRecordVoiceover] = useState(false);
+  const [draftTtsVoice, setDraftTtsVoice] = useState<string>(() =>
+    isBroadcastVoiceoverCode(req.ttsVoice) ? req.ttsVoice : "supertonic_f1",
+  );
   const [draftBeats, setDraftBeats] = useState<TvcfBeatSpec[] | null>(null);
   const [draftEndingFields, setDraftEndingFields] = useState<{
     headline?: string;
     subline?: string;
     ctaLine?: string;
   } | null>(null);
+  const [showStyleControls, setShowStyleControls] = useState(false);
+  const [showQaDetail, setShowQaDetail] = useState(false);
   const [showBeatEditor, setShowBeatEditor] = useState(false);
   const [showEndingEditor, setShowEndingEditor] = useState(false);
   const [showSafeZoneOverlay, setShowSafeZoneOverlay] = useState(false);
@@ -566,8 +573,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     }
     if (draftTvcfBgm !== "") return true;
     if (draftColorLook !== "") return true;
-    if (draftUpscale1080p !== null) return true;
-    if (draftFoleyEnabled !== null) return true;
+    if (reRecordVoiceover) return true;
     if (draftBeats !== null) return true;
     if (draftEndingFields !== null) return true;
     if (Object.keys(cueTimeDrafts).length > 0) {
@@ -604,8 +610,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
     req.tvcfTemplate,
     draftTvcfBgm,
     draftColorLook,
-    draftUpscale1080p,
-    draftFoleyEnabled,
+    reRecordVoiceover,
     draftBeats,
     draftEndingFields,
   ]);
@@ -618,7 +623,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const [activePanel, setActivePanel] = useState<"none" | "reject" | "regen">("none");
   const [rightTab, setRightTab] = useState<"subtitles" | "regen">("subtitles");
   const [regenPlan, setRegenPlan] = useState<"planA" | "planB">("planA");
-  const [showAdvancedRegen, setShowAdvancedRegen] = useState(false);
   const [showVersionDiffs, setShowVersionDiffs] = useState(true);
   // 장면별 시작/종료 초·화자 미세 편집 입력창 토글 (기본 접힘으로 우측 패널 스크롤 부담 절감)
   const [showSubtitleMeta, setShowSubtitleMeta] = useState(false);
@@ -1128,15 +1132,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   // 7. 검수 액션 핸들러 (버전 전환 · 미디어 제어 · 승인 · 반려 · 재생성 · 자막 · 다운로드)
   // ==========================================================================
 
-  /** v6.1: 모든 리마스터 임시 편집 상태(11개)를 빠짐없이 원자적으로 초기화 */
+  /** v7.0: 모든 리마스터 임시 편집 상태를 원자적으로 초기화 */
   const resetAllRemasterDrafts = () => {
     setDraftCues(null);
     setCueTimeDrafts({});
     setDraftTvcfTemplate(null);
     setDraftTvcfBgm("");
     setDraftColorLook("");
-    setDraftUpscale1080p(null);
-    setDraftFoleyEnabled(null);
+    setReRecordVoiceover(false);
     setDraftBeats(null);
     setDraftEndingFields(null);
     setDraftSubtitleStyle(null);
@@ -1529,12 +1532,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
           speaker: sp ? sp : null,
         };
       });
-      const nextMotionSpec: Record<string, unknown> = {};
+      const nextMotionSpec: Record<string, unknown> = {
+        upscaleTo1080p: true,
+      };
       if (draftColorLook) {
         nextMotionSpec.colorLook = draftColorLook;
-      }
-      if (draftUpscale1080p !== null) {
-        nextMotionSpec.upscaleTo1080p = draftUpscale1080p;
       }
       if (draftBeats && draftBeats.length > 0) {
         nextMotionSpec.beats = draftBeats;
@@ -1544,11 +1546,11 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
         subtitleStyle: effectiveSubtitleStyle,
         includeEndingCard: effectiveEndingCard,
         cues: normalized.length > 0 ? normalized : undefined,
-        autoAlignTiming,
+        autoAlignTiming: reRecordVoiceover ? false : autoAlignTiming,
+        ...(reRecordVoiceover ? { reRecordVoiceover: true, ttsVoice: draftTtsVoice } : {}),
         ...(draftTvcfBgm ? { bgmPreset: draftTvcfBgm } : {}),
-        ...(draftFoleyEnabled !== null ? { foleyEnabled: draftFoleyEnabled } : {}),
         ...(draftEndingFields ? { endingCard: draftEndingFields } : {}),
-        ...(Object.keys(nextMotionSpec).length > 0 ? { motionSpec: nextMotionSpec } : {}),
+        motionSpec: nextMotionSpec,
       });
       if (ok) {
         resetAllRemasterDrafts();
@@ -1710,20 +1712,6 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
   const selectedCutsOverBudget = exceedsCostLimit(selectedCutsCost);
   const videoRegenCost = calcVideoClipsCostUsd(req.durationSec, resCode);
   const videoRegenOverBudget = exceedsCostLimit(videoRegenCost);
-  // 고급 옵션 아코디언에 노출되는 재생성 대상별 단가 정의 (SUBTITLE은 무료 1탭에서 직접 처리해 필터 제외)
-  const regenOptions = [
-    { key: "SUBTITLE" as const, label: "수정된 자막만 다시 입히기 (추가 비용 없음)", cost: 0 },
-    {
-      key: "CLIPS" as const,
-      label: `전체 ${totalCutCount}개 장면 모두 다시 만들기 (${resCode})`,
-      cost: videoRegenCost,
-    },
-    {
-      key: "SCRIPT" as const,
-      label: "대본부터 처음부터 다시 만들기",
-      cost: +(videoRegenCost + 0.01).toFixed(2),
-    },
-  ];
   const showWatermarkOverlay = policy.enforceAiWatermark || req.showAiWatermark;
   const latestRevisionNote = useMemo(
     () => (prevVersionObj ? req.reviews.find((rv) => rv.version === prevVersionObj.version) : undefined),
@@ -2313,12 +2301,12 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 className="inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 font-semibold text-[#0F3D75] shadow-2xs ring-1 ring-[#0F3D75]/25 transition hover:bg-[#0F3D75] hover:text-white"
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                {`이 장면(${activeCueIdx + 1}장면) 수정 요청하기`}
+                {`이 장면(${activeCueIdx + 1}장면) 다시 찍기 (유료)`}
               </button>
             </div>
           )}
 
-          {/* v5.0 $0 1클릭 멀티포맷 마스터 변환 바 (16:9 ↔ 9:16 · Kling 추가 결제 0원) */}
+          {/* v7.0 무료 1클릭 가로·세로 변환 바 (16:9 ↔ 9:16 · 추가 비용 0원) */}
           {canExportMultiFormat && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#EFF4FA] to-white px-3.5 py-2.5 text-xs">
               <div className="flex min-w-0 items-center gap-2">
@@ -2326,13 +2314,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 <div className="min-w-0">
                   <div className="font-bold text-[#0F3D75]">
                     {aspectCode === "9:16"
-                      ? "유튜브 · 홈페이지용 가로(16:9) 마스터 무료 변환"
-                      : "유튜브 쇼츠 · 인스타 릴스(9:16) 마스터 무료 변환"}
+                      ? "유튜브 · 홈페이지용 가로(16:9) 버전 무료 변환"
+                      : "유튜브 쇼츠 · 인스타 릴스(9:16) 버전 무료 변환"}
                   </div>
                   <p className="text-[0.6875rem] text-[#475569]">
                     {aspectCode === "9:16"
-                      ? "Kling 재결제 없이 시네마 블러 배경 + 16:9 자막·엔딩카드를 0원으로 추가 생성합니다."
-                      : "Kling 재결제 없이 RVM 인물 중심 스마트 크롭 + 쇼츠 안전영역 자막·타이포를 0원으로 추가 생성합니다."}
+                      ? "추가 비용 없이 가로형 배경과 자막·엔딩카드를 무료로 하나 더 만듭니다."
+                      : "추가 비용 없이 인물 중심 자동 맞춤으로 세로형 쇼츠 버전을 무료로 하나 더 만듭니다."}
                   </p>
                 </div>
               </div>
@@ -2441,7 +2429,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             </div>
           )}
 
-          {/* 탭 1: v5.0 통합 무료($0) 리마스터 스튜디오 (자막·TVCF 헤드라인·색보정·1080p CAS·BGM·Foley·엔딩카드 원자적 적용) */}
+          {/* 탭 1: v7.0 무료 보정 스튜디오 (자막 교정 · 방송 성우 재녹음 · 접이식 스타일 미세 조정) */}
           {(!canPerformReviewActions || rightTab === "subtitles") && (
             <div
               id="review-panel-subtitles"
@@ -2451,17 +2439,17 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b hairline pb-2.5">
                 <div className="flex items-center gap-1.5">
-                  <h2 className="text-base font-bold text-[#0F172A]">무료 리마스터 · 자막</h2>
+                  <h2 className="text-base font-bold text-[#0F172A]">자막 · 무료 보정</h2>
                   {canFreeRemaster && (
                     <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[0.6875rem] font-bold text-[#157347]">
-                      0원 · 약 15초
+                      무료 (0원)
                     </span>
                   )}
                   <InfoTip
-                    label="무료 리마스터 안내"
+                    label="무료 보정 안내"
                     text={
                       canFreeRemaster
-                        ? "Kling을 다시 결제하지 않고 자막 오타·거대 TVCF 헤드라인·시네마 색보정·1080p CAS·덕킹 BGM·엔딩카드를 한 번에 무료(0원)로 재합성합니다."
+                        ? "추가 비용 없이 자막 오타를 고치거나, 수정된 자막대로 방송 성우 음성을 다시 녹음하고, 모션 타이틀·배경음악·색감·엔딩카드를 바로 바꿀 수 있습니다."
                         : "장면 번호를 누르면 해당 시점으로 이동해 자막을 확인할 수 있습니다."
                     }
                   />
@@ -2508,36 +2496,14 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border hairline-strong bg-white px-2.5 py-2 sm:py-1.5 text-xs font-semibold text-[#0F3D75] transition hover:bg-[#0F3D75]/5"
                       >
                         <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>결재</span>
+                        <span>승인·반려로 이동</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      disabled={!cuesDirty || Boolean(subtitleValidationError) || anyReviewActionBusy}
-                      title={
-                        !cuesDirty
-                          ? "자막·TVCF 모션·색보정·BGM·엔딩카드를 변경하면 활성화됩니다."
-                          : undefined
-                      }
-                      onClick={() => void handleSaveSubtitles(false)}
-                      className={`inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-3 py-2 sm:py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed ${
-                        cuesDirty
-                          ? "bg-[#157347] text-white shadow-xs hover:opacity-90 disabled:opacity-45"
-                          : "border hairline bg-slate-50 text-[#475569]"
-                      }`}
-                    >
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>
-                        {savingSubtitles || recomposingMotion
-                          ? "무료 리마스터 중…"
-                          : "변경사항 한 번에 무료 적용 (0원)"}
-                      </span>
-                    </button>
                   </div>
                 )}
               </div>
 
-              {/* V14+ Post-Kling 자동 음성·발음·시각컷·화면(qwen2.5vl:7b) 품질 진단 배너 ($0 RTX 4090) */}
+              {/* v7.0 1줄 압축 AI 자동 품질 점검 바 (상세 분석 접이식 · 전문 용어 완전 제거) */}
               {(() => {
                 const qa = activeVersionObj?.speechQa;
                 const vqa = qa?.visualQa ?? null;
@@ -2548,7 +2514,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 if (!hasSpeech && !hasVisual && !hasAppeal) {
                   return canFreeRemaster ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border hairline bg-slate-50/80 px-3 py-2 text-xs text-[#475569]">
-                      <span>AI 음성(Whisper)·화면(Vision) 정밀 검수 결과가 아직 없습니다.</span>
+                      <span>AI 자동 품질 점검 결과가 아직 없습니다.</span>
                       <button
                         type="button"
                         disabled={anyReviewActionBusy}
@@ -2556,7 +2522,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#0F3D75]/30 bg-white px-2.5 py-1 text-[0.6875rem] font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        <span>{runningQa ? "AI 정밀 검수 중…" : "AI 음성·화면 정밀 검수 (0원)"}</span>
+                        <span>{runningQa ? "점검 중…" : "AI 품질 점검 (무료)"}</span>
                       </button>
                     </div>
                   ) : null;
@@ -2567,12 +2533,10 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 const isWarn = !isCrit && (speechSev === "WARN" || visualSev === "WARN");
                 const warns = Array.isArray(qa?.warnings) ? qa.warnings : [];
                 const visualIssues = Array.isArray(vqa?.issues) ? vqa.issues : [];
-                const sceneDescs = Array.isArray(vqa?.sceneDescriptions) ? vqa.sceneDescriptions : [];
                 const affected = Array.isArray(qa?.affectedCuts) ? qa.affectedCuts : [];
-                const visualCuts = Array.isArray(qa?.visualCutBoundaries) ? qa.visualCutBoundaries : [];
                 return (
                   <div
-                    className={`space-y-1.5 rounded-xl border px-3 py-2.5 text-xs ${
+                    className={`space-y-2 rounded-xl border px-3 py-2.5 text-xs ${
                       isCrit
                         ? "border-rose-300 bg-rose-50/90 text-rose-950"
                         : isWarn
@@ -2591,43 +2555,28 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                                 : "bg-emerald-600 text-white"
                           }`}
                         >
-                          {isCrit ? "품질 경고" : isWarn ? "점검 필요" : "AI 자동 검수 통과"}
+                          {isCrit ? "품질 주의" : isWarn ? "확인 권장" : "AI 품질 점검 통과"}
                         </span>
-                        {hasSpeech && (
-                          <span>
-                            음성 {qa?.matchedCuts ?? 0}/{qa?.totalCuts ?? 0}컷 ({qa?.coveragePct ?? 0}%)
-                          </span>
-                        )}
                         {hasVisual && typeof vqa?.visualScore === "number" && (
-                          <span className="rounded-full bg-white/80 px-2 py-0.5 text-[0.6875rem] font-bold text-[#0F3D75] ring-1 ring-black/10">
-                            화면 AI {vqa.visualScore}점
+                          <span className="tnum rounded-full bg-white/85 px-2 py-0.5 text-[0.6875rem] font-bold text-[#0F3D75] ring-1 ring-black/10">
+                            화면 {vqa.visualScore}점
                           </span>
                         )}
                         {hasAppeal && typeof appeal?.appealScore === "number" && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[0.6875rem] font-bold ring-1 ${
-                              appeal.appealScore >= 85
-                                ? "bg-indigo-600 text-white ring-indigo-700/30"
-                                : appeal.appealScore >= 75
-                                  ? "bg-sky-600 text-white ring-sky-700/30"
-                                  : "bg-amber-100 text-amber-950 ring-amber-400/50"
-                            }`}
-                          >
-                            수험생·심사 {appeal.appealScore}점{appeal.grade ? ` · ${appeal.grade}` : ""}
-                          </span>
-                        )}
-                        {qa?.schoolNameExpected && (
-                          <span className="text-[0.6875rem] opacity-85">
-                            · 교명 발음 {qa.schoolNameHeard ? "정상" : "확인 필요"}
-                          </span>
-                        )}
-                        {visualCuts.length > 0 && (
-                          <span className="text-[0.6875rem] opacity-80">
-                            · 컷 전환 {visualCuts.map((t) => `${t}s`).join(", ")}
+                          <span className="tnum rounded-full bg-white/85 px-2 py-0.5 text-[0.6875rem] font-bold text-[#0F3D75] ring-1 ring-black/10">
+                            매력도 {appeal.appealScore}점
                           </span>
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-expanded={showQaDetail}
+                          onClick={() => setShowQaDetail((v) => !v)}
+                          className="cursor-pointer rounded-md bg-white/90 px-2 py-1 text-[0.6875rem] font-semibold text-[#334155] ring-1 ring-black/10 hover:bg-white"
+                        >
+                          {showQaDetail ? "상세 닫기" : "상세 분석"}
+                        </button>
                         {canFreeRemaster && (
                           <button
                             type="button"
@@ -2635,7 +2584,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                             onClick={() => void handleRunVersionQa()}
                             className="cursor-pointer rounded-md bg-white/90 px-2 py-1 text-[0.6875rem] font-semibold text-[#0F3D75] ring-1 ring-[#0F3D75]/25 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45"
                           >
-                            {runningQa ? "재검수 중…" : "AI 재검수 (0원)"}
+                            {runningQa ? "점검 중…" : "재점검 (무료)"}
                           </button>
                         )}
                         {canPerformReviewActions && affected.length > 0 && (
@@ -2649,116 +2598,59 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                             }}
                             className="cursor-pointer rounded-md bg-white px-2.5 py-1 text-[0.6875rem] font-semibold text-rose-700 ring-1 ring-rose-300 hover:bg-rose-50"
                           >
-                            문제 {affected.join(", ")}컷만 재생성 →
+                            문제 {affected.join(", ")}장면 다시 찍기 →
                           </button>
                         )}
                       </div>
                     </div>
-                    {vqa?.summary && (
-                      <p className="text-[0.75rem] font-medium">
-                        화면 검수({vqa.model ?? "qwen2.5vl"}): {vqa.summary}
-                      </p>
-                    )}
-                    {(warns.length > 0 || visualIssues.length > 0) && (
-                      <ul className="list-disc space-y-0.5 pl-4 text-[0.75rem]">
-                        {warns.map((w, idx) => (
-                          <li key={`sw-${idx}`}>[음성] {w}</li>
-                        ))}
-                        {visualIssues.map((vi, idx) => (
-                          <li key={`vi-${idx}`}>[화면] {vi}</li>
-                        ))}
-                      </ul>
-                    )}
-                    {sceneDescs.length > 0 && (
-                      <details className="text-[0.6875rem] opacity-85">
-                        <summary className="cursor-pointer font-semibold hover:underline">
-                          컷별 AI 화면 분석 보기 ({sceneDescs.length}컷 · 2차 수정 자동 반영)
-                        </summary>
-                        <ul className="mt-1 space-y-0.5 pl-3">
-                          {sceneDescs.map((d, idx) => (
-                            <li key={`sd-${idx}`}>• {d}</li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-                    {qa?.transcript && (
-                      <p className="truncate text-[0.6875rem] opacity-75" title={qa.transcript}>
-                        AI 음성 인식(STT): “{qa.transcript}”
-                      </p>
-                    )}
-                    {hasAppeal && appeal && (
-                      <div className="mt-2 space-y-2 rounded-lg border border-[#0F3D75]/15 bg-white/90 p-2.5 text-[#1E293B]">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[0.75rem] font-bold text-[#0F3D75]">
-                            수험생 · 공모전 심사위원 냉정 평가 ({appeal.appealScore}/100 · {appeal.grade ?? "심사 완료"})
-                          </span>
-                          {canPerformReviewActions &&
-                            Array.isArray(appeal.topImprovements) &&
-                            appeal.topImprovements.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const joined = appeal.topImprovements!.join(" / ");
-                                  setRevisionPrompt(
-                                    `공모전 대상급 도약을 위해 다음 심사 피드백을 반영해 개편해 주세요: ${joined}`,
-                                  );
-                                  setRegenPlan("planB");
-                                  setActivePanel("regen");
-                                  setRightTab("regen");
-                                }}
-                                className="cursor-pointer rounded-md bg-[#0F3D75] px-2.5 py-1 text-[0.6875rem] font-semibold text-white hover:bg-[#0B2D57]"
-                              >
-                                심사 피드백으로 2차 개편 채우기 →
-                              </button>
-                            )}
-                        </div>
-                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
-                          {[
-                            { label: "첫 3초 훅", val: appeal.hookPower },
-                            { label: "스토리 공감", val: appeal.storyEmotion },
-                            { label: "행동 연출", val: appeal.visualAction },
-                            { label: "입학 욕구", val: appeal.enrollDesire },
-                            { label: "대학 정체성", val: appeal.schoolIdentity },
-                          ].map((m) => (
-                            <div
-                              key={m.label}
-                              className="rounded-md bg-slate-50 px-2 py-1 ring-1 ring-slate-200/80"
-                            >
-                              <div className="flex items-center justify-between text-[0.6875rem]">
-                                <span className="text-slate-600">{m.label}</span>
-                                <span className="font-bold text-[#0F3D75]">{m.val ?? 0}/20</span>
-                              </div>
-                              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                                <div
-                                  className={`h-full rounded-full ${
-                                    (m.val ?? 0) >= 16
-                                      ? "bg-emerald-500"
-                                      : (m.val ?? 0) >= 13
-                                        ? "bg-sky-500"
-                                        : "bg-amber-500"
-                                  }`}
-                                  style={{ width: `${Math.min(100, Math.max(0, ((m.val ?? 0) / 20) * 100))}%` }}
-                                />
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        {appeal.teenReaction && (
-                          <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-[0.75rem] leading-relaxed text-slate-700">
-                            <span className="font-semibold text-[#0F3D75]">고3 수험생 솔직 반응:</span> “{appeal.teenReaction}”
-                          </p>
+
+                    {showQaDetail && (
+                      <div className="space-y-2 border-t border-black/10 pt-2">
+                        {vqa?.summary && (
+                          <p className="text-[0.75rem] font-medium">화면 점검 요약: {vqa.summary}</p>
                         )}
-                        {appeal.judgeVerdict && (
-                          <p className="text-[0.71875rem] text-slate-600">
-                            <span className="font-semibold text-slate-800">공모전 심사평:</span> {appeal.judgeVerdict}
-                          </p>
-                        )}
-                        {Array.isArray(appeal.topImprovements) && appeal.topImprovements.length > 0 && (
-                          <ul className="list-disc space-y-0.5 pl-4 text-[0.71875rem] text-slate-700">
-                            {appeal.topImprovements.map((imp, idx) => (
-                              <li key={`imp-${idx}`}>{imp}</li>
+                        {(warns.length > 0 || visualIssues.length > 0) && (
+                          <ul className="list-disc space-y-0.5 pl-4 text-[0.75rem]">
+                            {warns.map((w, idx) => (
+                              <li key={`sw-${idx}`}>[음성] {w}</li>
+                            ))}
+                            {visualIssues.map((vi, idx) => (
+                              <li key={`vi-${idx}`}>[화면] {vi}</li>
                             ))}
                           </ul>
+                        )}
+                        {hasAppeal && appeal && (
+                          <div className="space-y-1.5 rounded-lg border border-[#0F3D75]/15 bg-white/90 p-2.5 text-[#1E293B]">
+                            {appeal.teenReaction && (
+                              <p className="text-[0.75rem] leading-relaxed text-slate-700">
+                                <span className="font-semibold text-[#0F3D75]">수험생 반응:</span> “{appeal.teenReaction}”
+                              </p>
+                            )}
+                            {appeal.judgeVerdict && (
+                              <p className="text-[0.71875rem] text-slate-600">
+                                <span className="font-semibold text-slate-800">AI 총평:</span> {appeal.judgeVerdict}
+                              </p>
+                            )}
+                            {canPerformReviewActions &&
+                              Array.isArray(appeal.topImprovements) &&
+                              appeal.topImprovements.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const joined = appeal.topImprovements!.join(" / ");
+                                    setRevisionPrompt(
+                                      `다음 개선 의견을 반영해 영상을 더 완성도 높게 다듬어 주세요: ${joined}`,
+                                    );
+                                    setRegenPlan("planB");
+                                    setActivePanel("regen");
+                                    setRightTab("regen");
+                                  }}
+                                  className="cursor-pointer rounded-md bg-[#0F3D75] px-2.5 py-1 text-[0.6875rem] font-semibold text-white hover:bg-[#0B2D57]"
+                                >
+                                  개선 의견으로 전체 다시 찍기 채우기 →
+                                </button>
+                              )}
+                          </div>
                         )}
                       </div>
                     )}
@@ -2766,16 +2658,16 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 );
               })()}
 
-              {/* v5.0 통합 $0 리마스터 컨트롤: 시네마 자막 9종 · TVCF 모션/헤드라인 · 색보정 · 1080p CAS · 덕킹 BGM · Foley · 엔딩카드 */}
+              {/* v7.0 간소화 무료 보정 패널: 자막 스타일 + 방송 성우 재녹음(0원) + 접이식 스타일·음악·엔딩카드 + 단일 적용 버튼 */}
               {canFreeRemaster && (
                 <div className="space-y-3 rounded-xl border hairline bg-[#F8FAFC] p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       <span
                         id="review-subtitle-style-label"
-                        className="shrink-0 font-semibold text-[#475569]"
+                        className="shrink-0 font-semibold text-[#334155]"
                       >
-                        시네마 자막
+                        자막 스타일
                       </span>
                       <SubtitleStyleSelect
                         id="review-subtitle-style"
@@ -2786,281 +2678,321 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         className="min-w-0 flex-1 max-w-[14rem]"
                       />
                     </div>
+                    {!reRecordVoiceover && (
+                      <button
+                        type="button"
+                        disabled={Boolean(subtitleValidationError) || anyReviewActionBusy}
+                        onClick={() => void handleSaveSubtitles(true)}
+                        className="inline-flex min-h-10 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-[#0F3D75]/30 bg-white px-2.5 py-1.5 sm:py-1 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 disabled:cursor-not-allowed disabled:opacity-45"
+                        title="영상 음성에 맞춰 자막 시작·종료 시간을 자동으로 맞춥니다 (무료)."
+                      >
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {savingSubtitles ? "싱크 맞추는 중…" : "자막 시간 자동 맞춤 (무료)"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* v7.0 핵심 기능: 수정한 자막대로 방송 성우 음성 무료 재녹음 (0원 · 100% 싱크) */}
+                  <div className="space-y-2 rounded-lg border border-sky-200/80 bg-white px-3 py-2.5">
+                    <label className="flex cursor-pointer items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-bold text-[#0F3D75]">
+                          자막 내용대로 방송 성우 음성도 다시 녹음
+                        </span>
+                        <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[0.6875rem] font-bold text-[#157347]">
+                          무료 (0원)
+                        </span>
+                        <p className="mt-0.5 text-[0.6875rem] text-[#64748B]">
+                          영상은 그대로 두고 아래 수정한 자막 대사대로 성우 목소리만 새로 입힙니다.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        disabled={anyReviewActionBusy}
+                        checked={reRecordVoiceover}
+                        onChange={(e) => setReRecordVoiceover(e.target.checked)}
+                        className="h-4 w-4 shrink-0 cursor-pointer accent-[#0F3D75]"
+                      />
+                    </label>
+                    {reRecordVoiceover && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2">
+                        <label
+                          htmlFor="review-redub-voice"
+                          className="shrink-0 font-semibold text-[#334155]"
+                        >
+                          성우 목소리
+                        </label>
+                        <Select
+                          id="review-redub-voice"
+                          aria-label="재녹음 성우 목소리 선택"
+                          compact
+                          disabled={anyReviewActionBusy}
+                          wrapperClassName="min-w-0 flex-1 max-w-[15rem]"
+                          value={draftTtsVoice}
+                          onChange={(e) => setDraftTtsVoice(e.target.value)}
+                        >
+                          {VOICE_MODES.filter((v) => v.group === "VOICEOVER").map((v) => (
+                            <option key={v.code} value={v.code}>
+                              {v.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 접이식 스타일·음악·엔딩카드 미세 조정 */}
+                  <div className="border-t hairline pt-2">
                     <button
                       type="button"
-                      disabled={Boolean(subtitleValidationError) || anyReviewActionBusy}
-                      onClick={() => void handleSaveSubtitles(true)}
-                      className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-[#0F3D75]/30 bg-white px-2.5 py-2 sm:py-1 font-semibold text-[#0F3D75] hover:bg-[#0F3D75]/5 disabled:cursor-not-allowed disabled:opacity-45"
-                      title="실제 영상의 한국어 음성 발화를 자동 분석해 자막 시작·종료 시점을 무료(0원)로 맞춥니다."
+                      aria-expanded={showStyleControls}
+                      onClick={() => setShowStyleControls((v) => !v)}
+                      className="flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-semibold text-[#334155] hover:text-[#0F3D75]"
                     >
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>
-                        {savingSubtitles ? "싱크 분석 · 반영 중…" : "음성 싱크 자동 맞춤 (무료)"}
+                        모션 타이틀 · 배경음악 · 색감 · 엔딩카드 조정{" "}
+                        <span className="font-medium text-[#64748B]">(선택 · 무료)</span>
                       </span>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={`h-4 w-4 shrink-0 text-[#64748B] transition-transform ${
+                          showStyleControls ? "rotate-180" : ""
+                        }`}
+                      />
                     </button>
-                  </div>
 
-                  {/* TVCF 모션 · 시네마 색보정 · 1080p CAS · AI 덕킹 BGM · Foley (v5.0: 템플릿 'none'이어도 전체 활성화!) */}
-                  <div className="space-y-2 border-t hairline pt-2.5">
-                    <TvcfTemplatePicker
-                      value={effectiveTvcfTemplate}
-                      disabled={anyReviewActionBusy}
-                      compact
-                      onChange={(tpl) => setDraftTvcfTemplate(tpl)}
-                    />
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label
-                        htmlFor="review-tvcf-bgm"
-                        className="shrink-0 font-semibold text-[#475569]"
-                      >
-                        AI 자동 덕킹 BGM
-                      </label>
-                      <Select
-                        id="review-tvcf-bgm"
-                        aria-label="TVCF AI 자동 덕킹 배경음악"
-                        compact
-                        disabled={anyReviewActionBusy}
-                        wrapperClassName="min-w-0 flex-1 max-w-[15rem]"
-                        value={draftTvcfBgm}
-                        onChange={(e) => setDraftTvcfBgm(e.target.value as BgmPresetCode | "")}
-                      >
-                        <option value="">
-                          {req.bgmPreset && req.bgmPreset !== "none"
-                            ? `원본 BGM 유지 (${bgmLabel})`
-                            : "원본 오디오 유지"}
-                        </option>
-                        <option value="trendy_beat">경쾌한 숏폼 음악 추가 (TVCF 추천 · 0원)</option>
-                        <option value="campus_bright">밝은 캠퍼스 배경음악 추가 (0원)</option>
-                        <option value="acoustic_calm">따뜻한 어쿠스틱·피아노 감성 추가 (0원)</option>
-                        <option value="none">AI BGM 끄기 (Kling 원음만 사용)</option>
-                      </Select>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label
-                        htmlFor="review-cinema-look"
-                        className="shrink-0 font-semibold text-[#475569]"
-                      >
-                        시네마 색보정 · 35mm 룩
-                      </label>
-                      <Select
-                        id="review-cinema-look"
-                        aria-label="시네마 컬러 그레이딩 룩 프리셋"
-                        compact
-                        disabled={anyReviewActionBusy}
-                        wrapperClassName="min-w-0 flex-1 max-w-[15rem]"
-                        value={draftColorLook}
-                        onChange={(e) => setDraftColorLook(e.target.value)}
-                      >
-                        <option value="">
-                          {activeVersionObj?.motionSpec?.colorLook
-                            ? `현재 룩 유지 (${String(activeVersionObj.motionSpec.colorLook)})`
-                            : "템플릿 자동 추천 (기본)"}
-                        </option>
-                        <option value="clean_campus">클린 캠퍼스 (TVCF 추천 · 0원)</option>
-                        <option value="warm_golden">웜 골든 필름 (따뜻한 캠퍼스 감성 · 0원)</option>
-                        <option value="cinema_2383">시네마 Kodak 2383 (살목지 트레일러 · 0원)</option>
-                        <option value="vibrant_pop">바이브런트 팝 (숏폼·네온 팝 · 0원)</option>
-                        <option value="none">색보정 끄기 (원본 색감)</option>
-                      </Select>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <label className="inline-flex min-h-9 sm:min-h-0 cursor-pointer items-center gap-2 text-xs font-medium text-[#334155]">
-                        <input
-                          type="checkbox"
+                    {showStyleControls && (
+                      <div className="mt-2.5 space-y-2.5 border-t hairline pt-2.5">
+                        <TvcfTemplatePicker
+                          value={effectiveTvcfTemplate}
                           disabled={anyReviewActionBusy}
-                          checked={
-                            draftUpscale1080p !== null
-                              ? draftUpscale1080p
-                              : Boolean(activeVersionObj?.motionSpec?.upscaleTo1080p ?? true)
-                          }
-                          onChange={(e) => setDraftUpscale1080p(e.target.checked)}
-                          className="h-4 w-4 shrink-0 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-50"
+                          compact
+                          onChange={(tpl) => setDraftTvcfTemplate(tpl)}
                         />
-                        <span>1080p 고선명(CAS) 마스터링 (0원)</span>
-                      </label>
-                      <label
-                        className="inline-flex min-h-9 sm:min-h-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-[#334155]"
-                        title="학교 RTX 4090 MMAudio 44.1kHz 현장 효과음(Foley)을 강제로 켜거나 끕니다 (토킹 영상은 기본 OFF 권장)."
-                      >
-                        <input
-                          type="checkbox"
-                          disabled={anyReviewActionBusy}
-                          checked={
-                            draftFoleyEnabled !== null
-                              ? draftFoleyEnabled
-                              : Boolean(activeVersionObj?.motionSpec?.foleyEnabled ?? false)
-                          }
-                          onChange={(e) => setDraftFoleyEnabled(e.target.checked)}
-                          className="h-4 w-4 shrink-0 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-50"
-                        />
-                        <span>현장 폴리음(MMAudio)</span>
-                      </label>
-                    </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            htmlFor="review-tvcf-bgm"
+                            className="shrink-0 font-semibold text-[#475569]"
+                          >
+                            배경음악
+                          </label>
+                          <Select
+                            id="review-tvcf-bgm"
+                            aria-label="배경음악 선택"
+                            compact
+                            disabled={anyReviewActionBusy}
+                            wrapperClassName="min-w-0 flex-1 max-w-[15rem]"
+                            value={draftTvcfBgm}
+                            onChange={(e) => setDraftTvcfBgm(e.target.value as BgmPresetCode | "")}
+                          >
+                            <option value="">
+                              {req.bgmPreset && req.bgmPreset !== "none"
+                                ? `현재 배경음악 유지 (${bgmLabel})`
+                                : "원본 오디오 유지"}
+                            </option>
+                            <option value="trendy_beat">경쾌한 숏폼 음악 (무료)</option>
+                            <option value="campus_bright">밝은 캠퍼스 배경음악 (무료)</option>
+                            <option value="acoustic_calm">차분한 어쿠스틱 음악 (무료)</option>
+                            <option value="none">배경음악 끄기</option>
+                          </Select>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            htmlFor="review-cinema-look"
+                            className="shrink-0 font-semibold text-[#475569]"
+                          >
+                            색감 보정
+                          </label>
+                          <Select
+                            id="review-cinema-look"
+                            aria-label="색감 보정 선택"
+                            compact
+                            disabled={anyReviewActionBusy}
+                            wrapperClassName="min-w-0 flex-1 max-w-[15rem]"
+                            value={draftColorLook}
+                            onChange={(e) => setDraftColorLook(e.target.value)}
+                          >
+                            <option value="">현재 색감 유지</option>
+                            <option value="clean_campus">깨끗한 캠퍼스 톤 (무료)</option>
+                            <option value="warm_golden">따뜻한 감성 톤 (무료)</option>
+                            <option value="cinema_2383">영화 색감 톤 (무료)</option>
+                            <option value="vibrant_pop">선명한 숏폼 톤 (무료)</option>
+                            <option value="none">원본 색감 유지</option>
+                          </Select>
+                        </div>
 
-                    {/* v5.0: 컷별 거대 TVCF 모션 헤드라인·서브라인 직접 편집기 */}
-                    {effectiveTvcfTemplate !== "none" && (
-                      <div className="border-t hairline pt-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!showBeatEditor && !draftBeats) {
-                              const curBeats = Array.isArray(activeVersionObj?.motionSpec?.beats)
-                                ? activeVersionObj.motionSpec.beats
-                                : editedCues.map((c, idx) => ({
-                                    startSec: c.startSec,
-                                    endSec: c.endSec,
-                                    headline: c.sceneLabel || `${idx + 1}장면`,
-                                    subline: req.dept,
-                                  }));
-                              setDraftBeats(curBeats.map((b) => ({ ...b })));
-                            }
-                            setShowBeatEditor((v) => !v);
-                          }}
-                          className="flex w-full cursor-pointer items-center justify-between py-1 text-xs font-semibold text-[#0F3D75] hover:underline"
-                        >
-                          <span>컷별 거대 TVCF 헤드라인 · 서브라인 직접 편집 (0원)</span>
-                          {showBeatEditor ? (
-                            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                          ) : (
-                            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                        </button>
-                        {showBeatEditor && (draftBeats ?? activeVersionObj?.motionSpec?.beats) && (
-                          <div className="mt-2 space-y-2 rounded-lg border hairline bg-white p-2.5">
-                            {(draftBeats ?? activeVersionObj?.motionSpec?.beats ?? []).map((b, bi) => (
-                              <div key={bi} className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                                <input
-                                  type="text"
-                                  maxLength={28}
-                                  value={b.headline ?? ""}
-                                  placeholder={`${bi + 1}컷 거대 헤드라인 (예: 등록금 0원)`}
-                                  onChange={(e) => {
-                                    const base = draftBeats ?? (activeVersionObj?.motionSpec?.beats ?? []).map((x) => ({ ...x }));
-                                    const next = base.map((item, idx) =>
-                                      idx === bi ? { ...item, headline: e.target.value } : item,
-                                    );
-                                    setDraftBeats(next);
-                                  }}
-                                  className="rounded-md border hairline px-2 py-1.5 text-xs font-semibold text-[#0F172A] focus:border-[#0F3D75]"
-                                />
-                                <input
-                                  type="text"
-                                  maxLength={40}
-                                  value={b.subline ?? ""}
-                                  placeholder={`${bi + 1}컷 보조 서브라인`}
-                                  onChange={(e) => {
-                                    const base = draftBeats ?? (activeVersionObj?.motionSpec?.beats ?? []).map((x) => ({ ...x }));
-                                    const next = base.map((item, idx) =>
-                                      idx === bi ? { ...item, subline: e.target.value } : item,
-                                    );
-                                    setDraftBeats(next);
-                                  }}
-                                  className="rounded-md border hairline px-2 py-1.5 text-xs text-[#475569] focus:border-[#0F3D75]"
-                                />
+                        {/* 컷별 타이틀 문구 편집 */}
+                        {effectiveTvcfTemplate !== "none" && (
+                          <div className="border-t hairline pt-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!showBeatEditor && !draftBeats) {
+                                  const curBeats = Array.isArray(activeVersionObj?.motionSpec?.beats)
+                                    ? activeVersionObj.motionSpec.beats
+                                    : editedCues.map((c, idx) => ({
+                                        startSec: c.startSec,
+                                        endSec: c.endSec,
+                                        headline: c.sceneLabel || `${idx + 1}장면`,
+                                        subline: req.dept,
+                                      }));
+                                  setDraftBeats(curBeats.map((b) => ({ ...b })));
+                                }
+                                setShowBeatEditor((v) => !v);
+                              }}
+                              className="flex w-full cursor-pointer items-center justify-between py-1 text-xs font-semibold text-[#0F3D75] hover:underline"
+                            >
+                              <span>장면별 큰 타이틀 문구 직접 편집</span>
+                              {showBeatEditor ? (
+                                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                            {showBeatEditor && (draftBeats ?? activeVersionObj?.motionSpec?.beats) && (
+                              <div className="mt-2 space-y-2 rounded-lg border hairline bg-white p-2.5">
+                                {(draftBeats ?? activeVersionObj?.motionSpec?.beats ?? []).map((b, bi) => (
+                                  <div key={bi} className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                    <input
+                                      type="text"
+                                      maxLength={28}
+                                      value={b.headline ?? ""}
+                                      placeholder={`${bi + 1}장면 큰 제목 (예: 등록금 0원)`}
+                                      onChange={(e) => {
+                                        const base = draftBeats ?? (activeVersionObj?.motionSpec?.beats ?? []).map((x) => ({ ...x }));
+                                        const next = base.map((item, idx) =>
+                                          idx === bi ? { ...item, headline: e.target.value } : item,
+                                        );
+                                        setDraftBeats(next);
+                                      }}
+                                      className="rounded-md border hairline px-2 py-1.5 text-xs font-semibold text-[#0F172A] focus:border-[#0F3D75]"
+                                    />
+                                    <input
+                                      type="text"
+                                      maxLength={40}
+                                      value={b.subline ?? ""}
+                                      placeholder={`${bi + 1}장면 보조 문구`}
+                                      onChange={(e) => {
+                                        const base = draftBeats ?? (activeVersionObj?.motionSpec?.beats ?? []).map((x) => ({ ...x }));
+                                        const next = base.map((item, idx) =>
+                                          idx === bi ? { ...item, subline: e.target.value } : item,
+                                        );
+                                        setDraftBeats(next);
+                                      }}
+                                      className="rounded-md border hairline px-2 py-1.5 text-xs text-[#475569] focus:border-[#0F3D75]"
+                                    />
+                                  </div>
+                                ))}
                               </div>
-                            ))}
+                            )}
                           </div>
                         )}
+
+                        {/* 공식 엔딩카드 ON/OFF + 커스텀 문구 편집 */}
+                        <div className="space-y-2 border-t hairline pt-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex min-h-9 sm:min-h-0 cursor-pointer items-center gap-2 font-medium text-[#334155]">
+                              <input
+                                type="checkbox"
+                                disabled={anyReviewActionBusy}
+                                checked={effectiveEndingCard}
+                                onChange={(e) => setDraftEndingCard(e.target.checked)}
+                                className="h-4 w-4 shrink-0 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-50"
+                              />
+                              <span>영상 끝에 충남도립대 엔딩카드 포함 (2.5초)</span>
+                            </label>
+                            {effectiveEndingCard && (
+                              <button
+                                type="button"
+                                onClick={() => setShowEndingEditor((v) => !v)}
+                                className="cursor-pointer text-[0.71875rem] font-semibold text-[#0F3D75] hover:underline"
+                              >
+                                {showEndingEditor ? "문구 접기" : "엔딩 문구 편집"}
+                              </button>
+                            )}
+                          </div>
+                          {effectiveEndingCard && showEndingEditor && (
+                            <div className="space-y-1.5 rounded-lg border hairline bg-white p-2.5">
+                              <input
+                                type="text"
+                                maxLength={64}
+                                value={
+                                  draftEndingFields?.headline ??
+                                  activeVersionObj?.motionSpec?.endingCard?.headline ??
+                                  `${req.dept} · 2027 수시모집`
+                                }
+                                onChange={(e) =>
+                                  setDraftEndingFields((prev) => ({
+                                    ...(prev ?? activeVersionObj?.motionSpec?.endingCard ?? {}),
+                                    headline: e.target.value,
+                                  }))
+                                }
+                                placeholder="엔딩카드 메인 제목"
+                                className="w-full rounded-md border hairline px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] focus:border-[#0F3D75]"
+                              />
+                              <input
+                                type="text"
+                                maxLength={96}
+                                value={
+                                  draftEndingFields?.subline ??
+                                  activeVersionObj?.motionSpec?.endingCard?.subline ??
+                                  "전액장학금(등록금 0원) · 신축 기숙사 · 실무 중심 교육"
+                                }
+                                onChange={(e) =>
+                                  setDraftEndingFields((prev) => ({
+                                    ...(prev ?? activeVersionObj?.motionSpec?.endingCard ?? {}),
+                                    subline: e.target.value,
+                                  }))
+                                }
+                                placeholder="핵심 혜택 안내"
+                                className="w-full rounded-md border hairline px-2.5 py-1.5 text-xs text-[#475569] focus:border-[#0F3D75]"
+                              />
+                              <input
+                                type="text"
+                                maxLength={80}
+                                value={
+                                  draftEndingFields?.ctaLine ??
+                                  activeVersionObj?.motionSpec?.endingCard?.ctaLine ??
+                                  "입학 안내  ipsi.cnsu.ac.kr  |  충남도립대학교"
+                                }
+                                onChange={(e) =>
+                                  setDraftEndingFields((prev) => ({
+                                    ...(prev ?? activeVersionObj?.motionSpec?.endingCard ?? {}),
+                                    ctaLine: e.target.value,
+                                  }))
+                                }
+                                placeholder="하단 홈페이지 / 연락처"
+                                className="w-full rounded-md border hairline px-2.5 py-1.5 text-xs text-[#475569] focus:border-[#0F3D75]"
+                              />
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
 
-                  {/* 공식 엔딩카드 ON/OFF + v5.0 커스텀 슬로건·모집기간·연락처 직접 편집 */}
-                  <div className="space-y-2 border-t hairline pt-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-2 font-medium text-[#334155]">
-                        <input
-                          type="checkbox"
-                          disabled={anyReviewActionBusy}
-                          checked={effectiveEndingCard}
-                          onChange={(e) => setDraftEndingCard(e.target.checked)}
-                          className="h-4 w-4 shrink-0 accent-[#0F3D75] disabled:cursor-not-allowed disabled:opacity-50"
-                        />
-                        <span>끝부분 공식 충남도립대 엔딩카드(2.5초) 합성</span>
-                      </label>
-                      {effectiveEndingCard && (
-                        <button
-                          type="button"
-                          onClick={() => setShowEndingEditor((v) => !v)}
-                          className="cursor-pointer text-[0.71875rem] font-semibold text-[#0F3D75] hover:underline"
-                        >
-                          {showEndingEditor ? "문구 접기" : "엔딩카드 문구 편집"}
-                        </button>
-                      )}
-                    </div>
-                    {effectiveEndingCard && showEndingEditor && (
-                      <div className="space-y-1.5 rounded-lg border hairline bg-white p-2.5">
-                        <input
-                          type="text"
-                          maxLength={64}
-                          value={
-                            draftEndingFields?.headline ??
-                            activeVersionObj?.motionSpec?.endingCard?.headline ??
-                            `${req.dept} · 2027 수시모집`
-                          }
-                          onChange={(e) =>
-                            setDraftEndingFields((prev) => ({
-                              ...(prev ?? activeVersionObj?.motionSpec?.endingCard ?? {}),
-                              headline: e.target.value,
-                            }))
-                          }
-                          placeholder="엔딩카드 메인 헤드라인 (예: 자치행정학과 · 2027 수시모집)"
-                          className="w-full rounded-md border hairline px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] focus:border-[#0F3D75]"
-                        />
-                        <input
-                          type="text"
-                          maxLength={96}
-                          value={
-                            draftEndingFields?.subline ??
-                            activeVersionObj?.motionSpec?.endingCard?.subline ??
-                            "전액장학금(등록금 0원) · 신축 기숙사 · 실무 중심 교육"
-                          }
-                          onChange={(e) =>
-                            setDraftEndingFields((prev) => ({
-                              ...(prev ?? activeVersionObj?.motionSpec?.endingCard ?? {}),
-                              subline: e.target.value,
-                            }))
-                          }
-                          placeholder="핵심 혜택 서브라인"
-                          className="w-full rounded-md border hairline px-2.5 py-1.5 text-xs text-[#475569] focus:border-[#0F3D75]"
-                        />
-                        <input
-                          type="text"
-                          maxLength={80}
-                          value={
-                            draftEndingFields?.ctaLine ??
-                            activeVersionObj?.motionSpec?.endingCard?.ctaLine ??
-                            "입학 안내  ipsi.cnsu.ac.kr  |  충남도립대학교"
-                          }
-                          onChange={(e) =>
-                            setDraftEndingFields((prev) => ({
-                              ...(prev ?? activeVersionObj?.motionSpec?.endingCard ?? {}),
-                              ctaLine: e.target.value,
-                            }))
-                          }
-                          placeholder="하단 안내 문구 / URL / 전화번호"
-                          className="w-full rounded-md border hairline px-2.5 py-1.5 text-xs text-[#475569] focus:border-[#0F3D75]"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 단일 통합 무료 적용 CTA (2버튼 혼선·데이터 덮어쓰기 완전 제거!) */}
+                  {/* 단일 무료 적용 CTA (중복 버튼 제거!) */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t hairline pt-2.5">
                     <span className="text-[0.6875rem] text-[#64748B]">
-                      자막·타이포·색보정·1080p·BGM·엔딩카드 변경사항을 단 1번에 0원으로 재합성합니다.
+                      {reRecordVoiceover
+                        ? "수정한 자막대로 성우 음성을 새로 녹음하고 영상을 무료 재합성합니다."
+                        : "자막·스타일 변경사항을 추가 비용 없이 한 번에 반영합니다."}
                     </span>
                     <button
                       type="button"
                       disabled={!cuesDirty || Boolean(subtitleValidationError) || anyReviewActionBusy}
                       onClick={() => void handleSaveSubtitles(false)}
-                      className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md bg-[#157347] px-3 py-2 sm:py-1.5 text-xs font-semibold text-white shadow-2xs hover:opacity-95 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-[#475569]"
+                      className="inline-flex min-h-11 sm:min-h-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md bg-[#157347] px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-white shadow-2xs hover:opacity-95 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-[#475569]"
                     >
                       <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>
                         {savingSubtitles || recomposingMotion
-                          ? "무료 리마스터 합성 중…"
-                          : "전체 변경사항 무료 적용 (0원)"}
+                          ? "무료 반영 중…"
+                          : reRecordVoiceover
+                            ? "성우 재녹음 · 변경사항 무료 적용 (0원)"
+                            : "변경사항 무료 적용 (0원)"}
                       </span>
                     </button>
                   </div>
@@ -3725,56 +3657,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 </div>
               )}
 
-              {/* 접이식 고급 전체 재생성 옵션 (무료 TTS 재합성 / 전체 컷 재생성 / 대본부터 처음부터 재생성) */}
-              <div className="border-t hairline pt-2">
-                <button
-                  type="button"
-                  aria-expanded={showAdvancedRegen}
-                  aria-controls="review-advanced-regen-panel"
-                  onClick={() => setShowAdvancedRegen((v) => !v)}
-                  className="flex min-h-11 sm:min-h-0 w-full cursor-pointer items-center justify-between py-2 sm:py-1.5 text-xs font-semibold text-[#475569] hover:text-[#0F172A]"
-                >
-                  <span>고급 재촬영 옵션 (전체 클립 · 대본부터 처음부터)</span>
-                  {showAdvancedRegen ? (
-                    <ChevronDown className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-                {showAdvancedRegen && (
-                  <div id="review-advanced-regen-panel" className="mt-2 space-y-1.5">
-                    {regenOptions
-                      .filter((opt) => opt.key !== "SUBTITLE")
-                      .map((opt) => {
-                        const overBudget = exceedsCostLimit(opt.cost);
-                        return (
-                          <button
-                            key={opt.key}
-                            type="button"
-                            disabled={overBudget || anyReviewActionBusy}
-                            onClick={() => {
-                              setPendingRegen({
-                                target: opt.key,
-                                label: opt.label,
-                                costUsd: opt.cost,
-                              });
-                            }}
-                            className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border hairline bg-white px-3 py-2 text-left text-xs font-medium text-[#0F172A] hover:border-[#0F3D75]/50 hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-[#64748B] sm:min-h-0"
-                          >
-                            <span>{opt.label}</span>
-                            <span className="tnum shrink-0 font-semibold text-[#0F3D75]">
-                              {overBudget
-                                ? `${formatKrwApprox(opt.cost)} · 한도 초과`
-                                : opt.cost === 0
-                                  ? "무료"
-                                  : `예상 ${formatKrwApprox(opt.cost)}`}
-                            </span>
-                          </button>
-                        );
-                      })}
-                  </div>
-                )}
-              </div>
+              {/* v7.0: 중복 고급 재촬영 옵션 제거 (특정 장면 수정 / 전체 개편 2안으로 단순화) */}
             </div>
           )}
 
@@ -3866,7 +3749,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                     : "hairline-strong bg-white text-[#0F172A] hover:border-[#C81E1E]/50 hover:text-[#C81E1E]"
                 }`}
               >
-                수정 요청 (반려)
+                반려 (수정 요청)
               </button>
 
               {activePanel === "reject" && isLatestVersion && (
@@ -4339,19 +4222,18 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                 speaker: sp ? sp : null,
               };
             });
-            const nextMotionSpec: Record<string, unknown> = {};
+            const nextMotionSpec: Record<string, unknown> = { upscaleTo1080p: true };
             if (draftColorLook) nextMotionSpec.colorLook = draftColorLook;
-            if (draftUpscale1080p !== null) nextMotionSpec.upscaleTo1080p = draftUpscale1080p;
             if (draftBeats && draftBeats.length > 0) nextMotionSpec.beats = draftBeats;
             ok = await recomposeMotionLightweight(req.id, selectedVersion, {
               tvcfTemplate: effectiveTvcfTemplate,
               subtitleStyle: effectiveSubtitleStyle,
               includeEndingCard: effectiveEndingCard,
               cues: normalized.length > 0 ? normalized : undefined,
+              ...(reRecordVoiceover ? { reRecordVoiceover: true, ttsVoice: draftTtsVoice } : {}),
               ...(draftTvcfBgm ? { bgmPreset: draftTvcfBgm } : {}),
-              ...(draftFoleyEnabled !== null ? { foleyEnabled: draftFoleyEnabled } : {}),
               ...(draftEndingFields ? { endingCard: draftEndingFields } : {}),
-              ...(Object.keys(nextMotionSpec).length > 0 ? { motionSpec: nextMotionSpec } : {}),
+              motionSpec: nextMotionSpec,
             });
           } finally {
             savingSubtitlesRef.current = false;
@@ -4519,10 +4401,13 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
       >
         <div className="space-y-4 text-sm">
           <p className="text-xs leading-relaxed text-[#475569]">
-            현재 영상의 검증된 스타일(<strong>{effectiveTvcfTemplate}</strong> ·{" "}
-            <strong>{aspectCode}</strong> · <strong>{req.durationSec}초</strong>)을 그대로 유지하면서,
-            선택한 학과의 <strong>공식 DSLR 화보 4장</strong>과{" "}
-            <strong>학과 스토리 DNA(공감 훅·공식 팩트·진로)</strong>로 새 초안을 자동 생성합니다.
+            현재 영상의 스타일(
+            <strong>
+              {TVCF_TEMPLATES.find((t) => t.code === effectiveTvcfTemplate)?.label ?? "기본 깔끔형"}
+            </strong>{" "}
+            · <strong>{aspectCode}</strong> · <strong>{req.durationSec}초</strong>)을 그대로 유지하면서,
+            선택한 학과의 <strong>공식 사진 4장</strong>과{" "}
+            <strong>학과 추천 정보</strong>로 새 초안을 자동 생성합니다.
           </p>
           <div>
             <label htmlFor="clone-target-dept" className="mb-1.5 block text-xs font-semibold text-[#334155]">
