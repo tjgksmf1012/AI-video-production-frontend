@@ -178,7 +178,7 @@ describe("Korean Speech Spec & Formatting (domain.ts / date.ts)", () => {
     expect(calcVideoClipsCostUsd(25, "720p")).toBe(3.93);
     expect(calcVideoClipsCostUsd(30, "720p")).toBe(4.71);
     expect(calcVideoClipsCostUsd(30, "1080p")).toBe(7.05);
-    expect(PORTAL_META.version).toBe("v1.0");
+    expect(PORTAL_META.version).toBe("v1.0.4");
   });
 
   // v2.33 동적 5초 컷 수 계산 검증: 10초는 2컷, 25초는 5컷으로 로컬 프롬프트 코치의 formatAndBgm 슬롯에 반영되어야 한다.
@@ -385,7 +385,7 @@ describe("v2.25 Resilience Regressions (date.ts, diff.ts, config.ts)", () => {
   // `uploadToPresignedUrl` 업로드 실패 시 로컬 스토리지 백엔드의 구조화된 JSON 에러는 원문 코드·메시지를
   // 그대로 노출하고, S3/MinIO의 XML 에러는 사용자 친화적 기본 메시지로 폴백하는지 검증한다.
   it("exposes v1.0 portal metadata version and surfaces backend JSON errors from uploadToPresignedUrl", async () => {
-    expect(PORTAL_META.version).toBe("v1.0");
+    expect(PORTAL_META.version).toBe("v1.0.4");
 
     const file = new File([new Uint8Array([1, 2, 3])], "fake.png", { type: "image/png" });
 
