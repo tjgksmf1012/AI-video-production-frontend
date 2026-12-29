@@ -630,7 +630,7 @@ export function SystemRuntimeCard({
             </div>
             {typeof status.studio.ttsVoiceoverConfigured === "boolean" && (
               <div className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border hairline sm:col-span-2 lg:col-span-4">
-                <span className="text-[#475569]">Supertonic 3 방송 성우 (CPU ONNX · $0)</span>
+                <span className="text-[#475569]">방송 성우 AI (Qwen3-TTS GPU · $0)</span>
                 <StatusPill
                   ok={Boolean(status.studio.ttsVoiceoverReady)}
                   okLabel="성우 활성"

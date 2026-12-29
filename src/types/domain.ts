@@ -180,7 +180,7 @@ export const TVCF_TEMPLATES: {
   },
 ];
 
-/** v7.0 음성 방식 옵션 (방송 성우 보이스오버 기본 추천 $0 · 직접 말하기 립싱크 선택) */
+/** v1.0.5 음성 방식 옵션 (RTX 4090 Qwen3-TTS 1.7B GPU 성우 기본 추천 $0 · Kling 네이티브 립싱크 선택) */
 export interface VoiceModeOption {
   code: string;
   label: string;
@@ -193,46 +193,46 @@ export interface VoiceModeOption {
 export const VOICE_MODES: readonly VoiceModeOption[] = [
   {
     code: "supertonic_f1",
-    label: "방송 성우 · 밝은 여성 (추천)",
-    shortLabel: "방송 성우 · 밝은 여성",
+    label: "AI 방송 성우 · 밝은 여성 (추천)",
+    shortLabel: "AI 성우 · 밝은 여성",
     group: "VOICEOVER",
-    desc: "또렷한 아나운서 톤 나레이션 + 역동적인 빠른 컷 영상 (무료)",
+    desc: "자연스러운 호흡·감정의 Qwen3-TTS GPU 성우 + 99% 정확한 한국어 발음 · 검수실 무료 재녹음",
     recommended: true,
   },
   {
     code: "supertonic_f2",
-    label: "방송 성우 · 차분한 여성",
-    shortLabel: "방송 성우 · 차분한 여성",
+    label: "AI 방송 성우 · 차분한 여성",
+    shortLabel: "AI 성우 · 차분한 여성",
     group: "VOICEOVER",
-    desc: "따뜻하고 신뢰감 있는 캠퍼스 다큐·안내 톤 (무료)",
+    desc: "다정한 선배·캠퍼스 다큐 톤의 따뜻한 여성 성우 내레이션 (무료)",
   },
   {
     code: "supertonic_m1",
-    label: "방송 성우 · 신뢰감 남성",
-    shortLabel: "방송 성우 · 신뢰감 남성",
+    label: "AI 방송 성우 · 신뢰감 남성",
+    shortLabel: "AI 성우 · 신뢰감 남성",
     group: "VOICEOVER",
-    desc: "묵직하고 안정적인 대학·학과 공식 홍보 톤 (무료)",
+    desc: "안정적이고 차분한 대학·학과 공식 홍보 남성 아나운서 톤 (무료)",
   },
   {
     code: "supertonic_m2",
-    label: "방송 성우 · 에너제틱 남성",
-    shortLabel: "방송 성우 · 에너제틱 남성",
+    label: "AI 방송 성우 · 에너제틱 남성",
+    shortLabel: "AI 성우 · 에너제틱 남성",
     group: "VOICEOVER",
-    desc: "활기차고 힘 있는 숏폼·실습 소개 톤 (무료)",
+    desc: "활기차고 힘 있는 숏폼·실습 소개 남성 성우 톤 (무료)",
   },
   {
     code: "kling_native",
-    label: "영상 속 인물 직접 말하기 (립싱크)",
+    label: "영상 속 인물 직접 말하기 (Kling 립싱크·현장음)",
     shortLabel: "인물 직접 말하기",
     group: "LIPSYNC",
-    desc: "화면 속 재학생·교수님이 카메라를 보고 직접 말하는 인터뷰 스타일",
+    desc: "화면 속 인물이 실제 입모양과 현장 효과음까지 한 번에 말하는 인터뷰·연기 스타일",
   },
 ] as const;
 
 export function isBroadcastVoiceoverCode(code?: string | null): boolean {
   if (!code) return false;
   const norm = code.trim().toLowerCase();
-  return norm.startsWith("supertonic_") || norm.startsWith("studio_vo_");
+  return norm.startsWith("supertonic_") || norm.startsWith("qwen_") || norm.startsWith("studio_vo_");
 }
 
 export function getVoiceModeLabel(code?: string | null): string {
