@@ -2569,6 +2569,30 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {canPerformReviewActions &&
+                          ((typeof appeal?.appealScore === "number" && appeal.appealScore < 80) ||
+                            isCrit ||
+                            isWarn) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const tips = Array.isArray(appeal?.topImprovements) && appeal.topImprovements.length > 0
+                                  ? appeal.topImprovements.join(" / ")
+                                  : warns.length > 0
+                                    ? warns.join(" / ")
+                                    : "수험생 공감 훅과 실제 학교 실습 장면을 강화해 완성도를 높여 주세요.";
+                                setRevisionPrompt(
+                                  `AI 품질 점검 개선 의견을 반영해 영상을 더 완성도 높게 다듬어 주세요: ${tips}`,
+                                );
+                                setRegenPlan("planB");
+                                setActivePanel("regen");
+                                setRightTab("regen");
+                              }}
+                              className="cursor-pointer rounded-md bg-[#0F3D75] px-2.5 py-1 text-[0.6875rem] font-semibold text-white hover:bg-[#0B2D57]"
+                            >
+                              점수 올리기 · 2차 수정 →
+                            </button>
+                          )}
                         <button
                           type="button"
                           aria-expanded={showQaDetail}
@@ -2584,7 +2608,7 @@ function ReviewWorkspace({ req }: { req: ContentRequestItem }) {
                             onClick={() => void handleRunVersionQa()}
                             className="cursor-pointer rounded-md bg-white/90 px-2 py-1 text-[0.6875rem] font-semibold text-[#0F3D75] ring-1 ring-[#0F3D75]/25 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45"
                           >
-                            {runningQa ? "점검 중…" : "재점검 (무료)"}
+                            {runningQa ? "점검 중…" : "재점검"}
                           </button>
                         )}
                         {canPerformReviewActions && affected.length > 0 && (

@@ -384,15 +384,15 @@ export function RequestStudio({
   const [docDragging, setDocDragging] = useState(false);
   const [photoDragging, setPhotoDragging] = useState(false);
 
-  // --- 2-4. 1단계 입력 폼 상태 (v7.0 기본값: 시네마 홍보형 · 방송 성우 보이스오버 · 20초 16:9 · 자동 1080p 보정) ---
+  // --- 2-4. 1단계 입력 폼 상태 (v7.2 기본값: 클린 풀스크린 30초 스토리 · 방송 성우 보이스오버 · 자동 1080p 보정) ---
   const [title, setTitle] = useState(existing?.title ?? "");
   const [dept, setDept] = useState(existing?.dept ?? currentUser?.dept ?? "충남도립대학교");
   const [purpose, setPurpose] = useState(existing?.purpose ?? "");
-  const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 20);
+  const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 30);
   const [resolution, setResolution] = useState<VideoResolution>(existing?.resolution ?? "720p");
   const [aspectRatio, setAspectRatio] = useState<AspectRatioCode>(existing?.aspectRatio ?? "16:9");
   const [bgmPreset, setBgmPreset] = useState<BgmPresetCode>(
-    existing?.bgmPreset ?? "acoustic_calm",
+    existing?.bgmPreset ?? "campus_bright",
   );
   const [scriptMode, setScriptMode] = useState<ScriptMode>(existing?.scriptMode ?? "AI");
   const [scriptText, setScriptText] = useState(existing?.scriptText ?? "");
@@ -401,10 +401,10 @@ export function RequestStudio({
     normalizeSubtitleStyleCode(existing?.subtitleStyle ?? "cinema_white"),
   );
   const [tvcfTemplate, setTvcfTemplate] = useState<TvcfTemplateCode>(
-    existing?.tvcfTemplate ?? "studio_frame",
+    existing?.tvcfTemplate ?? "none",
   );
   const [colorLook, setColorLook] = useState<CinemaColorLookCode>(
-    (existing?.motionSpec?.colorLook as CinemaColorLookCode) ?? "cinema_2383",
+    (existing?.motionSpec?.colorLook as CinemaColorLookCode) ?? "clean_campus",
   );
   const [upscaleTo1080p, setUpscaleTo1080p] = useState<boolean>(
     typeof existing?.motionSpec?.upscaleTo1080p === "boolean"
@@ -412,6 +412,13 @@ export function RequestStudio({
       : true,
   );
   const [showMorePresets, setShowMorePresets] = useState(false);
+  const [showOptionalInputs, setShowOptionalInputs] = useState<boolean>(
+    Boolean(
+      (existing?.documents && existing.documents.length > 0) ||
+        existing?.scriptMode === "MANUAL" ||
+        (existing?.scriptText && existing.scriptText.trim().length > 0),
+    ),
+  );
   const [showAuditDetail, setShowAuditDetail] = useState(false);
   const [deptDna, setDeptDna] = useState<DepartmentDnaResponse | null>(null);
   const [loadingDeptPhotos, setLoadingDeptPhotos] = useState(false);
@@ -3859,35 +3866,57 @@ export function RequestStudio({
                     placeholder="수험생에게 꼭 알리고 싶은 일정·장학금·전형 강점을 한두 줄로 적어주세요"
                     className="w-full resize-none rounded-lg border hairline bg-[#F8FAFC] p-4 text-[0.9375rem] leading-relaxed placeholder:text-[#64748B] focus:border-[#0F3D75] focus:bg-white"
                   />
-                  {/* v7.0: 학과 추천 내용 1클릭 자동 채우기 */}
+                  {/* v7.2: 학과 추천 내용 1줄 컴팩트 자동 채우기 바 (기존 장문 카드 축소) */}
                   {deptDna && (
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#EFF4FA] to-white px-3.5 py-2.5">
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[0.75rem] font-bold text-[#0F3D75]">
-                          <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>{deptDna.deptName} 핵심 강점</span>
-                          <span className="font-normal text-[#475569]">· {deptDna.verifiedDeptFactKo}</span>
-                        </div>
-                        <p className="truncate text-xs text-[#334155]" title={deptDna.teenHookKo}>
-                          추천 오프닝 멘트: “{deptDna.teenHookKo}”
-                        </p>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200/75 bg-[#F4F8FD] px-3 py-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-[#334155]">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0F3D75]" aria-hidden="true" />
+                        <span className="truncate" title={deptDna.verifiedDeptFactKo}>
+                          <strong className="font-semibold text-[#0F3D75]">{deptDna.deptName}</strong> 추천 강점으로 제목·내용 바로 채우기
+                        </span>
                       </div>
                       <button
                         type="button"
                         disabled={studioBusy}
                         onClick={applyDepartmentDnaKickstart}
-                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[#0F3D75] px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#0A2E5C] disabled:opacity-50"
+                        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[#0F3D75] px-2.5 text-xs font-semibold text-white transition hover:bg-[#0A2E5C] disabled:opacity-50"
                       >
-                        <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>학과 추천 내용 채우기</span>
+                        <Wand2 className="h-3 w-3" aria-hidden="true" />
+                        <span>추천 내용 채우기</span>
                       </button>
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* 9-1-3. 대본 작성 방식 전환 (AI 자동 작성 vs 직접 입력 · 공백 제외 4.2자/초 분량 바) */}
-              <div className="space-y-3 border-t hairline pt-6">
+              {/* 9-1-3 & 9-1-4: v7.2 접이식 보조 자료(직접 대본 입력 · 참고 문서) — 기본 접힘으로 1단계 시각 피로 대폭 절감 */}
+              <div className="rounded-xl border hairline bg-[#F8FAFC]/80 px-4 py-3">
+                <button
+                  type="button"
+                  aria-expanded={showOptionalInputs}
+                  onClick={() => setShowOptionalInputs((v) => !v)}
+                  className="flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-semibold text-[#334155] hover:text-[#0F3D75]"
+                >
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <FileText className="h-3.5 w-3.5 text-[#475569]" aria-hidden="true" />
+                    <span>참고 문서 첨부 · 대본 직접 입력</span>
+                    <span className="font-medium text-[#64748B]">
+                      ({documents.length > 0 ? `문서 ${documents.length}건` : "선택"} ·{" "}
+                      {scriptMode === "MANUAL" ? "대본 직접 입력" : "AI 자동 대본"})
+                    </span>
+                  </span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`h-4 w-4 shrink-0 text-[#64748B] transition-transform ${
+                      showOptionalInputs ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+
+                {showOptionalInputs && (
+                  <div className="mt-4 space-y-5 border-t hairline pt-4">
+              {/* 대본 작성 방식 전환 (AI 자동 작성 vs 직접 입력 · 공백 제외 4.2자/초 분량 바) */}
+              <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
                     <span className="text-[0.9375rem] font-bold text-[#111827]">대본</span>
@@ -4108,8 +4137,14 @@ export function RequestStudio({
                     )}
                   </div>
                 </div>
+              </div>
+                  </div>
+                )}
+              </div>
 
-                {/* 학교 사진 영역 (초상권 동의 · EXIF 삭제 안내 · 순서 이동 · 장면 역할 · 한 줄 설명) */}
+              {/* 9-1-4-B. 실제 학교 사진 첨부 (핵심 3번째 블록 · 상시 노출) */}
+              <div className="space-y-4 border-t hairline pt-5">
+                {/* 학교 사진 영역 (공식 사진 1클릭 자동 담기 · 공식 사진함 · PC 업로드) */}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -4125,29 +4160,17 @@ export function RequestStudio({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <ImageIcon className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
-                      <span className="text-[0.9375rem] font-bold text-[#111827]">사진</span>
+                      <span className="text-[0.9375rem] font-bold text-[#111827]">실제 학교 사진</span>
                       <span className="tnum text-[0.8125rem] text-[#475569]">{photos.length}/6</span>
                       <InfoTip
                         label="학교 사진 안내"
-                        text="실제 캠퍼스·실습실 사진을 최대 6장 선택할 수 있습니다. 1번 사진은 우측 미리보기에 바로 반영됩니다."
+                        text="실제 충남도립대 캠퍼스·실습실 사진을 담으면 AI가 허구 건물 대신 우리 학교 실제 모습으로 영상을 제작합니다. (위치정보 자동 삭제 · 교내 보안 저장)"
                       />
                     </div>
-                    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                      위치정보 자동 삭제 · 교내 보안 저장
+                    <span className="text-xs text-[#64748B]">
+                      실제 학교 모습을 그대로 영상에 반영합니다
                     </span>
                   </div>
-
-                  <p className="text-xs leading-relaxed text-[#475569]">
-                    실제 충남도립대 캠퍼스·실습실 사진을 고르고 한 줄 설명을 적으면 다음 단계의{" "}
-                    <strong className="font-semibold text-[#0F3D75]">
-                      대본 구성과 실제 영상 장면
-                    </strong>
-                    에 자동으로 반영됩니다.{" "}
-                    <span className="text-[#64748B]">
-                      (현수막·표지판 글자가 큰 사진은 AI 영상에서 글자가 깨질 수 있어 배경이 깔끔한 사진을 권장합니다.)
-                    </span>
-                  </p>
 
                   <div className="space-y-3">
                     {photos.length > 0 && (
@@ -4479,7 +4502,9 @@ export function RequestStudio({
                       )}
                     </div>
                     <div className="relative z-10 text-center text-xs font-semibold text-white/85 drop-shadow-xs">
-                      충남도립대학교 · {dept}
+                      {!dept || dept === "충남도립대학교"
+                        ? "충남도립대학교"
+                        : `충남도립대학교 · ${dept}`}
                     </div>
                     <div className="relative z-10 flex flex-col items-center gap-1">
                       {tvcfTemplate !== "none" && (
