@@ -124,6 +124,7 @@ import {
   ASPECT_RATIOS,
   BGM_PRESETS,
   calcVideoClipsCostUsd,
+  calcVideoClipsUnits,
   CAMPUS_PHOTO_LIBRARY,
   CNSU_DEPARTMENTS,
   countSpeechChars,
@@ -131,9 +132,11 @@ import {
   estimateSpeechSec,
   getCutCountForDuration,
   getPhotoSceneTagLabel,
+  getVideoModelOption,
   getVoiceModeLabel,
   isBroadcastVoiceoverCode,
   normalizeSubtitleStyleCode,
+  normalizeVideoModelCode,
   PHOTO_SCENE_TAGS,
   REJECT_REASONS,
   SCRIPT_CHAR_LIMITS,
@@ -142,6 +145,7 @@ import {
   STUDIO_GENRE_PRESETS,
   TVCF_TEMPLATES,
   VIDEO_CUT_SEC,
+  VIDEO_MODELS,
   VIDEO_RESOLUTIONS,
   VOICE_MODES,
   type AspectRatioCode,
@@ -159,6 +163,7 @@ import {
   type SubtitleStyleCode,
   type TvcfTemplateCode,
   type VideoDurationSec,
+  type VideoModelCode,
   type VideoResolution,
 } from "@/types/domain";
 
@@ -342,6 +347,7 @@ export function RequestStudio({
     purpose: string;
     durationSec: VideoDurationSec;
     resolution?: VideoResolution;
+    videoModel?: VideoModelCode;
     aspectRatio?: AspectRatioCode;
     bgmPreset?: BgmPresetCode;
     scriptMode: ScriptMode;
@@ -390,6 +396,9 @@ export function RequestStudio({
   const [purpose, setPurpose] = useState(existing?.purpose ?? "");
   const [durationSec, setDurationSec] = useState<VideoDurationSec>(existing?.durationSec ?? 30);
   const [resolution, setResolution] = useState<VideoResolution>(existing?.resolution ?? "720p");
+  const [videoModel, setVideoModel] = useState<VideoModelCode>(
+    normalizeVideoModelCode(existing?.videoModel),
+  );
   const [aspectRatio, setAspectRatio] = useState<AspectRatioCode>(existing?.aspectRatio ?? "16:9");
   const [bgmPreset, setBgmPreset] = useState<BgmPresetCode>(
     existing?.bgmPreset ?? "campus_bright",
@@ -797,6 +806,7 @@ export function RequestStudio({
       setPurpose(src.purpose);
       setDurationSec(src.durationSec);
       setResolution(src.resolution ?? "720p");
+      setVideoModel(normalizeVideoModelCode(src.videoModel));
       setAspectRatio(src.aspectRatio ?? "16:9");
       setBgmPreset(normalizeBgmPresetCode(src.bgmPreset));
       setScriptMode(src.scriptMode);
@@ -939,6 +949,10 @@ export function RequestStudio({
             rawParsed.resolution === "720p" || rawParsed.resolution === "1080p"
               ? rawParsed.resolution
               : undefined,
+          videoModel:
+            typeof rawParsed.videoModel === "string"
+              ? normalizeVideoModelCode(rawParsed.videoModel)
+              : undefined,
           aspectRatio:
             rawParsed.aspectRatio === "16:9" || rawParsed.aspectRatio === "9:16"
               ? rawParsed.aspectRatio
@@ -978,6 +992,8 @@ export function RequestStudio({
             parsed.purpose !== existing.purpose ||
             parsed.durationSec !== existing.durationSec ||
             (parsed.resolution && parsed.resolution !== (existing.resolution ?? "720p")) ||
+            (parsed.videoModel &&
+              parsed.videoModel !== normalizeVideoModelCode(existing.videoModel)) ||
             (parsed.aspectRatio && parsed.aspectRatio !== (existing.aspectRatio ?? "16:9")) ||
             (parsed.bgmPreset && parsed.bgmPreset !== (existing.bgmPreset ?? "none")) ||
             parsed.scriptMode !== existing.scriptMode ||
@@ -1062,6 +1078,7 @@ export function RequestStudio({
             purpose,
             durationSec,
             resolution,
+            videoModel,
             aspectRatio,
             bgmPreset,
             scriptMode,
@@ -1103,6 +1120,7 @@ export function RequestStudio({
     purpose,
     durationSec,
     resolution,
+    videoModel,
     aspectRatio,
     bgmPreset,
     scriptMode,
@@ -1748,6 +1766,7 @@ export function RequestStudio({
           purpose,
           durationSec,
           resolution,
+          videoModel,
           aspectRatio,
           bgmPreset,
           scriptMode,
@@ -2130,9 +2149,12 @@ export function RequestStudio({
   const normalizedScriptText = normalizeScriptText(scriptText);
   const charLen = countSpeechChars(normalizedScriptText);
   const estSec = estimateSpeechSec(normalizedScriptText);
-  // 1·2단계 AI 코치 및 3안 대본 시안 기획 비용은 무료($0), 최종 영상 렌더링만 길이·화질 단가 적용
+  // 1·2단계 AI 코치 및 3안 대본 시안 기획 비용은 무료($0), 최종 영상 렌더링만 선택 모델·길이·화질 단가 적용
   const estProposalCost = 0;
-  const estVideoCost = calcVideoClipsCostUsd(durationSec, resolution);
+  const activeVideoModelOption = getVideoModelOption(videoModel);
+  const effectiveResolutionLabel = activeVideoModelOption.fixedResolutionLabel ?? resolution;
+  const estVideoCost = calcVideoClipsCostUsd(durationSec, resolution, videoModel);
+  const estVideoUnits = calcVideoClipsUnits(durationSec, resolution, videoModel);
   const estTotalCost = +(estProposalCost + estVideoCost).toFixed(2);
   /** 영상 길이를 변경해 현재 시안의 컷 수가 목표 컷 수(`durationSec / 5`)와 어긋났는지 여부 */
   const proposalSceneCountMismatch = Boolean(
@@ -2714,6 +2736,7 @@ export function RequestStudio({
         purpose,
         durationSec,
         resolution,
+        videoModel,
         aspectRatio,
         bgmPreset,
         scriptMode,
@@ -3057,6 +3080,7 @@ export function RequestStudio({
         purpose,
         durationSec,
         resolution,
+        videoModel,
         aspectRatio,
         bgmPreset,
         scriptMode,
@@ -3323,6 +3347,9 @@ export function RequestStudio({
                   setPurpose(restorableDraft.purpose);
                   setDurationSec(restorableDraft.durationSec);
                   if (restorableDraft.resolution) setResolution(restorableDraft.resolution);
+                  if (restorableDraft.videoModel) {
+                    setVideoModel(normalizeVideoModelCode(restorableDraft.videoModel));
+                  }
                   if (restorableDraft.aspectRatio) setAspectRatio(restorableDraft.aspectRatio);
                   if (restorableDraft.bgmPreset) {
                     setBgmPreset(normalizeBgmPresetCode(restorableDraft.bgmPreset));
@@ -4490,7 +4517,7 @@ export function RequestStudio({
 
                     <div className="tnum relative z-10 flex flex-wrap items-center justify-between gap-1 text-[0.625rem] text-white/95">
                       <span className="rounded bg-black/60 px-1.5 py-0.5 font-medium backdrop-blur-xs">
-                        {durationSec}초 · {aspectRatio} · {resolution}
+                        {durationSec}초 · {aspectRatio} · {activeVideoModelOption.shortLabel} ({effectiveResolutionLabel})
                       </span>
                       {(policy.enforceAiWatermark || showAiWatermark) && (
                         <span
@@ -4708,8 +4735,52 @@ export function RequestStudio({
                     </div>
                     <p className="text-[0.6875rem] text-[#64748B]">
                       {isBroadcastVoiceoverCode(ttsVoice)
-                        ? "또렷한 방송 성우 나레이션 + 빠른 컷 전환 · 검수실에서 무료 재녹음 가능"
+                        ? "자연스러운 호흡의 RTX 4090 AI 성우 + 빠른 컷 전환 · 검수실에서 무료 재녹음 가능"
                         : "화면 속 재학생·인물이 카메라를 보고 직접 말하는 자연스러운 인터뷰 형식"}
+                    </p>
+                  </div>
+
+                  {/* v1.1.0 영상 AI 모델 선택 (Flagship 패키지 4종 · 실시간 유닛/비용 연동) */}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <label
+                          htmlFor="studio-video-model"
+                          className="whitespace-nowrap text-[0.8125rem] font-semibold text-[#334155]"
+                        >
+                          영상 AI 모델
+                        </label>
+                        <InfoTip
+                          label="영상 AI 모델 안내"
+                          text="현재 학교 Flagship 패키지로 4종을 추가 결제 없이 선택할 수 있습니다. 빠른 테스트는 Kling 4.5 초안(480p · -58%)이나 Kling 4.0 Flash(-40%), 실전 표준은 Kling 4.0(추천), 최종 대표작은 Kling 4.5 Preview(1080p)를 권장합니다."
+                        />
+                      </div>
+                      <Select
+                        id="studio-video-model"
+                        aria-label="영상 AI 모델"
+                        compact
+                        wrapperClassName="min-w-0 flex-1 sm:w-48 sm:flex-none"
+                        value={videoModel}
+                        onChange={(e) => {
+                          const nextModel = normalizeVideoModelCode(e.target.value);
+                          setVideoModel(nextModel);
+                          if (nextModel === "kling-4.0-flash" || nextModel === "kling-4.5-preview-draft") {
+                            setResolution("720p");
+                          } else if (nextModel === "kling-4.5-preview") {
+                            setResolution("1080p");
+                          }
+                          markDirty(false);
+                        }}
+                      >
+                        {VIDEO_MODELS.map((m) => (
+                          <option key={m.code} value={m.code}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <p className="text-[0.6875rem] text-[#64748B]">
+                      {activeVideoModelOption.desc}
                     </p>
                   </div>
                 </div>
@@ -4831,6 +4902,7 @@ export function RequestStudio({
                       </Select>
                     </div>
 
+                    {videoModel === "kling-4.0" && (
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="whitespace-nowrap text-[0.8125rem] font-medium text-[#334155]">
                         원본 화질
@@ -4860,6 +4932,7 @@ export function RequestStudio({
                         ))}
                       </div>
                     </div>
+                    )}
 
                     <div className="space-y-1 border-t hairline pt-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4983,7 +5056,7 @@ export function RequestStudio({
                         align="right"
                         side="top"
                         label="예상 제작비 안내"
-                        text={`AI 질문과 3가지 대본 시안 비교는 무료(0원)입니다. 최종 3단계에서 '영상 제작 요청'을 확정할 때만 선택한 1안에 대해 ${resolution}(${durationSec}초) 제작비가 발생합니다. (${EXCHANGE_RATE_LABEL})`}
+                        text={`AI 질문과 3가지 대본 시안 비교는 무료(0원)입니다. 최종 3단계에서 '영상 제작 요청'을 확정할 때만 선택한 1안에 대해 ${activeVideoModelOption.shortLabel} · ${effectiveResolutionLabel}(${durationSec}초, 약 ${estVideoUnits}유닛) 제작비가 발생합니다. (${EXCHANGE_RATE_LABEL})`}
                       />
                     </div>
                     <span
@@ -5006,7 +5079,7 @@ export function RequestStudio({
                       <strong className="font-semibold text-[#157347]">무료 (0원)</strong>
                     </div>
                     <div className="tnum flex justify-between">
-                      <span>최종 영상 제작 요청 시 ({resolution})</span>
+                      <span>최종 영상 제작 요청 시 ({activeVideoModelOption.shortLabel} · {estVideoUnits}U)</span>
                       <span>{formatKrwApprox(estPendingAddCost)}</span>
                     </div>
                   </div>
@@ -6401,11 +6474,11 @@ export function RequestStudio({
         onClose={() => setFinalSubmitConfirmOpen(false)}
         title="AI 홍보영상 제작을 시작할까요?"
         message={[
-          `• 선택 시안: ${activeProposal?.code ?? "A"}안 · ${durationSec}초 (${resolution} · ${aspectRatio === "9:16" ? "세로형" : "가로형"})`,
+          `• 선택 시안: ${activeProposal?.code ?? "A"}안 · ${durationSec}초 · ${activeVideoModelOption.shortLabel} (${effectiveResolutionLabel} · ${aspectRatio === "9:16" ? "세로형" : "가로형"})`,
           existingAccumulatedCost > 0
-            ? `• 예상 제작비: 이번 추가 ${formatKrwApprox(estVideoCost)} (기존 누적 포함 총 ${formatKrwApprox(estProjectedTotalCost)} · 공식 엔딩카드 ${includeEndingCard ? "포함 · 무료" : "미포함"})`
-            : `• 예상 제작비: ${formatKrwApprox(estVideoCost)} (공식 엔딩카드 ${includeEndingCard ? "포함 · 무료" : "미포함"})`,
-          `• 소요 시간: ${durationSec <= 15 ? "약 2~3분" : durationSec <= 20 ? "약 3~4분" : "약 4~6분"} 걸리며, 진행 화면을 닫아도 서버에서 안전하게 제작됩니다.`,
+            ? `• 예상 제작비: 이번 추가 ${formatKrwApprox(estVideoCost)} (약 ${estVideoUnits}U · 기존 누적 포함 총 ${formatKrwApprox(estProjectedTotalCost)} · 공식 엔딩카드 ${includeEndingCard ? "포함 · 무료" : "미포함"})`
+            : `• 예상 제작비: ${formatKrwApprox(estVideoCost)} (약 ${estVideoUnits}U · 공식 엔딩카드 ${includeEndingCard ? "포함 · 무료" : "미포함"})`,
+          `• 소요 시간: ${videoModel.startsWith("kling-4.5") ? "약 3~6분 (4.5 Preview 대기열 포함)" : durationSec <= 15 ? "약 2~3분" : durationSec <= 20 ? "약 3~4분" : "약 4~6분"} 걸리며, 진행 화면을 닫아도 서버에서 안전하게 제작됩니다.`,
           "• 대외 공개 안내: 완성되더라도 학교 홈페이지에 바로 올라가지 않으며, 검수 승인 과정을 거칩니다.",
         ].join("\n")}
         confirmLabel="영상 제작 시작"

@@ -476,6 +476,131 @@ export function getCutCountForDuration(durationSec: VideoDurationSec): 2 | 3 | 4
   return cuts as 2 | 3 | 4 | 5 | 6;
 }
 
+/** v1.1.0 요청별 선택 가능한 영상 생성 AI 모델 코드 (Flagship 패키지 지원 3대 모델 + 480p 초안) */
+export type VideoModelCode =
+  | "kling-4.0"
+  | "kling-4.0-flash"
+  | "kling-4.5-preview"
+  | "kling-4.5-preview-draft";
+
+export interface VideoModelOption {
+  code: VideoModelCode;
+  label: string;
+  shortLabel: string;
+  badge: string;
+  /** 초당 Kling 유닛(720p 또는 고정 해상도 기준) */
+  unitsPerSec: number;
+  /** 초당 USD 단가(720p 또는 고정 해상도 기준) */
+  ratePerSecUsd: number;
+  /** 모델이 단일 해상도로 고정되는 경우 (예: 480p / 720p / 1080p), null이면 720p/1080p 선택 가능 */
+  fixedResolutionLabel: string | null;
+  maxSinglePassSec: number;
+  desc: string;
+  recommended?: boolean;
+}
+
+export const VIDEO_MODELS: readonly VideoModelOption[] = [
+  {
+    code: "kling-4.0",
+    label: "Kling 4.0 표준 (추천 · 균형형)",
+    shortLabel: "Kling 4.0 표준",
+    badge: "추천",
+    unitsPerSec: 1.0,
+    ratePerSecUsd: 0.157,
+    fixedResolutionLabel: null,
+    maxSinglePassSec: 30,
+    desc: "캠퍼스 실사 사진 최대 10장 정밀 반영 · 720p(1.0U/초) 생성 후 무료 1080p 보정",
+    recommended: true,
+  },
+  {
+    code: "kling-4.0-flash",
+    label: "Kling 4.0 Flash (가성비 · -40%)",
+    shortLabel: "Kling 4.0 Flash",
+    badge: "-40%",
+    unitsPerSec: 0.6,
+    ratePerSecUsd: 0.094,
+    fixedResolutionLabel: "720p",
+    maxSinglePassSec: 20,
+    desc: "비용 40% 절감(0.6U/초) · 720p 실전 제작 + 무료 1080p 보정 (30초는 15초×2막)",
+  },
+  {
+    code: "kling-4.5-preview-draft",
+    label: "Kling 4.5 초안 (480p · -58%)",
+    shortLabel: "Kling 4.5 초안",
+    badge: "최저가",
+    unitsPerSec: 0.42,
+    ratePerSecUsd: 0.066,
+    fixedResolutionLabel: "480p 초안",
+    maxSinglePassSec: 45,
+    desc: "가장 저렴한 시안·동작 테스트(0.42U/초) · Kling 4.5 최신 연출을 480p 초안으로 빠른 확인",
+  },
+  {
+    code: "kling-4.5-preview",
+    label: "Kling 4.5 Preview (최고화질 1080p)",
+    shortLabel: "Kling 4.5 Preview",
+    badge: "최고화질",
+    unitsPerSec: 1.57,
+    ratePerSecUsd: 0.246,
+    fixedResolutionLabel: "1080p",
+    maxSinglePassSec: 45,
+    desc: "최신 세대 물리·표정·네이티브 1080p(1.57U/초) · 대표 홍보영상용 (대기열 다소 소요)",
+  },
+] as const;
+
+export function normalizeVideoModelCode(code?: string | null): VideoModelCode {
+  if (!code) return "kling-4.0";
+  const norm = code.trim().toLowerCase();
+  if (
+    norm === "kling-4.0" ||
+    norm === "kling-4.0-flash" ||
+    norm === "kling-4.5-preview" ||
+    norm === "kling-4.5-preview-draft"
+  ) {
+    return norm;
+  }
+  return "kling-4.0";
+}
+
+export function getVideoModelOption(code?: string | null): VideoModelOption {
+  const norm = normalizeVideoModelCode(code);
+  return VIDEO_MODELS.find((m) => m.code === norm) ?? VIDEO_MODELS[0];
+}
+
+/**
+ * 확정 영상 AI(Kling 4.0 / 4.0 Flash / 4.5 Preview 기준) 초당 단가(USD) 조회.
+ */
+export function resolveVideoModelRatePerSecUsd(
+  resolution: VideoResolution = "720p",
+  videoModel: VideoModelCode | string = "kling-4.0",
+): number {
+  const norm = normalizeVideoModelCode(videoModel);
+  if (norm === "kling-4.5-preview-draft") return 0.066;
+  if (norm === "kling-4.5-preview") return 0.246;
+  if (norm === "kling-4.0-flash") return 0.094;
+  return VIDEO_AI_RATES_USD_PER_SEC[resolution] ?? VIDEO_AI_RATES_USD_PER_SEC["720p"];
+}
+
+/** 선택 모델·해상도·길이 기준 예상 소모 Kling 유닛 수(소수점 1자리) 계산 */
+export function calcVideoClipsUnits(
+  durationSec: number,
+  resolution: VideoResolution = "720p",
+  videoModel: VideoModelCode | string = "kling-4.0",
+): number {
+  const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
+  const norm = normalizeVideoModelCode(videoModel);
+  const unitsPerSec =
+    norm === "kling-4.5-preview-draft"
+      ? 0.42
+      : norm === "kling-4.5-preview"
+        ? 1.57
+        : norm === "kling-4.0-flash"
+          ? 0.6
+          : resolution === "1080p"
+            ? 1.5
+            : 1.0;
+  return +(safeDuration * unitsPerSec).toFixed(1);
+}
+
 /**
  * 확정 영상 AI(Kling 기준) 최종 클립 생성 예상 비용(USD) 계산.
  * - 부동소수점 오차(`0.157 * 15 = 2.3549999...`) 때문에 JavaScript `toFixed`가
@@ -485,9 +610,10 @@ export function getCutCountForDuration(durationSec: VideoDurationSec): 2 | 3 | 4
 export function calcVideoClipsCostUsd(
   durationSec: number,
   resolution: VideoResolution = "720p",
+  videoModel: VideoModelCode | string = "kling-4.0",
 ): number {
   const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
-  const rate = VIDEO_AI_RATES_USD_PER_SEC[resolution] ?? VIDEO_AI_RATES_USD_PER_SEC["720p"];
+  const rate = resolveVideoModelRatePerSecUsd(resolution, videoModel);
   const rateMilliUsd = Math.round(rate * 1000);
   const totalMilliUsd = Math.round(safeDuration * rateMilliUsd);
   const totalCents = Math.floor((totalMilliUsd + 5) / 10);
@@ -971,6 +1097,8 @@ export interface ContentRequestItem {
   tvcfTemplate?: TvcfTemplateCode;
   /** V13 TVCF 모션 스펙(비트별 카피·강조색·SFX 여부) */
   motionSpec?: TvcfMotionSpec;
+  /** V18 요청별 선택 영상 AI 모델 코드 (`kling-4.0` | `kling-4.0-flash` | `kling-4.5-preview` | `kling-4.5-preview-draft`) */
+  videoModel?: VideoModelCode;
   showAiWatermark: boolean;
   desiredPublishDate: string;
   status: RequestStatus;

@@ -139,6 +139,8 @@ export interface RequestUpsertPayload {
   subtitleStyle: SubtitleStyleCode;
   tvcfTemplate?: TvcfTemplateCode;
   motionSpec?: TvcfMotionSpec;
+  /** V18 요청별 선택 영상 AI 모델 코드 */
+  videoModel?: string;
   showAiWatermark: boolean;
   /** 희망 배포일 (`YYYY-MM-DD`) */
   desiredPublishDate: string;
@@ -277,6 +279,7 @@ export interface SelectProposalPayload {
   resolution?: VideoResolution;
   aspectRatio?: AspectRatioCode;
   bgmPreset?: BgmPresetCode;
+  videoModel?: string;
 }
 
 /** v6.0 Step 3 결제 전 $0 Pre-Flight 수험생·공모전 심사위원 스토리 사전 진단 응답 */

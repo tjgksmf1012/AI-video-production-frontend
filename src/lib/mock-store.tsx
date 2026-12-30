@@ -173,6 +173,7 @@ import {
   CNSU_DEPARTMENTS,
   DEFAULT_SCENARIO_PRESETS,
   getCutCountForDuration,
+  normalizeVideoModelCode,
   PIPELINE_STEPS,
   VIDEO_CUT_SEC,
   type AdmissionSchedule,
@@ -200,6 +201,7 @@ import {
   type UserRole,
   type UserSummary,
   type VideoDurationSec,
+  type VideoModelCode,
   type VideoResolution,
   type VideoVersion,
 } from "@/types/domain";
@@ -1744,6 +1746,7 @@ export interface RequestUpsertInput {
   purpose: string;
   durationSec: VideoDurationSec;
   resolution?: VideoResolution;
+  videoModel?: VideoModelCode;
   aspectRatio?: AspectRatioCode;
   bgmPreset?: BgmPresetCode;
   scriptMode: ScriptMode;
@@ -3014,6 +3017,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       const resolvedResolution: VideoResolution = input.resolution ?? "720p";
+      const resolvedVideoModel: VideoModelCode = normalizeVideoModelCode(input.videoModel);
       const resolvedAspectRatio: AspectRatioCode = input.aspectRatio ?? "16:9";
       const resolvedBgmPreset: BgmPresetCode = input.bgmPreset ?? "none";
       const safeProposals: ProposalVariant[] = input.proposals.map((p) => ({
@@ -3042,6 +3046,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             purpose: input.purpose,
             durationSec: input.durationSec,
             resolution: resolvedResolution,
+            videoModel: resolvedVideoModel,
             aspectRatio: resolvedAspectRatio,
             bgmPreset: resolvedBgmPreset,
             scriptMode: input.scriptMode,
@@ -3081,6 +3086,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 resolution: resolvedResolution,
                 aspectRatio: resolvedAspectRatio,
                 bgmPreset: resolvedBgmPreset,
+                videoModel: resolvedVideoModel,
               });
               if (sessionGenRef.current !== genAtStart) {
                 return { ok: false, error: "세션이 변경되었습니다." };
@@ -3106,7 +3112,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const now = formatKstNow();
       const finalShowAiWatermark = policy.enforceAiWatermark ? true : input.showAiWatermark;
-      const videoCost = calcVideoClipsCostUsd(input.durationSec, resolvedResolution);
+      const videoCost = calcVideoClipsCostUsd(input.durationSec, resolvedResolution, resolvedVideoModel);
       const addCost =
         input.status === "DRAFT" || input.status === "PROPOSAL_READY" ? 0 : videoCost;
 
@@ -3181,6 +3187,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           motionSpec: input.motionSpec ?? existing.motionSpec,
           proposals: safeProposals,
           resolution: resolvedResolution,
+          videoModel: resolvedVideoModel,
           aspectRatio: resolvedAspectRatio,
           bgmPreset: resolvedBgmPreset,
           showAiWatermark: finalShowAiWatermark,
@@ -3237,6 +3244,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         purpose: input.purpose,
         durationSec: input.durationSec,
         resolution: resolvedResolution,
+        videoModel: resolvedVideoModel,
         aspectRatio: resolvedAspectRatio,
         bgmPreset: resolvedBgmPreset,
         scriptMode: input.scriptMode,
